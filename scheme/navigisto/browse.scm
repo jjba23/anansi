@@ -57,11 +57,8 @@
             navigisto-clipboard
             navigisto-url
             page-links
-            page-source
             next-link-position
             browse-url
-            goto-url
-            goto-page
             navigisto-quit
             init-keys!))
 
@@ -206,17 +203,6 @@ first engine would overwrite on its next reload."
      (format #f "~a: ~a" engine (or (page-url page) url)))
     page))
 
-(define* (goto-url url #:key (engine (navigisto-engine)))
-  "Browse URL and say so, which is what a key bound to a URL does."
-  (browse-url url #:engine engine)
-  url)
-
-(define (goto-page page)
-  "Show PAGE, which is what an engine's own command answers with."
-  (when *session*
-    (page-buffer! *session* page))
-  page)
-
 ;;; ---- Following a page's links ------------------------------------------------
 
 (define (page-links)
@@ -231,11 +217,6 @@ first engine would overwrite on its next reload."
         (buffer-runs buffer))
        string=?)
       '())))
-
-(define (page-source)
-  "Return the HTML the page the browser shows was drawn from."
-  (let ((buffer (navigisto-buffer)))
-    (and buffer (buffer-local buffer 'navigisto-source #f))))
 
 (define (next-link-position buffer position)
   "Return the position of the next link after POSITION, or #f when there is none."

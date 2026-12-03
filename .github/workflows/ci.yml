@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 #
-# Every step runs in the environment channels.scm pins, which is what a
-# release runs in: a pipeline that tested with packages of its own would
-# be a pipeline that tested a browser nobody installs.  The formatter and
-# linter arrive from the same channel as the tests and the Rust host.
+# One question is asked here: whether the tree is worth merging, which is
+# what `maak ci' answers -- formatted, linted, compiled, tested and built
+# in the environment channels.scm pins.  A deployment of a checkout to a
+# site is a different question and does not belong in this file.
 
 name: ci
 
@@ -14,26 +14,22 @@ on:
   push:
     branches: [trunk]
   pull_request:
+    branches: [trunk]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PromyLOPh/guix-install-action@v1
-      - name: Format and lint
-        run: >-
-          guix time-machine --channels=channels.scm --
-          shell -m manifest.scm -- ./scripts/lint.sh
-      - name: Test
-        run: >-
-          guix time-machine --channels=channels.scm --
-          shell -m manifest.scm -- ./scripts/test.sh
-      - name: Build
-        run: >-
-          guix time-machine --channels=channels.scm --
-          shell -m manifest.scm -- cargo build --offline -p navigisto-host
-      - name: Read a page
-        run: >-
-          guix time-machine --channels=channels.scm --
-          shell -m manifest.scm -- ./bin/navigisto --render README.org
+  gates:
+    name: 🧱 Gates
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      tasks: maak-ci
+      poll-limit: "450"
+    secrets: inherit

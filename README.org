@@ -100,8 +100,8 @@ is drawn as a page that says so, rather than as a browser that waits.
 * The tests
 
 #+begin_src sh
-guix shell -m manifest.scm -- \
-  guile -L ./scheme -L ./test -c '((@ (veritas runner) run-tests))'
+guix time-machine --channels=channels.scm -- shell -m manifest.scm -- \
+  ./scripts/test.sh
 #+end_src
 
 The specs are [[https://github.com/jjba23/veritas][veritas]]'s, one file
@@ -114,7 +114,8 @@ guix time-machine --channels=channels.scm -- shell -m manifest.scm -- \
   maak check-formatting lint test
 #+end_src
 
-=maak ci= asks all of them at once, which is what the pipeline asks.
+=maak ci= asks all of them at once, which is what the pipeline asks: the
+workflow runs =maak ci=, so a red check here is a red pipeline there.
 
 * Reading the tree
 

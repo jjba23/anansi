@@ -19,7 +19,9 @@
        "rust:rustfmt"
        "rust:clippy"
        "git"
-       ;; The formatter and linter the tree is written to pass, pinned by
-       ;; the same channel the rest of this list is: `maak fmt' and
-       ;; `maak lint' have to agree with the gate on which sift they are.
-       "sift"))
+       ;; The formatter, linter and task runner the tree is written to
+       ;; pass, pinned by the same channel the rest of this list is:
+       ;; `maak fmt' and `maak lint' have to agree with the gate on which
+       ;; sift they are, and `maak ci' is what the pipeline runs.
+       "sift"
+       "maak"))

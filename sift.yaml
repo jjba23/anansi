@@ -21,21 +21,10 @@ brackets: parens
 # release over.
 severity: warning
 
-# The width rule is the one the formatter does not enforce: a docstring or a
-# long `format' line is prose, and wrapped prose is not what a reader of the
-# source is reading.  The formatter keeps the line breaks that are already
-# there, which is the part worth checking.
-line-length: 96
-
-# Two excludes have a reason rather than a preference.  They are sift's
-# findings about *this* tree, not a wish to be told less:
-#
-# - `sxml-empty-element' reads HTML void elements and `,@' splices as empty
-#   containers, and `(meta (@ (charset "UTF-8")))' is a void tag that must
-#   serialize as `<meta ... />'.
-# - `sxml-attributes' reads Guile's module-ref shorthand `(@ (maak maak) run)'
-#   as an SXML attribute list that is out of place.
+# The width rule is excluded rather than configured: a docstring or a long
+# `format' line is prose, and wrapped prose is not what a reader of the source
+# is reading.  The formatter keeps the line breaks that are already there,
+# which is the part worth checking, so a line length here would be a limit
+# nothing enforces.
 exclude-checkers:
   - line-length
-  - sxml-empty-element
-  - sxml-attributes

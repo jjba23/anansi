@@ -54,7 +54,7 @@
      "A small std-only host that spawns programs and speaks sockets and
 WebSockets, spoken to by the browser in JSON lines.  It knows nothing
 about pages and names no engine.")
-    (home-page "https://github.com/jjbigorra/navigisto")
+    (home-page "https://github.com/jjba23/navigisto")
     (license license:expat)))
 
 (define-public navigisto
@@ -96,7 +96,7 @@ about pages and names no engine.")
 keymaps, modes and minibuffer, and backend agnostic in its engines:
 Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
 browser rather than four browsers.")
-    (home-page "https://github.com/jjbigorra/navigisto")
+    (home-page "https://github.com/jjba23/navigisto")
     (license license:expat)))
 
 navigisto
