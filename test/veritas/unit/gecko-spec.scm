@@ -78,17 +78,16 @@
           (assert-equal #:expect "Two" #:got (gecko-result result)
             #:name "And its value is the answer"))))
 
-    (test "A Protocol 2 Answer Is Read As Its Value"
-      (let ((reply (json-read
-                    "{\"id\":3,\"error\":null,\"result\":{\"value\":\"Three\"}}")))
-        (call-with-values (lambda () (gecko-reply reply))
-          (lambda (id error result)
-            (assert-equal #:expect 3 #:got id
-              #:name "The answer's identifier is the request's")
-            (assert-equal #:expect 'null #:got error
-              #:name "A null error is no error")
-            (assert-equal #:expect "Three" #:got (gecko-result result)
-              #:name "And its value is the answer")))))))
+    (test "A Message Counts Bytes, Not Characters"
+      (let* ((message (gecko-message 8 "Café" '()))
+             (body (frame-body message)))
+        (assert-equal #:expect (bytevector-length (string->bytevector body "UTF-8"))
+          #:got (frame-length message)
+          #:name "An accented command is framed in bytes")
+        (assert-equal #:expect #t
+          #:got (not (= (string-length body)
+                        (bytevector-length (string->bytevector body "UTF-8"))))
+          #:name "And its byte length is not its character count")))))
 
 (define (spec)
   (veritas-run gecko-test-suite))

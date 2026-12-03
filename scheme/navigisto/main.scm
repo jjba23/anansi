@@ -138,9 +138,16 @@ reads, and a pipeline that piped it would pipe a page's source."
 "
   (init-browser! #:engine engine #:url url)
   (ensure-engine! engine)
-  (when url
-    (browse-url url))
-  (ui-run))
+  ;; A terminal that was interrupted, or that reached its end, is a browser
+  ;; that closes its engine too: an engine left running after `ui-run'
+  ;; would be a process the next browser finds on its port.
+  (dynamic-wind
+    (lambda () #f)
+    (lambda ()
+      (when url
+        (browse-url url))
+      (ui-run))
+    (lambda () (close-session!))))
 
 (define (main)
   "Run the browser the way the command line asked, and return #t."

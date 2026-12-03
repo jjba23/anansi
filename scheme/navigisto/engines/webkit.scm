@@ -18,16 +18,24 @@
   #:use-module (navigisto engines webdriver)
   #:export (make-webkit-engine))
 
-(define* (make-webkit-engine #:key (driver "WebKitWebDriver") (timeout 100))
+(define* (make-webkit-engine #:key (driver "WebKitWebDriver")
+                             (browser "MiniBrowser")
+                             (binary #f)
+                             (timeout 100))
   "Return the WebKit engine, drawn by WebKitWebDriver.
 
-WebKit's driver is asked for no capabilities at all, because a
-capability a driver does not know is a session it refuses to open, and
-the page a browser draws is the same page whether its window is
-headless or not.  WebKitWebDriver reads `-p PORT' rather than a port
-of its own, and a browser that appended a bare number to it would be one
-that WebKit refused to start."
-  (make-webdriver-engine #:name 'webkit
-                         #:driver driver
-                         #:capabilities '()
-                         #:timeout timeout))
+WebKitWebDriver starts a browser rather than drawing one itself, so the
+session names the browser it is allowed to start: a session with no
+browser name started none, and waited.  A binary is only passed when a
+person names one, because a path guessed for another installation is a
+path that installation does not have."
+  (let ((options (append (list (cons 'args (vector "--automation")))
+                         (if binary
+                           (list (cons 'binary binary))
+                           '()))))
+    (make-webdriver-engine #:name 'webkit
+                           #:driver driver
+                           #:capabilities (list (cons 'browserName browser)
+                                                (cons 'webkitgtk:browserOptions
+                                                      options))
+                           #:timeout timeout)))

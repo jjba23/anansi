@@ -87,14 +87,14 @@ is read where the page was rather than under it."
    (substring (buffer-text buffer) (run-start run) (run-end run))
    "\t" "        "))
 
-(define (line-runs buffer line)
-  "Return the runs that cover LINE of BUFFER, in reading order."
-  (buffer-runs-in buffer (buffer-line-start buffer line)
-                  (buffer-line-end buffer line)))
+(define (line-runs buffer position)
+  "Return the runs that cover the line holding POSITION, in reading order."
+  (buffer-runs-in buffer (buffer-line-start buffer position)
+                  (buffer-line-end buffer position)))
 
-(define (ui-draw-line buffer line row width output)
-  "Write LINE of BUFFER at ROW of WIDTH columns to OUTPUT, and return nothing."
-  (let ((runs (line-runs buffer line)))
+(define (ui-draw-line buffer position row width output)
+  "Write the line holding POSITION at ROW of WIDTH columns to OUTPUT."
+  (let ((runs (line-runs buffer position)))
     (display (ui-place row 1) output)
     (display (pad-string
               (truncate-string
@@ -119,26 +119,27 @@ because a page whose runs are drawn a screen at a time would be a page
 that flickered when it was scrolled one line."
   (let* ((buffer (window-buffer window))
          (visible (window-visible-lines window height))
-         (lines (iota visible (window-start window) 1)))
-    (unless (null? lines) (let ((line (car lines)))
-                            (let loop ((line line) (row y) (lines lines))
-                              (when (and (not (null? lines)) (< row (+ y height)))
-                                (let ((runs (line-runs buffer line)))
-                                  (display (ui-place (1+ row) (1+ x)) output)
-                                  (for-each
-                                   (lambda (run)
-                                     (display (face-apply (run-face run)
-                                                          (truncate-string (run-text buffer run)
-                                                                           width))
-                                              output))
-                                   runs)
-                                  (let* ((drawn (fold + 0
-                                                      (map (lambda (run)
-                                                             (string-length (run-text buffer run)))
-                                                           runs)))
-                                         (used (min drawn width)))
-                                    (display (make-string (max 0 (- width used)) #\space) output)))
-                                (loop (1+ line) (1+ row) (cdr lines))))))))
+         (start (window-start window)))
+    (let loop ((position start) (row y) (remaining visible))
+      (when (and (> remaining 0) (< row (+ y height)))
+        (let ((runs (line-runs buffer position)))
+          (display (ui-place (1+ row) (1+ x)) output)
+          (for-each
+           (lambda (run)
+             (display (face-apply (run-face run)
+                                  (truncate-string (run-text buffer run)
+                                                   width))
+                      output))
+           runs)
+          (let* ((drawn (fold + 0
+                              (map (lambda (run)
+                                     (string-length (run-text buffer run)))
+                                   runs)))
+                 (used (min drawn width)))
+            (display (make-string (max 0 (- width used)) #\space) output)))
+        (loop (1+ (buffer-line-end buffer position))
+              (1+ row)
+              (- remaining 1))))))
 
 (define* (ui-draw #:key (output (current-output-port))
                   (width (navigisto-width)) (height (navigisto-height)))
@@ -151,7 +152,8 @@ that flickered when it was scrolled one line."
     (display (ui-clear) output)
     (for-each (lambda (window rectangle)
                 (match rectangle
-                  ((x y w h) (ui-draw-window window x y w h output))))
+                  ((drawn x y w h)
+                   (ui-draw-window drawn x y w h output))))
               windows rectangles)
     (when buffer
       (display (ui-place (1+ page-height) 1) output)

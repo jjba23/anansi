@@ -28,7 +28,7 @@ mod ws;
 use json::Json;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 
 enum Handle {
@@ -128,6 +128,7 @@ impl Host {
             "ws-send" => self.ws_send(params),
             "ws-recv" => self.ws_recv(params),
             "tcp-connect" => self.tcp_connect(params),
+            "tcp-port" => self.tcp_port(params),
             "tcp-send" => self.tcp_send(params),
             "tcp-recv-line" => self.tcp_recv_line(params),
             "tcp-recv-frame" => self.tcp_recv_frame(params),
@@ -250,6 +251,20 @@ impl Host {
         Ok(Json::obj(vec![("handle", Json::Num(handle as f64))]))
     }
 
+    fn tcp_port(&mut self, _params: &Json) -> Result<Json, String> {
+        // The port is taken by binding it and letting it go, because a
+        // browser that picked a number from a table would be a browser
+        // another render had already picked the same number from.
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|error| format!("could not take a port: {}", error))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| error.to_string())?
+            .port();
+        drop(listener);
+        Ok(Json::obj(vec![("port", Json::Num(port as f64))]))
+    }
+
     fn tcp_send(&mut self, params: &Json) -> Result<Json, String> {
         let handle = number(params, "handle");
         let text = string(params, "text");
@@ -358,5 +373,24 @@ fn which(program: &str) -> String {
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         }
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_is_taken_and_released() {
+        let mut host = Host {
+            handles: HashMap::new(),
+            next: 1,
+        };
+        let reply = host.tcp_port(&Json::Null).expect("a port is taken");
+        let port = reply
+            .get("port")
+            .and_then(|port| port.as_u64())
+            .unwrap_or(0);
+        assert!(port > 0, "the port is a number");
     }
 }

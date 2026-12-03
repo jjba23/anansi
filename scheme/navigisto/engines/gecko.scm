@@ -10,7 +10,7 @@
 ;;; socket is the Rust host's and the protocol is this file's, exactly as
 ;;; Chrome's DevTools protocol is.
 ;;;
-;;; A message is `<123:{"id":1,...}>': the number of bytes and then the
+;;; A message is `123:{"id":1,...}': the number of bytes and then the
 ;;; message, which is why the length is the byte length and not the
 ;;; character count -- a page's title can hold a letter of two bytes, and
 ;;; a message measured in characters would be a message Firefox read as
@@ -33,8 +33,6 @@
   #:use-module (navigisto json)
   #:use-module (navigisto wire)
   #:use-module (rnrs bytevectors)
-  #:use-module (srfi srfi-1)
-  #:use-module (srfi srfi-13)
   #:export (make-gecko-engine
             gecko-message
             gecko-payload
@@ -45,11 +43,9 @@
             gecko-page))
 
 ;; Marionette protocol 3 speaks a command as `[0, id, name, parameters]'
-;; and answers `[1, id, error, result]'; protocol 2 spoke objects whose
-;; keys were `id', `name' and `parameters'.  The handshake says which
-;; one the engine speaks, and the default is the one every current
-;; Firefox speaks.
-(define *gecko-protocol* (make-parameter 3))
+;; and answers `[1, id, error, result]'.  The handshake names the
+;; protocol, but every current Firefox speaks 3, and a reader that
+;; guessed the old object shape would be one that never read an answer.
 
 (define (gecko-message id name parameters)
   "Return the Marionette message for ID, NAME and PARAMETERS.
@@ -57,12 +53,7 @@
 The length is the byte length, because a title with an accent in it is
 two bytes in a page and one character in a string, and Marionette
 counts bytes."
-  (let* ((message (if (>= (*gecko-protocol*) 3)
-                    (vector 0 id name parameters)
-                    (list (cons 'id id)
-                          (cons 'name name)
-                          (cons 'parameters parameters))))
-         (json (json-write message))
+  (let* ((json (json-write (vector 0 id name parameters)))
          (length (bytevector-length (string->bytevector json "UTF-8"))))
     (format #f "~a:~a" length json)))
 
@@ -94,15 +85,11 @@ starting."
 
 (define (gecko-reply reply)
   "Return the ID, error and result of REPLY, a Marionette answer."
-  (cond ((vector? reply)
-         (values (json-ref* reply 1 -1)
-                 (json-ref* reply 2 'null)
-                 (json-ref* reply 3 #f)))
-        ((json-object? reply)
-         (values (json-ref* reply 'id -1)
-                 (json-ref* reply 'error #f)
-                 (json-ref* reply 'result #f)))
-        (else (values -1 #f #f))))
+  (if (vector? reply)
+    (values (json-ref* reply 1 -1)
+            (json-ref* reply 2 'null)
+            (json-ref* reply 3 #f))
+    (values -1 #f #f)))
 
 (define (gecko-result result)
   "Return RESULT's `value', or RESULT when it carries no value."
@@ -180,70 +167,117 @@ with one."
     ((screenshot) (gecko-call host socket "WebDriver:TakeScreenshot"))
     (else (list (cons 'error (format #f "no ~a" method))))))
 
-(define* (make-gecko-engine #:key (program "firefox") (port 2828)
+(define (gecko-profile port)
+  "Return the profile Firefox is started with, or #f when it cannot be made.
+
+A profile of its own is what keeps this browser out of the Firefox a person
+is already using: a fresh `--new-instance' with the default profile still
+opens that person's profile, and a session on a fixed port can answer for
+whichever Firefox owns it."
+  (let* ((path (format #f "/tmp/navigisto-gecko-~a-~a" (getpid) port))
+         (settings (string-append path "/user.js")))
+    (catch #t (lambda () (mkdir path)) (lambda args #f))
+    (catch #t
+           (lambda ()
+             (call-with-output-file settings
+                                    (lambda (output)
+                                      (format output "user_pref(\"marionette.port\", ~a);~%" port)))
+             path)
+           (lambda args #f))))
+
+(define (gecko-remove-profile profile)
+  "Remove the temporary PROFILE, and return #t."
+  (when profile
+    (catch #t
+           (lambda () (system (format #f "rm -rf ~a" profile)))
+           (lambda args #f)))
+  #t)
+
+(define (gecko-close! host spawned profile)
+  "Close the Firefox SPAWNED by HOST, and remove PROFILE."
+  (when spawned
+    (catch #t
+           (lambda ()
+             (host-call host "close"
+                        (list (cons 'handle
+                                    (json-ref* spawned 'handle 0))))
+             #t)
+           (lambda args #f)))
+  (when host
+    (catch #t (lambda () (wire-close! host)) (lambda args #f)))
+  (gecko-remove-profile profile))
+
+(define* (make-gecko-engine #:key (program "firefox") (port #f)
                             (host-program "navigisto-host"))
-  "Return the Gecko engine, drawn through Firefox's Marionette."
+  "Return the Gecko engine, drawn through Firefox's Marionette.
+
+Firefox is started with a profile of its own and a port the host chose,
+because two renders at once would otherwise meet on one port, and a
+setup that fails closes the Firefox it started rather than leaving it
+behind."
   (make-engine 'gecko
                '(navigate reload back forward title url execute screenshot)
                (lambda ()
-                 (let* ((host (wire-open-pipe #:program host-program))
-                        (spawned (host-call
-                                  host "spawn"
-                                  (list (cons 'program program)
-                                        (cons 'args (list->vector
-                                                     (list "--new-instance"
-                                                           "-no-remote"
-                                                           "-marionette"
-                                                           "-headless"
-                                                           "about:blank"))))))
-                        (socket (gecko-connect host port))
-                        (handshake (and socket (gecko-handshake host socket)))
-                        (protocol (if (json-object? handshake)
-                                    (json-ref* handshake
-                                               'marionetteProtocol 3)
-                                    3)))
-                   ;; A socket without a greeting is not a session, and
-                   ;; the page that says so is a page the browser draws.
-                   (unless handshake
-                     (error "navigisto: Marionette did not answer" port))
-                   (parameterize ((*gecko-protocol* protocol))
-                     (gecko-call host socket "WebDriver:NewSession"))
-                   (let ((replies '()))
-                     (make-wire
-                      #:write-line
-                      (lambda (line)
-                        (let* ((request (json-read line))
-                               (method (json-ref* request 'method "navigate"))
-                               (params (json-ref* request 'params '()))
-                               (value (parameterize
-                                        ((*gecko-protocol* protocol))
-                                        (gecko-dispatch
-                                         host socket
-                                         (if (string? method)
-                                           (string->symbol method)
-                                           method)
-                                         params)))
-                               (reply (json-write
-                                       (list (cons 'id (json-ref* request 'id 0))
-                                             (cons 'ok #t)
-                                             (cons 'value value)))))
-                          (set! replies (append replies (list reply)))
-                          line))
-                      #:read-line
-                      (lambda ()
-                        (let ((line (if (null? replies)
-                                      "{\"ok\":false,\"error\":\"closed\"}"
-                                      (car replies))))
-                          (set! replies (cdr replies))
-                          line))
-                      #:close
-                      (lambda ()
-                        (catch #t
-                               (lambda ()
-                                 (host-call host "close"
-                                            (list (cons 'handle
-                                                        (json-ref* spawned 'handle 0)))))
-                               (lambda args #f))
-                        (catch #t (lambda () (wire-close! host))
-                               (lambda args #f))
-                        #t)))))))
+                 (let ((host (wire-open-pipe #:program host-program))
+                       (spawned #f)
+                       (profile #f))
+                   (catch #t
+                          (lambda ()
+                            (let* ((port (or port
+                                           (json-ref*
+                                            (host-call host "tcp-port" '())
+                                            'port 2828)))
+                                   (made (gecko-profile port)))
+                              (unless made
+                                (error "navigisto: Firefox has no profile" port))
+                              (set! profile made)
+                              (set! spawned
+                                    (host-call
+                                     host "spawn"
+                                     (list (cons 'program program)
+                                           (cons 'args
+                                                 (list->vector
+                                                  (list "--new-instance"
+                                                        "-no-remote"
+                                                        "-marionette"
+                                                        "-headless"
+                                                        "-profile" profile
+                                                        "about:blank"))))))
+                              (let* ((socket (gecko-connect host port))
+                                     (handshake (and socket
+                                                  (gecko-handshake host socket))))
+                                (unless handshake
+                                  (error "navigisto: Marionette did not answer" port))
+                                (gecko-call host socket "WebDriver:NewSession")
+                                (let ((replies '()))
+                                  (make-wire
+                                   #:write-line
+                                   (lambda (line)
+                                     (let* ((request (json-read line))
+                                            (method (json-ref* request 'method "navigate"))
+                                            (params (json-ref* request 'params '()))
+                                            (value (gecko-dispatch
+                                                    host socket
+                                                    (if (string? method)
+                                                      (string->symbol method)
+                                                      method)
+                                                    params))
+                                            (reply (json-write
+                                                    (list (cons 'id (json-ref* request 'id 0))
+                                                          (cons 'ok #t)
+                                                          (cons 'value value)))))
+                                       (set! replies (append replies (list reply)))
+                                       line))
+                                   #:read-line
+                                   (lambda ()
+                                     (let ((line (if (null? replies)
+                                                   "{\"ok\":false,\"error\":\"closed\"}"
+                                                   (car replies))))
+                                       (set! replies (cdr replies))
+                                       line))
+                                   #:close
+                                   (lambda ()
+                                     (gecko-close! host spawned profile)))))))
+                          (lambda (key . args)
+                            (gecko-close! host spawned profile)
+                            (apply throw key args)))))))
