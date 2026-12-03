@@ -31,6 +31,17 @@
   "Return the text HTML is read as at width 80, with the edges trimmed."
   (string-trim-both (render-text html #:width 80)))
 
+(define* (drawn html #:key (width 80))
+  "Return the text HTML is read as at WIDTH, without the last line break.
+
+The edges are not trimmed: where a line starts is part of a page that is
+laid out in columns, and a table that indents a cell is a table whose
+indentation this asks about."
+  (let ((text (render-text html #:width width)))
+    (if (string-suffix? "\n" text)
+      (substring text 0 (- (string-length text) 1))
+      text)))
+
 (define (lines-fit? text width)
   "Return #t when every line of TEXT is no wider than WIDTH."
   (every (lambda (line) (<= (string-length line) width))
@@ -91,6 +102,18 @@
           #:got (link-urls result)
           #:name "The link is resolved against the page it was found in")))
 
+    (test "A Link In A Table Keeps Its URL"
+      (let ((runs (call-with-values
+                    (lambda ()
+                      (render-dom
+                       (html->dom "<table><tr><td><a href=\"/one\">the first</a></td><td>b</td></tr></table>")
+                       #:width 40
+                       #:base-url "https://example.invalid/page"))
+                    (lambda (text runs) runs))))
+        (assert-equal #:expect '("https://example.invalid/one")
+          #:got (link-urls runs)
+          #:name "A link laid out in a column is still a link")))
+
     (test "A Wrapped Link Keeps Its URL On Every Line"
       (let ((result (call-with-values
                       (lambda ()
@@ -121,20 +144,100 @@
       (assert-true (contains? (plain "<ol><li>one</li></ol>") "1. one")
         #:name "An ordered item is drawn with its number"))
 
-    (test "A Table Cell Is Drawn With A Rule"
-      (assert-true (contains? (plain "<table><tr><td>a</td><td>b</td></tr></table>")
-                              "| a")
-        #:name "A cell is drawn with a rule before it"))
+    (test "A Table Is Laid Out In Columns"
+      (assert-equal #:expect "a      b\nlonger c"
+        #:got (drawn "<table><tr><td>a</td><td>b</td></tr><tr><td>longer</td><td>c</td></tr></table>"
+                     #:width 40)
+        #:name "A column is as wide as the widest cell in it")
+      (assert-equal #:expect "rank a title long enough to\n     wrap onto another line"
+        #:got (drawn "<table><tr><td>rank</td><td>a title long enough to wrap onto another line</td></tr></table>"
+                     #:width 30)
+        #:name "And a cell that wraps wraps inside its column, not under it"))
+
+    (test "A Cell Says Where Its Words Go"
+      (assert-equal #:expect " 1. x\n10. y"
+        #:got (drawn "<table><tr><td align=\"right\">1.</td><td>x</td></tr><tr><td align=\"right\">10.</td><td>y</td></tr></table>"
+                     #:width 30)
+        #:name "A cell that says `right' puts its words at the right of it"))
+
+    (test "A Cell That Says Nothing Is Not Drawn"
+      (assert-equal #:expect "b"
+        #:got (drawn "<table><tr><td></td><td>b</td></tr></table>")
+        #:name "An empty cell is not a column")
+      (assert-equal #:expect "b"
+        #:got (drawn "<table><tr><td><div class=\"arrow\"></div></td><td>b</td></tr></table>")
+        #:name "And neither is a cell that holds only an icon"))
+
+    (test "A Row With No Words Is No Line"
+      (assert-equal #:expect "a\nb"
+        #:got (drawn "<table><tr><td>a</td></tr><tr></tr><tr><td>b</td></tr></table>")
+        #:name "The spacer a page keeps between two rows is not drawn"))
+
+    (test "A Cell That Spans Columns Starts Where The Columns Do"
+      (assert-equal #:expect "a b c\n    d"
+        #:got (drawn "<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td colspan=\"2\"></td><td>d</td></tr></table>"
+                     #:width 20)
+        #:name "A cell written under the third column is drawn under it"))
+
+    (test "A Spacer Image Indents The Cell Beside It"
+      (assert-equal #:expect "     x\ny"
+        #:got (drawn "<table><tr><td><img src=\"s.gif\" height=\"1\" width=\"40\"></td><td>x</td></tr><tr><td></td><td>y</td></tr></table>"
+                     #:width 20)
+        #:name "A forty pixel spacer is five columns of indent")
+      (assert-equal #:expect "x"
+        #:got (drawn "<table><tr><td><img src=\"s.gif\" height=\"18\" width=\"40\"></td><td>x</td></tr></table>")
+        #:name "And a picture that is not a spacer is not an indent"))
+
+    (test "A Table In A Table Is Read As It Is Written"
+      (assert-equal #:expect "x\n| y"
+        #:got (drawn "<table><tr><td><table><tr><td>x</td></tr></table></td><td>y</td></tr></table>")
+        #:name "A page that drew itself with a table keeps its rules"))
+
+    (test "A Cell With Two Blocks Is Two Lines"
+      (assert-equal #:expect "one     b\ntwo"
+        #:got (drawn "<table><tr><td><p>one</p><p>two</p></td><td>b</td></tr></table>"
+                     #:width 20)
+        #:name "A cell taller than a line is as tall as it is"))
+
+    (test "A Block That Says Nothing Draws No Line"
+      (assert-equal #:expect "one\ntwo"
+        #:got (plain "<p>one</p><div></div><p>two</p>")
+        #:name "An empty block is not a blank line")
+      (assert-equal #:expect "one"
+        #:got (plain "<div><div class=\"spacer\"></div></div><p>one</p>")
+        #:name "A block of empty blocks says nothing at all"))
+
+    (test "The Words After A Break Are Drawn"
+      (assert-equal #:expect "one\ntwo"
+        #:got (plain "<p>one<br>two</p>")
+        #:name "A break ends a line and not the paragraph"))
 
     (test "An Image Is Drawn As Its Description"
       (assert-true (contains? (plain "<img alt=\"a picture\">") "[a picture]")
-        #:name "An image is drawn with its alt text"))
+        #:name "An image is drawn with its alt text")
+      (assert-equal #:expect "one two"
+        #:got (plain "<p>one <img src=\"s.gif\" width=\"1\" height=\"1\"> two</p>")
+        #:name "A picture nobody described is not a word of the page"))
+
+    (test "A Link Is Not Followed By A Space"
+      (assert-equal #:expect "(go)"
+        #:got (plain "<p>(<a href=\"/go\">go</a>)</p>")
+        #:name "The brackets of the page are the only ones drawn")
+      (assert-equal #:expect "go now"
+        #:got (plain "<p><a href=\"/go\">go</a> now</p>")
+        #:name "And a word written after a link is still a word apart")
+      (assert-equal #:expect "one two"
+        #:got (plain "<p><a href=\"/one\">one</a><a href=\"/two\">two</a></p>")
+        #:name "Two links written together are two words"))
 
     (test "A Control Is Drawn With Its Words"
       (assert-true (contains? (plain "<button>Send</button>") "[Send]")
         #:name "A button is drawn with its text")
       (assert-true (contains? (plain "<input value=\"Go\">") "[Go]")
-        #:name "An input is drawn with its value"))
+        #:name "An input is drawn with its value")
+      (assert-equal #:expect "one two"
+        #:got (plain "<p>one <input type=\"hidden\" name=\"parent\" value=\"7\"> two</p>")
+        #:name "A hidden field is not a part of the page a person sees"))
 
     (test "A Page Can Be Drawn Into A Buffer"
       (let ((buffer (make-buffer 'test-rendered)))
