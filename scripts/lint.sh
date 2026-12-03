@@ -15,9 +15,9 @@ here=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$here"
 
 find . -maxdepth 6 \( -name target -o -name reports -o -name dist -o -name .git \) -prune \
-     -o -name '*.scm' -type f -print0 | xargs -0 sift check
+     -o -name '*.scm' -type f -print0 | xargs -0 -r sift check
 find . -maxdepth 6 \( -name target -o -name reports -o -name dist -o -name .git \) -prune \
-     -o -name '*.scm' -type f -print0 | xargs -0 sift lint --severity warning
+     -o -name '*.scm' -type f -print0 | xargs -0 -r sift lint --severity warning
 
 cd rust
 cargo fmt --check
