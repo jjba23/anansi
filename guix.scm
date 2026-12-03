@@ -14,7 +14,11 @@
 ;;; distribution whose browser needed a toolchain to read a README.
 
 (use-modules (gnu packages)
+             (gnu packages glib)
+             (gnu packages gnome)
+             (gnu packages gtk)
              (gnu packages guile)
+             (gnu packages pkg-config)
              (guix build-system cargo)
              (guix build-system copy)
              (guix gexp)
@@ -28,7 +32,7 @@
 (define %source-dir (dirname (current-filename)))
 
 (define navigisto-version
-  "0.1.0")
+  "0.2.0")
 
 (define-public navigisto-host
   (package
@@ -39,6 +43,10 @@
     (build-system cargo-build-system)
     (arguments
      (list #:install-source? #f
+           ;; The host's crates come from the registry, or from a vendor
+           ;; directory a distribution fills with `cargo vendor' and passes
+           ;; as #:cargo-vendor-dir: the window is a toolkit's, and a toolkit
+           ;; is the one dependency this tree accepts.
            #:cargo-inputs '()
            #:phases
            ;; The workspace root carries the Cargo.toml, and the host's
@@ -49,11 +57,18 @@
                (add-after 'unpack 'chdir-rust
                  (lambda _
                    (chdir "rust"))))))
-    (synopsis "Socket, process and WebSocket host for navigisto")
+    ;; GTK is what a window is made of, and the host is what makes it: a
+    ;; recipe that built the host without it would build a host with no
+    ;; window, which is a browser that could only print pages.
+    (inputs (list gtk pango cairo harfbuzz zlib))
+    (native-inputs (list pkg-config))
+    (synopsis "Socket, process, WebSocket and window host for navigisto")
     (description
-     "A small std-only host that spawns programs and speaks sockets and
-WebSockets, spoken to by the browser in JSON lines.  It knows nothing
-about pages and names no engine.")
+     "A small host that spawns programs, speaks sockets and WebSockets and
+paints the display list the browser hands it on a GTK 4 surface, spoken to
+by the browser in JSON lines.  It knows nothing about pages and names no
+engine: what a link is, where a line wraps and what a mode line says are
+the browser's, in Scheme.")
     (home-page "https://github.com/jjba23/navigisto")
     (license license:expat)))
 
@@ -92,10 +107,11 @@ about pages and names no engine.")
     (inputs (list navigisto-host))
     (synopsis "Emacs-like browser whose engine is a choice, not a fact")
     (description
-     "A browser in GNU Guile that is Emacs-like in its buffers, windows,
-keymaps, modes and minibuffer, and backend agnostic in its engines:
-Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
-browser rather than four browsers.")
+     "A browser in GNU Guile, drawn in a GTK 4 window, that is Emacs-like in
+its buffers, windows, keymaps, modes and minibuffer, and backend agnostic in
+its engines: Chrome, Gecko, Ladybird and WebKit are drivers of one
+page-reading browser rather than four browsers, because the browser reads
+the page and draws it itself.")
     (home-page "https://github.com/jjba23/navigisto")
     (license license:expat)))
 

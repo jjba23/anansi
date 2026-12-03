@@ -2,15 +2,16 @@ Source: navigisto
 Section: web
 Priority: optional
 Maintainer: Josep Bigorra <jjbigorra@gmail.com>
-Build-Depends: debhelper-compat (= 13), guile-3.0, cargo, rustc
+Build-Depends: debhelper-compat (= 13), guile-3.0, cargo, rustc,
+ pkg-config, libgtk-4-dev, libpango1.0-dev, libcairo2-dev
 Standards-Version: 4.6.2
 Homepage: https://github.com/jjbigorra/navigisto
 
 Package: navigisto
 Architecture: any
-Depends: ${misc:Depends}, guile-3.0
+Depends: ${misc:Depends}, guile-3.0, libgtk-4-1, libpango-1.0-0, libcairo2
 Description: an Emacs-like browser whose engine is a choice, not a fact
- A browser in GNU Guile that is Emacs-like in its buffers, windows,
- keymaps, modes and minibuffer, and backend agnostic in its engines:
- Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
- browser rather than four browsers.
+ A browser in GNU Guile, drawn in a GTK 4 window, that is Emacs-like in
+ its buffers, windows, keymaps, modes and minibuffer, and backend
+ agnostic in its engines: Chrome, Gecko, Ladybird and WebKit are drivers
+ of one page-reading browser rather than four browsers.

@@ -23,6 +23,7 @@
   #:use-module (navigisto command)
   #:use-module (navigisto engine)
   #:use-module (navigisto init)
+  #:use-module (navigisto prompt)
   #:use-module (navigisto render)
   #:use-module (navigisto util)
   #:use-module (navigisto window)
@@ -114,7 +115,91 @@
         #:name "And it is drawn, not inserted as its source")
       (assert-equal #:expect #f
         #:got (string-contains (buffer-text (navigisto-buffer)) "<")
-        #:name "The page before is a page too"))))
+        #:name "The page before is a page too"))
+
+    (test "A Search Moves The Point And Lights The Match"
+      (browse-url one-path)
+      (let ((buffer (navigisto-buffer)))
+        (navigisto-search-step buffer 0 'forward
+                               (make-prompt "I-search: " #:initial "Words"))
+        (assert-true (> (buffer-point buffer) 0)
+          #:name "The point moves to the match")
+        (assert-equal #:expect "Words"
+          #:got (buffer-substring buffer
+                                  (car (navigisto-highlight))
+                                  (cdr (navigisto-highlight)))
+          #:name "And the match is the text the search was typed with")
+        (assert-equal #:expect 5
+          #:got (- (cdr (navigisto-highlight))
+                   (car (navigisto-highlight)))
+          #:name "The highlight is as long as what was found")
+        (navigisto-highlight! #f)))
+
+    (test "A Search Carries On At The Beginning When It Runs Off The End"
+      (let* ((buffer (navigisto-buffer))
+             (end (buffer-length buffer))
+             (found (navigisto-find-text buffer "Words" end 'forward)))
+        (assert-true (not (not found))
+          #:name "A search from the end of the page finds its first match")
+        (assert-equal #:expect 4 #:got found
+          #:name "Which is where the page's first words are")))
+
+    (test "A Bookmark Is A Name A URL And A File"
+      (let ((config (getenv "XDG_CONFIG_HOME")))
+        (dynamic-wind
+          (lambda () (setenv "XDG_CONFIG_HOME" "/tmp/navigisto-browse-spec-config"))
+          (lambda ()
+            (bookmark-add! "One" (file-url one-path))
+            (assert-equal #:expect (file-url one-path)
+              #:got (bookmark-url "One")
+              #:name "A bookmark answers the URL it was made of")
+            (assert-true (file-readable? (bookmarks-file))
+              #:name "And it is written in the settings directory")
+            (bookmarks-load!)
+            (assert-equal #:expect (file-url one-path)
+              #:got (bookmark-url "One")
+              #:name "And read back from it")
+            (let* ((written (bookmarks-text))
+                   (text (car written))
+                   (runs (cadr written)))
+              (assert-true (contains? text "One")
+                #:name "The list of bookmarks holds the name")
+              (assert-true (contains? text (file-url one-path))
+                #:name "And the URL")
+              (let ((url-run (find (lambda (run)
+                                     (equal? (file-url one-path)
+                                             (substring text
+                                                        (run-start run)
+                                                        (run-end run))))
+                                   runs)))
+                (assert-equal #:expect 'link
+                  #:got (and url-run (run-face url-run))
+                  #:name "Which is drawn as a link"))))
+          (lambda ()
+            (setenv "XDG_CONFIG_HOME" config)))))
+
+    (test "Help Is A Buffer Beside The Page"
+      (browse-url one-path)
+      (navigisto-frame! (make-window (navigisto-buffer)))
+      (navigisto-selected-window! #f)
+      (command-execute 'navigisto-describe-command "navigisto-reload")
+      (assert-equal #:expect 2 #:got (length (window-list (navigisto-frame)))
+        #:name "The help is shown in a window of its own")
+      (assert-true (not (not (find-buffer '*help*)))
+        #:name "In a buffer called *help*")
+      (assert-true (contains? (buffer-text (find-buffer '*help*)) "navigisto-reload")
+        #:name "Which says what the command does")
+      (assert-equal #:expect 'navigisto-mode
+        #:got (buffer-major-mode (navigisto-current-buffer))
+        #:name "And the page is still the buffer the point is in"))
+
+    (test "A Key Is Described By The Command It Runs"
+      (command-execute 'navigisto-describe-key "C-x C-f")
+      (assert-true (contains? (buffer-text (find-buffer '*help*))
+                              "navigisto-find-url")
+        #:name "The key names the command it runs")
+      (navigisto-frame! #f)
+      (navigisto-selected-window! #f))))
 
 (define (spec)
   (veritas-run browse-test-suite))

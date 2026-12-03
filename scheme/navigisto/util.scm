@@ -53,7 +53,8 @@
             url-authority-end
             url-without-fragment
             url-fragment
-            describe-condition))
+            describe-condition
+            describe-error))
 
 (define (string-empty? text)
   "Return #t when TEXT is the empty string."
@@ -307,10 +308,17 @@ is in, which is what a table of contents in one page needs."
              (string-append (if question (substring page 0 question) page)
                             href))))
         ((string-starts-with? href "/")
-         (string-append (if (url-scheme base)
-                          (string-append (url-scheme base) ":") "")
-                        (if (url-host base) (string-append "//" (url-host base)) "")
-                        href))
+         ;; The authority is kept as it was written and not as it parsed: a
+         ;; `file:///tmp/page.html' has an authority that is empty, and a
+         ;; join that wrote the empty authority back as a host would read
+         ;; `/tmp/second.html' as a page called `tmp/second.html'.
+         (let ((host (url-host base)))
+           (string-append (if (url-scheme base)
+                            (string-append (url-scheme base) ":")
+                            "")
+                          (if (url-scheme base) "//" "")
+                          (if (and host (not (string-empty? host))) host "")
+                          href)))
         (else
           (let* ((page (url-without-fragment base))
                  (cut (or (string-index page #\?) (string-length page)))
@@ -324,11 +332,40 @@ is in, which is what a table of contents in one page needs."
 
 A program that reported a failure by printing a backtrace would leave the
 person at the browser with nothing to act on, so every message the browser
-shows is one line and names the program, path or message that failed."
-  (let ((message (and (pair? args) (string? (car args)) (car args)))
-        (detail (and (pair? args) (pair? (cdr args)) (cadr args))))
+shows is one line and names the program, path or message that failed.
+
+An error raised by `error' arrives as `misc-error' with its message inside a
+list, and a person reading the echo area wants the message and not the name
+of the procedure that carried it: so a message inside something is a message."
+  (let* ((first (and (pair? args) (car args)))
+         (nested (and (pair? first) (string? (car first)) (car first)))
+         (message (if (string? first) first nested))
+         (detail (and (pair? args) (pair? (cdr args)) (cadr args))))
     (cond ((and message detail)
            (format #f "~a: ~a (~s)" key message detail))
           (message (format #f "~a: ~a" key message))
           (detail (format #f "~a (~s)" key detail))
           (else (format #f "~a" key)))))
+
+(define (describe-error key args)
+  "Return one line saying what an error KEY with ARGS was, as it was raised.
+
+An error says its message and its irritants, and the shape they arrive in
+depends on how it was raised: `(error \"no page named ~a\" name)' arrives as
+a format string and its arguments, and an error raised by the evaluator
+arrives as the procedure, the message and the irritants.  Both are read here,
+so that every failure of the browser is one sentence a person can act on and
+not a backtrace they cannot."
+  (define (formatted template irritants)
+    (catch #t
+           (lambda ()
+             (let ((written (if (list? irritants)
+                              (apply format #f template irritants)
+                              (format #f template))))
+               (if (string? written) written template)))
+           (lambda (failed . rest) template)))
+  (cond ((and (pair? args) (string? (car args)))
+         (formatted (car args) (cdr args)))
+        ((and (pair? args) (pair? (cdr args)) (string? (cadr args)))
+         (formatted (cadr args) (and (pair? (cddr args)) (caddr args))))
+        (else (describe-condition key args))))

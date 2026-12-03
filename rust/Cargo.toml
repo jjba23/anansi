@@ -1,6 +1,6 @@
 [package]
 name = "navigisto-host"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "The mechanism navigisto's Guile side cannot carry: sockets, websockets and child processes"
 license = "MIT"
@@ -8,3 +8,13 @@ license = "MIT"
 [[bin]]
 name = "navigisto-host"
 path = "src/main.rs"
+
+# The window is the one part of this program that a toolkit has to be
+# borrowed for: shaping a page's text, scaling it on a HiDPI screen,
+# answering a key through an input method and putting a URL on the
+# clipboard are each a job of their own, and the browser still draws every
+# pixel of the page itself.  The host knows nothing about pages with
+# these or without them: it paints rectangles, runs of text and a caret.
+[dependencies]
+gtk = { package = "gtk4", version = "0.11" }
+pangocairo = "0.22"

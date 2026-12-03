@@ -9,7 +9,7 @@
 # compiler is needed for.
 
 Name:           navigisto
-Version:        0.1.0
+Version:        0.2.0
 Release:        0
 Summary:        An Emacs-like browser whose engine is a choice, not a fact
 License:        MIT
@@ -19,7 +19,11 @@ BuildRequires:  guile
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  rust-std
+BuildRequires:  pkgconfig(gtk4)
+BuildRequires:  pkgconfig(pango)
+BuildRequires:  pkgconfig(cairo)
 Requires:       guile
+Requires:       gtk4
 
 %description
 A browser in GNU Guile that is Emacs-like in its buffers, windows,
@@ -31,7 +35,7 @@ browser rather than four browsers.
 %setup -q
 
 %build
-cargo build --offline --release -p navigisto-host
+cargo build --release -p navigisto-host
 
 %check
 ./scripts/test.sh

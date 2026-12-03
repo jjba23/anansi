@@ -38,7 +38,10 @@
             wire-pair
             wire-alive?
             wire-request
-            wire-reply))
+            wire-reply
+            wire-read-line
+            wire-write-line
+            next-identifier!))
 
 (define-record-type <wire>
   (%make-wire read-line write-line close alive?)

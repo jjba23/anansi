@@ -8,7 +8,10 @@
 | =scheme/navigisto/= | the browser, in GNU Guile |
 | =scheme/navigisto/engines/= | one driver per engine |
 | =test/veritas/unit/= | the specs, one file per module |
-| =rust/= | the host: sockets and child processes |
+| =rust/= | the host: sockets, child processes and the window |
+| =scheme/navigisto/gui.scm= | the frame's display list, and the loop that reads keys |
+| =scheme/navigisto/prompt.scm= | the line the minibuffer asks for |
+| =scheme/navigisto/theme.scm= | faces as the colours a window draws |
 | =xtask/= | the build chores: installing the host |
 | =bin/navigisto= | the executable a person runs |
 | =maak.scm= | =maak test=, =maak fmt=, =maak lint=, =maak host=, =maak release= |
@@ -43,6 +46,20 @@ The tests are the ones README.org documents: =./scripts/test.sh= in
 the pinned environment, not a second copy of the command here.  A
 contributor reads one command, not two that can drift.
 
+A spec of the window needs no window: =gui-ops= is a pure function of the
+frame, and =with-events= drives the loop with the events a window would
+have sent, so a keystroke, a resize and a click are all testable on a
+machine with no display.  A prompt is a value and not a place -- a key is a
+function from the line to the line after it -- which is why the line the
+minibuffer asks for is a module with no window in it at all.
+
+A buffer shown beside the page is a buffer: the commands act on the buffer
+of the window the point is in (=navigisto-current-buffer=), so =*help*=, the
+bookmarks and the page are read with the same keys.  A command that raises
+is caught by the loop and printed in the echo area, because a browser that
+left a person at a backtrace would be one that took the page away to say
+something about it.
+
 =veritas= runs a suite's tests shuffled and concurrently by default.
 Every suite here says =#:shuffle? #f #:concurrent? #f=, because the
 specs share one browser -- its session, its mode registry and its hooks
@@ -55,14 +72,35 @@ spec of the module it is in.
 * The host
 
 #+begin_src sh
-cargo build --offline -p navigisto-host
-cargo run --offline -p xtask -- install --prefix /tmp/navigisto
+cargo build -p navigisto-host
+cargo run -p xtask -- install --prefix /tmp/navigisto
 #+end_src
 
 The host speaks JSON lines: ={"id":1,"method":"ws-connect","params":{...}}=
-in, and ={"id":1,"ok":true,"value":{...}}= out.  It has no dependencies,
-on purpose: a host built from a registry would not be a host a
-distribution could build offline.
+in, and ={"id":1,"ok":true,"value":{...}}= out.  The window adds the other
+direction, an event line that nobody numbered because nobody asked for it:
+={"event":"key","key":"C-x"}=, ={"event":"resize","cols":100,"rows":32}=,
+={"event":"mouse","button":1,"col":3,"row":9}=,
+={"event":"scroll","dy":1.0}=, ={"event":"close"}=.
+
+Three methods have to run where GTK is, which is the main thread, so the
+stdin wire is a thread of its own and the window's methods are sent to the
+main thread and waited for.  Everything else -- every socket and every
+child process -- answers on the wire's thread, which is what keeps a slow
+engine from freezing the page.
+
+The window has one dependency, GTK 4, and the tree accepts it: a browser
+that shaped its own text would spend its years on fonts instead of on
+pages.  The crates come from a registry; a build with no network vendors
+them first (=cargo vendor=) and passes =--offline= itself.
+
+What the window is told is a display list, and it is worth reading
+=gui.scm='s =gui-ops= to see its whole vocabulary: a line of runs with
+colours, a filled rectangle, a caret, a scrollbar.  A new kind of drawing
+is a new entry there and a new arm in =rust/src/gui.rs= -- and a new
+automaton of the browser if the browser has to decide anything about it.
+The geometry is in character cells, because the reader wraps at a column:
+a monospace face makes a cell a rectangle that a column multiplies.
 
 * House style
 

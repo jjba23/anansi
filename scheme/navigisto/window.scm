@@ -41,11 +41,13 @@
             window-delete
             window-delete-other
             window-balance
+            window-replace
             window-scroll
             window-scroll-to
             window-move-point
             window-recenter
             window-visible-lines
+            window-set-buffer
             window-layout))
 
 (define-record-type <window>
@@ -191,6 +193,16 @@ name of is a window a person cannot tell from another."
   (%make-window (window-buffer window)
                 (window-point window)
                 (max 1 line)
+                (window-children window)
+                (window-direction window)
+                (window-proportion window)))
+
+(define (window-set-buffer window buffer)
+  "Return WINDOW showing BUFFER from its first line.
+
+A window that is told to show a page it was not showing starts at the top of
+it, because the line it was scrolled to was a line of the page before it."
+  (%make-window buffer 0 1
                 (window-children window)
                 (window-direction window)
                 (window-proportion window)))

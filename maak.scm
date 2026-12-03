@@ -35,27 +35,30 @@ removes the `.go' a bridge's reused clone may hold and gives the run its
 own cache before the specs are run.  The host has tests of its own, and
 a gate that only built it would let them rot."
   (time-machine-manifest-shell (list "./scripts/test.sh") #:verbose? #t)
+  ;; The window is GTK, so the host's crates come from a registry: a run
+  ;; with no network vendors them first and passes --offline to cargo
+  ;; itself, which is a fact about the machine and not about the tree.
   (time-machine-manifest-shell
-   (list "cargo" "test" "--offline" "--manifest-path" "rust/Cargo.toml")
+   (list "cargo" "test" "--manifest-path" "rust/Cargo.toml")
    #:verbose? #t))
 
 (define (host)
   "Build the Rust host, which is the mechanism Guile cannot carry."
   (time-machine-manifest-shell
-   (list "cargo" "build" "--offline" "-p" "navigisto-host")
+   (list "cargo" "build" "-p" "navigisto-host")
    #:verbose? #t))
 
 (define (build)
   "Build the host and the executable a distribution packages."
   (host)
   (time-machine-manifest-shell
-   (list "cargo" "run" "--offline" "-p" "xtask" "--" "build")
+   (list "cargo" "run" "-p" "xtask" "--" "build")
    #:verbose? #t))
 
 (define* (install #:key (prefix "/usr"))
   "Install the browser, its Scheme tree and its host under PREFIX."
   (time-machine-manifest-shell
-   (list "cargo" "run" "--offline" "-p" "xtask" "--"
+   (list "cargo" "run" "-p" "xtask" "--"
          "install" "--prefix" prefix)
    #:verbose? #t)
   (time-machine-manifest-shell

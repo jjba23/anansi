@@ -1,7 +1,51 @@
 #+title: navigisto NEWS
 #+author: Josep Bigorra
 
-* 0.1.0
+* 0.2.0
+
+** The window
+
+- The browser is a windowed program: the page is drawn in a GTK 4
+  surface in a monospace face, with the browser's own colours, and it is
+  still the browser that lays the page out -- a page looks the same
+  whichever engine fetched it.
+- Scrolling arrived with the window: =C-v= and =M-v=, the arrow keys, the
+  wheel, the scrollbar, and =M-<= and =M-> for the ends of a page.  A
+  window made narrower reads the page again at its width, because the
+  source is kept in the buffer and a resize is a layout, not a fetch.
+- A frame splits: =C-x 2= and =C-x 3= split the window, =C-x o= moves
+  between the windows, and =C-x 0= and =C-x 1= close them.  The buffer a
+  key acts on is the buffer of the window the point is in, which is what
+  makes a buffer shown beside the page a buffer a person can read.
+- The mouse is the commands it looks like: a click puts the point where
+  the character was, a click on a link follows it, a wheel scrolls the
+  window it is over, and a click on the scrollbar moves the page.
+- =M-x= offers completions in a popup over the bottom of the page, and
+  =TAB= completes to what the choices share.
+- The terminal UI is gone.  =--render= is what a pipeline and a machine
+  with no display use, and it prints the same text the window draws.
+
+** Searching
+
+- =C-s= and =C-r= are an incremental search: every character typed moves
+  the point to the next place the text occurs, the match is drawn in the
+  =isearch= face, and the search carries on at the beginning of the page
+  when it runs off the end.  =C-g= goes back to where the search started.
+
+** Reading a page comfortably
+
+- =C-x C-==, =C-x C--= and =C-x C-0= zoom the page: the window measures
+  the face again and the page is read again at the width that leaves, so
+  a page is never drawn too wide for its window.
+- =C-x r m= bookmarks the page under a name and =C-x r b= jumps to a
+  bookmark; =M-x list-bookmarks= shows them in a buffer beside the page,
+  where every URL is a link.  They are saved as a Scheme alist in the
+  settings directory, which is a file a person can read and edit.
+- =C-h f= and =C-h k= describe a command and a key in a =*help*= buffer
+  beside the page.
+- =C-y= in the minibuffer pastes what the clipboard holds.
+- A command that fails is a sentence in the echo area, not the end of the
+  browser, and a prefix key says it is waiting (=C-x-=).
 
 ** The browser
 
@@ -14,6 +58,13 @@
   links and their URLs, the images and the controls.
 - =--render= prints the page as the browser reads it, which is what the
   tests read pages with and what a pipeline can pipe.
+
+** The mechanism
+
+- The Rust host owns the window as well as the sockets: it paints a
+  display list of runs, rectangles, a caret and a scrollbar, and sends
+  back the keys, clicks, wheels and resizes.  It is the tree's one
+  dependency -- GTK 4 -- and it still knows nothing about pages.
 
 ** The engines
 
@@ -31,3 +82,17 @@
 
 - The specs are veritas's, under =test/veritas/unit=, and =maak test=
   runs them.
+
+* 0.1.0
+
+** The first cut
+
+- One page-reading browser and four engines: a page is a buffer, a frame
+  is a window tree, a key is a command, and the URL of a page is on the
+  mode line under it.
+- Chrome, Gecko, Ladybird and WebKit are drivers of one browser rather
+  than four, so a page reads the same whichever engine fetched it.
+- =--render= prints the page as the browser reads it, which is what the
+  tests read pages with and what a pipeline can pipe.
+- The browser was a terminal program, and this release is the last one
+  that says so.

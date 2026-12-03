@@ -1,4 +1,4 @@
-.TH NAVIGISTO 1 "2026-12-03" "navigisto 0.1.0" "User Commands"
+.TH NAVIGISTO 1 "2026-12-03" "navigisto 0.2.0" "User Commands"
 .SH NAME
 navigisto \- an Emacs-like browser whose engine is a choice, not a fact
 .SH SYNOPSIS
@@ -6,13 +6,16 @@ navigisto \- an Emacs-like browser whose engine is a choice, not a fact
 [\fIoptions\fR] [\fIURL or file\fR]
 .SH DESCRIPTION
 .B navigisto
-is a browser written in GNU Guile.  It is Emacs-like: a page is a buffer, a
-frame is a window tree, a key is a command, and the URL of a page is on the
-mode line under the page.
+is a browser written in GNU Guile and drawn in a GTK 4 window.  It is
+Emacs-like: a page is a buffer, a frame is a window tree, a key is a
+command, and the URL of a page is on the mode line under the page.  The
+page is drawn by the browser in a monospace face, so the mouse scrolls it,
+a click puts the point where the character was, and a click on a link
+follows it.
 .PP
 It is backend agnostic: Chrome, Gecko, Ladybird and WebKit are drivers of
 one page-reading browser rather than four browsers, and a page looks and
-reads the same whichever engine fetched it.
+reads the same whichever engine fetched it, because no engine drew it.
 .SH OPTIONS
 .TP
 .BR \-e ", " \-\-engine " " \fIname\fR
@@ -63,7 +66,47 @@ Read the name of a command in the minibuffer and run it.
 .TP
 .B C\-x C\-c
 Quit.
+.TP
+.B C\-v ", " M\-v ", " SPC ", " DEL
+Scroll the page down or up by a windowful.
+.TP
+.B C\-n ", " C\-p ", " C\-f ", " C\-b
+Move the point a line down or up, or a character forward or back.
+.TP
+.B C\-l
+Put the line of the point in the middle of its window.
+.TP
+.B M\-< ", " M\->
+Go to the first or the last line of the page.
+.TP
+.B C\-x 2 ", " C\-x 3
+Split the frame into one window above the other, or two side by side.
+.TP
+.B C\-x o ", " C\-x 0 ", " C\-x 1
+Move to the next window, remove this one, or remove every other one.
+.TP
+.BR C\-s ", " C\-r
+Search forward or backward as the text is typed, with the match drawn in the
+isearch face.  \fBC\-g\fR goes back to where the search started.
+.TP
+.BR C\-x " " C\-= ", " C\-x " " C\-- ", " C\-x " " C\-0
+Draw the page larger, smaller, or at the size it started at.
+.TP
+.BR C\-x " " r " " m ", " C\-x " " r " " b
+Bookmark the page under a name, or jump to a bookmark.  The bookmarks are a
+Scheme alist in \fI~/.config/navigisto/bookmarks.scm\fR.
+.TP
+.BR C\-h " " f ", " C\-h " " k
+Describe a command or a key in a \fI*help*\fR buffer beside the page.
+.TP
+.B C\-y
+Paste what the clipboard holds into the minibuffer.
 .SH ENVIRONMENT
+.TP
+.B DISPLAY ", " WAYLAND_DISPLAY
+The display the window is opened on.  With neither, the browser says so and
+exits one; \fB\-\-render\fR still works, because printing a page needs no
+screen.
 .TP
 .B NAVIGISTO_ENGINE
 The engine a page is opened with, when neither the URL nor an option
@@ -73,7 +116,7 @@ names one.
 The Scheme tree to load, when the browser is run from a checkout.
 .SH EXIT STATUS
 Zero when the browser quits, two when an option is not known, and one when
-the engine could not be started.
+the engine could not be started or the window could not be opened.
 .SH SEE ALSO
 .BR guile (1),
 .BR chromium (1),

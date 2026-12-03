@@ -106,6 +106,7 @@ The keys are bound after the engines are registered, because a key that
 switched engines would have nothing to switch to if it were pressed
 before the list of engines was read."
   (register-available-engines!)
+  (bookmarks-load!)
   (init-keys!)
   (let ((chosen (or engine (default-engine url))))
     (navigisto-engine! chosen)

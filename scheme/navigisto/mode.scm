@@ -137,7 +137,7 @@ page that has been read to its end has nothing left to say."
            (list "  " 'default))
      (if (= percentage 100)
        '()
-       (list (list (format #f "~a%% " percentage) 'dim)))
+       (list (list (format #f "~a% " percentage) 'dim)))
      (if url
        (list (list (format #f "~a" url) 'link) (list "  " 'default))
        '())

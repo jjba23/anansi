@@ -21,6 +21,13 @@
        ;; one the package has never had, and a manifest naming it is a
        ;; shell that does not load.
        "rust:tools"
+       ;; The host's window is GTK 4, so a checkout builds against it:
+       ;; gtk4 brings the headers, pango and cairo are what a page's text is
+       ;; shaped with, and pkg-config is how the crates find all three.
+       "gtk4"
+       "pango"
+       "cairo"
+       "pkg-config"
        "git"
        ;; The formatter, linter and task runner the tree is written to
        ;; pass, pinned by the same channel the rest of this list is:

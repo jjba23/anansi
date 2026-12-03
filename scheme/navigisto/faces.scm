@@ -217,6 +217,7 @@ them here would be overriding it on every line."
 (define-face! 'success '(:foreground "green" :weight bold))
 (define-face! 'warning '(:foreground "yellow" :weight bold))
 (define-face! 'error '(:foreground "red" :weight bold))
+(define-face! 'isearch '(:foreground "black" :background "yellow" :weight bold))
 (define-face! 'mode-line '(:inverse #t :weight bold))
 (define-face! 'mode-line-inactive '(:dim #t))
 (define-face! 'header-line '(:inverse #t))

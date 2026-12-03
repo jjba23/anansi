@@ -35,6 +35,7 @@
             *minibuffer-completer*
             read-from-minibuffer
             completing-read
+            read-with-change
             read-string
             read-number
             read-url
@@ -111,6 +112,21 @@ DEFAULT, which is what a prompt offering the current URL answers when
           (else
             (minibuffer-history-add! history answer)
             answer))))
+
+(define* (read-with-change prompt on-change #:key (initial-input "") (default #f))
+  "Ask PROMPT and call ON-CHANGE with the line after every edit it is given.
+
+This is what a search is: the answer is not what was typed but what typing
+did, and the reader that can call back is the reader a search needs.  A
+browser with no window cannot call back, and answers a line from its input
+port as it does for every other prompt."
+  (let ((reader (*minibuffer-reader*)))
+    (if reader
+      (reader prompt
+              #:initial-input initial-input
+              #:default default
+              #:on-change on-change)
+      (read-line-from-port prompt))))
 
 (define* (read-string prompt #:key (initial-input "") (history 'minibuffer-history))
   "Ask PROMPT and return the string typed, or #f when the person quit."

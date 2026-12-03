@@ -41,3 +41,20 @@ protocols are Scheme's: DevTools, Marionette and WebDriver are
 translations in this tree, and the host knows nothing about any of them.
 Nothing in the host knows what a page is, which is what keeps the engines
 in the language the browser is written in.
+
+The same host owns the window, and the same rule holds there.  A window
+is a toolkit's job and the toolkit is GTK 4: shaping a page's text into
+glyphs, scaling it on a HiDPI screen, reading a keystroke through an
+input method and putting a URL on the clipboard are each a problem a
+browser should not spend a decade on.  What the host receives is not a
+page but a display list -- runs of text in cells, rectangles, a caret, a
+scrollbar -- and what it sends back is what a person did: a key, a click,
+a wheel, a resize.  The browser still decides where a line wraps, which
+words are a link and what the mode line says, which is why a page reads
+the same whichever engine fetched it.  A toolkit that drew the page would
+be an engine by another name.
+
+That is the one dependency this tree accepts, and it is accepted at the
+seam rather than through it: the browser has no GTK in it, the host has no
+page in it, and the JSON lines between them are the same lines the engines
+are spoken to with.

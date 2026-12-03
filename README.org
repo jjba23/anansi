@@ -12,12 +12,19 @@
 A browser is usually a program with a rendering engine inside it: the
 engine draws the page and the browser is its chrome.  This one is the
 other way around.  The browser draws the page -- it reads the HTML, lays
-out the words, numbers the links and shows them in a buffer -- and the
+out the words, numbers the links and shows them in a window -- and the
 engine is a driver it asks for the HTML.
 
 Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
 browser rather than four browsers, so a page looks and reads the same
 whichever engine fetched it.
+
+It is a windowed program and not a terminal one: the page is drawn in a
+GTK 4 surface, in a monospace face with the browser's own colours, and
+the mouse scrolls it, clicks its links and drags its scrollbar.  The
+toolkit scales the text on a HiDPI screen, shapes a page in any script
+and puts a URL on the clipboard; where a line wraps, which word is a
+link and what the mode line says are still the browser's own.
 
 * What it feels like
 
@@ -33,21 +40,43 @@ URL of a page is on the mode line under it.  The keys are Emacs's:
 | =w= | copy the URL of the page |
 | =RET= | follow the link at the point |
 | =TAB= | the next link |
+| =C-v=, =M-v= | down and up a windowful, as =SPC= and =DEL= are |
+| =C-n=, =C-p= | a line down and up, as the arrow keys are |
+| =C-l= | the point's line in the middle of the window |
+| =M-<=, =M->= | the top and the bottom of the page |
 | =C-x C-f= | read a URL and open it |
 | =C-x C-r= | read a file and draw it |
 | =C-x b= | read an engine and draw with it |
+| =C-s=, =C-r= | search forward and backward as you type |
+| =C-x C-==, =C-x C--=, =C-x C-0= | zoom in, out, and back |
+| =C-x r m=, =C-x r b= | bookmark the page, jump to a bookmark |
+| =C-h f=, =C-h k= | what a command does, what a key runs |
+| =C-x 2=, =C-x 3= | split the frame below, or beside |
+| =C-x o=, =C-x 0=, =C-x 1= | the other window, this one only, all but this one |
+| =C-y= | paste into the minibuffer |
 | =M-x= | run a command by name |
 | =C-x C-c= | quit |
 
 Everything a person types is a command, so =M-x= lists what the browser
-can do, and a command that is not on a key is still a command.
+can do, and a command that is not on a key is still a command.  The
+mouse is the same commands: the wheel scrolls the window it is over, a
+click puts the point where the character was, a click on a link follows
+it, and a click on the scrollbar moves the page.
+
+A search is incremental and the match is drawn in its own face, so
+reading a page and looking through it are the same act.  A buffer shown
+beside the page -- a =*help*=, a list of bookmarks -- is a buffer like
+any other: the keys that read the page read it, and =RET= follows the
+links in it.  A command that fails says why in the echo area and the
+browser carries on.
 
 * What it needs
 
-Guile 3.0, and whichever engines this computer has: Chrome, Firefox,
-WebKitGTK (for =WebKitWebDriver=) and Ladybird are each optional.  The
-Rust host is built for the two engines that speak sockets, and the file
-engine needs nothing at all.
+Guile 3.0 and GTK 4.  Whichever engines this computer has -- Chrome,
+Firefox, WebKitGTK (for =WebKitWebDriver=) and Ladybird -- are each
+optional: the Rust host is what speaks to the two engines that use
+sockets and what owns the window, and the file engine needs neither an
+engine nor a network.
 
 * Installing
 
@@ -77,8 +106,10 @@ navigisto --render README.org
 navigisto --engines
 #+end_src
 
-=--render= prints the page as the browser reads it, which is what a
-pipeline can pipe and what the tests read pages with.
+A computer with no display is a browser that says so and exits one, and
+=--render= prints the page as the browser reads it -- the same text the
+window draws -- which is what a pipeline can pipe, what a machine with no
+screen can use, and what the tests read pages with.
 
 * The engines
 
@@ -90,6 +121,11 @@ pipeline can pipe and what the tests read pages with.
 | ladybird | W3C WebDriver, over HTTP | =WebDriver=, the program it ships |
 | file | a file on this computer | nothing |
 | mock | pages written in Scheme | nothing |
+
+A page looks the same in every one of them because none of them drew it:
+they answered with HTML, and the browser laid it out.  What changes when
+a person switches engine is where the HTML came from, which is the thing
+they wanted to change.
 
 =--engines= lists the ones this computer has, because a browser that
 offered an engine it could not start would be a browser that failed on a
@@ -121,7 +157,8 @@ workflow runs =maak ci=, so a red check here is a red pipeline there.
 * Reading the tree
 
 - =VISION.md= is why the browser is the reader and the engine is the
-  driver.
+  driver, and why the window is drawn by the browser through a toolkit
+  it borrows rather than by an engine that draws for it.
 - =HACKING.org= is the seam, how to add an engine, and how to run the
   tests.
 - =AI_POLICY.md= is what AI is used for here, and what it is not.

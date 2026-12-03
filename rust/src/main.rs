@@ -5,23 +5,28 @@
 
 //! The Rust host: what Guile on this computer cannot do for itself.
 //!
-//! Guile has HTTP and pipes but no sockets of its own, and two of the four
-//! engines speak sockets: Chrome's DevTools protocol is a WebSocket, and
-//! Firefox's Marionette is a TCP port.  So this program is the mechanism
-//! they are spoken to with, and it is deliberately ignorant of both: it
-//! spawns a program, it opens a socket, it reads a line and it writes a
-//! line.  Nothing here knows what a page is, and nothing here names an
-//! engine, which is what keeps the engines in Scheme where they belong.
+//! Three things, and each is a mechanism rather than a decision.  Guile has
+//! HTTP and pipes but no sockets of its own, and two of the four engines
+//! speak sockets: Chrome's DevTools protocol is a WebSocket and Firefox's
+//! Marionette is a TCP port, so this program spawns a program, opens a
+//! socket, reads a line and writes a line.  And a window is a toolkit's
+//! job -- shaping text into glyphs, scaling it, reading a key through an
+//! input method -- so this program also owns the GTK surface the browser
+//! paints a page on, in `gui`.
+//!
+//! Nothing here knows what a page is: the window is told where a run of
+//! text goes and what colour it is, and it answers with what a person did.
+//! Which run is a link, where a line wraps and what the mode line says are
+//! the browser's business, in Scheme, which is what keeps a page reading
+//! the same whichever engine fetched it.
 //!
 //! It speaks the same JSON lines the browser does: a request with a
 //! number, a method and its arguments, and a reply with the same number,
-//! whether it worked, and either a value or the reason.
-//!
-//! No crate is used on purpose: an installation that had to fetch a
-//! registry before it could start a browser would not be an installation
-//! a person could make offline, and the browser is meant to be one
-//! package of a distribution rather than a tower of them.
+//! whether it worked, and either a value or the reason.  What the window
+//! adds is the other direction: an event line, which is a request nobody
+//! numbered because nobody asked for it.
 
+mod gui;
 mod json;
 mod ws;
 
@@ -30,6 +35,23 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+
+/// The lock every line of output is written under.
+///
+/// Two threads write to the wire: the one answering a request and the one
+/// running the window, and two lines written at once are two lines the
+/// browser would read as one broken line.
+static OUTPUT: Mutex<()> = Mutex::new(());
+
+/// Write one JSON line to the browser, whichever thread is writing it.
+pub fn emit(value: &Json) {
+    let _writing = OUTPUT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    println!("{}", value.text());
+    let _ = std::io::stdout().flush();
+}
 
 enum Handle {
     Child(Child),
@@ -43,6 +65,23 @@ struct Host {
 }
 
 fn main() {
+    // GTK owns the main thread, because a widget touched from a thread that
+    // does not own it is a program that crashes where nobody can see why.
+    // So the wire is the thread that is not the window's -- and a computer
+    // with no display runs the wire on the main thread, with no window to
+    // send anything to, which is how an engine is still fetched by a script
+    // on a machine that has never had a screen.
+    match gui::start() {
+        Some(broker) => {
+            std::thread::spawn(move || wire(Some(broker)));
+            gui::run();
+        }
+        None => wire(None),
+    }
+}
+
+/// Answer requests until the browser closes the wire, and return then.
+fn wire(broker: Option<gui::Broker>) {
     let stdin = std::io::stdin();
     let mut host = Host {
         handles: HashMap::new(),
@@ -59,16 +98,7 @@ fn main() {
         let request = match json::parse(&line) {
             Ok(request) => request,
             Err(reason) => {
-                println!(
-                    "{}",
-                    Json::obj(vec![
-                        ("id", Json::Num(0.0)),
-                        ("ok", Json::Bool(false)),
-                        ("error", Json::string(&reason)),
-                    ])
-                    .text()
-                );
-                let _ = std::io::stdout().flush();
+                emit(&failure(0, &reason));
                 continue;
             }
         };
@@ -82,21 +112,44 @@ fn main() {
             .get("params")
             .cloned()
             .unwrap_or(Json::Obj(Vec::new()));
-        let reply = match host.call(&method, &params) {
+        let reply = match method.as_str() {
+            // The window's methods are the ones that have to run where GTK
+            // is, so they are sent to the thread that owns it and waited
+            // for.  Everything else is this thread's and runs here, which
+            // is what keeps a socket's wait from freezing the page.
+            "gui-open" | "gui-draw" | "gui-title" | "gui-clipboard-set" | "gui-close" => {
+                match &broker {
+                    Some(broker) => broker.call(&method, &params),
+                    None => Err(gui::display_error()),
+                }
+            }
+            _ => host.call(&method, &params),
+        };
+        let closed = method == "gui-close";
+        emit(&match reply {
             Ok(value) => Json::obj(vec![
                 ("id", Json::Num(number as f64)),
                 ("ok", Json::Bool(true)),
                 ("value", value),
             ]),
-            Err(reason) => Json::obj(vec![
-                ("id", Json::Num(number as f64)),
-                ("ok", Json::Bool(false)),
-                ("error", Json::string(&reason)),
-            ]),
-        };
-        println!("{}", reply.text());
-        let _ = std::io::stdout().flush();
+            Err(reason) => failure(number, &reason),
+        });
+        if closed {
+            break;
+        }
     }
+    // The wire is closed, so there is nobody left to draw for: a host that
+    // outlived the browser would be a window on a screen with no browser
+    // behind it, or a process a person has to find and kill.
+    std::process::exit(0);
+}
+
+fn failure(number: u64, reason: &str) -> Json {
+    Json::obj(vec![
+        ("id", Json::Num(number as f64)),
+        ("ok", Json::Bool(false)),
+        ("error", Json::string(reason)),
+    ])
 }
 
 fn string(params: &Json, key: &str) -> String {

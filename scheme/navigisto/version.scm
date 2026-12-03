@@ -24,7 +24,7 @@
             navigisto-copyright
             print-version))
 
-(define navigisto-version "0.1.0")
+(define navigisto-version "0.2.0")
 
 (define navigisto-home-page "https://github.com/jjba23/navigisto")
 

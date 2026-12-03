@@ -8,20 +8,23 @@
 # program.
 
 pkgname=navigisto
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="An Emacs-like browser whose engine is a choice, not a fact"
 arch=('any')
 url="https://github.com/jjbigorra/navigisto"
 license=('MIT')
-depends=('guile')
-makedepends=('cargo' 'rust')
+depends=('guile' 'gtk4' 'pango' 'cairo' 'harfbuzz')
+makedepends=('cargo' 'rust' 'pkgconf')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
   cd "$pkgname-$pkgver"
-  cargo build --offline --release -p navigisto-host
+  # The host's crates come from the registry; a build that has none, or
+  # that would rather not reach for one, vendors them first and passes
+  # --offline, which is a decision a distribution makes and not the tree.
+  cargo build --release -p navigisto-host
 }
 
 check() {

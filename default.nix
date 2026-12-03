@@ -17,6 +17,10 @@ pkgs.mkShell {
     rustc
     cargo
     git
+    gtk4
+    pango
+    cairo
+    pkg-config
   ];
 
   shellHook = ''

@@ -92,7 +92,10 @@
     (test "An Absolute Path Keeps The Authority"
       (assert-equal #:expect "https://example.invalid/z"
         #:got (resolve-url "https://example.invalid/a/b" "/z")
-        #:name "A link starting with / is joined to the host"))
+        #:name "A link starting with / is joined to the host")
+      (assert-equal #:expect "file:///tmp/second.html"
+        #:got (resolve-url "file:///tmp/page.html" "/tmp/second.html")
+        #:name "A file page's absolute link keeps its empty authority"))
 
     (test "A Relative Path Is Joined To The Page's Directory"
       (assert-equal #:expect "https://example.invalid/a/c"
@@ -144,7 +147,22 @@
         #:name "A key with a message is one line")
       (assert-equal #:expect "keyboard-quit"
         #:got (describe-condition 'keyboard-quit '())
-        #:name "A bare key is the whole message"))))
+        #:name "A bare key is the whole message"))
+
+    (test "An Error Is The Message It Was Raised With"
+      (assert-equal #:expect "no page named example"
+        #:got (describe-error 'misc-error (list "~A" "no page named example"))
+        #:name "An error raised with a format string says what it formatted")
+      (assert-equal #:expect "deliberately broken"
+        #:got (describe-error 'misc-error (list #f "deliberately broken"))
+        #:name "And one raised by the evaluator says its own message")
+      (assert-equal #:expect "no page named x"
+        #:got (describe-error 'misc-error
+                              (list #f "no page named ~a" (list "x")))
+        #:name "With the irritants it was raised with")
+      (assert-equal #:expect "keyboard-quit"
+        #:got (describe-error 'keyboard-quit '())
+        #:name "A condition with nothing to say says its name"))))
 
 (define (spec)
   (veritas-run util-test-suite))

@@ -12,9 +12,9 @@
 ;;; pipeline.
 ;;;
 ;;; `--render' prints the page as the browser reads it, which is the same
-;;; text the terminal UI draws: that is what makes a page's reading
-;;; testable without a terminal, and it is how the browser's own tests
-;;; read pages without an engine.
+;;; text the window draws: that is what makes a page's reading testable
+;;; without a display, and it is how the browser's own tests read pages
+;;; without an engine.
 
 ;;; Code:
 
@@ -24,8 +24,8 @@
   #:use-module (navigisto browse)
   #:use-module (navigisto buffer)
   #:use-module (navigisto engine)
+  #:use-module (navigisto gui)
   #:use-module (navigisto init)
-  #:use-module (navigisto ui)
   #:use-module (navigisto util)
   #:use-module (navigisto version)
   #:use-module (srfi srfi-1)
@@ -53,7 +53,10 @@
    "Keys in the page: B back, F forward, g reload, l back in history,\n"
    "r forward in history, w copy the URL, RET follow the link at the\n"
    "point, TAB the next link, C-x C-f open a URL, C-x C-r open a file,\n"
-   "C-x b switch engine, M-x run a command by name, C-x C-c quit.\n"))
+   "C-x b switch engine, M-x run a command by name, C-x C-c quit.\n"
+   "The page moves with C-v and M-v, C-n and C-p, C-l, M-< and M->,\n"
+   "the wheel and the scrollbar; C-x 2 and C-x 3 split the frame and\n"
+   "C-x o moves between its windows.\n"))
 
 (define (parse-arguments arguments)
   "Return what ARGUMENTS asks for, as an alist of options and a URL.
@@ -113,7 +116,7 @@ tell which."
 The page is read through the engine a person asked for, or the one the
 URL is opened with, because a page printed by a different engine than
 the one the browser draws would be a page a test could not trust.  The
-text printed is the buffer's, which is the text the terminal UI draws: a
+text printed is the buffer's, which is the text the window draws: a
 `--render' that printed the engine's HTML would print a page nobody
 reads, and a pipeline that piped it would pipe a page's source."
   (init-browser! #:engine engine #:url url)
@@ -133,23 +136,34 @@ reads, and a pipeline that piped it would pipe a page's source."
     (lambda () (close-session!))))
 
 (define* (run-browser #:key (url #f) (engine #f))
-  "Open URL if it was given, and run the terminal UI, and return #t.
+  "Open URL if it was given, and run the window, and return #t.
 
-"
+A window that could not be opened -- a computer with no display, a host
+that was not built with GTK -- is a browser that says so and exits one: a
+backtrace would name the function that failed and not the thing a person
+can do about it, which is run `--render' or open the browser where there is
+a screen."
   (init-browser! #:engine engine #:url url)
   (ensure-engine! engine)
   (unless url
     (navigisto-message "C-x C-f opens a URL"))
-  ;; A terminal that was interrupted, or that reached its end, is a browser
-  ;; that closes its engine too: an engine left running after `ui-run'
-  ;; would be a process the next browser finds on its port.
-  (dynamic-wind
-    (lambda () #f)
-    (lambda ()
-      (when url
-        (browse-url url))
-      (ui-run))
-    (lambda () (close-session!))))
+  (catch 'navigisto-no-window
+         (lambda ()
+           ;; A window that was closed, or a browser that reached its quit,
+           ;; is a browser that closes its engine too: an engine left
+           ;; running after `gui-run' returns would be a process the next
+           ;; browser finds on its port.
+           (dynamic-wind
+             (lambda () #t)
+             (lambda () (gui-run #:url url))
+             (lambda () (close-session!))))
+         (lambda (tag reason)
+           (close-session!)
+           (format (current-error-port) "navigisto: no window: ~a~%"
+                   (if (string? reason) reason "this computer has no display"))
+           (format (current-error-port)
+                   "navigisto: a page can still be printed: navigisto --render URL~%")
+           (exit 1))))
 
 (define (main)
   "Run the browser the way the command line asked, and return #t."

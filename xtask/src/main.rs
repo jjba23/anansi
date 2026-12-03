@@ -35,8 +35,12 @@ fn main() {
 }
 
 fn build() -> Result<(), String> {
+    // The host's window is GTK, so its crates come from a registry unless a
+    // vendor directory is in place: a distribution that builds offline runs
+    // `cargo vendor` first and passes `--offline` itself, which is a
+    // decision about its own network and not one this chore can make.
     let status = Command::new("cargo")
-        .args(["build", "--offline", "-p", "navigisto-host"])
+        .args(["build", "-p", "navigisto-host"])
         .status()
         .map_err(|error| error.to_string())?;
     if status.success() {

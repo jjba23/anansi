@@ -8,16 +8,21 @@
   <summary>An Emacs-like browser whose engine is a choice, not a fact</summary>
   <description>
     <p>
-      A browser in GNU Guile that is Emacs-like in its buffers, windows,
-      keymaps, modes and minibuffer: `C-x C-f' opens a URL, `B' goes back,
-      `g' reloads and `RET' follows the link at the point.
+      A browser in GNU Guile, drawn in a GTK 4 window, that is Emacs-like in
+      its buffers, windows, keymaps, modes and minibuffer: `C-x C-f' opens a
+      URL, `B' goes back, `g' reloads, `RET' follows the link at the point,
+      `C-v' and the wheel scroll the page and `C-x 2' splits the frame.
     </p>
     <p>
       Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
       browser rather than four browsers, so a page looks and reads the same
-      whichever engine fetched it.
+      whichever engine fetched it: the browser reads the HTML and draws it
+      itself, and no engine draws any of it.
     </p>
   </description>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
   <launchable type="desktop-id">navigisto.desktop</launchable>
   <url type="homepage">https://github.com/jjba23/navigisto</url>
   <developer id="org.jointhefreeworld">
@@ -25,6 +30,20 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0" date="2026-12-03"/>
+    <release version="0.2.0" date="2026-12-03">
+      <description>
+        <p>
+          The browser is a window: the page is drawn in GTK 4, the wheel and
+          the scrollbar scroll it, a click puts the point where the character
+          was, and the frame splits into windows.  Search, zoom, bookmarks,
+          a help buffer and pasting arrive with it.
+        </p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-03">
+      <description>
+        <p>The first cut: one page-reading browser and four engines.</p>
+      </description>
+    </release>
   </releases>
 </component>
