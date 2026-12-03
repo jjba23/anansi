@@ -37,7 +37,7 @@
 (define %source-dir (dirname (current-filename)))
 
 (define navigisto-version
-  "0.3.1")
+  "0.4.0")
 
 (define-public navigisto-host
   (package

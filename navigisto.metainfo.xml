@@ -30,6 +30,21 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-04">
+      <description>
+        <p>
+          A page is laid out, not flattened: a table is drawn in columns, a
+          cell that spans columns starts where they start, a cell that says
+          where its words go puts them there, a cell that wraps wraps inside
+          its own column, and a spacer image indents the cell beside it, so a
+          page of tables reads the way a browser draws it.  The parser reads
+          the markup HTML reads -- a row closes with the next row, a void
+          element holds nothing -- and an image is drawn as its alt text while
+          a hidden field is not drawn at all.  Hacker News, its front page and
+          its comments, reads in Chrome and in Firefox.
+        </p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-03">
       <description>
         <p>

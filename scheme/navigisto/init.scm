@@ -109,6 +109,7 @@ before the list of engines was read."
   (register-available-engines!)
   (bookmarks-load!)
   (init-keys!)
+  (navigisto-start-over!)
   (let ((chosen (or engine (default-engine url))))
     (navigisto-engine! chosen)
     chosen))

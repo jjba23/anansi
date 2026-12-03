@@ -1,6 +1,70 @@
 #+title: navigisto NEWS
 #+author: Josep Bigorra
 
+* 0.4.0
+
+** A page is laid out, not flattened
+
+The reader now lays a page out the way a browser does, and the page that
+showed the difference is Hacker News, front page and comments both.
+
+- A table is laid out in columns.  A column is as wide as the widest cell
+  in it, a cell that says =align="right"= puts its words at the right of
+  its column, a cell that is taller than one line pushes nothing of its own
+  beside it, and a cell that says =colspan="2"= starts where the columns it
+  covers start.  Hacker News is thirty stories whose rank, title and
+  subtext line up, and the rules the reader used to draw between cells are
+  gone, because a browser does not draw them.
+- A cell that wraps wraps inside its column, so the title of a story that
+  is too long for its line goes on under the title and not under the rank.
+- A table whose cells hold tables -- a page that drew itself with a table
+  rather than a table of data -- is read the way it is written, with the
+  rules between its cells.  That is the fallback, and it is what the web of
+  2007 was made of.
+- A spacer image indents the cell beside it: an image one pixel high with a
+  width is the spacer an old page lays itself out with, and the reader
+  counts eight pixels to a column, so the forty pixel spacer in front of a
+  reply is five columns.  A comment's reply is indented under the words it
+  answers, which is what the page meant and what it looked like.
+- A block that says nothing draws no line, so the empty rows a table keeps
+  between two stories are not blank lines on the page.
+
+** The parser reads the markup HTML reads
+
+- A void element -- =br=, =img=, =hr=, =input= -- is whole when its tag is
+  read and holds no children.  Everything that followed a =br= used to
+  become a child of it and was lost with it: half a paragraph, a page's
+  footer, a control's label.
+- A row is closed by the next row and a cell by the next cell, and an item
+  by the next item.  Hacker News writes =<tr style="height:6px"/>', where
+  the slash is a slash HTML ignores, and the table after it used to be read
+  as one cell holding the page.
+- =input type="hidden"= is not drawn: it is a value the page sends back to
+  the server and not a box a person fills in.
+- An image is drawn as its =alt= text, or its =title= when it has none.  An
+  image that gives neither is the decoration a layout is made of -- a
+  spacer, an arrow, a logo -- and is not drawn at all.
+- A link draws its words and no space of its own, so =(the site)= is drawn
+  with one bracket pair and not two spaces; two links written side by side
+  are still two words.
+
+** The browser starts when it is started
+
+- =init-browser!= starts the browser over: no frame, no tab, no page left
+  from a run before.  A second render in one program, or a spec that runs
+  after another, is a browser starting and not a browser inheriting the tab
+  the run before left open.
+
+** Engine support
+
+- Chrome 156 and Firefox 158 both read Hacker News, its front page and a
+  page of its comments, in =--render= and in the window, and the two print
+  the same page.  The WebKit and Ladybird drivers are unchanged and still
+  have not been run against their engines.
+- A host that never answers -- a firewalled address rather than a refused
+  one -- still keeps Chrome's fetch waiting: the socket read in the host
+  has no timeout yet.  It is the next thing to fix, and README.org says so.
+
 * 0.3.1
 
 ** The Guix recipe builds again

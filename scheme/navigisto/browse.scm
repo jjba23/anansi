@@ -50,6 +50,7 @@
             navigisto-session!
             navigisto-frame
             navigisto-frame!
+            navigisto-start-over!
             navigisto-buffer
             navigisto-current-buffer
             navigisto-current-tab
@@ -162,6 +163,17 @@ M-x       run a command
   "Make FRAME the window tree the browser draws, and return it."
   (set! *frame* frame)
   frame)
+
+(define (navigisto-start-over!)
+  "Start the browser again: no page, no tab, and no frame to draw one in.
+
+`init-browser!' calls this, because a browser being set up is a browser
+starting.  Without it, the first page of a browser set up in a program that
+had one before -- a second render, a spec that runs after another -- would
+be drawn into the tab the run before left, or beside it."
+  (tab-reset!)
+  (set! *frame* #f)
+  #t)
 
 (define (navigisto-buffer)
   "Return the buffer of the page the browser shows.
