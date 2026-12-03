@@ -14,7 +14,8 @@
 (list (channel
        (name 'navigisto)
        (url "https://github.com/jjba23/navigisto")
-       (branch "trunk"))
+       (branch "trunk")
+       (commit "87703f06b27aa396757b40141a72f985d30f366b"))
       ;; The toolchain the chores are written in: sift, the formatter
       ;; and linter, arrives from this channel rather than from PATH,
       ;; so a `maak fmt' and a pipeline's check are the same release.
