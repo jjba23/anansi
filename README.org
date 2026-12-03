@@ -4,86 +4,6 @@
 #+options: toc:3 num:nil
 #+startup: overview
 
-#+begin_quote
-*Status.* This repository is deliberately one file, and the file is a
-design document.  The entire v0.4 implementation was deleted; the tag
-=v0.4.0= is its archive.  Nothing described below is implemented yet.
-The document is the retrospective, the architecture, the execution
-plan, and the decisions the next implementation starts from.
-
-*Release line.* =v0.5.0= was the reset and the first plan; =v0.5.1= is
-this revision (performance, hackability, cross-platform, no Gecko
-requirement, Servo experimental).  Both are docs-only and not
-installable.  =v0.6.0= is the first running milestone (M0).  =1.0.0= is
-M8: Linux, Chromium (required).  =1.1.0= is WebKit.  =1.2.0= is macOS.
-=1.3.0= is Windows.  =1.4.0= is Servo (experimental).  Ladybird is an
-optional external engine with no milestone.
-
-*Engine rule.* Chromium is non-negotiable.  WebKit is the supported
-second engine, Servo the experimental open engine, Ladybird an optional
-external engine.  Gecko is not required; its lack of a desktop
-embedding API would force a Linux-only compositor and a second
-architecture, which is not a trade this project makes.
-#+end_quote
-
-* 1. Why the previous implementation is gone
-
-** 1.1 What v0.4 actually was
-
-v0.4 was two browsers in one tree:
-
-- a page reader and layout engine written in Scheme: an HTML parser, a
-  whitespace normaliser, a line filler, a table layout algorithm, a
-  face system, a text display list, and a GTK surface that painted
-  character cells; and
-- a thin engine client whose job was to fetch HTML over DevTools
-  (Chromium) or Marionette (Gecko) and hand it to that reader.
-
-The engine never rendered anything a person saw.  It was used as an
-HTTP client with a DOM serialiser.  Everything that makes the web the
-web -- CSS cascade and layout, JavaScript, canvas, WebGL, video,
-forms, accessibility, IME, bidi text, fonts, printed layout, security
-boundaries, service workers, cookies, sessions, CSP -- was either
-missing or approximated in Scheme.
-
-The project reached ~11,500 lines and could read Hacker News.  That is
-a real achievement and it is also the ceiling.  Every next page was a
-new layout algorithm; every engine difference was a bug to paper over;
-every feature of the modern web was a feature we would have had to
-reimplement.
-
-** 1.2 Why it could not become Nyxt
-
-Nyxt is not a better text browser.  It is a Lisp *operating
-environment* for real engines: WebKitGTK and Electron render, and
-Common Lisp supplies buffers, windows, modes, commands, hooks, a
-prompt buffer, a REPL, and a configuration language.  Its value comes
-from the split:
-
-- the engine does what engines are uniquely good at; and
-- Lisp does what a browser's *policy* is made of.
-
-v0.4 inverted that split.  Three consequences followed:
-
-1. *The engine was under-used.*  Choosing Chrome over Firefox changed
-   where the HTML came from and nothing else.  The stated goal -- "a
-   page looks the same in every engine" -- was the bug, not the
-   feature.  It forced every page down to the lowest common
-   denominator and made the engine's rendering, GPU path, JavaScript,
-   and security model irrelevant.
-2. *The hard part was being reimplemented badly.*  CSS layout is a
-   multi-decade, multi-team problem.  A few thousand lines of Scheme
-   could match the 2007 web and not the 2026 web.  Reader mode is a
-   feature; a reader is not a browser.
-3. *The architecture was slow in the wrong places.*  A page was
-   re-wrapped and re-filled when the window changed, the point moved
-   across runs to find links, and every line reached the window as a
-   JSON run.  There was no GPU compositing, no incremental layout, no
-   frame budget, and no way to display video or canvas at all.
-
-The deeper mistake was philosophical: *we treated the engine as a
-fact to be normalised away instead of the power source to be
-operated.*  The next version must not do that.
 
 ** 1.3 What survives as a lesson
 
@@ -110,21 +30,6 @@ The code is gone; the following ideas are not:
   the same.
 - *Documentation as design works.*  v0.4's best artifact was its
   VISION and HACKING files.  This README takes that role.
-
-** 1.4 What "deleted" means in git
-
-- Every file except this README was removed in the commit that
-  introduced this document.
-- =v0.4.0= (and earlier tags) still contain the full source, packaging,
-  tests, and release notes.  Nothing is lost; it is just not the
-  present.
-- =v0.5.0= tagged the first plan; =v0.5.1= tags this revision.  Both
-  are design releases, not installable browsers: the repository is one
-  README and the release notes say so.  =v0.6.0= is the first running
-  milestone (M0).
-- There is no compatibility promise with v0.4: no module names, no
-  keymap file format, no engine protocol, no packaging recipes.  The
-  next release starts a new line.
 
 * 2. The product we are building
 
