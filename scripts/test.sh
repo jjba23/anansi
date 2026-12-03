@@ -15,6 +15,16 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$here"
 
+# The clone a bridge keeps between runs is a git clone: git leaves the files
+# it did not write, so a `.go' compiled by the last run can answer for source
+# this one never read.  A checkout has no `.go' of its own, and the cache a run
+# writes is the run's business, not the checkout's.
+find ./scheme ./test -name '*.go' -type f -exec rm -f {} +
+cache=$(mktemp -d)
+trap 'rm -rf "$cache"' EXIT
+XDG_CACHE_HOME=$cache
+export XDG_CACHE_HOME
+
 if guile -c '(exit (if (false-if-exception
                         (resolve-module (quote (veritas runner)) #:ensure #f))
                        0 1))'; then
