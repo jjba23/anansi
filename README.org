@@ -1,16 +1,20 @@
 #+title: navigisto
-#+subtitle: a keyboard-driven, hackable browser that lets Chromium and Gecko render, and keeps Lisp in charge
+#+subtitle: a keyboard-driven, hackable browser that lets real engines render, and keeps Lisp in charge
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-*Status.* This repository is deliberately one file.  The entire v0.4
-implementation was deleted; the tag =v0.4.0= is its archive, and the
-history before this commit is the record of what we tried.  Nothing
-described below is implemented yet.  This document is the plan, the
-retrospective, and the set of decisions that the next implementation
-must start from.
+*Status.* This repository is deliberately one file, and the file is a
+design document.  The entire v0.4 implementation was deleted; the tag
+=v0.4.0= is its archive.  Nothing described below is implemented yet.
+The document is the retrospective, the architecture, the execution
+plan, and the decisions the next implementation starts from.
+
+*Release line.* =v0.5.0= is this document: a docs-only reset, not an
+installable browser.  =v0.6.0= is the first running milestone (M0).
+=1.0.0= is M8: Chromium and Gecko, daily-drivable.  WebKitGTK and
+Ladybird follow as =1.1.0= (M9) and =1.2.0= (M10, experimental).
 #+end_quote
 
 * 1. Why the previous implementation is gone
@@ -99,6 +103,9 @@ The code is gone; the following ideas are not:
 - =v0.4.0= (and earlier tags) still contain the full source, packaging,
   tests, and release notes.  Nothing is lost; it is just not the
   present.
+- =v0.5.0= tags this document.  It is a design release, not an
+  installable browser: the repository is one README and the release
+  notes say so.  =v0.6.0= is the first running milestone (M0).
 - There is no compatibility promise with v0.4: no module names, no
   keymap file format, no engine protocol, no packaging recipes.  The
   next release starts a new line.
@@ -108,16 +115,17 @@ The code is gone; the following ideas are not:
 ** 2.1 One paragraph
 
 navigisto is a keyboard-driven browser for people who want to *operate*
-the web, not just visit it.  Chromium or Gecko renders every page with
-its real engine: CSS, JavaScript, media, and GPU compositing are
-theirs.  A Scheme core supplies the browser's policy: buffers and
-windows, modes that compose, commands discoverable by name, hooks,
-incremental completion, history, bookmarks, sessions, downloads,
-permissions, and a live REPL.  A Rust host owns the platform: a nested
-Wayland compositor that tiles engine surfaces and browser chrome,
-input routing, engine supervision, storage, and the IPC that keeps the
-two worlds apart.  Nothing in the frame loop waits on Lisp, and no part
-of the browser ever parses HTML for display.
+the web, not just visit it.  Chromium, Gecko (and, after 1.0, WebKitGTK
+and Ladybird) render every page with their real engine: CSS,
+JavaScript, media, and GPU compositing are theirs.  A Scheme core
+supplies the browser's policy: buffers and windows, modes that compose,
+commands discoverable by name, hooks, incremental completion, history,
+bookmarks, sessions, downloads, permissions, and a live REPL.  A Rust
+host owns the platform: a nested Wayland compositor that tiles engine
+surfaces and browser chrome, input routing, engine supervision,
+storage, and the IPC that keeps the two worlds apart.  Nothing in the
+frame loop waits on Lisp, and no part of the browser ever parses HTML
+for display.
 
 ** 2.2 A session, concretely
 
@@ -126,9 +134,10 @@ of the browser ever parses HTML for display.
 - You press =C-x C-f= (or =o=, or type a search), a prompt opens at the
   bottom with fuzzy completion over history, bookmarks, open buffers,
   and engines.  =RET= opens the selection.
-- The page renders in Chromium or Gecko, in a surface the compositor
-  tiles.  Scrolling, typing into fields, video, and canvas behave
-  exactly as they do in that engine.
+- The page renders in the buffer's engine (Chromium, Gecko, and later
+  WebKitGTK or Ladybird), in a surface the compositor tiles.
+  Scrolling, typing into fields, video, and canvas behave exactly as
+  they do in that engine.
 - =f= labels every visible link/button; a label clicks it.  =s= opens a
   find prompt.  =M-x= lists every command with its docstring.  =C-h k=
   says what a key runs.
@@ -146,9 +155,11 @@ of the browser ever parses HTML for display.
 
 ** 2.3 Goals
 
-1. *Engine-first rendering.*  Chromium and Gecko are first-class,
-   stock, sandboxed processes.  We never fork them, never disable their
-   sandbox, and never draw pages ourselves.
+1. *Engine-first rendering.*  The engines are stock, sandboxed
+   processes.  Chromium and Gecko are first-class in 1.0; WebKitGTK
+   and Ladybird join afterwards through the same renderer interface.
+   We never fork an engine, never disable its sandbox, and never draw
+   pages ourselves.
 2. *Nyxt-class hackability.*  Everything the UI can do is a command;
    every behaviour is a mode or a hook; the running browser has a REPL;
    configuration is code.
@@ -156,9 +167,12 @@ of the browser ever parses HTML for display.
    preserved; browser chrome is composited, not laid out per frame; the
    core is not in the input or frame hot path; input latency and frame
    times have budgets and measurements.
-4. *Two engines, one browser.*  Feature parity at the *browser* level
-   (commands, modes, history), not pixel parity.  A capability the
-   engine lacks is reported and degraded explicitly.
+4. *One browser, four renderers, in that order.*  Feature parity at
+   the *browser* level (commands, modes, history), not pixel parity.
+   A capability an engine lacks is reported and degraded explicitly.
+   Shipping order: Chromium and Gecko (1.0), WebKitGTK (M9), Ladybird
+   (M10, experimental).  Adding an engine must not add conditionals to
+   the core; it is a new adapter plus a capability table.
 5. *Restartable, observable, boring.*  Engine crashes, core restarts,
    and compositor restarts are normal events with recovery paths, not
    process death.
@@ -177,16 +191,20 @@ of the browser ever parses HTML for display.
 - WebExtension compatibility in v1.  Our extension unit is a Scheme
   mode.  Chrome/Firefox extension support is a possible later bridge,
   not the foundation.
+- WebKitGTK or Ladybird as a 1.0 blocker.  WebKitGTK is the third
+  engine after 1.0 (M9); Ladybird is an experimental preview (M10).  A
+  young engine must not be able to delay the browser.
 - Our own HTML parser, CSS engine, text layout engine, or page reader.
   Reader mode is a content script plus engine rendering, not a second
   renderer.
 - "The same page in every engine."  Pages should look like the engine
   makes them.  We normalise *browser behaviour*, not *page pixels*.
-- Bundling an engine.  We use the system's Chromium/Firefox, probe
-  capabilities, and document minimum versions.  (An optional CEF build
-  is a distribution choice, not the architecture.)
+- Bundling an engine.  We use the system's engines -- Chromium,
+  Firefox, WebKitGTK, Ladybird -- probe capabilities, and document
+  minimum versions.  (An optional CEF build or a bundled WebKitGTK
+  helper is a distribution choice, not the architecture.)
 
-** 2.5 Success criteria for 1.0
+** 2.5 Success criteria for 1.0 and after
 
 - Daily driving on: Hacker News, GitHub, YouTube, Google Docs (view),
   Wikipedia, a bank, and a webmail.  Video plays; forms submit; IME
@@ -202,6 +220,9 @@ of the browser ever parses HTML for display.
   without losing the browser.
 - Every user-visible behaviour is reachable by name (=M-x=), documented
   by a docstring, and covered by a test at the appropriate layer.
+- WebKitGTK is daily-drivable by M9 and comparable to the Chromium path
+  for load, find, zoom, print, downloads and permissions.  Ladybird is
+  a tested preview whose gaps are reported, not a promise.
 
 * 3. Invariants
 
@@ -255,15 +276,20 @@ navigisto                     launcher: paths, env, engine probe, crash policy
 ├── navigisto-host            Rust: nested Wayland compositor, input router,
 │   │                         keymap snapshot, engine supervisor, IPC server,
 │   │                         SQLite, downloads, permissions, a11y export.
-│   ├── chromium              stock Chromium, one profile process,
-│   │                         one toplevel per visible view
-│   ├── firefox               stock Firefox (kiosk), one profile process,
-│   │                         one toplevel per visible view
-│   └── navigisto-chrome      GTK 4 layer-shell client: mode lines, echo area,
-│                             prompt/completion overlay, tabs/workspaces,
-│                             link-hint badges.  Talks to host over IPC.
+│   ├── chromium              stock Chromium (CDP + Wayland client)
+│   ├── firefox               stock Firefox (BiDi + Wayland client)
+│   ├── navigisto-chrome      GTK 4 layer-shell client: mode lines, echo area,
+│   │                         prompt/completion overlay, tabs/workspaces,
+│   │                         link-hint badges.
+│   ├── navigisto-webkit      GTK 4 + WebKitWebView helper (M9), native IPC
+│   └── ladybird              stock Ladybird (M10), WebDriver + Wayland client
 └── (optional) navigisto-repl client for the core's Unix socket
 #+end_example
+
+An engine is not a branch in the core.  It is a process plus an
+adapter that implements the renderer interface.  Adding WebKit or
+Ladybird adds a row to this tree and a crate to the workspace, not a
+condition in =buffer-load=.
 
 Why separate the core and the chrome UI?
 
@@ -282,8 +308,9 @@ normal typing never touches the core.
 
 ** 4.3 Why a nested Wayland compositor
 
-To render with both Chromium and Gecko, the browser must own the
-surface the engine draws into and must place its own chrome around it.
+To render with stock Chromium, Gecko and, later, WebKitGTK and
+Ladybird, the browser must own the surface the engine draws into and
+must place its own chrome around it.
 
 - Chromium can be embedded with CEF's offscreen rendering, but CEF
   does not give us Gecko.
@@ -304,21 +331,44 @@ compositor).  It starts as a nested compositor (winit backend: a normal
 window inside the user's Wayland or X11 session) and can later grow a
 DRM/KMS backend for a "browser as the session" mode.
 
+WebKitGTK and Ladybird do not change that decision.
+
+- WebKitGTK is the one engine with a supported in-process embedding API
+  (=WebKitWebView= in a GTK window).  It gets a small helper process,
+  =navigisto-webkit=, which is a Wayland client to the compositor and
+  speaks a private, typed control protocol to the host.  That keeps
+  WebKit's native find, content blockers, downloads, permissions,
+  inspector and media APIs, which a WebDriver-only path cannot expose.
+- Ladybird has no stable embedding API.  It is a stock Qt/Wayland
+  client controlled through W3C WebDriver, with the same surface and
+  input path as the other engines.
+
+The compositor therefore sees one kind of object -- a toplevel surface
+-- regardless of which engine produced it.
+
 ** 4.4 Alternatives considered
 
-| Approach | Chromium | Gecko | Perf | Effort | Verdict |
-|----------+----------+-------+------+--------+---------|
-| Text reader (v0.4) | via HTML | via HTML | poor | done | rejected: not a browser |
-| CEF offscreen | yes | no | good | medium | rejected: fails Gecko |
-| WebKitGTK / Electron | no | no | good | low | rejected: wrong engines |
-| Native engine window + floating chrome | yes | yes | good | low | fallback only: no splits/overlays |
-| Headless + frame streaming | yes | yes | poor | medium | test/remote fallback |
-| *Nested Wayland compositor* | yes | yes | good | high | *chosen* |
-| Fork an engine | yes | yes | n/a | impossible | rejected |
+| Approach | Engines | Perf | Effort | Verdict |
+|----------+---------+------+--------+---------|
+| Text reader (v0.4) | none (HTML only) | poor | done | rejected: not a browser |
+| CEF offscreen | Chromium only | good | medium | rejected: no Gecko/WebKit/Ladybird |
+| WebKitGTK or Electron shell | WebKit or Chromium, not Gecko | good | low | rejected as the only engine; WebKit returns at M9 |
+| Native engine window + floating chrome | all | good | low | fallback only: no splits/overlays |
+| Headless + frame streaming | all | poor | medium | test/remote fallback |
+| WebDriver-only control of all | all | medium | medium | fallback for Ladybird and WebKit CI; not the main path |
+| *Nested Wayland compositor* | all | good | high | *chosen* |
+| Fork an engine | all | n/a | impossible | rejected |
+
+The WebDriver-only row is a real option, not a straw man: it is the
+cheapest way to get four engines.  It loses because input and media
+would round-trip through a protocol designed for automation, and
+because WebKit's content blockers, downloads, permissions and
+inspector have no WebDriver equivalent.  We keep it where it is the
+right tool: Ladybird, and the headless WebKit fallback in CI.
 
 ** 4.5 Surface identity: which toplevel belongs to which buffer
 
-The compositor sees `wl_surface`s, not browser tabs.  It must map a
+The compositor sees Wayland surfaces, not browser tabs.  It must map a
 new engine toplevel to the buffer that asked for it.  The handshake:
 
 1. The core asks for a view with a unique token.
@@ -338,6 +388,12 @@ creation-order match (documented as racy, used only in tests).  The
 token handshake must be proven in the M0 spike for both engines, in
 kiosk/app mode, before the architecture is frozen.
 
+The handshake is engine-neutral.  A stock engine is identified by its
+=xdg_toplevel= title token; the WebKit helper can also announce the
+surface over its private IPC, which is more reliable than a title; a
+WebDriver-driven Ladybird uses the same title token as the stock
+engines.  Surface identity is an adapter detail, never a core one.
+
 * 5. The host (Rust)
 
 ** 5.1 Responsibilities
@@ -349,6 +405,9 @@ kiosk/app mode, before the architecture is frozen.
 | =engines= | discovering, launching, supervising, restarting engines | parse HTML |
 | =chromium= | CDP transport (pipe), target/context/session lifecycle | leak engine-specific types upward |
 | =gecko= | Remote Agent (BiDi) transport, session lifecycle, Marionette fallback | leak engine-specific types upward |
+| =webkit-helper= | supervising =navigisto-webkit= and its GTK/WebKit web and network processes | draw browser chrome |
+| =engine-webkit= | private IPC to the helper, its events and capability table | leak WebKit types upward |
+| =engine-webdriver= | W3C WebDriver transport for Ladybird (and the WebKit CI fallback) | assume a command without a probe |
 | =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
 | =ipc= | protocol codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
 | =store= | SQLite schema, history, bookmarks, downloads, sessions, migrations | expose SQL to the core |
@@ -365,6 +424,9 @@ kiosk/app mode, before the architecture is frozen.
 - The IPC server is async; incoming commands are validated and either
   handled in the host or forwarded to the relevant task.
 - Every engine call has a timeout, cancellation, and a crash path.
+- The WebKit helper runs its own GLib/WebKit main loop and its own
+  sandboxed web and network processes; the host only speaks its control
+  socket.  Ladybird is a supervised child with a WebDriver endpoint.
 
 ** 5.3 The IPC between core and host
 
@@ -381,6 +443,12 @@ kiosk/app mode, before the architecture is frozen.
   permission, crash).
 - The core can ask for a state snapshot at any time; the host can ask
   the core to re-send a state diff after a reconnect.
+- The WebKit helper speaks a second, narrower instance of the same
+  protocol: view lifecycle, navigate, evaluate, find, zoom, print,
+  inspector, a capability report, and events.  It is authenticated and
+  versioned like the core link, but it carries no browser policy.
+- The WebDriver adapter is HTTP/WebSocket on loopback with a session id
+  and a capability probe; it never carries input in the normal path.
 
 Sketch (not final syntax):
 
@@ -432,6 +500,10 @@ while the browser's command grammar remains fully in Lisp.
   and performance in some paths).  It will be benchmarked in the M0
   spike against the same conformance suite.  Decision record ADR-003.
 - The public API is Scheme; a runtime swap is an implementation detail.
+- The sibling Rust + Scheme programs in =~/Hacking= (vindauga, hittir,
+  loka, gagn, skyla, balkr, lambdock) already answer the embedding
+  questions this project will face if it ever moves the core into the
+  host.  Section 19 records the rules they paid for.
 
 ** 6.2 Object model
 
@@ -485,18 +557,58 @@ Sketch only -- names will change:
 
 ** 6.4 Configuration, introspection, REPL
 
-- =~/.config/navigisto/config.scm= is evaluated at startup and on
-  =C-x C-e=/=M-x reload-config=.  A failing config keeps the previous
-  one and reports the error in =*Messages*=.
-- =define-configuration= sets slots on a class (all future instances)
-  or on the current instance.
-- Every command, mode, variable, and hook has a docstring; =C-h f=,
-  =C-h k=, =C-h m=, =describe-variable= read them from the live image.
-- The REPL is a Unix socket in =$XDG_RUNTIME_DIR=, mode =0600=,
+The configuration language is the part every sibling project in
+=~/Hacking= gets right in a different way, and Section 19 records the
+details.  The rules for navigisto:
+
+- *One key table is the inventory.*  A =key-spec= (Scheme name, type,
+  default, clamp, documentation) is the single source of defaults,
+  validation names, the starter config, the completion choices and the
+  manual.  Adding a key must not require editing four places.
+- *Scheme validates; Rust fills defaults.*  The config module accepts
+  only the keys it knows, keeps unknown keys as diagnostics rather than
+  errors, normalizes names (='dark= and ="dark"= are one value), and
+  returns an alist of what the file *said*.  The Rust decoder owns the
+  defaults, so each default has one home.
+- *=navigisto!= composes.*  Repeated =navigisto!= calls overlay; the
+  last write wins.  Palettes, fragments and includes are ordinary
+  Scheme: =(navigisto-include "fragment.scm")= resolves against the
+  including file and refuses cycles.  =#:allow-other-keys= is accepted
+  so a newer file still loads; an unknown key is a diagnostic, not a
+  failure.
+- *Reload is source evaluation, not =load=.*  Guile's =load= keeps a
+  compiled copy keyed by a one-second timestamp; two saves in a second
+  can read yesterday's config.  The core reads the file, resets the
+  config module, sets the config path (for includes), evaluates the
+  source, and swaps the new settings only if evaluation succeeded.  A
+  failed reload keeps the previous configuration and reports the form
+  that raised.
+- *Reload preserves the session.*  Buffers, windows, scroll positions,
+  the prompt query and history stay; only policy changes.  A file
+  monitor on the file (not its directory) triggers the reload,
+  debounced.
+- *Diagnostics are a feature.*  =navigisto --check-config= prints every
+  finding and exits non-zero; =navigisto --dump-default-config= writes a
+  starter file from the key table; =--print-config= prints the resolved
+  values.  The same findings appear in =*Messages*=.
+- *The running image is the documentation.*  Every command, mode,
+  variable, and hook has a docstring; =C-h f=, =C-h k=, =C-h m= and
+  =describe-variable= read it from the live module.  =docs/api= is
+  generated from the live module, not by parsing source text.
+- *The REPL is an opt-in server.*  The core uses Guile's own
+  =(system repl server)= with =make-unix-domain-server-socket= and
+  =spawn-server= on a socket in =$XDG_RUNTIME_DIR=, mode =0600=,
   peer-credential checked.  =navigisto repl= connects; =C-x C-e=
   evaluates in the current buffer.
-- The core exposes =navigisto/api= only.  Internal modules are named
-  =navigisto/internal/*= and carry no stability promise.
+- *The REPL does not touch the UI thread.*  Guile is thread-affine and
+  GTK is not thread-safe.  If the REPL runs on its own thread, every
+  call that would touch browser or chrome state marshals to the main
+  loop (a =g_idle_add=-style queue) and returns an unspecified value;
+  it never calls GTK or the compositor directly.  A REPL that can
+  freeze the window is not a feature.
+- *Internal modules are not API.*  The core exposes =navigisto/api=
+  only.  Internal modules are named =navigisto/internal/*= and carry no
+  stability promise.
 
 ** 6.5 Persistence
 
@@ -539,6 +651,12 @@ generics.
 Capability negotiation is mandatory: the UI shows only what the
 current engine can do, and tests assert that an unsupported command
 fails with a reason, not a crash.
+
+The interface is deliberately wider than Chromium and Gecko: it is the
+contract four renderers will implement.  An adapter may implement a
+capability natively (WebKit's content blockers, Chromium's Fetch
+interception, Gecko's BiDi network module) or report it missing; the
+core never asks which engine is underneath.
 
 ** 7.2 Chromium
 
@@ -588,7 +706,8 @@ fails with a reason, not a crash.
 
 ** 7.4 The symmetry we actually need
 
-The browser-level contract is the same for both engines:
+The browser-level contract is the same for every engine (Chromium,
+Gecko, WebKitGTK, Ladybird):
 
 - create/destroy a view; navigate; report URL, title, load state,
   history;
@@ -599,7 +718,10 @@ The browser-level contract is the same for both engines:
 - block requests, clear storage, query capabilities.
 
 Everything else is optional and negotiated.  "Same page rendering" is
-explicitly *not* a contract; "same commands and modes" is.
+explicitly *not* a contract; "same commands and modes" is.  An
+engine-specific feature is allowed to be better -- WebKit's content
+blocker, Chromium's Fetch interception -- as long as the capability
+table says so and the UI degrades honestly elsewhere.
 
 ** 7.5 Failure model
 
@@ -615,6 +737,103 @@ explicitly *not* a contract; "same commands and modes" is.
 The launcher owns the restart policy (backoff, max attempts, safe
 mode with no user config).  A failure is always visible in =*Messages*=
 and in the status area.
+
+** 7.6 WebKitGTK (M9, post-1.0)
+
+WebKitGTK is the third engine and the first one with a supported
+in-process embedding API.  That makes it both easier and different: we
+do not need WebDriver to reach the interesting parts, but we do need a
+helper process because our browser is a compositor, not a GTK widget
+tree.
+
+- *Helper process.*  =navigisto-webkit= is a small GTK 4 application
+  whose window contains a =WebKitWebView=.  It connects to the
+  compositor as an ordinary Wayland client, so WebKit's accelerated
+  compositing, video and IME paths stay intact.  One helper serves a
+  profile and can host several windows/views; the M9 spike decides
+  whether one process per view is worth the isolation.
+- *Control plane.*  A private, versioned JSON protocol over a Unix
+  socket between host and helper: =view.create=, =view.destroy=,
+  =load=, =stop=, =reload=, =back= and =forward=, =evaluate=,
+  =add-user-script=, =add-user-style=, =find=, =zoom=, =print=,
+  =screenshot=, =inspector=, =download=, =permission=, =cookie=,
+  =storage=, =proxy=, =capabilities=.  The helper executes against
+  WebKitGTK's C API; the host translates to the renderer interface.
+- *Why not WebDriver alone.*  =WebKitWebDriver= drives MiniBrowser and
+  exposes a subset: no content blockers, no native permission or
+  download policy, no inspector control, and a second browser stack.
+  We keep a =webkit-webdriver= adapter for CI and headless runs, behind
+  the same capability table.
+- *What WebKitGTK gives us natively.*  =WebKitUserContentFilterStore=
+  for blocklists; =WebKitWebsiteDataManager= for ephemeral and isolated
+  sessions; =WebKitNetworkSession= for proxy and cookie policy;
+  =WebKitFindController= for find; =WebKitDownload= for downloads;
+  =WebKitPermissionRequest= for camera/mic/geolocation; the Web
+  Inspector as a separate window or surface; print and PDF; media
+  playback with WebKit's own pipelines.
+- *Sandbox.*  WebKit's bubblewrap sandbox, Web and Network processes
+  stay on.  The helper is not a sandbox bypass; it is the UI process of
+  a normal WebKit application.
+- *Version.*  WebKitGTK 6.0 (the GTK 4 API) is the target; pin a
+  minimum after the M9 spike proves Wayland, DMA-BUF, IME, inspector
+  surface and sandbox behaviour on the distributions we support.
+- *Rendering differences are the point.*  WebKit is the closest engine
+  to Safari; a page that differs from Chromium is the engine choice
+  working, not a bug to normalise.
+- *Fallback.*  If the helper cannot be built or packaged, =--engines=
+  reports WebKit as unavailable and the rest of the browser is
+  unaffected.  WebKit never becomes a build requirement for navigisto.
+
+** 7.7 Ladybird (M10, experimental, post-1.0)
+
+Ladybird is the fourth engine and the one with the least stable
+surface.  It is included because engine diversity is a project value
+and because a browser that can host a young engine is a browser whose
+renderer seam is real.  It is not a 1.0 dependency.
+
+- *Display.*  Stock Ladybird (Qt) runs as a Wayland client in the
+  compositor.  The window is configured to fill its view rectangle;
+  browser chrome is still ours.  If Ladybird's client-side decorations
+  cannot be hidden cleanly, the compositor hides or crops them and the
+  adapter reports the limitation.
+- *Control.*  W3C WebDriver (the =WebDriver= binary Ladybird ships)
+  through the shared =engine-webdriver= adapter: navigate, URL, title,
+  execute script, back/forward, screenshot where supported, window
+  management.  Input goes through Wayland, not WebDriver, in the
+  normal path.
+- *Capabilities are expected to be thin.*  Network interception,
+  permissions, downloads, inspector and content blocking may be
+  missing or partial.  The adapter probes them at session creation and
+  the UI degrades with an explicit reason.  A missing capability is a
+  test, not a crash.
+- *Versioning.*  Ladybird moves quickly and has no long-term support
+  line.  Pin a release/commit, record the exact version in =--doctor=,
+  and treat an unknown version as "capabilities unknown", not "assume
+  the last release".
+- *Security posture.*  Ladybird's sandbox and site isolation are
+  younger than Chromium's or Firefox's.  Run it unprivileged, surface
+  an "experimental engine" warning on first use, and do not use it for
+  credentials by default.
+- *Performance.*  LibWeb is not yet competitive with Chromium/Gecko on
+  complex pages.  Budgets for Ladybird are reported separately; the
+  browser does not promise 1.0 performance on it.
+- *Exit ramp.*  If Ladybird ships a stable embedding or native control
+  protocol, replace the WebDriver adapter with a native one.  The
+  renderer interface does not change.
+
+** 7.8 The engine matrix
+
+| Engine | Process | Control plane | Display | Status | Milestone |
+|--------+---------+---------------+---------+--------+-----------|
+| Chromium | stock | CDP over pipe | Wayland client | supported | M0 |
+| Gecko (Firefox) | stock | WebDriver BiDi | Wayland client | supported | M0 |
+| WebKitGTK | helper | private Unix IPC (WebDriver fallback) | Wayland client | supported after 1.0 | M9 |
+| Ladybird | stock | W3C WebDriver | Wayland client | experimental | M10 |
+| mock | in-process | scripted replies | none | test double only | M0 |
+
+The matrix is the whole answer to "which engines?"  A new engine is a
+new adapter crate, a capability table, and a Wayland client; it is not
+a new browser.
 
 * 8. Rendering, input, and chrome
 
@@ -636,6 +855,10 @@ and in the status area.
   rectangles, not injected into the DOM (no page mutation, no CSS
   conflicts).  The content script supplies rectangles in viewport
   coordinates; the host maps them to output coordinates.
+- The model does not special-case an engine.  A stock engine's
+  toplevel, the WebKit helper's =WebKitWebView= window and Ladybird's
+  Qt window are all rectangles the compositor was told to place; the
+  adapter decides how the engine fills one.
 
 ** 8.2 Rendering path and performance
 
@@ -652,6 +875,10 @@ and in the status area.
   their viewport/metrics mechanism and to chrome through GTK.
 - HiDPI, multi-monitor, and display hotplug are host concerns; the
   core only sees named outputs.
+- WebKitGTK's accelerated compositor and Chromium/Firefox's GPU
+  processes all produce surfaces the host composites.  A driver that
+  forces software compositing is reported by =--doctor= and by the
+  engine's capability table; it is not silently papered over.
 
 ** 8.3 Input, IME, clipboard, accessibility
 
@@ -663,6 +890,9 @@ and in the status area.
 - Clipboard and primary selection are Wayland data devices.  The core
   adds a kill-ring view for commands that need it; the engine's own
   copy/paste is untouched.
+- WebKit and Ladybird receive the same =text-input-v3= events; their
+  own UI processes handle IME inside the page.  The M9/M10 spikes
+  assert this for CJK, not assume it.
 - Accessibility: chrome is a GTK client (AT-SPI for free).  Page
   accessibility needs an export of the engine's tree (CDP
   =Accessibility= for Chromium; Firefox's a11y via AT-SPI/Marionette
@@ -686,6 +916,16 @@ and in the status area.
 - Never disable the engine sandbox, site isolation, or certificate
   validation.  No "ignore certificate errors" flag; a certificate
   exception is an explicit, per-origin, expiring user decision.
+- The WebKit helper keeps WebKit's bubblewrap sandbox and its Web and
+  Network processes on.  =WEBKIT_DISABLE_SANDBOX= is never set by the
+  browser; a distribution that cannot build the sandbox reports WebKit
+  as unavailable rather than silently running it unsandboxed.
+- The WebDriver endpoint for Ladybird (and the WebKit CI fallback)
+  listens on loopback only, on a random port, with a session id; it is
+  never exposed on a network interface.
+- Ladybird is marked experimental in =--engines= and on first use.
+  Its sandbox is younger, so it is not the default engine and not the
+  engine for credentials in the shipped configuration.
 - The content-script bridge is typed and allowlisted.  Page JS can
   never invoke a core function directly; the core drives the page, not
   the reverse.
@@ -739,7 +979,23 @@ and in the status area.
 - Session restore is lazy: restore the layout immediately, load pages
   only when selected (configurable).
 - Prompt data is prepared off the UI path: sources provide data and a
-  cheap filter; large sources can ask the host to filter in Rust.
+  cheap filter.  Large sources (history at 100k visits) are ranked in
+  Rust by a small fuzzy scorer (ported from =hittir=, with its tests),
+  debounced, top-N only; the core receives the rows it renders.  Lisp
+  never scans the whole history per keystroke.
+- Scheme callbacks are budgeted: hooks and pollers have a per-second
+  budget and a warning (the lesson from =lambdock='s poll budget).  A
+  path that needs Scheme per event is redesigned, not tuned.
+- Configuration is evaluated at startup and reload only.  Nothing in
+  the input, scroll, or command dispatch path evaluates Scheme source.
+- Shipped Scheme modules are precompiled and packaged; user config is
+  read as source with auto-compilation off, so a stale =.go= cannot
+  win over the file just saved.
+- Four engines, one hot path: engine choice is a table lookup in the
+  adapter, never a branch in input routing or compositing.
+- The WebKit helper is a separate process with its own loops; its
+  control calls are asynchronous and it never calls back into the
+  compositor thread.
 - No synchronous disk or network I/O on the compositor or core loop.
 - Compile keymaps and cache them; never recompute bindings per key.
 - Profile before optimizing; every optimization lands with a benchmark
@@ -755,8 +1011,12 @@ and in the status area.
 | unit (Rust) | geometry, key routing, protocol codec, storage, URL handling | cargo test |
 | protocol | schema round-trip, versioning, malformed input | generated corpus + fuzzing |
 | fake host | core behaviour under scripted engine events | test double over a socket |
-| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted BiDi/CDP scenarios |
-| e2e | real Chromium + Firefox in a nested headless compositor | one scenario suite, engine matrix |
+| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted CDP/BiDi/helper/WebDriver scenarios |
+| config language | real Guile eval, diagnostics, includes, round-trip | Guile test binary (harness=false), golden files |
+| FFI boundary | audited libguile wrapper, ABI assumptions, no =Scm= storage | cargo tests + config integration |
+| helper protocol | WebKit helper lifecycle and capability report | scripted helper + real WebKit e2e (M9) |
+| WebDriver adapter | session creation, capability probe, degradation | fake WebDriver + Ladybird e2e (M10) |
+| e2e | real Chromium + Firefox (WebKit/Ladybird at their milestones) | one scenario suite, engine matrix |
 | visual (chrome only) | mode line, prompt, hint badges | golden images with tolerance |
 | performance | budgets and regressions | criterion + histogram gates |
 | soak | 1,000 navigations, crashes, restarts, no leaks | nightly |
@@ -772,6 +1032,13 @@ and in the status area.
   test problem.
 - Every capability has a "missing capability" test that asserts a
   clear error.
+- Every engine adapter has a capability-profile test: the probe, the
+  degradation, and the reason are asserted, not just the happy path.
+- Config tests run Guile for real.  A mocked settings language tests
+  the mock; the sibling projects all learned this the same way.
+- The four-engine matrix is tested in layers: Chromium and Gecko gate
+  1.0; WebKit gates M9; Ladybird is labelled experimental and its
+  failures are reported without failing the 1.0 gate.
 - Every crash path has an automated recovery test.
 - Performance numbers are stored as JSON artifacts so regressions are
   visible in review.
@@ -781,8 +1048,16 @@ and in the status area.
 - formatting + lint: rustfmt, clippy (deny warnings), Scheme linter.
 - unit: Rust + Scheme.
 - protocol: fuzz smoke test.
+- FFI boundary: the audited libguile wrapper's ABI checks and a real
+  config evaluation, in a single-threaded test binary.
+- config: =--check-config=, =--dump-default-config= and
+  =--print-config= round-trip.
 - e2e: Chromium (latest stable, previous stable) and Firefox
   (ESR, latest) in a headless nested compositor, software rendering.
+- e2e WebKit: from M9, WebKitGTK 6.0 on the distributions that ship
+  it; WebKitWebDriver fallback in the same job.
+- e2e Ladybird: from M10, pinned version, marked experimental and
+  allowed to be a non-blocking job.
 - packaging: Guix build, Nix build, Flatpak build (allow failure until
   stable).
 - nightly: soak + benchmarks + engine version probe report.
@@ -796,7 +1071,7 @@ docs/
   adr/                      decision records (see Section 17)
   manual.org                user manual
   hacking.org               contributor guide
-  api.org                   generated public API
+  api.org                   generated public API (from live modules)
 core/                       Guile 3 (navigisto-core)
   navigisto/
     api.scm                 the only stable import
@@ -805,16 +1080,20 @@ core/                       Guile 3 (navigisto-core)
     prompt.scm history.scm bookmark.scm session.scm
     download.scm permission.scm
     ipc.scm config.scm repl.scm
+    pages/                  SXML -> HTML for navigisto: pages
   tests/
 host/                       Rust workspace (navigisto-host)
   crates/
     navigisto-host/         main binary, supervision, launcher integration
+    guile-safe/             audited libguile embedding boundary (shared)
     compositor/             Smithay compositor, layout, surfaces
     chrome/                 chrome state shadow + GTK client launcher
-    input/                   routing, keymap snapshot, IME
+    input/                  routing, keymap snapshot, IME
     engines/                renderer trait, capability model, supervision
     engine-chromium/        CDP transport and adapter
     engine-gecko/           BiDi transport and adapter
+    engine-webkit/          private IPC to the WebKit helper (M9)
+    engine-webdriver/       W3C WebDriver adapter (Ladybird, WebKit CI)
     store/                  SQLite schema, history, bookmarks, downloads
     ipc/                    protocol types + codec
     a11y/                   AT-SPI export (later)
@@ -823,25 +1102,54 @@ host/                       Rust workspace (navigisto-host)
     e2e/
 protocol/                   one schema, generated both ways
 chrome-ui/                  GTK 4 layer-shell client (could live in host/)
-config/                     default config, keymaps, modes
+webkit-helper/              GTK 4 + WebKitWebView client (M9)
+ladybird/                   adapter notes, pinned version, capability probe (M10)
+config/                     default config, keymaps, modes, key table
 packaging/
   guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
 scripts/
-  dev.sh test.sh bench.sh release.sh
+  dev.sh test.sh bench.sh ui-headless.sh release.sh
+maak.scm                    one task file for the whole gate
+manifest.scm channels.scm   the Guix environment the tasks run in
 #+end_example
 
 Tooling decisions:
 
-- *Build:* =cargo xtask= for host tasks; a small =just= or =make= at
-  the root orchestrates Rust + Scheme + protocol generation.  One
-  command must do the whole gate: =just ci=.
+- *Build:* =maak.scm= is the one task file, the way the sibling
+  projects use it: =maak ci= formats, lints, builds and tests.  Rust
+  tasks call =cargo=; Scheme tasks call =guile=; the release task is
+  the same ritual as =hittir='s (version source, version copies,
+  changelog, gate, tag, push, forge release).
+- *Tests:* =veritas= for Scheme specs, =cargo test= for Rust.  Config
+  integration tests are Guile programs with a single thread
+  (a single-threaded test binary in Rust), because Guile is thread-affine.
+- *Formatting/linting:* =sift= for Scheme, =rustfmt= and =clippy= for
+  Rust.  One gate, one command.
 - *Packaging:* Guix first (the project's native environment), then Nix,
-  then distribution recipes, then Flatpak.  Engines are dependencies,
-  not bundles.
+  then Debian, RPM, Arch, Void and Flatpak.  Copy the recipe shapes
+  from =hittir= and =vindauga=; engines are dependencies, not bundles.
 - *Docs:* this README for design; =docs/manual.org= for users;
-  =docs/api.org= generated from docstrings; ADRs for decisions.
+  =docs/api.org= generated by =guile-dokgen= from the live modules;
+  ADRs for decisions.
 - *Versioning:* the browser and the public Lisp API are semver from
-  1.0.  Internal modules are not.  IPC has its own protocol version.
+  1.0.  Internal modules are not.  IPC and the WebKit helper protocol
+  have their own versions.
+
+** Release line
+
+| Tag | What it is | Installable |
+|-----+------------+-------------|
+| =0.4.0= | the last reader implementation (archived in git) | yes, old |
+| =0.5.0= | this document: the reset and the plan | no |
+| =0.6.0= | M0: walking skeleton (Chromium + Gecko) | yes, alpha |
+| =0.x= | one minor per milestone M1-M7 | yes, alpha |
+| =1.0.0= | M8: Chromium and Gecko, daily-drivable | yes |
+| =1.1.0= | M9: WebKitGTK | yes |
+| =1.2.0= | M10: Ladybird (experimental) | yes, experimental |
+
+A design release is a real release: it is tagged, it has notes, and
+it says what it is not.  =0.5.0= is not installable, and the notes say
+so in the first sentence.
 
 * 13. Milestones
 
@@ -849,6 +1157,11 @@ Each milestone is independently reviewable and ends with a demo plus
 tests.  Effort is a rough engineer-week range, not a promise.  Do not
 start the next milestone until the current exit criteria are met in
 CI.
+
+M0-M8 lead to 1.0.  M9 and M10 are post-1.0: they must not change the
+core API or the hot path, only add an adapter and a capability table.
+If a post-1.0 engine forces a core change, the renderer interface was
+wrong and the change is an ADR first.
 
 ** M0 -- Walking skeleton (4-6 weeks)
 
@@ -989,18 +1302,79 @@ Scope:
 Exit criteria: a person can install from at least Guix and one
 distribution package and daily-drive it.
 
+** M9 -- WebKitGTK renderer (5-6 weeks, post-1.0)
+
+Scope:
+
+- =navigisto-webkit= helper: GTK 4 + =WebKitWebView=, a Wayland client,
+  one or more views per profile, sandbox on.
+- private helper protocol: view lifecycle, load, stop, reload,
+  back/forward, evaluate, preload scripts/styles, find, zoom, print,
+  screenshot, inspector, downloads, permissions, cookies/storage,
+  proxy, capabilities, events.
+- host =engine-webkit= adapter behind the renderer interface; a
+  =webkit-webdriver= fallback for CI and headless runs.
+- capability table and explicit degradations; =--engines= and
+  =--doctor= report the WebKit version and feature set.
+- content blockers via =WebKitUserContentFilterStore=; ITP and
+  ephemeral sessions; permission requests; download events.
+- inspector as a separate surface in the compositor.
+- packaging: WebKitGTK 6.0 is optional; a build without it still
+  builds the browser.
+
+Exit criteria:
+
+- Load, type, scroll, video, find, zoom, print, download and a
+  permission prompt work in WebKitGTK, through the same commands as
+  Chromium and Gecko.
+- IME (CJK), fractional scaling and DMA-BUF are verified on at least
+  two distributions.
+- Missing WebKit capabilities are reported by the capability probe and
+  covered by tests, not discovered by a user.
+- No change to the core API or the input/compositing hot path.
+
+** M10 -- Ladybird renderer (4-6 weeks, experimental, post-1.0)
+
+Scope:
+
+- stock Ladybird as a Wayland client; window geometry, decorations,
+  title-token surface identity.
+- =engine-webdriver= adapter shared with the WebKit CI fallback:
+  session creation, capability probe, navigate, URL/title, evaluate,
+  back/forward, screenshot where supported.
+- explicit "experimental engine" surfacing in =--engines=, on first
+  use and in =--doctor=; a pinned version and a version-mismatch
+  report.
+- input via Wayland; WebDriver input only for headless tests.
+- graceful degradation for missing network interception, permissions,
+  downloads and inspector.
+- packaging: Ladybird is never a build dependency; only a runtime
+  probe.
+
+Exit criteria:
+
+- A page loads, scrolls and evaluates script in Ladybird through the
+  same commands as the other engines.
+- Every missing capability is a tested, named limitation.
+- Ladybird's CI job is non-blocking and labelled experimental.
+- No core change.
+
+1.0 does not wait for M9 or M10.  If either engine slips, the release
+line in Section 12 slips the tag, not the release.
+
 * 14. Nyxt parity matrix
 
-Statuses: =M0-M8= are milestones; =later= is post-1.0; =no= is an
+Statuses: =M0-M10= are milestones; =later= is post-1.2; =no= is an
 explicit non-goal.
 
 | Nyxt capability | navigisto design | Plane | Milestone |
 |-----------------+------------------+-------+-----------|
 | renderer abstraction | renderer trait, capability flags | host | M0 |
-| WebKitGTK renderer | not supported (wrong engines) | -- | no |
-| Electron renderer | not supported (CEF is optional) | -- | no |
 | Chromium renderer | CDP + Wayland surface | host+engine | M0 |
 | Gecko renderer | Remote Agent BiDi + Wayland surface | host+engine | M0 |
+| WebKitGTK renderer | native helper + private IPC (WebDriver fallback) | host+helper | M9 |
+| Ladybird renderer | W3C WebDriver + Wayland surface (experimental) | host+engine | M10 |
+| Electron renderer | not supported (stock Chromium instead) | -- | no |
 | buffer | buffer object, one view | core | M1 |
 | window / frame | window tree, tiled surfaces | core+host | M1 |
 | workspaces | named frame trees, lazy restore | core | M4 |
@@ -1028,10 +1402,10 @@ explicit non-goal.
 | element hints | content script rects + chrome badges | core+script+chrome | M2 |
 | jump to heading | content script outline + prompt | core+script | M2 |
 | reader / small-web | extraction + engine-rendered page | core+script | M6 |
-| PDF | engine's PDF viewer | engine | M1 |
-| devtools | Chromium yes; Gecko reported unsupported | engine | M5 |
-| print to PDF | CDP/BiDi print | host+engine | M5 |
-| screenshot | CDP/BiDi screenshot | host+engine | M1 |
+| PDF | engine's PDF viewer (Ladybird: later) | engine | M1 |
+| devtools | Chromium and WebKit inspector; Gecko/Ladybird reported unsupported | engine | M5/M9 |
+| print to PDF | CDP/BiDi/WebKit print | host+engine | M5 |
+| screenshot | CDP/BiDi/WebDriver/WebKit screenshot | host+engine | M1 |
 | clipboard ring | Wayland clipboard + core ring | host+core | M3 |
 | spellcheck | engine setting where available | engine+core | later |
 | notifications | engine events -> host notifications | host | M5 |
@@ -1046,6 +1420,9 @@ explicit non-goal.
 | start page | core-generated page rendered by engine | core | M1 |
 | crash recovery | restart view/core with session | host+core | M1 |
 | remote/headless browser | frame streaming mode | host | M6 |
+| content blocker | Chromium Fetch, Gecko intercept, WebKit content filter | host+engine | M3/M9 |
+| native find | engine-native where available, content-script fallback | host+script | M2/M9 |
+| engine matrix | four engines behind one interface, capability-probed | host | M0-M10 |
 
 ** Nyxt -> navigisto concept map
 
@@ -1065,10 +1442,11 @@ what the equivalent object is, and where the work happens.
 | =define-configuration= | =define-configuration= | core | class slots or instance slots |
 | =make-hook= / =add-hook= | =make-hook= / =add-hook= | core | ordered, error-isolated |
 | =renderer= | =renderer= | host | engine-neutral trait + capabilities |
-| =renderer-webkit= | *(not supported)* | -- | wrong engine for this project |
+| =renderer-webkit= | =renderer-webkit= (M9) | host + helper | WebKitWebView helper + private IPC |
 | =renderer-electron= | *(not supported)* | -- | stock Chromium instead |
 | *(new)* | =renderer-chromium= | host | CDP + Wayland surface |
 | *(new)* | =renderer-gecko= | host | BiDi + Wayland surface |
+| *(new)* | =renderer-webdriver= | host | Ladybird, and the WebKit CI fallback |
 | =history-entry= | =visit= | host store | SQLite row, typed core API |
 | =bookmark-entry= | =bookmark= | host store | Scheme export/import |
 | =download= | =download= | host | progress, cancel, resume |
@@ -1100,6 +1478,12 @@ what the equivalent object is, and where the work happens.
 | screenshot | =screenshot= | =Page.captureScreenshot= | =browsingContext.captureScreenshot= |
 | devtools | =devtools= | target's =devtoolsFrontendUrl= | unsupported (capability) |
 | input focus | compositor focus | Wayland focus | Wayland focus |
+
+WebKit and Ladybird are deliberately absent from that table: WebKit's
+adapter maps to WebKitGTK's C API (load, evaluate, find, print,
+inspector, content filters) and Ladybird's maps to the W3C WebDriver
+subset.  Neither pretends to be CDP or BiDi; the renderer interface is
+the only thing they share.
 
 What we intentionally do differently from Nyxt:
 
@@ -1133,10 +1517,18 @@ What we intentionally do differently from Nyxt:
 | X11-only users blocked | medium | medium | nested compositor runs on X11; document Wayland-first |
 | Engine version drift | high | medium | probe at startup; minimum versions; CI matrix; user-visible doctor |
 | Packaging engines is fragile | medium | medium | depend on system engines; no bundle; Flatpak portal plan |
+| WebKitGTK 6.0 availability and API churn | medium | medium | optional dependency; helper isolated; WebDriver fallback; pin version after M9 |
+| WebKit helper surface/IME/inspector mapping | medium | medium | M9 spike; private IPC announces the surface; inspector as a compositor surface |
+| Ladybird instability and thin WebDriver | high | medium | experimental label; pinned version; capability probe; non-blocking CI; not 1.0 |
+| Four-engine maintenance burden | high | high | one renderer interface; adapter crates; capability tests; no engine conditionals in the core |
+| Experimental engine security posture | medium | high | not the default; first-use warning; unprivileged; no credentials by default |
+| A post-1.0 engine forces a core change | medium | high | ADR first; if it does, the renderer interface was wrong; do not ship that engine |
 
 * 16. Open questions and spikes
 
-These must be answered in M0 before the architecture is frozen.
+The M0 questions (1-12) must be answered before the architecture is
+frozen.  The engine-expansion questions (13-19) are answered in the M9
+and M10 spikes; they are recorded now so they are not discovered late.
 
 1. *Smithay on X11 and Wayland hosts:* does a nested compositor window
    work with both Chromium and Firefox clients at 60 fps, including
@@ -1170,6 +1562,26 @@ These must be answered in M0 before the architecture is frozen.
     is reliable in kiosk mode?
 12. *Packaging:* what does Guix need for Smithay/GTK/Guile in one
     store path, and can the host be built reproducibly?
+13. *WebKitGTK API and platform:* is WebKitGTK 6.0 available on the
+    distributions we target, and does its Wayland DMA-BUF, IME,
+    inspector surface and sandbox work inside the nested compositor?
+14. *WebKit helper model:* one helper process per profile with several
+    views, or one per view?  Can the surface be identified over the
+    private IPC instead of a title token?
+15. *WebKit content filters:* does =WebKitUserContentFilterStore=
+    cover the blocklist semantics we need (hosts, regex, per-buffer),
+    or do we need =WebKitWebsiteDataManager= and a second mechanism?
+16. *Ladybird WebDriver:* what does it actually support (screenshot,
+    script, back/forward, window management)?  Pin a version and
+    record the capability matrix as a test fixture.
+17. *Ladybird window:* can its Qt window be chromeless and tiled by the
+    compositor, and how are client-side decorations handled?
+18. *Ladybird security:* how mature are its sandbox and site
+    isolation?  Is it acceptable for untrusted pages in a preview, and
+    what warning do we show?
+19. *Four-engine fit:* does one renderer interface actually fit all
+    four engines without an =if engine == ...= in the core?  If not,
+    revise the interface before M9, not inside it.
 
 * 17. Decision log
 
@@ -1182,14 +1594,22 @@ is the seed.
 | ADR-002 | A nested Wayland compositor hosts engine surfaces | accepted, spike M0 | if spike fails, floating-chrome fallback |
 | ADR-003 | The core is Guile 3 in a separate process | proposed | M0 benchmark vs SBCL |
 | ADR-004 | Host-compiled keymap and direct input routing | accepted | if modes need per-key Lisp |
-| ADR-005 | Chromium via CDP, Gecko via BiDi; no common protocol below our interface | accepted | if BiDi gaps grow |
+| ADR-005 | Chromium via CDP, Gecko via BiDi, WebKit via helper IPC, Ladybird via WebDriver; no common protocol below our interface | accepted | if an engine's gaps grow |
 | ADR-006 | Storage in host SQLite with a typed core API | accepted | if core needs offline storage |
 | ADR-007 | Configuration is Scheme; extensions declare capabilities | accepted | never |
 | ADR-008 | Chrome is a GTK 4 layer-shell client | proposed | M0 spike |
 | ADR-009 | One engine process per profile, many toplevels, title-token mapping | proposed | M0 memory/spike |
 | ADR-010 | Chrome (the browser) state is a declarative diff, not a draw list | accepted | never |
 | ADR-011 | Reader mode is a content script + engine rendering | accepted | never |
-| ADR-012 | Wayland-first; X11 via nested compositor | accepted | after M7 |
+| ADR-012 | Wayland-first; X11 via nested compositor | accepted | after M9 |
+| ADR-013 | WebKitGTK is a native helper process with a private IPC, not WebDriver-only | proposed | M9 spike; WebDriver fallback supported |
+| ADR-014 | Ladybird is a W3C WebDriver renderer, experimental and post-1.0 | proposed | M10; replace with native IPC if it appears |
+| ADR-015 | The libguile boundary is audited and small: no =Scm= in Rust structs, roots protected, every call caught | accepted | never |
+| ADR-016 | One key-spec table is the source of defaults, validation names, starter config and docs | accepted | never |
+| ADR-017 | Large prompt sources are ranked in Rust (fuzzy, debounced, top-N); the core owns sources and actions | accepted | if ranking needs Lisp |
+| ADR-018 | The REPL is an opt-in Unix-socket server; UI calls from its thread marshal to the main loop | accepted | never |
+| ADR-019 | Config reload re-evaluates source, resets the module, and preserves session state | accepted | never |
+| ADR-020 | Four renderers behind one interface; engine-specific code lives only in adapter crates | accepted | M9/M10 if the interface leaks |
 
 * 18. Prior art, and what to take from each
 
@@ -1201,26 +1621,386 @@ is the seed.
 | Emacs EWW | text browser | command model, introspection | rendering text instead of using an engine |
 | Vimium / Tridactyl | WebExtension keyboard layers | hint UX, find UX | being a guest in someone else's browser |
 | Browsh / Carbonyl | engine rendered to a terminal | proof engines can be reused | frame streaming as the main display path |
-| Ladybird / Servo | independent engines | long-term engine diversity | building an engine now |
+| Ladybird / Servo | independent engines | engine diversity; a young engine proves the seam | betting 1.0 on its stability |
 | Smithay / wlroots | compositor libraries | surface composition, input, DRM | writing a full desktop compositor |
 | GTK 4 / layer-shell | toolkit and shell protocol | chrome UI, text, IME, a11y | placing page content in widgets |
-| WebDriver BiDi | cross-browser automation standard | Gecko control plane, future Chromium parity | assuming feature completeness |
+| WebDriver BiDi | cross-browser automation standard | Gecko control plane; WebDriver fallback | assuming feature completeness |
 | CDP | Chromium debug protocol | full Chromium control | coupling the browser API to CDP |
-| WebKitGTK | embeddable engine | a possible third renderer later | making it the only engine |
+| WebKitGTK | embeddable engine with a native API | the third renderer (M9), via a helper | making it the only engine or a build requirement |
+| hittir, vindauga, lambdock, loka, gagn, skyla, balkr, heill | home-grown Rust + Guile programs | the in-process libguile boundary, config language, REPL, release ritual | duplicating their 500-line bridge instead of extracting it (Section 19) |
 
 The most important thing to take from Nyxt is not its code; it is the
 *shape of the user-facing system*: a browser whose behaviour is a
 program you can read, change, and extend while it runs.  The most
 important thing to avoid is Nyxt's constraint of embedding a single
-engine in-process; our compositor is what buys Gecko and Chromium
-without adopting a custom renderer.
+engine in-process; our compositor is what buys Gecko, Chromium,
+WebKitGTK and Ladybird without adopting a custom renderer.
 
-* 19. The first two weeks, concretely
+The strongest prior art for the Rust + Scheme split is not a browser at
+all: it is the family of home-grown GTK/Guile programs in =~/Hacking=.
+Section 19 is that inventory and the rules they paid for.
+
+* 19. Learnings from the ~/Hacking projects: Rust + Scheme
+
+This section is the answer to a practical question: *what has already
+been learned about putting a Rust program and a Scheme program in one
+product?*  The projects in =~/Hacking= are not browsers, but they have
+already paid for the boundary, the configuration language, the REPL,
+the packaging and most of the failure modes.  navigisto should inherit
+the lessons rather than rediscover them.
+
+** 19.1 The inventory
+
+| Project | Shape | What to take for navigisto |
+|---------+-------+----------------------------|
+| vindauga | Rust GTK4 display studio + embedded Guile settings | the canonical =guile=/=sys=/=settings= boundary; config validation; round-trip dump; release script |
+| hittir | Rust GTK4 layer-shell launcher + embedded Guile settings | one =KEY_SPECS= table; diagnostics; includes; live reload; Rust fuzzy scorer; starter config |
+| loka | Rust GTK4 lock screen + embedded Guile settings | a minimal =SchemeValue=; error reporting; packaging recipes |
+| gagn | Rust GTK4 desktop widgets + one Guile runtime for several modules | one runtime, many Scheme modules; theme/config split |
+| skyla | Rust GTK4 wallpaper engine + embedded Guile settings | the same boundary at small scale; file discovery |
+| balkr | Rust GTK4 bar + embedded Guile settings | versioned JSON snapshots; async commands with timeouts; module table |
+| heill, gna, kveld | Rust GTK4/Wayland tools + embedded Guile settings | the same pattern, repeated; evidence it is a pattern and not a one-off |
+| lambdock | Rust/GTK dock + bidirectional libguile, Scheme-defined items, REPL | =scm_c_define_gsubr=/=scm_c_export=; main-loop marshaling; protected procedures; poll budget; REPL server |
+| hygguile + olive-css | Guile SXML -> accessible HTML/CSS | =navigisto:= internal pages rendered by the engine; themes |
+| guile-dokgen | docs from a live Guile module | =docs/api= generated from docstrings, and a "no undocumented export" gate |
+| guile-openapi-generator | one schema -> client/server code | the same idea for the host/core IPC and the WebKit helper protocol |
+| kracht | Guile utility library | strings, lists, alists, SQL builders, HTML escaping |
+| maak | a =maak.scm= task file | one gate: =maak ci=; the release ritual |
+| veritas | Guile test framework | Scheme specs, hierarchical reports |
+| sift | Scheme formatter/linter/LSP | formatting and linting in the gate |
+| araneola | Guile HTTP crawler | a reference for Guile HTTP; not a core dependency |
+
+The important observation is not that each project is good.  It is that
+*the same 450-530 line boundary is copied into nine of them*, and the
+variations between the copies are exactly where the bugs live.  That is
+the first lesson navigisto acts on.
+
+** 19.2 The canonical in-process pattern
+
+Every one of =vindauga=, =hittir=, =loka=, =gagn=, =skyla=, =balkr=,
+=heill=, =gna= and =kveld= has this shape:
+
+#+begin_example
+build.rs                 pkg-config guile-3.0 (at least 3.0)
+src/guile/sys.rs         audited extern "C" declarations; Scm is opaque
+src/guile.rs             Guile handle, SchemeValue, catch, load paths
+src/settings.rs          typed decoder: alist -> Rust struct, defaults
+scheme/<app>/config.scm  the settings language (use-modules + (app! ...))
+tests/config.rs          harness = false; real Guile; single thread
+#+end_example
+
+The boundary is deliberately split in two:
+
+- =sys.rs= is the only place that promises a C ABI.  =Scm= is
+  =#[repr(transparent)]= over =*mut c_void=, the field is private, and
+  there is no public constructor.  Every function is a thin safe wrapper
+  that owns pointer conversions, UTF-8 copies, and the true/false
+  conventions.  The module is private to =guile=.
+- =guile.rs= is the only place that owns lifetime and error policy.  A
+  =Guile= handle is created once, is neither =Send= nor =Sync= (a
+  =PhantomData<*mut ()>= makes that a compile error), and converts every
+  value to owned Rust data immediately.  A =Root= protects a value with
+  =scm_gc_protect_object= and unprotects on =Drop=.
+
+=build.rs= is three lines of =pkg-config= and one =rerun-if-changed=.
+The project does not vendor a Guile crate, because no crate tracks the
+ABI it needs; the reviewed declarations are smaller than the trust a
+third-party binding would require.
+
+** 19.3 Boundary rules that are not optional
+
+These are the rules the home projects learned by shipping.  Each one is
+a bug that already happened somewhere.
+
+1. *Guile is global and thread-affine.*  Initialize once, on the main
+   thread.  A guard (=AtomicBool=) turns a second initialization into an
+   error instead of undefined behaviour.  Do not call Guile from a
+   worker thread.  If a REPL runs on its own thread, every call that
+   touches the UI marshals to the main loop (=g_idle_add=); the REPL
+   never touches GTK directly (=lambdock=).
+2. *Never store an =Scm= in a Rust struct.*  Convert to owned data the
+   moment it arrives.  If a value must outlive the call -- a poller
+   procedure, a callback -- protect it with =scm_gc_protect_object= and
+   release it with =scm_gc_unprotect_object= exactly once.  Holding a
+   raw =Scm= across a collection is a use-after-free that looks like a
+   random crash.
+3. *Catch every call that can raise.*  =scm_c_eval_string=,
+   =scm_call_*=, =scm_apply= and a user procedure can all raise.  A
+   Scheme exception must become a Rust =Result= at the boundary; it must
+   never unwind through GTK or a Rust frame.  The projects use
+   =scm_internal_catch= with a body and a handler, and format the
+   handler's arguments so the error names the offending form, not just
+   "it raised".
+4. *Check a public reference before calling it.*  =scm_c_public_ref=
+   answers a null/=#f= sentinel for a name the module does not export.
+   Calling that value raises on the GTK thread, where there is no
+   handler, and the process aborts.  =lambdock= checks every accessor
+   with =scm_procedure_p= and degrades to "no items" rather than
+   crashing.
+5. *Respect the two allocators.*  Guile's =scm_to_utf8_string= returns
+   memory freed with =free=; everything handed to GLib is =g_strdup=ed
+   and freed with =g_free=.  Convert at the boundary and free in the
+   same module, so no caller has to remember which allocator it holds.
+6. *Bound every walk.*  A configuration is user input.  =vindauga= caps
+   an alist or list walk at 4096 items; a circular structure must be an
+   error, not a hang.  The same cap belongs on any evaluation the host
+   performs on a config file.
+7. *Do not confuse =#f= with C's zero.*  =#f= and =#t= are tagged words,
+   not null pointers.  Ask the interpreter for them once, cache them,
+   and compare words.  =scm_symbol_p= returns an =SCM=, not a C
+   boolean; compare it to the false value.
+8. *Accept symbols and strings for names.*  A settings file writes
+   ='dark= or ="dark"= and means the same thing.  Normalize at the
+   boundary; do not make the user learn which one the decoder wanted.
+9. *Use the UTF-8 API with a length.*  =scm_to_utf8_stringn= gives bytes
+   and a length; =scm_to_locale_string= depends on the locale.  Scheme
+   text is UTF-8; the boundary should be too.
+10. *Pick one initialization style.*  If GTK owns the main loop,
+    =scm_init_guile= (vindauga, hittir).  If Guile owns the main loop,
+    =scm_boot_guile= and run GTK inside its callback (=lambdock=).  Do
+    not mix them in one process.
+11. *Set the locale and the text domain.*  =setlocale(LC_ALL, "")=,
+    =bindtextdomain=, =bind_textdomain_codeset=, =textdomain= -- the
+    sibling projects all do this before GTK starts.
+12. *One runtime, many modules.*  =gagn= reads two Scheme modules from
+    one runtime.  A runtime is the process's, not a module's; the
+    settings reader borrows it.  Starting a second runtime to read a
+    second module is a bug.
+
+** 19.4 Two directions of the bridge
+
+*Rust -> Scheme* is the configuration path:
+
+- =scm_c_eval_string= for a source string;
+- =scm_c_public_ref= to resolve a procedure in a module;
+- =scm_call_0/1/2/3= or =scm_apply_0= to call it;
+- a bounded walk of pairs, strings, symbols, numbers and booleans into
+  an owned =SchemeValue= enum; the caller decodes it into a typed
+  struct.
+
+*Scheme -> Rust* is the extension path, and it is where =lambdock= is
+the useful teacher:
+
+- =scm_c_define_gsubr(name, required, optional, rest, function)=
+  registers a Rust =extern "C"= function as a Scheme procedure;
+- =scm_c_resolve_module= + =scm_set_current_module= puts it in the
+  right module, and =scm_c_export= exports it -- defining without
+  switching modules puts the procedure in =(guile-user)=, where the
+  settings module cannot find it;
+- the function returns Guile's "unspecified" value (asked of the
+  interpreter once), not a C null;
+- any work that touches GTK is queued to the main loop and the
+  subroutine returns immediately;
+- a procedure the dock keeps (a poller) is protected, checked with
+  =scm_procedure_p=, and called through =scm_internal_catch= so a
+  broken Scheme callback is a missing reading, not a dead dock.
+
+*Scheme as declarative UI.*  =lambdock='s items are Scheme values with
+=dock-item-*= accessors; Rust reads them and builds widgets.  This is a
+direct model for navigisto's chrome: a mode line, a prompt row, a list
+of completion items or a set of hint badges can be described in Scheme
+and rendered by the GTK client.  The core describes *what*; the chrome
+process owns *how*.
+
+*Rust as a Scheme emitter.*  =vindauga= turns the on-screen layout into
+a profile form (the =layout_as_profile= function), and =hittir= generates a
+complete starter config from its =KEY_SPECS=.  Both round-trip in tests.
+For navigisto this is how =--dump-default-config=, session export,
+bookmark export and keymap export should work: Rust and Scheme agree on
+one textual form, and a test loads what the program dumped.
+
+** 19.5 The configuration language
+
+=hittir= and =vindauga= converge on a design that navigisto should
+adopt almost unchanged:
+
+- *A keyword function is the entry point.*  =(navigisto! #:key
+  value ...)= (or a comparable name).  It is a normal Scheme function,
+  not a DSL parser, so a config can use =apply=, palettes, fragments
+  and computed values.
+- *Repeated calls compose.*  The last write wins.  A palette or a
+  fragment can set a few keys without undoing the rest.  =hittir=
+  overlays explicit pairs over palette pairs; =vindauga= uses an alist
+  and a sentinel =%unset= for "not named".
+- *One home for defaults.*  =hittir='s module deliberately carries no
+  defaults: the Rust =KEY_SPECS= table fills every omitted key, so the
+  default, the starter file, the checker and the decoder cannot drift.
+  =vindauga= carries defaults in Scheme and mirrors them in Rust; that
+  is the version to avoid.
+- *Unknown keys are diagnostics, not failures.*  A file written for a
+  newer navigisto still loads.  Malformed pairs are reported and
+  skipped.  A value of the wrong type leaves that key at its default,
+  or is reported when the name is a closed set (a theme, a mode, a
+  transform).
+- *Closed sets are checked in Scheme.*  A typo such as ='darkk= should
+  say "not one of: auto dark light", not silently use the default.
+  The check lives where the file that made it can be named.
+- *Includes are ordinary Scheme.*  =(navigisto-include "fragment.scm")=
+  resolves relative to the including file, refuses cycles, and reports
+  a missing file as a diagnostic.  A config can be a directory of
+  reusable pieces without a new include syntax.
+- *Diagnostics are data.*  A module collects findings
+  (=hittir-diagnostics=) and the CLI prints them;
+  =--check-config= exits non-zero when there is one.  =--dump-default=
+  writes a starter file from the key table.  =--print-config= prints
+  the resolved values.
+- *Reload is source evaluation.*  Read the file, reset the module,
+  set the config path, evaluate the source.  Do not use =load=: its
+  compiled-copy cache is keyed by a one-second timestamp, and two saves
+  in a second can read yesterday's file.  Disable auto-compilation
+  (=%load-should-auto-compile #f=) so a cold cache does not print a
+  compiler note or write under =~/.cache=.
+- *A failed reload changes nothing.*  Parse and evaluate into a
+  candidate; swap only on success; keep the previous configuration and
+  report the form.  =hittir= watches the file (not its directory) with
+  a =Gio.FileMonitor= and keeps the open query across a reload.
+- *The round trip is a test.*  A dumped config is loaded again and
+  compared; a copied profile is pasted back and compared; a default
+  config is loaded and equals the defaults.
+
+** 19.6 The REPL
+
+=lambdock= is the working example:
+
+- the module imports =(system repl server)=;
+- =make-unix-domain-server-socket= creates the socket and
+  =spawn-server= serves it;
+- the socket starts only when the config enables it, so a production
+  process has no listening REPL by default;
+- it runs on its own thread; the subrs it exposes (=reload-dock!=,
+  =show-launchpad!=, =launchpad-search!=) queue work with
+  =g_idle_add= and return an unspecified value;
+- the socket path is configurable, and a stale socket file is removed
+  before binding.
+
+For navigisto the core *is* Guile, so the REPL is simpler: the core
+starts the server on its own socket and evaluates in the live image.
+The parts to copy are the opt-in default, the socket permissions, the
+path handling, and the rule that a REPL call which changes the UI is
+queued, not executed on the wrong thread.
+
+=guile-dokgen= adds the other half: documentation is extracted from
+the live module, not from source text.  A =dokgen check= that fails on
+an undocumented export is a gate worth having for =navigisto/api=.
+
+** 19.7 Performance lessons
+
+- *Scheme per event is fine; Scheme per frame is not.*  The home
+  projects call Scheme on a timer, on a settings reload, or on a user
+  action.  None of them calls Scheme to paint a frame.  navigisto's
+  input and frame hot paths must stay in Rust and the compositor.
+- *Budget callbacks.*  =lambdock= computes a polls-per-second budget
+  (10/s) from every configured poll interval and warns when a config
+  exceeds it.  A browser needs the same for hooks and timers: a mode
+  that runs a hook on every scroll or every progress event is a mode
+  that must be rate-limited or coalesced.
+- *Debounce and rank in Rust.*  =hittir='s =fuzzy.rs= is a small,
+  pure, tested scorer (word-start and consecutive-run bonuses, a
+  length penalty) with a =best= helper.  A prompt over 100k history
+  rows should not run 100k Scheme predicates per keystroke.  The core
+  provides the rows, the host ranks top-N, debounced; the core renders
+  the result.
+- *Convert once.*  Do not hand a Scheme value back and forth across a
+  call.  Decode to Rust, use it, drop it.  The same applies to the
+  core/host IPC: send a snapshot or a diff, not a cursor into a live
+  object.
+- *Startup is a feature.*  Disable auto-compilation for user config,
+  precompile shipped modules, and lazy-start engines and history.
+  =hittir= and =vindauga= both report a window in well under a second
+  because the config path is cached and the heavy work is deferred.
+- *A GC in another process is a feature.*  The core is a separate
+  process precisely so Guile's collector never pauses the compositor;
+  the home projects run in-process because their UI is idle most of
+  the time.  A browser is not idle.
+
+** 19.8 What navigisto adopts
+
+| Pattern | Learned in | Where it lands |
+|---------+------------+----------------|
+| audited libguile boundary (=sys.rs= + =guile.rs= + =Root= + =catch=) | vindauga, hittir, loka, gagn, skyla, balkr | =host/crates/guile-safe=, shared, reviewed once |
+| one key-spec table for defaults/validation/docs | hittir | =core/navigisto/config.scm= + =config/key-specs.scm= + the host decoder |
+| =--check-config=, =--dump-default-config=, =--print-config= | hittir, vindauga | the CLI in M3 |
+| source-eval reload, reset, file monitor, preserve session | hittir, vindauga | =reload-config= in M3 |
+| includes with cycle detection and diagnostics | hittir | the config module |
+| Rust fuzzy scorer, debounced, top-N | hittir | prompt ranking in the host (M2) |
+| Scheme-defined UI items read by Rust | lambdock | chrome mode line, prompt rows, hint badges |
+| =scm_c_define_gsubr= / =scm_c_export= / main-loop marshaling | lambdock | if the core is embedded, and for host primitives |
+| =(system repl server)= Unix socket, opt-in | lambdock | =navigisto repl= and =C-x C-e= (M3) |
+| poll/event budget | lambdock | hook and timer budgets (M3) |
+| SXML -> HTML internal pages | hygguile, olive-css | =navigisto:= start/error/bookmarks/history pages (M1+) |
+| docs from the live module | guile-dokgen | =docs/api=, undocumented-export gate (M3+) |
+| one schema -> both sides | guile-openapi-generator | IPC and WebKit helper protocol codegen |
+| =maak.scm= gate and release ritual | maak | root task file, version sync, tag, release |
+| real-Guile config tests, single-threaded harness | vindauga, hittir | the config test binary |
+| GTK4 + layer-shell chrome | balkr, hittir, heill | =navigisto-chrome= |
+| release tarball + sha + =gh release= + version agreement | vindauga, hittir | =scripts/release.sh=, M8 |
+| packaging recipes for Guix/Nix/Debian/RPM/Arch/Void | hittir, vindauga | =packaging/= |
+| link ordering and generated resources in =build.rs= | lambdock | the host and chrome build |
+
+** 19.9 What not to copy
+
+- *Nine copies of the same bridge.*  Extract it.  A single crate with
+  one review, one ABI test and one set of allocator rules is cheaper
+  than nine subtly different ones.
+- *Defaults in two languages.*  Pick Scheme or Rust as the home; the
+  other side fills or documents, never redefines.
+- *Guile from arbitrary threads.*  Marshaling is not optional; the
+  =lambdock= subrs exist because of it.
+- *An unprotected =Scm= in a struct.*  It is a crash waiting for a GC.
+- *Calling a public reference without checking it.*  It aborts the
+  process on the GTK thread.
+- *A longjmp across FFI/GTK.*  Catch at the boundary every time.
+- *Allocator roulette.*  Guile's =free= and GLib's =g_free= are not
+  interchangeable.
+- *Auto-compilation in a packaged app.*  It writes to a cache, can go
+  stale, and prints on stderr.
+- *The working directory on the load path.*  A packaged app must not
+  load whatever sits beside the caller; use the installed
+  =share/guile/site/3.0= and an explicit override.
+- *Scheme in the frame loop or on every keystroke.*  It is the one
+  performance mistake that cannot be optimized away later.
+- *WebDriver as the only engine control plane.*  It is right for
+  Ladybird and CI, wrong for WebKit's native APIs and for input.
+
+** 19.10 One crate, not nine copies
+
+The first implementation decision this section forces is small and
+concrete: navigisto gets a =guile-safe= workspace crate before it gets
+a config language.
+
+- It owns the audited =sys.rs= declarations, the opaque =Scm=, the
+  =Root= guard, the =catch= helper, the owned =SchemeValue= enum, the
+  bounded walk, the UTF-8 and allocator conversions, and
+  =scheme_string_literal=.
+- It exposes a handle that is =!Send= and =!Sync= by construction, and
+  a =Result= for every call.
+- It has tests for the pointer ABI, the literal escaping, a caught
+  exception, a bounded list, and a symbol/string round-trip.
+- It is not published.  It is a workspace crate, so the host, the
+  config test binary and any future single-binary mode share one
+  boundary.
+
+If the core stays a separate Guile process (ADR-003), the crate is
+still used by the host's config/REPL tooling and by the tests.  If the
+core is later embedded for latency, the crate is already the only
+place the ABI lives, and that change is an ADR rather than a rewrite.
+
+** 19.11 The lesson that matters
+
+The home projects prove each seam separately: a Rust program can embed
+Guile safely, a Scheme config can be a real language, a REPL can be a
+socket, a GTK chrome can be drawn by a toolkit, and a release can be
+one command.  navigisto is the first project that needs all of them at
+once, plus engines and a compositor.  That is why the seams are
+explicit, versioned and tested: the browser is the composition, and a
+composition is only as good as its least examined boundary.
+
+* 20. The first two weeks, concretely
 
 ** Week 1 -- de-risk
 
 Day 1: create the workspace and the protocol schema; a host binary and
-a core binary that say hello over a Unix socket; =just ci= runs both
+a core binary that say hello over a Unix socket; =maak ci= runs both
 test suites.
 
 Day 2: run Chromium in an existing nested compositor (=cage= or
@@ -1238,11 +2018,15 @@ Verify both engines as clients.
 Day 5: implement the title-token handshake; 100-run determinism test.
 Measure input and frame latency.
 
-Day 6: benchmark core IPC round-trip and event throughput; run the
-same suite against an SBCL sketch if feasible.  Write ADR-003.
+Day 6: benchmark core IPC round-trip and event throughput; extract the
+=guile-safe= boundary from the home projects (one crate, one review,
+its tests), and benchmark a real config load through it.  Write
+ADR-003 and ADR-015.
 
 Day 7: write the M0 task board, the threat model v0, and the
-performance harness contract.  Decide ADR-002/008/009 go/no-go.
+performance harness contract.  Record what WebKitGTK and Ladybird will
+need for M9/M10 (no implementation yet).  Decide ADR-002/008/009
+go/no-go.
 
 ** Week 2 -- walking skeleton
 
@@ -1251,6 +2035,8 @@ performance harness contract.  Decide ADR-002/008/009 go/no-go.
 - Host: view create/destroy, navigate, events, key routing, chrome
   state push, mode line and echo rendering.
 - Chrome: mode line (URL/title/load), echo area, quit key.
+- =guile-safe=: pointer-ABI, escaping, caught-exception, bounded-walk
+  and symbol/string tests pass.
 - Tests: fake renderer for core; Chromium and Firefox smoke e2e.
 - Demo: open a page in either engine, split it, type into it, scroll
   it, quit, restore nothing yet.
@@ -1259,7 +2045,7 @@ Definition of done for the fortnight: the M0 exit criteria in Section
 13, or a written decision that a spike failed and which alternative
 we take.
 
-* 20. Glossary
+* 21. Glossary
 
 - *buffer*: a page (or a browser-owned text buffer) with modes and
   history; the unit a window shows.
@@ -1276,11 +2062,26 @@ we take.
 - *core*: the Guile process that owns browser policy.
 - *host*: the Rust process that owns the compositor, engines, input,
   storage, and IPC.
-- *engine*: a stock Chromium or Firefox process, sandboxed, rendering
-  pages.
+- *engine*: a stock Chromium, Firefox or Ladybird process, or the
+  WebKitGTK helper, each sandboxed, rendering pages.  The old text
+  reader was not an engine.
+- *renderer*: the engine-neutral interface an adapter implements; the
+  core and chrome see only this.
+- *adapter*: the crate that translates one engine's protocol or API
+  into the renderer interface (Chromium, Gecko, WebKit, WebDriver).
+- *helper*: the =navigisto-webkit= GTK process that owns a
+  =WebKitWebView= and speaks the private WebKit protocol.
+- *engine matrix*: the tested table of which engine supports which
+  capability at which version.
+- *key-spec*: one row of the configuration inventory: Scheme name,
+  type, default, clamp and documentation.
+- *SchemeValue*: the owned Rust enum a Scheme value becomes at the
+  libguile boundary; it never borrows from Guile.
 - *surface*: a Wayland object an engine draws into.
 - *capability*: a renderer feature that may or may not exist; the UI
   negotiates it.
+- *experimental engine*: an engine (Ladybird) that is runtime-detected,
+  version-pinned and explicitly labelled; it cannot block 1.0.
 
 * License
 
