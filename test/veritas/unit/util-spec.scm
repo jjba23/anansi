@@ -23,6 +23,7 @@
 
 (define util-test-suite
   (suite "util test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Page Is Split At Its Newlines"
       (assert-equal #:expect '("one" "" "two")
         #:got (string-split-lines "one\n\ntwo")

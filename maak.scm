@@ -27,11 +27,13 @@
   "find . -maxdepth 6 \\( -name target -o -name reports -o -name dist -o -name .git \\) -prune -o -name \"*.scm\" -type f -print0")
 
 (define (test)
-  "Run the browser's tests, which are the veritas specs under test/."
-  (time-machine-manifest-shell
-   (list "guile" "-L" "./scheme" "-L" "./test" "-c"
-         "'((@ (veritas runner) run-tests))'")
-   #:verbose? #t))
+  "Run the browser's tests, which are the veritas specs under test/.
+
+The script is the one the four distribution recipes call, so a red
+check here and a red check in the pipeline are the same check: it
+removes the `.go' a bridge's reused clone may hold and gives the run its
+own cache before the specs are run."
+  (time-machine-manifest-shell (list "./scripts/test.sh") #:verbose? #t))
 
 (define (host)
   "Build the Rust host, which is the mechanism Guile cannot carry."

@@ -58,6 +58,7 @@
 
 (define browse-test-suite
   (suite "browse test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Browsed Page Is A Page And Not Its Source"
       (setup-pages!)
       (init-browser!)

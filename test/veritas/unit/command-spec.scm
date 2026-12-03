@@ -36,6 +36,7 @@ is asserted here is the answer the command was given, not the question."
 
 (define command-test-suite
   (suite "command test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Command Is Registered With Its Documentation"
       (define-command (test-no-arguments)
                       "A command of this suite that takes no arguments."

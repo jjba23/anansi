@@ -41,6 +41,7 @@
 
 (define main-test-suite
   (suite "main test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "The Command Line Reads An Engine And A URL"
       (let ((parsed (parse-arguments '("-e" "mock" "https://one"))))
         (assert-equal #:expect "https://one"

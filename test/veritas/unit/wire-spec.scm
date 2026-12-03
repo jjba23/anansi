@@ -33,6 +33,7 @@
 
 (define wire-test-suite
   (suite "wire test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Request Is A Line Of JSON"
       (let* ((line (wire-request 7 "navigate" (list (cons 'url "https://one"))))
              (request (json-read line)))

@@ -35,6 +35,7 @@
 
 (define hooks-test-suite
   (suite "hooks test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Hook Is Defined Once And Mentioned Again"
       (assert-true (hook-object? (define-hook! 'test-hook "A hook for this suite."))
         #:name "Defining a hook answers with the hook")

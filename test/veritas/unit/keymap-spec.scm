@@ -23,6 +23,7 @@
 
 (define keymap-test-suite
   (suite "keymap test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Key Sequence Is A List Of Keystrokes"
       (assert-equal #:expect '("C-x" "C-f")
         #:got (key-sequence "C-x C-f")

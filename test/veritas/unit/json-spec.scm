@@ -23,6 +23,7 @@
 
 (define json-test-suite
   (suite "json test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "An Object Is Read Into An Alist Of Symbols"
       (assert-equal #:expect '((method . "Page.navigate") (id . 3))
         #:got (json-read "{\"method\":\"Page.navigate\",\"id\":3}")

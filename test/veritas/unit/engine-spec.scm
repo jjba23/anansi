@@ -26,8 +26,18 @@
 (define (contains? text needle)
   (not (eq? #f (string-contains text needle))))
 
+(define (register-mock-pages!)
+  "Register the mock engine with the two pages these tests follow."
+  (register-engine!
+   (make-mock-engine
+    #:pages (list (mock-page "https://one.invalid"
+                             #:title "One" #:html "<p>one</p>")
+                  (mock-page "https://two.invalid"
+                             #:title "Two" #:html "<p>two</p>")))))
+
 (define engine-test-suite
   (suite "engine test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "An Engine Is Registered By Its Name"
       (register-engine! (make-mock-engine
                          #:pages (list (mock-page "https://one.invalid"
@@ -48,6 +58,7 @@
           #:name "And it cannot take a screenshot")))
 
     (test "A Page Is Drawn By The Engine"
+      (register-mock-pages!)
       (let* ((session (engine-start 'mock))
              (drawn (session-navigate! session "https://one.invalid")))
         (assert-true (page? drawn)
@@ -61,6 +72,7 @@
           #:name "The buffer knows the URL it was drawn from")))
 
     (test "History Is Kept By The Engine"
+      (register-mock-pages!)
       (let* ((session (engine-start 'mock #:width 40))
              (two (begin (session-navigate! session "https://one.invalid")
                     (session-navigate! session "https://two.invalid"))))
@@ -74,6 +86,7 @@
             #:name "And going forward draws it again"))))
 
     (test "A Page That Is Not A Page Says So"
+      (register-mock-pages!)
       (let* ((session (engine-start 'mock))
              (drawn (session-navigate! session "not a url at all" #:width 40)))
         (assert-true (page? drawn)

@@ -71,7 +71,8 @@ keymap that stopped following the browser's keys."
          (keymap (if (and inherited empty?)
                    (mode-keymap inherited)
                    (or keymap (make-keymap))))
-         (mode (make-mode name keymap line-format name parent)))
+         (hook (string->symbol (format #f "~a-hook" name)))
+         (mode (make-mode name keymap line-format hook parent)))
     (hash-set! *major-modes* name mode)
     mode))
 

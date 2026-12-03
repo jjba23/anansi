@@ -115,7 +115,12 @@
 DIRECTION is `'vertical' for one above the other, as `C-x 2' does, or
 `'horizontal' for one beside the other, as `C-x 3' does.  The new window
 shows WINDOW's buffer at the same point unless BUFFER says otherwise,
-because a split keeps the page that was being read."
+because a split keeps the page that was being read.
+
+A split of a split divides its first window, which is what makes
+`C-x 3' twice three windows rather than one split of two: the tree has
+no selected leaf, and the first one is the window the split itself is
+about."
   (if (window-leaf? window)
     (%make-window #f 0 1
                   (list window
@@ -124,7 +129,10 @@ because a split keeps the page that was being read."
                                    (window-point window)
                                    (window-start window)))
                   direction 1/2)
-    window))
+    (let ((children (window-children window)))
+      (with-node window
+                 (window-split (car children) direction #:buffer buffer)
+                 (cadr children)))))
 
 (define (window-delete window target)
   "Return WINDOW's tree with TARGET removed, or #f when TARGET is all of it.

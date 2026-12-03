@@ -32,6 +32,7 @@
 
 (define (page-mode-spec-suite)
   (suite "mode test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Major Mode Is Defined By Its Name"
       (assert-true (not (not (major-mode? 'page-mode)))
         #:name "The mode is found after it was defined")

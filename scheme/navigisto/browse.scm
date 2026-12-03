@@ -161,6 +161,10 @@ the HTML here would replace the page with the page's source."
     (buffer-local! buffer 'navigisto-engine (navigisto-engine))
     (unless (eq? (buffer-major-mode buffer) 'navigisto-mode)
       (enable-mode! buffer 'navigisto-mode))
+    ;; A page is read from its first line, so a fresh page starts at the
+    ;; start: the point the engine left at the end is where the page was
+    ;; written, not where a person begins reading it.
+    (buffer-point! buffer 0)
     buffer))
 
 (define (normalize-url url)

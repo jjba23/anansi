@@ -34,6 +34,7 @@
 
 (define window-test-suite
   (suite "window test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Window Shows A Buffer"
       (let ((window (leaf 'test-one)))
         (assert-true (window-leaf? window)

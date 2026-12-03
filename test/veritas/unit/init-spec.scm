@@ -23,6 +23,7 @@
 
 (define init-test-suite
   (suite "init test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Local Page Is Opened With The File Engine"
       (assert-equal #:expect 'file #:got (default-engine "/tmp/one.html")
         #:name "A path is a file")

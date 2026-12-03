@@ -274,9 +274,25 @@ a raw-text element, `(text TEXT)` for a `<' that is not markup, and
       (cons (list (car frame) (cadr frame) (cons text (caddr frame)))
             (cdr stack)))))
 
+;; The block elements that end a paragraph.  HTML says an open `p' is
+;; closed by the next one of these, which is why `<p>one<p>two' is two
+;; paragraphs and not a paragraph holding another.
+(define *closes-paragraph*
+  '(address article aside blockquote div dl fieldset figcaption figure
+            footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p
+            pre section table ul))
+
+(define (close-open-paragraph stack tag)
+  "Return STACK with an open paragraph closed before TAG opens."
+  (if (and (memq tag *closes-paragraph*)
+        (pair? stack)
+        (eq? (car (car stack)) 'p))
+    (close-top stack)
+    stack))
+
 (define (push-open stack tag attributes)
   "Return STACK with the element TAG opened."
-  (cons (list tag attributes '()) stack))
+  (cons (list tag attributes '()) (close-open-paragraph stack tag)))
 
 (define (close-top stack)
   "Return STACK with the frame that is open closed into the one below it."

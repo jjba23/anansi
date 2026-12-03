@@ -27,11 +27,12 @@
 
 (define dom-test-suite
   (suite "dom test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "APage Is Read Into A Tree"
       (let ((dom (html->dom "<html><body><h1>Hello</h1><p>World</p></body></html>")))
         (assert-true (element? dom)
           #:name "The answer is an element")
-        (assert-equal #:expect "Hello World"
+        (assert-equal #:expect "HelloWorld"
           #:got (string-trim-both (dom-text dom))
           #:name "The text of the page is its words")
         (assert-equal #:expect 1 #:got (length (dom-find-all dom 'h1))

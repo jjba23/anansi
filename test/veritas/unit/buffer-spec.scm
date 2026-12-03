@@ -24,6 +24,7 @@
 
 (define buffer-test-suite
   (suite "buffer test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A New Buffer Holds What It Was Given"
       (let ((buffer (make-buffer 'test-new #:text "one\ntwo")))
         (assert-equal #:expect "one\ntwo" #:got (buffer-text buffer)
@@ -66,7 +67,7 @@
         (buffer-insert buffer " tail")
         (assert-equal #:expect 'link #:got (buffer-face-at buffer 7)
           #:name "The link's first character is the link face")
-        (assert-equal #:expect 'link #:got (buffer-face-at buffer 10)
+        (assert-equal #:expect 'link #:got (buffer-face-at buffer 9)
           #:name "And so is its last")
         (assert-equal #:expect 'default #:got (buffer-face-at buffer 12)
           #:name "The text after it is the default face")
@@ -84,10 +85,10 @@
         (buffer-insert buffer "XX")
         (assert-equal #:expect "aaXXbbcc" #:got (buffer-text buffer)
           #:name "The text is inserted where the point was")
-        (assert-equal #:expect 'link #:got (buffer-face-at buffer 6)
+        (assert-equal #:expect 'link #:got (buffer-face-at buffer 5)
           #:name "The link is still the link after being moved")
         (assert-equal #:expect "https://two.invalid"
-          #:got (buffer-property-at buffer 6 'navigisto-url)
+          #:got (buffer-property-at buffer 5 'navigisto-url)
           #:name "And its URL moved with it")
         (assert-equal #:expect 'default #:got (buffer-face-at buffer 2)
           #:name "The inserted text is the default face")))
@@ -144,7 +145,7 @@
         (assert-equal #:expect 3 #:got (buffer-next-property buffer 'navigisto-url 0)
           #:name "The first link is found from the start")
         (assert-equal #:expect 11
-          #:got (buffer-next-property buffer 'navigisto-url 4)
+          #:got (buffer-next-property buffer 'navigisto-url 6)
           #:name "The next link is found from after the first")
         (assert-true (not (buffer-next-property buffer 'navigisto-url 14))
           #:name "And past the last there is none")

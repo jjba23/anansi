@@ -22,6 +22,7 @@
 
 (define faces-test-suite
   (suite "faces test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Face Is Its Attributes"
       (assert-equal #:expect "1" #:got (face-sgr 'bold)
         #:name "A bold face is the bold attribute")

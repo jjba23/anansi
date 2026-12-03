@@ -51,6 +51,7 @@
 
 (define render-test-suite
   (suite "render test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "Indentation Is Not The Page"
       (assert-equal #:expect "one two"
         #:got (plain "<p>\n  one\n  two\n</p>")

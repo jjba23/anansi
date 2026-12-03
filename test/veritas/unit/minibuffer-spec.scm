@@ -48,6 +48,7 @@ what is asserted, and the answer is what is left."
 
 (define minibuffer-test-suite
   (suite "minibuffer test suite"
+    #:shuffle? #f #:concurrent? #f
     (test "A Prompt Is Answered From The Input Port"
       (assert-equal #:expect "typed answer"
         #:got (answer-with "typed answer\n"
