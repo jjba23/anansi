@@ -16,8 +16,11 @@
        "guile-veritas"
        "rust"
        "rust:cargo"
-       "rust:rustfmt"
-       "rust:clippy"
+       ;; rustfmt and clippy are the `tools' output of the Rust
+       ;; package, not outputs of their own: a `rust:rustfmt' output is
+       ;; one the package has never had, and a manifest naming it is a
+       ;; shell that does not load.
+       "rust:tools"
        "git"
        ;; The formatter, linter and task runner the tree is written to
        ;; pass, pinned by the same channel the rest of this list is:
