@@ -138,6 +138,8 @@ reads, and a pipeline that piped it would pipe a page's source."
 "
   (init-browser! #:engine engine #:url url)
   (ensure-engine! engine)
+  (unless url
+    (navigisto-message "C-x C-f opens a URL"))
   ;; A terminal that was interrupted, or that reached its end, is a browser
   ;; that closes its engine too: an engine left running after `ui-run'
   ;; would be a process the next browser finds on its port.

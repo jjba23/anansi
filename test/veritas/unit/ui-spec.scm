@@ -44,6 +44,23 @@
 (define ui-test-suite
   (suite "ui test suite"
     #:shuffle? #f #:concurrent? #f
+    (test "A Browser With No Page Draws Its Start"
+      (let ((page (navigisto-session))
+            (tree (navigisto-frame)))
+        (dynamic-wind
+          (lambda ()
+            (navigisto-session! #f)
+            (navigisto-frame! #f))
+          (lambda ()
+            (let ((drawn (draw (navigisto-frame))))
+              (assert-true (contains? drawn "C-x C-f")
+                #:name "The start says how to open a URL")
+              (assert-true (contains? drawn "*navigisto*")
+                #:name "And the frame has a buffer to show")))
+          (lambda ()
+            (navigisto-session! page)
+            (navigisto-frame! tree)))))
+
     (test "A Frame Is Drawn From Its Window's Rectangle"
       (let* ((buffer (make-buffer 'ui-test #:text "one\ntwo"))
              (frame (make-window buffer))

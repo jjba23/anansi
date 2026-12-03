@@ -79,10 +79,26 @@
   (set! *session* session)
   session)
 
+(define (navigisto-start-buffer)
+  "Return the buffer a browser with no page shows.
+
+A browser that refused to draw before its first page would be a terminal
+that showed a backtrace where a person expected the keys that open one."
+  (make-buffer '*navigisto*
+               #:text "navigisto -- an Emacs-like browser
+
+C-x C-f   open a URL
+C-x C-r   open a file
+M-x       run a command
+"))
+
 (define (navigisto-frame)
   "Return the window tree the browser draws, making it on first use."
   (if (or (not *frame*) (not (window? *frame*)))
-    (begin (set! *frame* (make-window (navigisto-buffer))) *frame*)
+    (begin (set! *frame*
+                 (make-window (or (navigisto-buffer)
+                                (navigisto-start-buffer))))
+      *frame*)
     *frame*))
 
 (define (navigisto-frame! frame)
