@@ -40,6 +40,7 @@
   #:use-module (navigisto minibuffer)
   #:use-module (navigisto mode)
   #:use-module (navigisto prompt)
+  #:use-module (navigisto tab)
   #:use-module (navigisto theme)
   #:use-module (navigisto util)
   #:use-module (navigisto window)
@@ -65,6 +66,11 @@
             gui-window-ops
             gui-mode-line-ops
             gui-echo-ops
+            gui-page-area
+            gui-panel-width
+            gui-panel-first
+            gui-tab-ops
+            gui-select-tab-at!
             gui-completion-ops
             gui-line-pieces
             gui-caret-ops
@@ -468,6 +474,65 @@ still being read for."
                                                       'mode-line)))))
                      shown (iota room)))))))
 
+;;; ---- The panel of tabs ------------------------------------------------------
+;;;
+;;; The tree of tabs is drawn down the left of the frame, one row to a tab, a
+;;; branch to a child.  A person with forty tabs reads the dozen around the one
+;;; they are in, so the panel is a window on the tree and not the whole tree:
+;;; the tabs are the reading and the panel is what is visible of it.
+
+(define (gui-panel-width cols)
+  "Return how many columns the panel of tabs takes, 0 when it is not shown.
+
+The page keeps at least twenty-four columns: a panel that squeezed the page
+into a column would be a panel a person had to turn off to read."
+  (if (navigisto-tabs-visible)
+    (max 0 (min (navigisto-tab-width) (- cols 24)))
+    0))
+
+(define (gui-panel-first rows)
+  "Return the first tab the panel shows, keeping the current tab in view."
+  (let* ((lines (tab-lines))
+         (visible (max 1 rows))
+         (current (or (tab-index (navigisto-current-tab)) 0)))
+    (max 0 (min (- current (quotient visible 2))
+                (max 0 (- (length lines) visible))))))
+
+(define* (gui-tab-ops #:key (panel-width 24) (rows 24))
+  "Return the entries that draw the panel of tabs, PANEL-WIDTH by ROWS.
+
+The row of the tab being read is filled rather than written, the way a mode
+line is: a tree of tabs with no mark on the one that is open is a tree a
+person has to guess about."
+  (let* ((lines (tab-lines))
+         (visible (max 1 rows))
+         (first (gui-panel-first visible))
+         (rest (drop lines (min first (length lines))))
+         (shown (take rest (min visible (length rest))))
+         (current (navigisto-current-tab))
+         (background (or (alist-ref (theme-face-style 'default) 'background #f)
+                       (theme-background)))
+         (chosen (or (alist-ref (theme-face-style 'mode-line) 'background #f)
+                   (theme-border)))
+         (dark (mix-color background (theme-foreground) 0.12)))
+    (append
+     (list (gui-fill-op 0 0 panel-width rows dark))
+     (append-map
+      (lambda (line index)
+        (let* ((tab (car line))
+               (depth (cadr line))
+               (last? (caddr line))
+               (branch (string-append (make-string (* 2 depth) #\space)
+                                      (if last? "└─" "├─")))
+               (title (truncate-string (tab-title tab)
+                                       (max 1 (- panel-width (string-length branch) 1))))
+               (text (pad-string (format #f "~a ~a" branch title) panel-width)))
+          (if (eq? tab current)
+            (list (gui-fill-op 0 index panel-width 1 chosen)
+                  (gui-text-op 0 index (list (list text 'mode-line)) #f))
+            (list (gui-text-op 0 index (list (list text 'default)))))))
+      shown (iota (length shown))))))
+
 (define* (gui-ops #:key
                   (frame (navigisto-frame))
                   (cols *cols*)
@@ -481,13 +546,22 @@ The frame's own background is the colour of a separator, and every window
 fills its rectangle with the page's: what is left unpainted is the line
 between two windows, which is the one thing a frame has that a page does
 not."
-  (let* ((page-width (max 1 (- cols 1)))
+  (let* ((panel (gui-panel-width cols))
+         (page-x (if (> panel 0) (+ panel 1) 0))
+         (page-width (max 1 (- cols 1 page-x)))
          (page-height (max 1 (- rows 2)))
          (windows (window-list frame))
-         (rectangles (window-layout frame 0 0 page-width page-height))
+         (rectangles (window-layout frame page-x 0 page-width page-height))
          (buffer (and selected (window-buffer selected))))
     (list->vector
      (append
+      (if (> panel 0)
+        (append (gui-tab-ops #:panel-width panel #:rows page-height)
+                ;; The column between the panel and the page is the frame's
+                ;; own colour, which is what separates two readings that are
+                ;; not the same reading.
+                (list (gui-fill-op panel 0 1 page-height (theme-border))))
+        '())
       (append-map
        (lambda (window rectangle)
          (match rectangle
@@ -551,6 +625,17 @@ page that had not changed."
       (navigisto-width! width)
       (navigisto-refit!))))
 
+(define (gui-page-area)
+  "Return `(x width height)': where the page is drawn, and how big it is.
+
+The panel of tabs is the frame's and the page is what is left of it: one
+place computes that, so a click, a wheel and the drawing cannot disagree
+about where the page starts."
+  (let ((panel (gui-panel-width *cols*)))
+    (list (if (> panel 0) (+ panel 1) 0)
+          (max 1 (- *cols* 1 (if (> panel 0) (+ panel 1) 0)))
+          (max 1 (- *rows* 2)))))
+
 (define (gui-select-window-at! col row)
   "Make the window at COL and ROW the one a command acts on, and return it.
 
@@ -558,9 +643,10 @@ A frame of four windows has four pages in it, and a wheel that scrolled the
 window the point happened to be in would be a wheel that moved a page the
 person was not looking at."
   (let* ((frame (navigisto-frame))
-         (rectangles (window-layout frame 0 0
-                                    (max 1 (- *cols* 1))
-                                    (max 1 (- *rows* 2))))
+         (area (gui-page-area))
+         (rectangles (window-layout frame (car area) 0
+                                    (cadr area)
+                                    (caddr area)))
          (hit (gui-window-at rectangles col row)))
     (when hit
       (navigisto-selected-window! (car hit)))
@@ -625,15 +711,16 @@ after it."
     (min (+ start (max 0 (- col x))) end)))
 
 (define (gui-point-at! col row)
-  "Put the point where COL and ROW of the frame were clicked, and follow a link.
+  "Put the point where COL and ROW of the page were clicked, and follow a link.
 
 Clicking a link opens it, which is what a person who clicked a link meant;
 clicking anywhere else puts the point there, which is what a person who
 clicked a word meant."
   (let* ((frame (navigisto-frame))
-         (rectangles (window-layout frame 0 0
-                                    (max 1 (- *cols* 1))
-                                    (max 1 (- *rows* 2))))
+         (area (gui-page-area))
+         (rectangles (window-layout frame (car area) 0
+                                    (cadr area)
+                                    (caddr area)))
          (hit (gui-window-at rectangles col row)))
     (when hit
       (match hit
@@ -649,15 +736,31 @@ clicked a word meant."
            (when url (browse-url url))
            url))))))
 
-(define (gui-click! event)
-  "Do what a click at COL and ROW asks for: put the point, or move the page.
+(define (gui-select-tab-at! row)
+  "Make the tab the panel draws at ROW the one that is read, and return it.
 
-A click on the scrollbar is a click on the page's place in the window, and a
-click anywhere else is a click on a character of it."
+The panel is a list of the tree, so a row of it is a tab: a click is the same
+thing as the key that reads it, and the panel is not a second way of choosing
+a tab that could choose a different one."
+  (let* ((first (gui-panel-first (max 1 (- *rows* 2))))
+         (tab (navigisto-tab-index-at (+ row first))))
+    (when tab
+      (command-execute 'navigisto-select-tab tab))
+    (and tab (tab-current))))
+
+(define (gui-click! event)
+  "Do what a click at COL and ROW asks for: read a tab, the page, or its place.
+
+A click on the panel is a click on a tab, a click on the scrollbar is a click
+on the page's place in the window, and a click anywhere else is a click on a
+character of it."
   (let ((col (json-ref* event 'col 0))
         (row (json-ref* event 'row 0))
-        (button (json-ref* event 'button 1)))
+        (button (json-ref* event 'button 1))
+        (panel (gui-panel-width *cols*)))
     (cond ((not (equal? button 1)) #f)
+          ((and (> panel 0) (< col panel))
+           (gui-select-tab-at! row))
           ((>= col (- *cols* 1))
            (command-execute 'navigisto-scroll-to-row
                             (max 0 (min row (- *rows* 3)))))
@@ -676,9 +779,19 @@ click anywhere else is a click on a character of it."
                           (json-ref* event 'rows *rows*))
              (loop '()))
             ((eq? kind 'scroll)
-             (gui-select-window-at! (json-ref* event 'col -1)
-                                    (json-ref* event 'row -1))
-             (gui-scroll! (json-ref* event 'dy 0))
+             (let ((col (json-ref* event 'col -1))
+                   (dy (json-ref* event 'dy 0))
+                   (panel (gui-panel-width *cols*)))
+               (if (and (> panel 0) (>= col 0) (< col panel))
+                 ;; The wheel over the panel walks the tree rather than
+                 ;; scrolling it: a list of tabs that only moved up and down
+                 ;; would make a person hunt for the tab they wanted.
+                 (command-execute (if (< dy 0)
+                                    'navigisto-previous-tab
+                                    'navigisto-next-tab))
+                 (begin
+                   (gui-select-window-at! col (json-ref* event 'row -1))
+                   (gui-scroll! dy))))
              (loop sequence))
             ((eq? kind 'mouse)
              (gui-click! event)

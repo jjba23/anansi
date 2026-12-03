@@ -191,7 +191,7 @@ are two different messages and not one #f."
                       "the engine gave no reason"
                       (car args))))))
 
-(define* (session-request! session method params #:key (width 80))
+(define* (session-request! session method params #:key (width 80) (buffer #f))
   "Send METHOD with PARAMS on SESSION, draw the page, and return it.
 
 A call that failed answers a page that says why, because a browser that
@@ -199,7 +199,8 @@ could not report a failure would be a browser that showed a blank window
 and no reason for it.  The page is drawn here and not by `page-buffer!',
 so that a navigate, a reload and a back are one drawing rather than
 three, and so that a buffer is never filled with a page's source."
-  (let* ((attempt (session-attempt! session method params))
+  (let* ((buffer (or buffer (session-buffer session)))
+         (attempt (session-attempt! session method params))
          (ok? (car attempt))
          (value (cdr attempt))
          (drawn (if ok?
@@ -211,18 +212,18 @@ three, and so that a buffer is never filled with a page's source."
                                        "the page")
                                      (or value
                                        "it gave no reason"))))))
-    (render-into-buffer! (session-buffer session) (page-html drawn)
+    (render-into-buffer! buffer (page-html drawn)
                          #:width width
                          #:base-url (or (page-url drawn) ""))
-    (buffer-local! (session-buffer session) 'navigisto-url
+    (buffer-local! buffer 'navigisto-url
                    (page-url drawn))
-    (buffer-local! (session-buffer session) 'navigisto-title
+    (buffer-local! buffer 'navigisto-title
                    (page-title drawn))
-    (buffer-local! (session-buffer session) 'navigisto-source
+    (buffer-local! buffer 'navigisto-source
                    (page-html drawn))
     drawn))
 
-(define* (session-navigate! session url #:key (width 80))
+(define* (session-navigate! session url #:key (width 80) (buffer #f))
   "Fetch URL in SESSION, draw it, and return the page.
 
 The page is drawn as it arrives and not when it is scrolled to, because a
@@ -230,20 +231,20 @@ browser whose first window is empty until a key is pressed is a browser
 that looks broken to the person who opened it."
   (session-request! session "navigate"
                     (list (cons 'url url) (cons 'width width))
-                    #:width width))
+                    #:width width #:buffer buffer))
 
-(define* (session-reload! session #:key (width 80))
+(define* (session-reload! session #:key (width 80) (buffer #f))
   "Fetch the page SESSION holds again, and return the page."
   (session-request! session "reload" (list (cons 'width width))
-                    #:width width))
+                    #:width width #:buffer buffer))
 
-(define* (session-back! session #:key (width 80))
+(define* (session-back! session #:key (width 80) (buffer #f))
   "Go back in SESSION's history, and return the page."
-  (session-request! session "back" '() #:width width))
+  (session-request! session "back" '() #:width width #:buffer buffer))
 
-(define* (session-forward! session #:key (width 80))
+(define* (session-forward! session #:key (width 80) (buffer #f))
   "Go forward in SESSION's history, and return the page."
-  (session-request! session "forward" '() #:width width))
+  (session-request! session "forward" '() #:width width #:buffer buffer))
 
 (define (session-execute! session script)
   "Run SCRIPT in SESSION's page, and answer whether it worked and its value."

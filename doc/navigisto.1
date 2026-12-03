@@ -1,4 +1,4 @@
-.TH NAVIGISTO 1 "2026-12-03" "navigisto 0.2.0" "User Commands"
+.TH NAVIGISTO 1 "2026-12-03" "navigisto 0.3.0" "User Commands"
 .SH NAME
 navigisto \- an Emacs-like browser whose engine is a choice, not a fact
 .SH SYNOPSIS
@@ -81,6 +81,22 @@ Go to the first or the last line of the page.
 .TP
 .B C\-x 2 ", " C\-x 3
 Split the frame into one window above the other, or two side by side.
+.TP
+.BR C\-x " " t " " n ", " C\-x " " t " " k
+Open a tab as a child of this page, or close the tab being read.  A closed
+tab gives its children to the page above it.
+.TP
+.BR C\-x " " t " " o ", " C\-x " " t " " p
+Read the next or the previous tab of the tree.
+.TP
+.BR C\-x " " t " " c
+Open the link at the point in a new tab, a child of this page.
+.TP
+.BR C\-x " " t " " t
+Show the panel of tabs, or hide it.
+.TP
+.BR C\-x " " C\-b
+Ibuffer: the list of buffers, with marks, sorting and visiting.
 .TP
 .B C\-x o ", " C\-x 0 ", " C\-x 1
 Move to the next window, remove this one, or remove every other one.

@@ -1,7 +1,34 @@
 #+title: navigisto NEWS
 #+author: Josep Bigorra
 
-* 0.2.0
+* 0.3.0
+
+** Tabs
+
+- Tabs are drawn down the left of the frame as the tree they are: a page
+  opened in a new tab is the child of the page it was opened from, and a
+  closed tab gives its children to the page above it.  `C-x t n` opens a
+  tab, `C-x t k` closes one, `C-x t o` and `C-x t p` walk the tree, `C-x t c`
+  opens the link at the point as a child of this page, and `C-x t t` hides or
+  shows the panel.
+- A tab is a buffer.  The panel, the mode line and the list of buffers are
+  three views of the same thing, a tab keeps the line it was read to, and a
+  page is named by its title rather than by its number.
+- A tab's history is its own: going back draws the page that was read, from
+  the source kept in the buffer, so it is instant and it never sends a person
+  in one tab to a page they read in another.
+- The mouse is the same commands: a click on a tab reads it, and the wheel
+  over the panel walks the tree.
+
+** ibuffer
+
+- `C-x C-b` is ibuffer: every buffer with its name, the tab it is in, its
+  size, its mode and its URL.  `n` and `p` move, `RET` reads the buffer the
+  line names, `o` reads it beside the page, `d` and `u` mark and unmark for
+  deletion, `x` deletes what is marked, `s` sorts by the next column, `g`
+  draws the list again and `q` goes back to the page.
+- A line of the list carries the buffer it names, so a command acts on what
+  is under the point and not on what is at the same place on the screen.
 
 ** The window
 

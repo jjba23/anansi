@@ -51,6 +51,11 @@ URL of a page is on the mode line under it.  The keys are Emacs's:
 | =C-x C-==, =C-x C--=, =C-x C-0= | zoom in, out, and back |
 | =C-x r m=, =C-x r b= | bookmark the page, jump to a bookmark |
 | =C-h f=, =C-h k= | what a command does, what a key runs |
+| =C-x t n=, =C-x t k= | open a tab, close the tab |
+| =C-x t o=, =C-x t p= | the next and the previous tab of the tree |
+| =C-x t c= | open the link at the point in a child tab |
+| =C-x t t= | hide or show the panel of tabs |
+| =C-x C-b= | ibuffer: the list of buffers |
 | =C-x 2=, =C-x 3= | split the frame below, or beside |
 | =C-x o=, =C-x 0=, =C-x 1= | the other window, this one only, all but this one |
 | =C-y= | paste into the minibuffer |
@@ -62,6 +67,13 @@ can do, and a command that is not on a key is still a command.  The
 mouse is the same commands: the wheel scrolls the window it is over, a
 click puts the point where the character was, a click on a link follows
 it, and a click on the scrollbar moves the page.
+
+A tab is a buffer, and the tabs are a tree: a page opened in a new tab is
+the child of the page it came from, the panel down the left draws that tree,
+and a closed tab gives its children to the page above it.  =C-x C-b= is
+ibuffer, which lists every buffer -- name, tab, size, mode, URL -- with
+marks for deletion, a sort that cycles through the columns and a =RET= that
+reads the buffer the line names.
 
 A search is incremental and the match is drawn in its own face, so
 reading a page and looking through it are the same act.  A buffer shown

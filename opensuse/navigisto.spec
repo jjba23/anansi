@@ -9,7 +9,7 @@
 # compiler is needed for.
 
 Name:           navigisto
-Version:        0.2.0
+Version:        0.3.0
 Release:        0
 Summary:        An Emacs-like browser whose engine is a choice, not a fact
 License:        MIT

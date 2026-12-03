@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gtk4",
  "pangocairo",
@@ -683,4 +683,4 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"

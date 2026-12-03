@@ -30,6 +30,17 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-03">
+      <description>
+        <p>
+          Tabs, drawn down the left of the frame as the tree they are: a page
+          opened in a new tab is a child of the page it was opened from.  Every
+          tab is a buffer, and an ibuffer lists them all with the columns that
+          matter -- name, tab, size, mode and URL -- with marks, sorting and
+          visiting.
+        </p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-03">
       <description>
         <p>

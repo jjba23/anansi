@@ -37,6 +37,7 @@
   #:use-module (navigisto mode)
   #:use-module (navigisto prompt)
   #:use-module (navigisto render)
+  #:use-module (navigisto tab)
   #:use-module (navigisto theme)
   #:use-module (navigisto util)
   #:use-module (navigisto window)
@@ -51,6 +52,20 @@
             navigisto-frame!
             navigisto-buffer
             navigisto-current-buffer
+            navigisto-current-tab
+            navigisto-select-tab!
+            navigisto-tabs-visible
+            navigisto-tabs-visible!
+            navigisto-tab-width
+            navigisto-tab-index-at
+            navigisto-history
+            navigisto-history-entries
+            navigisto-history-index
+            navigisto-history-push!
+            navigisto-history-show!
+            navigisto-reset-scroll!
+            navigisto-window-showing
+            navigisto-replace-buffer!
             navigisto-url
             navigisto-title
             navigisto-engine
@@ -149,8 +164,33 @@ M-x       run a command
   frame)
 
 (define (navigisto-buffer)
-  "Return the buffer the page is drawn in, or #f when no page is open."
-  (and *session* (session-buffer *session*)))
+  "Return the buffer of the page the browser shows.
+
+A page is a tab's buffer, and the page a command acts on is the tab the
+window the point is in shows -- so a buffer shown beside the page (a *help*,
+a list of bookmarks) is not the page, and the page stays the page."
+  (let ((tab (tab-current)))
+    (and tab (tab-buffer tab))))
+
+(define (navigisto-current-tab)
+  "Return the tab the selected window shows, or the tab a command acts on."
+  (or (tab-of-buffer (navigisto-current-buffer))
+    (tab-current)))
+
+;;; The panel of tabs is drawn by the window and decided here: how wide it is
+;;; and whether it is shown at all are the browser's, because they are what a
+;;; person's reading is laid out in.
+(define *tabs-visible* (make-parameter #t))
+(define *tab-width* (make-parameter 24))
+
+(define (navigisto-tabs-visible) (*tabs-visible*))
+
+(define (navigisto-tabs-visible! visible)
+  "Show the panel of tabs when VISIBLE is true, and return whether it is."
+  (*tabs-visible* (not (not visible)))
+  (*tabs-visible*))
+
+(define (navigisto-tab-width) (*tab-width*))
 
 (define (navigisto-current-buffer)
   "Return the buffer a command acts on: the one the selected window shows.
@@ -306,12 +346,29 @@ window of a browser that changed engines and left a page behind."
             (window-list (navigisto-frame)))
   (navigisto-frame))
 
+(define (navigisto-window-showing buffer)
+  "Return the windows of the frame that show BUFFER."
+  (filter (lambda (window) (eq? (window-buffer window) buffer))
+          (window-list (navigisto-frame))))
+
+(define (navigisto-replace-buffer! old new)
+  "Show NEW in every window that showed OLD, and return the frame.
+
+A window that went on showing a buffer nobody can reach any more -- the page
+of a tab that was closed -- would be a window with a page no list mentions:
+the reading is the buffer, so a window whose buffer is gone shows the one that
+took its place."
+  (when (and old new (not (eq? old new)))
+    (for-each (lambda (window)
+                (navigisto-window-replace! window (window-set-buffer window new)))
+              (navigisto-window-showing old)))
+  (navigisto-frame))
+
 (define (navigisto-reset-scroll!)
-  "Return every window of the frame to the top of the page it shows."
-  (for-each (lambda (window)
-              (unless (= 1 (window-start window))
-                (navigisto-window-replace! window (window-scroll-to window 1))))
-            (window-list (navigisto-frame)))
+  "Return the selected window to the top of the page it shows."
+  (let ((window (navigisto-selected-window)))
+    (when (and window (not (= 1 (window-start window))))
+      (navigisto-window-replace! window (window-scroll-to window 1))))
   (navigisto-frame))
 
 (define (navigisto-window-height)
@@ -413,31 +470,103 @@ that line and not a different one."
     (set! *session* #f))
   #t)
 
-(define (page-buffer! session page)
-  "Return the buffer of SESSION with PAGE drawn into it.
+(define* (page-buffer! session page #:key (buffer #f))
+  "Return BUFFER with PAGE drawn into it, and make it read as a page.
 
-The buffer's name becomes the engine's name and its locals become the
-page's, which is what makes `M-x list-buffers' say which engine drew
-which page rather than listing four pages called `*page*'.  The text is
-not touched: the engine's session drew it, and a buffer that inserted
-the HTML here would replace the page with the page's source."
-  ;; The page's URL, title and source were already written by the
-  ;; engine's session, and writing them again here would be two owners of
-  ;; one answer: this leaves the engine's name and the mode, which are the
-  ;; browser's.
-  (let ((buffer (session-buffer session)))
-    (buffer-local! buffer 'navigisto-engine (navigisto-engine))
-    (unless (eq? (buffer-major-mode buffer) 'navigisto-mode)
-      (enable-mode! buffer 'navigisto-mode))
-    ;; A page is read from its first line, so a fresh page starts at the
-    ;; start: the point the engine left at the end is where the page was
-    ;; written, not where a person begins reading it.  The frame is told
-    ;; too, because a page opened in a window scrolled to the middle of the
-    ;; page before it would open where nobody could see its beginning.
-    (buffer-point! buffer 0)
-    (navigisto-rebind-buffer! buffer)
+The page itself was drawn into BUFFER by the engine's session, which is what
+makes a page a tab's: the text, the faces, the URL and the title are the
+buffer's, so a tab is a place in the tree and not a second copy of a page.
+What is left for the browser here is the mode and the reading position -- a
+page is read from its first line, not from where the engine left the point."
+  (let ((target (or buffer (session-buffer session)))
+        (page-title-string (page-title page)))
+    (buffer-local! target 'navigisto-engine (navigisto-engine))
+    (unless (eq? (buffer-major-mode target) 'navigisto-mode)
+      (enable-mode! target 'navigisto-mode))
+    ;; A page is called what the page is called: a list of buffers that said
+    ;; `*tab-3*' four times would be a list of four pages nobody could tell
+    ;; apart, and the tab panel would say it too.
+    (when (and page-title-string (not (string-empty? page-title-string)))
+      (buffer-name! target page-title-string))
+    (buffer-point! target 0)
     (navigisto-reset-scroll!)
-    buffer))
+    target))
+
+;;; ---- The history of a page -------------------------------------------------
+;;;
+;;; A tab's history is its buffer's: every page drawn into it keeps its source,
+;;; so going back is drawing a page that was already fetched.  That is what
+;;; makes back instant, and it is what makes it the tab's -- a history shared
+;;; between tabs would send a person in one tab to a page they read in another.
+
+(define (navigisto-history buffer)
+  "Return BUFFER's history as `(entries index)': oldest first, INDEX current."
+  (buffer-local buffer 'navigisto-history (list '() -1)))
+
+(define (navigisto-history-entries buffer)
+  "Return the pages BUFFER's history holds, oldest first."
+  (car (navigisto-history buffer)))
+
+(define (navigisto-history-index buffer)
+  "Return which page of BUFFER's history is being read, -1 when none is."
+  (cadr (navigisto-history buffer)))
+
+(define (navigisto-history-entry buffer)
+  "Return the page of BUFFER's history that is being read, or #f."
+  (let* ((entries (navigisto-history-entries buffer))
+         (index (navigisto-history-index buffer)))
+    (and (>= index 0) (< index (length entries)) (list-ref entries index))))
+
+(define (navigisto-history-push! buffer)
+  "Record the page BUFFER shows as the newest page of its history.
+
+A page fetched again is the page that is already the newest, so it replaces
+it: a reload that appended would be a history of one page read twice."
+  (let* ((entries (navigisto-history-entries buffer))
+         (index (navigisto-history-index buffer))
+         (entry (list (cons 'url (buffer-local buffer 'navigisto-url #f))
+                      (cons 'title (buffer-local buffer 'navigisto-title #f))
+                      (cons 'source (buffer-local buffer 'navigisto-source ""))))
+         (current (and (>= index 0) (< index (length entries))
+                    (list-ref entries index)))
+         (same? (and current
+                  (equal? (alist-ref current 'url #f)
+                          (alist-ref entry 'url #f))
+                  (equal? (alist-ref current 'source "")
+                          (alist-ref entry 'source ""))))
+         (kept (take entries (min (length entries) (+ index 1))))
+         (recorded (if same?
+                     (append (drop-right kept 1) (list entry))
+                     (append kept (list entry)))))
+    (buffer-local! buffer 'navigisto-history
+                   (list recorded (- (length recorded) 1)))
+    entry))
+
+(define (navigisto-history-show! buffer index)
+  "Draw the page BUFFER's history holds at INDEX, and return it.
+
+The page is drawn from the source the history kept, so a page gone back to is
+a page that was read and not a page fetched again: an engine would have to be
+asked, and an engine asked for the page a person has already read is an
+engine that can answer with a different one."
+  (let* ((entries (navigisto-history-entries buffer))
+         (index (max 0 (min index (- (length entries) 1))))
+         (entry (and (pair? entries) (list-ref entries index))))
+    (when entry
+      (let ((source (alist-ref entry 'source ""))
+            (url (alist-ref entry 'url #f))
+            (title (alist-ref entry 'title #f)))
+        (render-into-buffer! buffer source
+                             #:width (navigisto-width)
+                             #:base-url (or url ""))
+        (buffer-local! buffer 'navigisto-url url)
+        (buffer-local! buffer 'navigisto-title title)
+        (buffer-local! buffer 'navigisto-source source)
+        (buffer-local! buffer 'navigisto-history (list entries index))
+        (buffer-point! buffer 0)
+        (navigisto-reset-scroll!)
+        (navigisto-message (format #f "~a" (or url "")))))
+    entry))
 
 (define (normalize-url url)
   "Return URL as the file:// address an engine can be given.
@@ -471,9 +600,14 @@ first engine would overwrite on its next reload."
         (error "navigisto: no such engine" engine))
       (set! *session* session)
       (*engine* engine)))
-  (let ((page (session-navigate! *session* (normalize-url url)
-                                 #:width width)))
-    (page-buffer! *session* page)
+  (let* ((tab (navigisto-current-tab))
+         (buffer (tab-buffer tab))
+         (page (session-navigate! *session*
+                                  (normalize-url url)
+                                  #:width width
+                                  #:buffer buffer)))
+    (page-buffer! *session* page #:buffer buffer)
+    (navigisto-history-push! buffer)
     (navigisto-message
      (format #f "~a: ~a" engine (or (page-url page) url)))
     page))
@@ -532,31 +666,42 @@ bound `g' to nothing would be a settings file that hid the page's key."
 
 (define-command (navigisto-reload buffer)
                 "Fetch the page again and draw it."
-                (interactive (list (navigisto-buffer)))
-                (if (and *session* buffer)
-                  (let ((page (session-reload! *session* #:width (navigisto-width))))
-                    (page-buffer! *session* page)
-                    (navigisto-message
-                     (format #f "reloaded ~a" (or (page-url page) ""))))
-                  (navigisto-message "There is no page to reload.")))
+                (interactive (list (navigisto-current-buffer)))
+                (let* ((buffer (or buffer (navigisto-current-buffer)))
+                       (url (and buffer (buffer-local buffer 'navigisto-url #f))))
+                  (cond ((not (and *session* buffer url))
+                         (navigisto-message "There is no page to reload."))
+                        (else
+                          ;; The engine holds one session, so a reload is a
+                          ;; navigation to the page this tab is on: asking the
+                          ;; engine to reload would reload whichever tab last
+                          ;; drove it.
+                          (let ((page (session-navigate! *session* url
+                                                         #:width (navigisto-width)
+                                                         #:buffer buffer)))
+                            (page-buffer! *session* page #:buffer buffer)
+                            (navigisto-history-push! buffer)
+                            (navigisto-message
+                             (format #f "reloaded ~a" (or (page-url page) ""))))))))
 
 (define-command (navigisto-back buffer)
-                "Go back in the engine's history and draw the page before."
-                (interactive (list (navigisto-buffer)))
-                (if *session*
-                  (let ((page (session-back! *session*)))
-                    (page-buffer! *session* page)
-                    (navigisto-message (format #f "~a" (or (page-url page) "back"))))
-                  (navigisto-message "There is no page to go back from.")))
+                "Go back to the page before this one in the tab's history."
+                (interactive (list (navigisto-current-buffer)))
+                (let* ((buffer (or buffer (navigisto-current-buffer)))
+                       (index (and buffer (navigisto-history-index buffer))))
+                  (if (and index (> index 0))
+                    (navigisto-history-show! buffer (- index 1))
+                    (navigisto-message "There is no page to go back from."))))
 
 (define-command (navigisto-forward buffer)
-                "Go forward in the engine's history and draw the page after."
-                (interactive (list (navigisto-buffer)))
-                (if *session*
-                  (let ((page (session-forward! *session*)))
-                    (page-buffer! *session* page)
-                    (navigisto-message (format #f "~a" (or (page-url page) "forward"))))
-                  (navigisto-message "There is no page to go forward to.")))
+                "Go forward to the page after this one in the tab's history."
+                (interactive (list (navigisto-current-buffer)))
+                (let* ((buffer (or buffer (navigisto-current-buffer)))
+                       (index (and buffer (navigisto-history-index buffer)))
+                       (entries (and buffer (navigisto-history-entries buffer))))
+                  (if (and index (< index (- (length entries) 1)))
+                    (navigisto-history-show! buffer (+ index 1))
+                    (navigisto-message "There is no page to go forward to."))))
 
 (define-command (navigisto-back-history buffer)
                 "Go back, as `l' does in a page."
@@ -839,6 +984,138 @@ screen, and the browser answers the place in the page it drew there."
                   (if command
                     (call-interactively command)
                     (navigisto-message (format #f "No command named ~a." name)))))
+
+;;; ---- Tabs -------------------------------------------------------------------
+;;;
+;;; A tab is a page, and the tabs are a tree: one opened from a page is that
+;;; page's child, which is what makes a search's dozen pages one branch of the
+;;; reading rather than a dozen rows in a list.  Switching tabs is showing a
+;;; buffer in the window the point is in, so a tab and a window and a buffer
+;;; are three names for the same reading and not three mechanisms.
+
+(define (navigisto-remember-scroll!)
+  "Keep the selected window's start in the buffer it shows."
+  (let ((window (navigisto-selected-window)))
+    (when (and window (window-buffer window))
+      (buffer-local! (window-buffer window) 'navigisto-window-start
+                     (window-start window)))))
+
+(define (navigisto-select-tab! tab)
+  "Show TAB's buffer in the window the point is in, and return the buffer.
+
+The window the person leaves keeps where they were reading, so a tab is a
+reading position and not only a page: coming back to a tab is coming back to
+the line it was left on."
+  (when (and (tab? tab) (tab-selectable? tab))
+    (let* ((buffer (tab-buffer tab))
+           (window (navigisto-selected-window))
+           (start (or (buffer-local buffer 'navigisto-window-start 1) 1)))
+      (navigisto-remember-scroll!)
+      (when window
+        (navigisto-window-replace!
+         window
+         (window-scroll-to (window-set-buffer window buffer) start)))
+      (tab-current! tab)
+      (navigisto-reset-highlight!)
+      buffer)))
+
+(define (navigisto-reset-highlight!)
+  "Forget the match a search found, because the buffer it was found in is gone."
+  (navigisto-highlight! #f))
+
+(define (navigisto-tab-index-at line)
+  "Return the tab the panel's LINE names, or #f when it names none."
+  (let ((lines (tab-lines)))
+    (and (>= line 0) (< line (length lines)) (car (list-ref lines line)))))
+
+(define-command (navigisto-new-tab url)
+                "Open a new tab, a child of this one, and read URL in it."
+                (interactive (list (read-url "New tab: " #:default "https://")))
+                (let ((tab (tab-new #:parent (navigisto-current-tab)
+                                    #:select? #t)))
+                  (navigisto-select-tab! tab)
+                  (when (and url (not (string-empty? url)))
+                    (browse-url url))
+                  (navigisto-message (format #f "~a" (tab-title tab)))))
+
+(define-command (navigisto-open-link-in-new-tab url)
+                "Follow the link at the point in a new tab, a child of this one."
+                (interactive
+                 (let ((buffer (navigisto-current-buffer)))
+                   (list (or (and buffer
+                               (buffer-property-at buffer
+                                                   (buffer-point buffer)
+                                                   'navigisto-url))
+                           (read-url "Open in a new tab: "
+                                     #:default "https://")))))
+                (if (and url (not (string-empty? url)))
+                  (let ((tab (tab-new #:parent (navigisto-current-tab)
+                                      #:select? #t)))
+                    (navigisto-select-tab! tab)
+                    (browse-url url))
+                  (navigisto-message "There is no link to open.")))
+
+(define-command (navigisto-close-tab)
+                "Close the tab the point is in."
+                (interactive (list))
+                (let* ((tab (navigisto-current-tab))
+                       (buffer (and tab (tab-buffer tab)))
+                       (next (and tab (tab-close! tab))))
+                  (if next
+                    (begin
+                      ;; Any window that showed the closed page shows the page
+                      ;; that took its place, and then the tab that is read is
+                      ;; the one the point is in.
+                      (navigisto-replace-buffer! buffer (tab-buffer next))
+                      (navigisto-select-tab! next)
+                      (navigisto-message "Tab closed."))
+                    (navigisto-message "This is the only tab."))))
+
+(define-command (navigisto-next-tab)
+                "Read the next tab of the tree."
+                (interactive (list))
+                (let ((tab (tab-next)))
+                  (when tab
+                    (navigisto-select-tab! tab)
+                    (navigisto-message (format #f "~a" (tab-title tab))))))
+
+(define-command (navigisto-previous-tab)
+                "Read the tab before this one of the tree."
+                (interactive (list))
+                (let ((tab (tab-previous)))
+                  (when tab
+                    (navigisto-select-tab! tab)
+                    (navigisto-message (format #f "~a" (tab-title tab))))))
+
+(define-command (navigisto-select-tab tab)
+                "Read the tab at the point of the panel of tabs."
+                (interactive (list (navigisto-tab-index-at 0)))
+                (when tab (navigisto-select-tab! tab)))
+
+(define-command (navigisto-toggle-tabs)
+                "Show the panel of tabs, or hide it."
+                (interactive (list))
+                (navigisto-message
+                 (if (navigisto-tabs-visible!)
+                   (begin (navigisto-tabs-visible! #f) "Tabs hidden.")
+                   (begin (navigisto-tabs-visible! #t) "Tabs shown."))))
+
+(define-command (navigisto-describe-tabs)
+                "Say what the tree of tabs holds, in a *help* buffer."
+                (interactive (list))
+                (let* ((lines (tab-lines))
+                       (written (map (lambda (line)
+                                       (format #f "~a~a~a"
+                                               (make-string (* 2 (cadr line)) #\space)
+                                               (if (caddr line) "└─ " "├─ ")
+                                               (tab-title (car line))))
+                                     lines)))
+                  (navigisto-show-buffer!
+                   (navigisto-buffer-of-text
+                    '*help*
+                    (if (null? written)
+                      "No tabs.\n"
+                      (string-join written "\n"))))))
 
 ;;; ---- Showing another buffer -------------------------------------------------
 ;;;
@@ -1194,6 +1471,14 @@ name, and moving through the page and between the frame's windows."
   (define-key! global-map (kbd "C-x r b") 'navigisto-bookmark-jump)
   (define-key! global-map (kbd "C-h f") 'navigisto-describe-command)
   (define-key! global-map (kbd "C-h k") 'navigisto-describe-key)
+  ;; Tabs: the tree of pages, and the panel that draws it.
+  (define-key! global-map (kbd "C-x t n") 'navigisto-new-tab)
+  (define-key! global-map (kbd "C-x t k") 'navigisto-close-tab)
+  (define-key! global-map (kbd "C-x t o") 'navigisto-next-tab)
+  (define-key! global-map (kbd "C-x t p") 'navigisto-previous-tab)
+  (define-key! global-map (kbd "C-x t c") 'navigisto-open-link-in-new-tab)
+  (define-key! global-map (kbd "C-x t t") 'navigisto-toggle-tabs)
+  (define-key! global-map (kbd "C-x C-b") 'navigisto-ibuffer)
   (define-key! global-map (kbd "C-x 2") 'navigisto-split-window-below)
   (define-key! global-map (kbd "C-x 3") 'navigisto-split-window-right)
   (define-key! global-map (kbd "C-x o") 'navigisto-other-window)

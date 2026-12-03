@@ -39,6 +39,7 @@
             make-buffer
             buffer?
             buffer-name
+            buffer-name!
             buffer-text
             buffer-runs
             buffer-point
@@ -57,6 +58,7 @@
             buffer-modified!
             find-buffer
             get-buffer-create
+            buffer-register!
             buffer-list
             kill-buffer
             current-buffer
@@ -102,7 +104,7 @@ the renderer puts the URL of a link there, which is what `RET' follows."
   (%make-buffer name text runs point mark major-mode minor-modes locals
                 read-only modified)
   buffer?
-  (name buffer-name)
+  (name buffer-name set-buffer-name!)
   (text buffer-text set-buffer-text!)
   (runs buffer-runs set-buffer-runs!)
   (point buffer-point buffer-point!)
@@ -130,16 +132,47 @@ when it is drawn into a window."
                     runs))
                 0 #f major-mode '() '() #f #f))
 
+(define (next-buffer-name name)
+  "Return NAME, or the first NAME<n> nothing is called.
+
+A page called the same as another page is two pages with one name, and a
+list of buffers that showed two lines the same would be a list a person
+could not use to choose between them."
+  (let loop ((count 1))
+    (let* ((candidate (if (= count 1)
+                        (format #f "~a" name)
+                        (format #f "~a<~a>" name count)))
+           (symbol (string->symbol candidate)))
+      (if (find-buffer symbol) (loop (+ count 1)) symbol))))
+
+(define (buffer-name! buffer name)
+  "Call BUFFER NAME, and return it.
+
+A buffer's name is how a person finds it in a list of buffers, so the name of
+a page is the title of the page: a list of four buffers called `*tab 3*' is a
+list of four pages nobody can tell apart."
+  (set-buffer-name! buffer (next-buffer-name name))
+  buffer)
+
 (define (find-buffer name)
   "Return the buffer called NAME, or #f when there is none."
   (find (lambda (buffer) (eq? (buffer-name buffer) name)) *buffers*))
 
+(define (buffer-register! buffer)
+  "Add BUFFER to the list of buffers, and return it.
+
+A buffer made by a caller that did not ask the browser for one -- a tab's
+page, a help buffer -- is a buffer like any other: a list that only knew
+about the buffers it had made itself would be a list a person could not use
+to find the page they were reading."
+  (unless (memq buffer *buffers*)
+    (set! *buffers* (append *buffers* (list buffer))))
+  buffer)
+
 (define (get-buffer-create name)
   "Return the buffer called NAME, making one when there is none."
   (or (find-buffer name)
-    (let ((buffer (make-buffer name)))
-      (set! *buffers* (append *buffers* (list buffer)))
-      buffer)))
+    (buffer-register! (make-buffer name))))
 
 (define (buffer-list)
   "Return every buffer, in the order they were made."

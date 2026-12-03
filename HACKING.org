@@ -12,6 +12,8 @@
 | =scheme/navigisto/gui.scm= | the frame's display list, and the loop that reads keys |
 | =scheme/navigisto/prompt.scm= | the line the minibuffer asks for |
 | =scheme/navigisto/theme.scm= | faces as the colours a window draws |
+| =scheme/navigisto/tab.scm= | the tree of tabs, each one a buffer |
+| =scheme/navigisto/ibuffer.scm= | the list of buffers as a buffer |
 | =xtask/= | the build chores: installing the host |
 | =bin/navigisto= | the executable a person runs |
 | =maak.scm= | =maak test=, =maak fmt=, =maak lint=, =maak host=, =maak release= |
@@ -55,7 +57,17 @@ minibuffer asks for is a module with no window in it at all.
 
 A buffer shown beside the page is a buffer: the commands act on the buffer
 of the window the point is in (=navigisto-current-buffer=), so =*help*=, the
-bookmarks and the page are read with the same keys.  A command that raises
+bookmarks, the ibuffer and the page are read with the same keys.
+
+A tab is a buffer with a parent, and nothing else: the page, its faces, its
+URL, its title and its history are the buffer's, the panel is a view of the
+tree (drawn by =gui.gui-tab-ops= from =tab.tab-lines=), and the list of
+buffers is another view of the same buffers.  So a new thing that shows a
+buffer -- a help buffer, a list of bookmarks, an ibuffer -- is a buffer, not
+a dialog: the work is a major mode and a keymap, and the keys and the mouse
+are the ones the browser already has.  The tree itself is derived from
+parents and never stored twice, which is what makes closing a tab a change of
+one field per child.  A command that raises
 is caught by the loop and printed in the echo area, because a browser that
 left a person at a backtrace would be one that took the page away to say
 something about it.

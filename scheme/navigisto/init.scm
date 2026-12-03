@@ -22,6 +22,7 @@
   #:use-module (ice-9 match)
   #:use-module (navigisto browse)
   #:use-module (navigisto engine)
+  #:use-module (navigisto ibuffer)
   #:use-module (navigisto util)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
