@@ -13,7 +13,7 @@
 
 (define-module (maak)
   #:export (build host install render test fmt check-formatting lint ci
-                  version release)
+                  vendor check-vendor version release)
   #:declarative? #t
   #:use-module (maak maak)
   #:use-module (ice-9 format))
@@ -72,6 +72,25 @@ a gate that only built it would let them rot."
          "'((@ (navigisto main) main))'" "--render" file)
    #:verbose? #t))
 
+(define (vendor)
+  "Write the host's crates into one tarball, and fail when it is out of date.
+
+The recipe for a distribution builds cargo offline against a directory of
+crates, so the crates are a file in the tree: a chore that made them at build
+time would be a chore no build environment could run."
+  (time-machine-manifest-shell
+   (list "./scripts/vendor.sh")
+   #:verbose? #t))
+
+(define (check-vendor)
+  "Fail when the vendored crates are not the ones Cargo.lock names.
+
+The recipe a distribution uses builds cargo offline against rust/vendor.tar.gz,
+so a lock file and a tarball that disagree are a browser that builds here and
+not there.  The check reads the lock and the tarball and nothing else, which
+is what lets it run in the gate."
+  (run (list "./scripts/vendor.sh" "--check")))
+
 (define (fmt)
   "Format every Scheme file with sift and every Rust file with rustfmt."
   (time-machine-manifest-shell
@@ -93,8 +112,9 @@ a gate that only built it would let them rot."
    #:verbose? #t))
 
 (define (ci)
-  "Ask what a pipeline asks: formatted, linted, tested and built."
+  "Ask what a pipeline asks: formatted, linted, tested, vendored and built."
   (check-formatting)
+  (check-vendor)
   (test)
   (host))
 

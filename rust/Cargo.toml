@@ -1,6 +1,6 @@
 [package]
 name = "navigisto-host"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "The mechanism navigisto's Guile side cannot carry: sockets, websockets and child processes"
 license = "MIT"
@@ -16,5 +16,5 @@ path = "src/main.rs"
 # pixel of the page itself.  The host knows nothing about pages with
 # these or without them: it paints rectangles, runs of text and a caret.
 [dependencies]
-gtk = { package = "gtk4", version = "0.11" }
-pangocairo = "0.22"
+gtk = { package = "gtk4", version = "0.10" }
+pangocairo = "0.21"

@@ -13,7 +13,12 @@
 ;;; a distribution that had to build Rust to draw a file would be a
 ;;; distribution whose browser needed a toolchain to read a README.
 
+;;; `gtk' is GTK 4 in Guix, and zlib is what a GTK program links against
+;;; even when it never names it: the imports below are the modules every
+;;; name used by these two packages is defined in, because a name a recipe
+;;; uses and does not import is a recipe that does not build.
 (use-modules (gnu packages)
+             (gnu packages compression)
              (gnu packages glib)
              (gnu packages gnome)
              (gnu packages gtk)
@@ -32,7 +37,7 @@
 (define %source-dir (dirname (current-filename)))
 
 (define navigisto-version
-  "0.3.0")
+  "0.3.1")
 
 (define-public navigisto-host
   (package
@@ -43,10 +48,12 @@
     (build-system cargo-build-system)
     (arguments
      (list #:install-source? #f
-           ;; The host's crates come from the registry, or from a vendor
-           ;; directory a distribution fills with `cargo vendor' and passes
-           ;; as #:cargo-vendor-dir: the window is a toolkit's, and a toolkit
-           ;; is the one dependency this tree accepts.
+           ;; The host's crates are vendored beside it -- one tarball, made
+           ;; by ./scripts/vendor.sh -- because a build environment has no
+           ;; registry and Guix has no gtk4 crate: a recipe that needed
+           ;; either would be a recipe that only built on the machine it was
+           ;; written on.
+           #:vendor-dir "vendor"
            #:cargo-inputs '()
            #:phases
            ;; The workspace root carries the Cargo.toml, and the host's
@@ -54,9 +61,22 @@
            ;; needs, and a phase that deleted a file it did not have was a
            ;; package that could never build.
            #~(modify-phases %standard-phases
+               ;; The crates carry the checksums `cargo vendor' wrote, which
+               ;; are the ones Cargo.lock names.  Guix's stub checksums are
+               ;; for the crates Guix itself vendored, and a stub written over
+               ;; a real one is a lock file that no longer verifies.
+               (delete 'patch-cargo-checksums)
                (add-after 'unpack 'chdir-rust
-                 (lambda _
-                   (chdir "rust"))))))
+                 (lambda* (#:key source #:allow-other-keys)
+                   (chdir "rust")
+                   ;; The crates are a tarball in the checkout, unpacked where
+                   ;; `#:vendor-dir' says they are: the tarball holds the
+                   ;; directory's contents under `./', which is the one
+                   ;; component that is stripped.
+                   (mkdir-p "vendor")
+                   (invoke "tar" "xzf"
+                           (string-append source "/rust/vendor.tar.gz")
+                           "-C" "vendor" "--strip-components=1"))))))
     ;; GTK is what a window is made of, and the host is what makes it: a
     ;; recipe that built the host without it would build a host with no
     ;; window, which is a browser that could only print pages.

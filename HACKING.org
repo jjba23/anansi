@@ -103,8 +103,32 @@ engine from freezing the page.
 
 The window has one dependency, GTK 4, and the tree accepts it: a browser
 that shaped its own text would spend its years on fonts instead of on
-pages.  The crates come from a registry; a build with no network vendors
-them first (=cargo vendor=) and passes =--offline= itself.
+pages.
+
+The crates are vendored, because a build environment has no registry and Guix
+has no =gtk4= crate.  They are one tarball, =rust/vendor.tar.gz=, made from
+=Cargo.lock=:
+
+#+begin_src sh
+./scripts/vendor.sh            # write it (needs a registry)
+./scripts/vendor.sh --check    # fail when it is not what Cargo.lock names
+maak vendor                    # the same, from the environment manifest
+#+end_src
+
+A commit that changes the crates changes the tarball in the same commit --
+=maak ci= asks --check, which reads the lock and the tarball and nothing else,
+so the gate needs no network.  The tarball is reproducible: GNU tar with the
+timestamps zeroed, and a gzip stream with no name and no time in it, so a diff
+says what changed and only what changed.
+
+The family is pinned to what the rust in Guix can compile: =gtk4= 0.10 and
+=pangocairo= 0.21, which want rustc 1.83, rather than 0.11 and 0.22, which
+want 1.92.  A bump is a test of both toolchains, and the recipe's build is the
+test.
+
+The Guix package also skips =patch-cargo-checksums=: that phase writes stub
+checksums over the ones =cargo vendor= wrote, and cargo will not build a lock
+file it cannot verify.
 
 What the window is told is a display list, and it is worth reading
 =gui.scm='s =gui-ops= to see its whole vocabulary: a line of runs with

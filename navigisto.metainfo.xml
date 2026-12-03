@@ -30,6 +30,16 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-03">
+      <description>
+        <p>
+          The Guix recipe builds again: the imports it was missing, the host's
+          crates vendored as one tarball so a build with no registry can build
+          it, and the gtk-rs crates pinned to the family the rust in Guix can
+          compile.
+        </p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-03">
       <description>
         <p>

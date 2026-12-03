@@ -1,6 +1,25 @@
 #+title: navigisto NEWS
 #+author: Josep Bigorra
 
+* 0.3.1
+
+** The Guix recipe builds again
+
+- `guix build -f guix.scm` failed at the first name it did not import
+  (`zlib`), then at the crates it could not fetch.  It now builds the browser
+  and its host, and the window opens from the store.
+- The host's crates are vendored into the tree as one tarball,
+  `rust/vendor.tar.gz`, made by `./scripts/vendor.sh` (or `maak vendor`).
+  A build environment has no registry and Guix has no `gtk4` crate, so a
+  recipe that asked for either was a recipe that built on one machine.
+  `maak ci` fails when the tarball is not the crates `Cargo.lock` names, and
+  the check reads only those two files.
+- `gtk4` 0.10 and `pangocairo` 0.21 replace 0.11 and 0.22: the newer family
+  needs rustc 1.92 and Guix has 1.85.  The browser is the same browser.
+- Guix's `patch-cargo-checksums` phase is skipped for this package: it
+  replaces the checksums `cargo vendor` wrote with stubs, and a stub over a
+  real checksum is a lock file that no longer verifies.
+
 * 0.3.0
 
 ** Tabs
