@@ -11,10 +11,19 @@ design document.  The entire v0.4 implementation was deleted; the tag
 The document is the retrospective, the architecture, the execution
 plan, and the decisions the next implementation starts from.
 
-*Release line.* =v0.5.0= is this document: a docs-only reset, not an
-installable browser.  =v0.6.0= is the first running milestone (M0).
-=1.0.0= is M8: Chromium and Gecko, daily-drivable.  WebKitGTK and
-Ladybird follow as =1.1.0= (M9) and =1.2.0= (M10, experimental).
+*Release line.* =v0.5.0= was the reset and the first plan; =v0.5.1= is
+this revision (performance, hackability, cross-platform, no Gecko
+requirement, Servo experimental).  Both are docs-only and not
+installable.  =v0.6.0= is the first running milestone (M0).  =1.0.0= is
+M8: Linux, Chromium (required).  =1.1.0= is WebKit.  =1.2.0= is macOS.
+=1.3.0= is Windows.  =1.4.0= is Servo (experimental).  Ladybird is an
+optional external engine with no milestone.
+
+*Engine rule.* Chromium is non-negotiable.  WebKit is the supported
+second engine, Servo the experimental open engine, Ladybird an optional
+external engine.  Gecko is not required; its lack of a desktop
+embedding API would force a Linux-only compositor and a second
+architecture, which is not a trade this project makes.
 #+end_quote
 
 * 1. Why the previous implementation is gone
@@ -87,12 +96,18 @@ The code is gone; the following ideas are not:
   frames, a prompt buffer, commands, keymaps, modes, hooks, a REPL,
   and configuration-as-code are what make a browser hackable.  This
   is the part worth copying from Nyxt, not its engine choices.
-- *Rust is the right mechanism layer.*  Sockets, processes, a
-  compositor, input, storage, and crash supervision belong in a
-  systems language with predictable latency.
+- *Rust is the right mechanism layer.*  Sockets, processes, native
+  views, a compositor when it earns its place, input, storage, and crash
+  supervision belong in a systems language with predictable latency.
 - *A fake renderer is essential for tests.*  But it is a *test
   double*, not a page layout engine: it scripts URL/title/events and
   never parses HTML.
+- *Performance is a design constraint.*  The old reader was slow
+  because layout and per-line data lived in the wrong process; the new
+  one keeps policy compiled and the hot path native from the start.
+- *Portability is a layer.*  The operating system is an adapter and a
+  backend, not a fork of the browser; the core, modes and config stay
+  the same.
 - *Documentation as design works.*  v0.4's best artifact was its
   VISION and HACKING files.  This README takes that role.
 
@@ -103,9 +118,10 @@ The code is gone; the following ideas are not:
 - =v0.4.0= (and earlier tags) still contain the full source, packaging,
   tests, and release notes.  Nothing is lost; it is just not the
   present.
-- =v0.5.0= tags this document.  It is a design release, not an
-  installable browser: the repository is one README and the release
-  notes say so.  =v0.6.0= is the first running milestone (M0).
+- =v0.5.0= tagged the first plan; =v0.5.1= tags this revision.  Both
+  are design releases, not installable browsers: the repository is one
+  README and the release notes say so.  =v0.6.0= is the first running
+  milestone (M0).
 - There is no compatibility promise with v0.4: no module names, no
   keymap file format, no engine protocol, no packaging recipes.  The
   next release starts a new line.
@@ -115,17 +131,20 @@ The code is gone; the following ideas are not:
 ** 2.1 One paragraph
 
 navigisto is a keyboard-driven browser for people who want to *operate*
-the web, not just visit it.  Chromium, Gecko (and, after 1.0, WebKitGTK
-and Ladybird) render every page with their real engine: CSS,
-JavaScript, media, and GPU compositing are theirs.  A Scheme core
-supplies the browser's policy: buffers and windows, modes that compose,
-commands discoverable by name, hooks, incremental completion, history,
+the web, not just visit it.  Chromium is the required engine: it
+renders every page with its real engine -- CSS, JavaScript, media and
+GPU compositing are its job.  WebKit is the supported second engine;
+Servo is the experimental open engine.  A Scheme core supplies the
+browser's policy: buffers and windows, modes that compose, commands
+discoverable by name, hooks, incremental completion, history,
 bookmarks, sessions, downloads, permissions, and a live REPL.  A Rust
-host owns the platform: a nested Wayland compositor that tiles engine
-surfaces and browser chrome, input routing, engine supervision,
-storage, and the IPC that keeps the two worlds apart.  Nothing in the
-frame loop waits on Lisp, and no part of the browser ever parses HTML
-for display.
+host owns the platform: a portable view host (a native window with
+platform views: CEF, WebKitGTK, WKWebView, WebView2, Servo) and a
+Linux surface backend for stock engines when it earns its place
+(Section 4.13), plus input routing, engine supervision, storage, and
+the IPC that keeps the two worlds apart.  Nothing in the frame loop
+waits on Lisp, and no part of the browser ever parses HTML for
+display.
 
 ** 2.2 A session, concretely
 
@@ -134,15 +153,14 @@ for display.
 - You press =C-x C-f= (or =o=, or type a search), a prompt opens at the
   bottom with fuzzy completion over history, bookmarks, open buffers,
   and engines.  =RET= opens the selection.
-- The page renders in the buffer's engine (Chromium, Gecko, and later
-  WebKitGTK or Ladybird), in a surface the compositor tiles.
-  Scrolling, typing into fields, video, and canvas behave exactly as
-  they do in that engine.
+- The page renders in the buffer's engine (Chromium, WebKit, or later
+  Servo), in a view the portable host places.  Scrolling, typing into
+  fields, video, and canvas behave exactly as they do in that engine.
 - =f= labels every visible link/button; a label clicks it.  =s= opens a
   find prompt.  =M-x= lists every command with its docstring.  =C-h k=
   says what a key runs.
 - =C-x b= lists buffers; a split (=C-x 2=) shows two buffers side by
-  side, each with its own engine surface and mode line.  =C-x t= toggles
+  side, each with its own engine view and mode line.  =C-x t= toggles
   a tree of buffers/workspaces if you want tabs.
 - A mode (blocklist, dark, force-HTTPS, reader, password, zoom,
   emacs-keys, vi-keys) is a file you can read; it attaches to a buffer,
@@ -155,54 +173,76 @@ for display.
 
 ** 2.3 Goals
 
-1. *Engine-first rendering.*  The engines are stock, sandboxed
-   processes.  Chromium and Gecko are first-class in 1.0; WebKitGTK
-   and Ladybird join afterwards through the same renderer interface.
-   We never fork an engine, never disable its sandbox, and never draw
-   pages ourselves.
+1. *Chromium first, and required.*  Chromium is embedded through CEF
+   (or WebView2 on Windows) and is the engine the browser is built and
+   tested against.  WebKit is the supported second engine; Servo is the
+   experimental open engine.  Gecko is not required: its lack of a
+   desktop embedding API would force a Linux-only compositor and a
+   second architecture.
 2. *Nyxt-class hackability.*  Everything the UI can do is a command;
    every behaviour is a mode or a hook; the running browser has a REPL;
    configuration is code.
 3. *High performance by construction.*  The engine's GPU path is
    preserved; browser chrome is composited, not laid out per frame; the
-   core is not in the input or frame hot path; input latency and frame
+   core is not in the input or frame hot path; policy is compiled into
+   host data rather than interpreted per event; input latency and frame
    times have budgets and measurements.
-4. *One browser, four renderers, in that order.*  Feature parity at
-   the *browser* level (commands, modes, history), not pixel parity.
+4. *One browser, a required engine and optional ones.*  Feature parity
+   at the *browser* level (commands, modes, history), not pixel parity.
    A capability an engine lacks is reported and degraded explicitly.
-   Shipping order: Chromium and Gecko (1.0), WebKitGTK (M9), Ladybird
-   (M10, experimental).  Adding an engine must not add conditionals to
-   the core; it is a new adapter plus a capability table.
+   Shipping order: Linux with Chromium (1.0), WebKit (1.1), macOS
+   (1.2), Windows (1.3), Servo (1.4, experimental).  Ladybird is an
+   optional external engine.  Adding an engine or a platform must not
+   add conditionals to the core.
 5. *Restartable, observable, boring.*  Engine crashes, core restarts,
-   and compositor restarts are normal events with recovery paths, not
+   and view-backend restarts are normal events with recovery paths, not
    process death.
 6. *Security is inherited, then extended.*  The engine's sandbox,
    site isolation, certificate handling, and permission model stay on.
    We add a narrow, auditable bridge -- never a bypass.
+7. *Cross-platform by construction.*  The core is OS-neutral.  Paths,
+   clipboard, IME, notifications, menus, signing and display live
+   behind a platform trait and a view backend; no
+   =#[cfg(target_os)]= outside those crates.  A platform without an
+   engine says so; it does not silently degrade to a different one.
+8. *No compositor by default.*  The portable view host is the
+   foundation.  A nested Wayland compositor is a Linux candidate for
+   stock Chromium (and WebKit), not the architecture; it ships only if
+   it beats CEF on measured criteria (Section 4.13).
 
 ** 2.4 Non-goals
 
-- Windows and macOS in v1.  Linux/Wayland first (nested on X11 and
-  inside existing desktops).  Other platforms are a later port with a
-  different platform layer.
+- *Gecko.*  Gecko has no supported desktop embedding API.  Supporting
+  it first-class would force a Linux-only compositor and a second
+  architecture; Servo is the experimental open engine instead.
+- *A nested compositor as the architecture.*  It is a Linux candidate
+  for stock Chromium (and WebKit) only if it beats CEF in the M0
+  bake-off.  It is not the cross-platform foundation.
+- *Using the system's Chromium or Firefox as the primary engine.*
+  Chromium is embedded through CEF (or WebView2 on Windows), because
+  that is what makes it portable.  The cost is a bundled Chromium; it
+  is accepted and its security updates are part of the release.
+- Linux is the 1.0 tier.  macOS (1.2) and Windows (1.3) follow through
+  the platform and view backends; they are not 1.0 blockers.  A
+  platform that cannot run an engine reports that, rather than shipping
+  a browser that cannot browse.
+- Pixel-identical chrome across platforms.  The same core, commands,
+  modes and config; the chrome renderer may be native on Linux and a
+  Scheme-generated page on macOS/Windows (Section 4.9).
 - A terminal renderer.  Browsh and Carbonyl prove it is possible and
   also prove it is not a high-performance browser.  A text mode can be
   a separate, later project built on the engine's accessibility tree.
 - WebExtension compatibility in v1.  Our extension unit is a Scheme
   mode.  Chrome/Firefox extension support is a possible later bridge,
   not the foundation.
-- WebKitGTK or Ladybird as a 1.0 blocker.  WebKitGTK is the third
-  engine after 1.0 (M9); Ladybird is an experimental preview (M10).  A
-  young engine must not be able to delay the browser.
+- WebKit, Servo or Ladybird as a 1.0 blocker.  WebKit is the supported
+  second engine (M9); Servo is experimental (M12); Ladybird is an
+  optional external engine.  A young engine must not delay the browser.
 - Our own HTML parser, CSS engine, text layout engine, or page reader.
   Reader mode is a content script plus engine rendering, not a second
   renderer.
 - "The same page in every engine."  Pages should look like the engine
   makes them.  We normalise *browser behaviour*, not *page pixels*.
-- Bundling an engine.  We use the system's engines -- Chromium,
-  Firefox, WebKitGTK, Ladybird -- probe capabilities, and document
-  minimum versions.  (An optional CEF build or a bundled WebKitGTK
-  helper is a distribution choice, not the architecture.)
 
 ** 2.5 Success criteria for 1.0 and after
 
@@ -211,7 +251,7 @@ for display.
   works; downloads work; a crashed tab recovers.
 - Opening a URL to interactive page: parity with the engine's own
   first paint, plus < 150 ms of browser overhead.
-- Scrolling and video at the compositor's refresh rate; chrome input
+- Scrolling and video at the display's refresh rate; chrome input
   latency p95 < 16 ms; no Lisp call in the frame loop.
 - A new mode can be written, loaded, and tested in under 30 minutes
   using only this README and the API docs.
@@ -220,9 +260,17 @@ for display.
   without losing the browser.
 - Every user-visible behaviour is reachable by name (=M-x=), documented
   by a docstring, and covered by a test at the appropriate layer.
-- WebKitGTK is daily-drivable by M9 and comparable to the Chromium path
-  for load, find, zoom, print, downloads and permissions.  Ladybird is
-  a tested preview whose gaps are reported, not a promise.
+- WebKit is daily-drivable by M9 and comparable to Chromium for load,
+  find, zoom, print, downloads and permissions on Linux/macOS.
+- macOS (M10) and Windows (M11) run the same core, commands, modes and
+  config: Chromium is the native engine, WebKit is available on macOS,
+  and Servo is experimental where it builds.  CI is green on Linux,
+  macOS and Windows.
+- A design change that makes a mode slower is caught by the policy
+  bundle: a mode declares the events it needs, and the host forwards
+  only those.
+- Servo (M12) is a tested experimental engine whose gaps are reported,
+  not a promise.  Ladybird is optional and external; it gates nothing.
 
 * 3. Invariants
 
@@ -231,11 +279,11 @@ These are not guidelines; violating one is a design bug.
 1. *The engine renders.*  No HTML/CSS parsing or page layout outside
    the engine.  The only exception is a test double that returns
    scripted events.
-2. *No Lisp in the frame loop.*  The compositor never calls the core
+2. *No Lisp in the frame loop.*  The view backend never calls the core
    to draw a frame, route a normal keystroke, or scroll a page.  The
    core handles *commands* and *state changes*.
 3. *Input has a fast path.*  Pointer, wheel, text, and non-reserved
-   keys go compositor -> engine surface directly.  Only browser-bound
+   keys go view backend -> engine view directly.  Only browser-bound
    chords and mode transitions cross into Lisp.
 4. *State flows one way.*  The core owns browser state; the host owns
    platform state.  Each state has exactly one writer.
@@ -246,12 +294,19 @@ These are not guidelines; violating one is a design bug.
 7. *Security is the engine's.*  Sandbox on, site isolation on, no
    silent certificate or permission bypass.  The bridge is allowlisted
    and typed.
-8. *Standards before invention.*  Wayland, WebDriver BiDi, CDP, XDG
-   portals, SQLite, AT-SPI.  Invent only the browser policy layer.
+8. *Standards before invention.*  Wayland, WebDriver, CEF/WebKit
+   embedding APIs, XDG portals, SQLite, AT-SPI.  Invent only the browser
+   policy layer.
 9. *Measure or it did not happen.*  Performance budgets are CI gates,
    not aspirations.
 10. *One public API.*  User code imports =navigisto/api= only.  Internal
     modules are explicitly internal and may change between minors.
+11. *Policy is compiled, not interpreted per event.*  Scheme produces
+    the policy bundle; the host executes it.  Commands and subscribed
+    hooks are the only Scheme on the command path.
+12. *Portability is structural.*  No OS conditional outside
+    =platform/=, =view/= and engine adapters.  A platform is a crate
+    and a backend, not a fork.
 
 * 4. Architecture
 
@@ -259,8 +314,8 @@ These are not guidelines; violating one is a design bug.
 
 | Plane | Owner | Carries | Never carries |
 |-------+-------+---------+---------------|
-| Render/input | Host + engine (Wayland) | surfaces, buffers, frames, pointer/key/text/IME, resize, scale | browser policy, Lisp evaluation |
-| Control | Host <-> engine (CDP / WebDriver BiDi) | navigate, JS, events, network, permissions, downloads, find, screenshots | per-frame compositing |
+| Render/input | Host + engine (view backend) | surfaces, buffers, frames, pointer/key/text/IME, resize, scale | browser policy, Lisp evaluation |
+| Control | Host <-> engine (CEF API / WebKit native / Servo embedding / WebDriver optional) | navigate, JS, events, network, permissions, downloads, find, screenshots | per-frame compositing |
 | Operate | Core (Lisp) <-> host (IPC) | commands, state diffs, events, queries, persistence | per-frame work, page rendering |
 
 The separation is the whole design.  Each plane can fail, restart, or
@@ -272,33 +327,44 @@ be replaced without taking the others down.
 navigisto                     launcher: paths, env, engine probe, crash policy
 ├── navigisto-core            Guile 3: buffers, windows, modes, commands,
 │                             hooks, prompt, history, bookmarks, session,
-│                             config, REPL.  Restartable.  No GTK.
-├── navigisto-host            Rust: nested Wayland compositor, input router,
-│   │                         keymap snapshot, engine supervisor, IPC server,
-│   │                         SQLite, downloads, permissions, a11y export.
-│   ├── chromium              stock Chromium (CDP + Wayland client)
-│   ├── firefox               stock Firefox (BiDi + Wayland client)
-│   ├── navigisto-chrome      GTK 4 layer-shell client: mode lines, echo area,
-│   │                         prompt/completion overlay, tabs/workspaces,
-│   │                         link-hint badges.
-│   ├── navigisto-webkit      GTK 4 + WebKitWebView helper (M9), native IPC
-│   └── ladybird              stock Ladybird (M10), WebDriver + Wayland client
-└── (optional) navigisto-repl client for the core's Unix socket
+│                             config, REPL.  Restartable.  OS-neutral.
+└── navigisto-host            Rust: host state, input router, keymap snapshot,
+    │                         engine supervisor, IPC server, SQLite, downloads,
+    │                         permissions, a11y export.
+    ├── platform/linux        paths, clipboard, IME, notifications, menus,
+    │                         URL scheme, signing (macos/windows later)
+    ├── view/native           CEF child view, WebKitGTK, WKWebView (default)
+    ├── view/texture          CEF OSR, Servo texture (default/fallback)
+    ├── view/surface          Smithay nested compositor (Linux candidate)
+    ├── view/frame            CDP screencast / screenshot (fallback)
+    ├── chromium-cef          CEF: required Chromium adapter
+    ├── chromium-webview2     WebView2 on Windows (optional)
+    ├── navigisto-webkit      WebKitGTK/WKWebView helper
+    ├── servo                 libservo embedding (M12, experimental)
+    ├── navigisto-chrome      native or navigisto:ui chrome
+    └── ladybird              optional external engine (no milestone)
 #+end_example
+
+The default is the portable host: =view/native= and =view/texture=.
+The =surface= backend is a Linux candidate for stock Chromium/WebKit,
+decided by the M0 bake-off (Section 4.13); it is not the foundation.
+The tree shows the Linux tier; macOS/Windows use =native=/=texture=
+with the platform crate, and the core is unchanged.
 
 An engine is not a branch in the core.  It is a process plus an
 adapter that implements the renderer interface.  Adding WebKit or
-Ladybird adds a row to this tree and a crate to the workspace, not a
-condition in =buffer-load=.
+Ladybird adds an adapter crate and a capability table, not a condition
+in =buffer-load=.  The same holds for a platform: macOS and Windows add
+a =platform= crate and a view backend; the core, modes and config do
+not change.
 
 Why separate the core and the chrome UI?
 
 - The core can crash or be reloaded from source without the window
   disappearing.
-- Guile's GC never pauses the compositor.
-- The chrome UI can use GTK's text shaping, input methods, and
-  accessibility without the compositor linking a toolkit's widget
-  system.
+- Guile's GC never pauses a view backend.
+- Native chrome can use the platform's text shaping, input methods and
+  accessibility; page chrome uses the engine's.
 - Each process can be replaced: SBCL core, alternative chrome, or a
   headless host for tests.
 
@@ -306,93 +372,322 @@ The cost is IPC latency.  It is acceptable because *commands are
 human-scale*: a command per keystroke at 100 us is invisible, and
 normal typing never touches the core.
 
-** 4.3 Why a nested Wayland compositor
+** 4.3 The Linux surface backend (candidate, for stock Chromium)
 
-To render with stock Chromium, Gecko and, later, WebKitGTK and
-Ladybird, the browser must own the surface the engine draws into and
-must place its own chrome around it.
+Why a compositor remains on the table at all, now that Gecko is not
+required: CEF OSR on Linux is the one uncertain piece of the portable
+host.  If its accelerated paint path is not fast enough for video,
+scroll and HiDPI, a nested Wayland compositor running *stock* Chromium
+(and WebKitGTK) is the fallback with the engine's native GPU path.  It
+is a Linux-specific optimization, not the architecture.
 
-- Chromium can be embedded with CEF's offscreen rendering, but CEF
-  does not give us Gecko.
-- Gecko has no supported desktop embedding API; GeckoView is Android;
-  Servo is not Gecko.
-- Driving a headless engine and compositing JPEG/PNG frames
-  (CDP screencast, BiDi screenshots) is engine-neutral but adds
-  encode/decode latency, defeats hardware video overlays, and caps the
-  refresh rate.
-- A nested Wayland compositor makes *both* engines ordinary Wayland
-  clients.  Their real GPU path, media pipeline, IME, and input handling
-  stay intact.  The compositor tiles their surfaces, draws chrome above
-  them, and routes input.  This is the only architecture we found that
-  satisfies "Chromium and Gecko" and "high performance" together.
+- Stock Chromium as a Wayland client keeps its own GPU/compositor,
+  media pipeline, IME and sandbox, with system updates and no CEF
+  bundle.
+- CEF OSR is portable, but Linux acceleration is the open question
+  (Section 16).  The surface backend exists to answer it with a
+  measured comparison, not an assumption.
+- WebKitGTK needs no compositor: it embeds as a GTK widget (or a
+  helper process) and works either way.
+- The compositor does not generalize to macOS/Windows; those use
+  =native=/=texture=.  It cannot be the foundation.
+- It is a platform project: xdg-shell, layer-shell, input, IME,
+  clipboard, drag-and-drop, fractional scaling, multi-output, DMA-BUF,
+  portals, accessibility, crash recovery.  Smithay helps; the surface
+  area is still large.
 
 The compositor is built on Smithay (the library behind COSMIC's
 compositor).  It starts as a nested compositor (winit backend: a normal
 window inside the user's Wayland or X11 session) and can later grow a
-DRM/KMS backend for a "browser as the session" mode.
+DRM/KMS backend for a "browser as the session" mode.  It ships only if
+the M0 bake-off (Section 4.13) shows it beats CEF on the Linux
+criteria.
 
-WebKitGTK and Ladybird do not change that decision.
-
-- WebKitGTK is the one engine with a supported in-process embedding API
-  (=WebKitWebView= in a GTK window).  It gets a small helper process,
-  =navigisto-webkit=, which is a Wayland client to the compositor and
-  speaks a private, typed control protocol to the host.  That keeps
-  WebKit's native find, content blockers, downloads, permissions,
-  inspector and media APIs, which a WebDriver-only path cannot expose.
-- Ladybird has no stable embedding API.  It is a stock Qt/Wayland
-  client controlled through W3C WebDriver, with the same surface and
-  input path as the other engines.
-
-The compositor therefore sees one kind of object -- a toplevel surface
--- regardless of which engine produced it.
+The portable host is the default.  The =surface= backend is a Linux
+candidate for stock Chromium; macOS and Windows never use it.  The
+=ViewBackend= interface (Section 4.7) is what makes that an adapter
+rather than a second browser.
 
 ** 4.4 Alternatives considered
 
-| Approach | Engines | Perf | Effort | Verdict |
-|----------+---------+------+--------+---------|
+| Approach | Engines / platforms | Perf | Effort | Verdict |
+|----------+---------------------+------+--------+---------|
 | Text reader (v0.4) | none (HTML only) | poor | done | rejected: not a browser |
-| CEF offscreen | Chromium only | good | medium | rejected: no Gecko/WebKit/Ladybird |
-| WebKitGTK or Electron shell | WebKit or Chromium, not Gecko | good | low | rejected as the only engine; WebKit returns at M9 |
-| Native engine window + floating chrome | all | good | low | fallback only: no splits/overlays |
-| Headless + frame streaming | all | poor | medium | test/remote fallback |
-| WebDriver-only control of all | all | medium | medium | fallback for Ladybird and WebKit CI; not the main path |
-| *Nested Wayland compositor* | all | good | high | *chosen* |
+| *Portable native/texture host (CEF, WebKitGTK, WKWebView, WebView2, Servo)* | Chromium, WebKit, Servo; all desktop | good | medium | *default architecture* |
+| CEF OSR alone | Chromium; all desktop | good (Linux TBD) | medium | Chromium backend, not the whole browser |
+| WebKit native (WebKitGTK/WKWebView) | WebKit; Linux/macOS | good | low | supported second engine |
+| Servo embedding | Servo; all where it builds | good | medium | experimental third engine |
+| Native engine window + floating chrome | external engines | good | low | fallback only: no splits/overlays |
+| Headless + frame streaming | all | poor | medium | =frame= fallback and CI |
+| WebDriver-only control | all | medium | medium | Ladybird and CI only; not the main path |
+| *Nested Wayland compositor* | stock Chromium, WebKit; Linux | good | high | *Linux candidate, measured* |
 | Fork an engine | all | n/a | impossible | rejected |
 
-The WebDriver-only row is a real option, not a straw man: it is the
-cheapest way to get four engines.  It loses because input and media
-would round-trip through a protocol designed for automation, and
-because WebKit's content blockers, downloads, permissions and
-inspector have no WebDriver equivalent.  We keep it where it is the
-right tool: Ladybird, and the headless WebKit fallback in CI.
+The default architecture is the portable host: a native window with
+platform views, no compositor.  It is the same product on Linux, macOS
+and Windows.  The nested compositor remains a Linux candidate only for
+*stock Chromium* (and WebKitGTK), because CEF OSR on Linux is the one
+performance unknown; Section 4.13 sets the bake-off.  The core never
+knows which backend it is on.
 
-** 4.5 Surface identity: which toplevel belongs to which buffer
+** 4.5 View identity
 
-The compositor sees Wayland surfaces, not browser tabs.  It must map a
-new engine toplevel to the buffer that asked for it.  The handshake:
+In the portable host, a view is an object the host creates.  CEF
+returns a browser identifier, WebKitGTK and WKWebView return a widget
+or view, Servo returns a =WebView= handle, and the host maps that
+handle to the buffer.  There is no title handshake and no magic: the
+adapter returns a handle and the core stores it.
 
-1. The core asks for a view with a unique token.
-2. The host creates the engine target/window and, before navigation,
-   injects a preload script that sets =document.title= to the token.
-3. The compositor reads the =xdg_toplevel= title (and app-id) from
-   its own protocol state, so it sees the token without a helper
-   protocol, and assigns the matching surface to the view.
-4. It stops caring about titles; the engine can then change them
-   freely.
-5. The core navigates the view to its real URL.
+The surface backend is different: the engine is a separate Wayland
+client, so the host uses a unique title token to map a new toplevel to
+the buffer.  The token is set by a preload script or a =data:= URL,
+read from the =xdg_toplevel= title, and discarded after mapping.  This
+is an adapter detail for the Linux candidate, not the core.
 
-Fallbacks, in order: a unique =data:= URL whose own title is the token
-(works when a preload script cannot run before the first document);
-one engine process per view with a unique app-id; geometry plus
-creation-order match (documented as racy, used only in tests).  The
-token handshake must be proven in the M0 spike for both engines, in
-kiosk/app mode, before the architecture is frozen.
+An optional external engine (Ladybird) is a separate window; if it
+needs mapping, it uses the same token or its WebDriver window handle.
+It is never required for a view to exist.
 
-The handshake is engine-neutral.  A stock engine is identified by its
-=xdg_toplevel= title token; the WebKit helper can also announce the
-surface over its private IPC, which is more reliable than a title; a
-WebDriver-driven Ladybird uses the same title token as the stock
-engines.  Surface identity is an adapter detail, never a core one.
+** 4.6 Platform model
+
+The core is OS-neutral, and so is most of the host.  The split:
+
+- =core/= (Scheme) contains no operating-system code and no
+  =#[cfg(target_os)]=.  It asks for capabilities ("open this path",
+  "put this on the clipboard", "show a notification") and receives
+  them or a reason.
+- =platform/linux=, =platform/macos=, =platform/windows= implement one
+  trait: paths, clipboard, IME, notifications, menus, URL scheme,
+  single instance, file dialogs, fonts, dark mode, power events,
+  signing/update hooks.
+- =view/= implements how a view's pixels reach the screen (Section
+  4.7); a platform picks one or more backends.
+- =engine-*=/ adapters contain the engine's own platform quirks.
+  Nothing else may.
+
+The rule is enforced, not aspirational: a lint script fails when an OS
+conditional appears outside =platform/=, =view/= or an engine adapter.
+That is what keeps a macOS port from becoming a fork.
+
+A capability the platform lacks is a runtime error with a reason, and
+=describe-platform= (or =--doctor=) says what this build has.  A
+browser that silently changed behaviour on another OS would be a
+browser whose config is a lie.
+
+** 4.7 Display backends: native, texture, surface, frame
+
+The renderer interface is one; how a view's pixels reach the screen is
+four, in order of preference:
+
+| Backend | Where | How | Performance |
+|---------+-------+-----+-------------|
+| =native= | all | CEF child view, WebKitGTK widget, WKWebView view; the engine owns its own GPU surface | best |
+| =texture= | all | host owns the window; engine renders into a GPU texture (CEF OSR, Servo, WebView2 visual) | good |
+| =surface= | Linux candidate | stock Chromium/WebKit as Wayland clients in a nested compositor; DMA-BUF | good (measured, not assumed) |
+| =frame= | all | headless engine, CDP screencast or screenshots, composited into a texture | functional, not high-performance |
+
+A =ViewBackend= has a small contract:
+
+- attach/destroy a view and its engine;
+- present a frame at a rectangle, scale and damage;
+- forward native input (pointer, key, text, IME, wheel) or, for
+  =frame=, send it through the engine's input protocol;
+- resize and report scale/format capabilities;
+- report what it can do (GPU import, overlays, video, HDR, a11y).
+
+=native= is the default where the engine offers a real view; =texture=
+is the portable compositing path; =surface= is the Linux candidate for
+stock Chromium; =frame= is the fallback for CI, SSH and engines with no
+embedding API.  The core sees only a view and a capability set.
+
+** 4.8 Engine availability per platform
+
+Chromium is the required engine and is available on every tier through
+CEF (or WebView2 on Windows).  WebKit is the supported second engine on
+Linux and macOS.  Servo is experimental and embedded where it builds.
+Ladybird is optional and external.  Gecko is not in the matrix.
+
+| Engine | Linux | macOS | Windows | BSD |
+|--------+-------+-------+---------+-----|
+| Chromium | CEF native/texture; stock =surface= candidate | CEF | CEF or WebView2 | CEF if it builds |
+| WebKit | WebKitGTK (M9) | WKWebView (M10) | not supported | WebKitGTK |
+| Servo | =libservo= embedding (M12) | =libservo= if it builds (M12) | =libservo= if it builds (M12) | if it builds |
+| Ladybird | external WebDriver, no milestone | external, no milestone | external, no milestone | external |
+| mock | all | all | all | all |
+
+Definitions:
+
+- *required*: Chromium.  If it does not work on a tier, the tier is not
+  finished.
+- *supported*: WebKit on Linux/macOS.  Tested, documented, can be the
+  default per buffer, but does not gate a release.
+- *experimental*: Servo.  Runtime-detected, version-pinned, capability
+  probed, labelled in =--engines=; it cannot block a release.
+- *optional external*: Ladybird.  It runs in its own window under
+  WebDriver; no embedding, no splits, no promise.
+- *not supported*: a tested, named limitation.  A browser that pretends
+  otherwise is worse than one that says so.
+
+Chromium is the portable engine.  WebKit is the system-WebKit engine on
+Linux/macOS.  Servo is the Rust/open engine experiment.  That is a
+deliberate portfolio, not an accident.
+
+** 4.9 Chrome: one state, two renderers
+
+The chrome is not a toolkit.  It is a small declarative tree from the
+core: rows of text and spans, a mode line, an echo area, a prompt list,
+hint badges, a tab/workspace strip.  A =ChromeBackend= renders it.
+
+| Backend | Where | Why |
+|---------+-------+-----|
+| =native= | Linux GTK4 in the host window (layer-shell only in the =surface= candidate); AppKit/WinUI later if worth it | best IME/a11y, works with no engine, proven in the sibling projects |
+| =page= | any engine: a =navigisto:ui= HTML page generated from Scheme/SXML | portable and fully hackable: CSS/JS, no per-OS UI port |
+| =headless= | tests | deterministic; no display |
+
+M1 ships the =native= backend on Linux because it is proven.  M10
+(macOS) and M11 (Windows) use the =page= backend as the cross-platform
+path: the engine already renders HTML, and the chrome page is a local
+=navigisto:= document (like the start page or an error page) with a
+typed bridge.  A minimal native mode line remains the fallback when no
+engine is available.
+
+Why this is not a contradiction of "the engine renders pages": the
+chrome page is a page.  It lives in a separate engine context with a
+strict bridge; page JavaScript cannot call the core, and the chrome
+does not share a process or origin with web content.  It is also the
+most hackable chrome: a person can restyle it with Scheme-generated
+CSS without rebuilding anything.
+
+** 4.10 Platform services
+
+| Service | Linux | macOS | Windows |
+|---------+-------+-------+---------|
+| paths | XDG | Application Support/Preferences | AppData/Local |
+| clipboard | Wayland data device | NSPasteboard | Win32 clipboard |
+| IME | text-input-v3 | NSTextInputClient | TSF |
+| accessibility | AT-SPI | NSAccessibility | UIA |
+| notifications | portal/DBus | UserNotifications | Toast |
+| menus | desktop/portal | menu bar | Win32 menus |
+| URL scheme | .desktop + portal | CFBundleURLTypes | registry |
+| single instance | DBus/socket | NSWorkspace/socket | named mutex |
+| signing | Guix/Nix/distro | codesign + notarize | Authenticode/MSIX |
+| engine discovery | PATH/pkg-config | app bundles/PATH | Program Files/PATH |
+
+A mode that needs a service asks the platform crate.  A service that is
+missing is reported; it is never emulated by a different service with
+different semantics.
+
+** 4.11 Support tiers
+
+| Tier | Platform | Engines | Milestone |
+|------+----------+---------+-----------|
+| 1 | Linux (portable) | Chromium (CEF); WebKit (1.1); Servo (1.4, experimental) | 1.0 |
+| 1s | Linux (surface candidate) | stock Chromium and WebKitGTK | 1.0 if the M0 bake-off wins |
+| 2 | Linux X11 (nested) | same as Tier 1 / 1s | 1.0, performance caveat |
+| 3 | macOS | Chromium (CEF), WebKit (WKWebView); Servo experimental | 1.2 (M10) |
+| 4 | Windows | Chromium (CEF or WebView2); Servo experimental; no WebKit | 1.3 (M11) |
+| 5 | BSD | whatever builds (CEF, WebKitGTK, Servo) | source build |
+
+"Good cross-platform support" means Tier 1 at 1.0, Tier 3 at 1.2,
+Tier 4 at 1.3, and a documented Tier 5.  Tier 1s is the Linux bonus
+that stock Chromium buys, and it is a candidate, not a promise.  WebKit
+is absent on Windows because WebKit is not there; Servo is experimental
+because it is not yet a production engine.
+
+** 4.12 Portability rules
+
+1. No =#[cfg(target_os)]= outside =platform/=, =view/= and engine
+   adapters.  A lint enforces it.
+2. Paths, clipboard, IME, notifications, menus and signing are
+   capabilities, not direct calls from the core.
+3. The core/host protocol is OS-neutral: newline-delimited JSON, no
+   pointer-sized fields, UTF-8 strings, explicit paths.  Windows may
+   use a named pipe or loopback socket; the messages are identical.
+4. The Scheme core is a separate process so its runtime is replaceable.
+   Guile first on Linux/macOS; Windows uses the Guile build that works
+   (MSYS2/MinGW) or an alternate Scheme core behind the same protocol.
+5. Every tier has a conformance suite for paths, clipboard, IME,
+   notifications, window lifecycle and engine discovery.
+6. Performance budgets are per tier and per GPU backend; a texture
+   backend is not judged by the surface backend's numbers.
+7. A platform port is not done until packaging, signing and CI exist
+   for it.  A build that only the author can run is not a port.
+
+A port is accepted when all of these are true:
+
+- the =platform= crate implements the service trait, with a test per
+  service;
+- the =ViewBackend= implements present/input/resize/scale and reports
+  its capabilities;
+- the engine adapters discover, launch and supervise at least one
+  native engine (Chromium on macOS/Windows; WebKit on macOS), and the
+  missing ones are reported, not hidden;
+- the chrome backend renders the same declarative state (native or
+  page) and passes the input/IME/a11y checks;
+- packaging, signing and CI exist, and the release notes name the tier
+  and the engines;
+- the conformance suite passes, and the performance numbers are
+  recorded for that backend.
+
+** 4.13 The compositor question (decision review)
+
+Short answer: *the compositor is sane as a Linux backend for stock
+Chromium, and not sane as the cross-platform foundation.*  With Gecko
+dropped, it is no longer required at all.  It is a measured fallback
+for the one uncertain piece of the portable host: CEF OSR on Linux.
+
+Why the compositor is still attractive:
+
+- It is the only way to run *stock* Chromium as a Wayland client with
+  its own GPU/compositor, media pipeline, IME and sandbox, with system
+  updates and no CEF bundle.
+- It is the fallback if CEF's accelerated paint path on Linux is not
+  good enough for video, scroll or HiDPI.
+- It also runs WebKitGTK, if the native widget path is not wanted.
+
+Why it is not the foundation:
+
+- *Wayland is Linux/BSD only.*  macOS and Windows still need
+  =native=/=texture= embeddings.  A compositor-first plan is two
+  architectures, not one, and the cross-platform work is not shared.
+- *A compositor is a platform project.*  xdg-shell, layer-shell,
+  text-input, IME, clipboard, drag-and-drop, fractional scaling,
+  multi-output, DMA-BUF modifiers, direct scanout, portals,
+  accessibility, crash recovery: Smithay helps, but the surface area is
+  large and long-lived.
+- *It adds a compatibility and debugging layer.*  An engine bug becomes
+  a compositor bug; a compositor bug looks like an engine bug.
+- *Performance is good, not automatically best.*  Nested mode cannot use
+  direct scanout, and video overlays may be lost; a native/texture view
+  can be as fast or faster, with less code.
+- *It widens the trusted path.*  The compositor sees all input and all
+  surfaces; more trusted code is more attack surface.
+
+Decision:
+
+1. *Portable view host is the default.*  A native window with platform
+   views (CEF, WebKitGTK, WKWebView, WebView2, Servo) is the foundation
+   on every platform.  It is one product model, not two.
+2. *The Linux surface backend is a candidate for stock Chromium only.*
+   It runs as a parallel M0 spike; it is not on the critical path.
+3. *M0 ends with a bake-off* on measured criteria: startup, first
+   interactive paint, input latency, scroll/video pacing, IME (CJK),
+   accessibility smoke, packaging size, lines of host code, and crash
+   rate under a 1,000-navigation soak.  CEF OSR and the surface backend
+   are compared on the same machine and the same page set.
+4. *If the surface backend wins*, Linux ships it as the stock-Chromium
+   backend; CEF remains the fallback and the macOS/Windows path.  If it
+   loses, it is deleted or kept as an experimental post-1.0 mode.
+5. *Gecko is not required.*  It is not a fallback, not a "later", and
+   not a reason to keep the compositor.  Servo is the experimental open
+   engine instead, and it is embeddable in Rust, so it needs no
+   compositor.
+
+This is the best of both: the cross-platform product does not depend on
+a compositor, and the compositor remains a measured Linux optimization
+for stock Chromium if the numbers justify it.  If CEF OSR is fast
+enough, the compositor is unnecessary and should be removed; that is a
+success, not a loss.
 
 * 5. The host (Rust)
 
@@ -400,42 +695,54 @@ engines.  Surface identity is an adapter detail, never a core one.
 
 | Module | Owns | Must never |
 |--------+------+------------|
-| =compositor= | Wayland socket, outputs, surfaces, layer-shell, damage, frame callbacks, scaling, focus | contain browser policy |
-| =chrome= | spawning and supervising the GTK chrome client, chrome state shadow | draw page content |
+| =platform/linux=, =macos=, =windows= | paths, clipboard, IME, notifications, menus, URL scheme, single instance, signing hooks | leak OS types into the core |
+| =view/native= | CEF child views, WebKitGTK widgets, WKWebView views; native input and focus | contain browser policy |
+| =view/texture= | CEF OSR, Servo texture, WebView2 visual; platform window and GPU texture | know about browser modes |
+| =view/surface= | Smithay nested compositor for stock Chromium (Linux candidate, Section 4.13) | be the default path |
+| =view/frame= | CDP screencast / screenshot frame stream, for fallback and CI | be the normal path |
+| =chrome= | native chrome or the =navigisto:ui= page; chrome state shadow | draw page content |
 | =engines= | discovering, launching, supervising, restarting engines | parse HTML |
-| =chromium= | CDP transport (pipe), target/context/session lifecycle | leak engine-specific types upward |
-| =gecko= | Remote Agent (BiDi) transport, session lifecycle, Marionette fallback | leak engine-specific types upward |
+| =chromium-cef= | CEF lifecycle, OSR/native view, requests, downloads, permissions, devtools | leak CEF types upward |
+| =chromium-webview2= | WebView2 on Windows (optional) | be the only Chromium path |
+| =servo= | =libservo= embedding, rendering context, events (M12) | be a 1.0 dependency |
 | =webkit-helper= | supervising =navigisto-webkit= and its GTK/WebKit web and network processes | draw browser chrome |
 | =engine-webkit= | private IPC to the helper, its events and capability table | leak WebKit types upward |
-| =engine-webdriver= | W3C WebDriver transport for Ladybird (and the WebKit CI fallback) | assume a command without a probe |
+| =engine-webdriver= | W3C WebDriver transport for Ladybird only | assume a command without a probe |
 | =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
 | =ipc= | protocol codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
 | =store= | SQLite schema, history, bookmarks, downloads, sessions, migrations | expose SQL to the core |
-| =a11y= | export a unified tree to AT-SPI (later) | guess semantics from pixels |
+| =a11y= | export a unified tree to AT-SPI/NSAccessibility/UIA (later) | guess semantics from pixels |
 
 ** 5.2 Concurrency
 
-- One compositor thread with a calloop event loop.  No allocations in
-  the per-frame path; glyph atlases and damage rectangles are reused.
-- Engine control (CDP/BiDi) runs on per-engine async tasks
-  (Tokio or calloop + zbus-style futures).  Replies are normalized and
-  forwarded to the core; the compositor never awaits them.
+- The Linux =surface= candidate has one compositor thread with a
+  calloop event loop.  No allocations in the per-frame path; glyph
+  atlases and damage rectangles are reused.
+- =native= and =texture= backends use the platform's own event loop
+  and GPU surface; they share the host state and the command path, not
+  the surface backend.
+- Engine control (CEF callbacks, WebKit IPC, Servo embedding) runs on
+  per-engine async tasks where possible.  Replies are normalized and
+  forwarded to the core; the view backend never awaits them.
 - Storage runs on a blocking pool behind a channel.
 - The IPC server is async; incoming commands are validated and either
   handled in the host or forwarded to the relevant task.
 - Every engine call has a timeout, cancellation, and a crash path.
 - The WebKit helper runs its own GLib/WebKit main loop and its own
   sandboxed web and network processes; the host only speaks its control
-  socket.  Ladybird is a supervised child with a WebDriver endpoint.
+  socket.  Servo runs in its own helper or thread with a crash boundary;
+  Ladybird is a supervised child with a WebDriver endpoint.
 
 ** 5.3 The IPC between core and host
 
-- Transport: Unix stream socket in =$XDG_RUNTIME_DIR/navigisto/=,
-  mode =0600=, =SO_PEERCRED= check, random handshake token.
+- Transport: a private socket in the user's runtime directory (Unix
+  domain on Linux/macOS; named pipe or loopback on Windows), mode
+  =0600=, peer-credential check, random handshake token.
 - Encoding: newline-delimited JSON for v0 (debuggable with =socat=).
   One schema file generates Rust types and Scheme readers/writers.
   MessagePack or a shared-memory ring is a later optimization only if
-  measurements demand it.
+  measurements demand it.  The encoding carries no pointer-sized
+  fields, so a 32-bit and a 64-bit core speak the same protocol.
 - Version handshake at connect; unknown *fields* ignored, unknown
   *methods* are errors; every message validated against the schema.
 - Requests carry ids and may time out; events carry no id and are
@@ -486,6 +793,12 @@ This is how an Emacs-like single-key browser stays fast: the common
 case (typing into a page, scrolling, video) never crosses into Lisp,
 while the browser's command grammar remains fully in Lisp.
 
+The keymap snapshot is the first slice of the policy bundle (Section
+10.4).  Event subscriptions, prompt sources, intercept rules, chrome
+rows and content scripts follow the same rule: compile when policy
+changes, execute the data per event, and never evaluate Scheme on the
+input path.
+
 * 6. The core (Guile 3)
 
 ** 6.1 Why Guile, and what would change the decision
@@ -500,6 +813,10 @@ while the browser's command grammar remains fully in Lisp.
   and performance in some paths).  It will be benchmarked in the M0
   spike against the same conformance suite.  Decision record ADR-003.
 - The public API is Scheme; a runtime swap is an implementation detail.
+- The core is a separate process partly so the runtime is portable:
+  Guile 3 on Linux and macOS, the Guile build that works on Windows
+  (MSYS2/MinGW) or an alternate Scheme core behind the same IPC.
+  ADR-025 records the escape hatch; the public API does not change.
 - The sibling Rust + Scheme programs in =~/Hacking= (vindauga, hittir,
   loka, gagn, skyla, balkr, lambdock) already answer the embedding
   questions this project will face if it ever moves the core into the
@@ -591,21 +908,26 @@ details.  The rules for navigisto:
   finding and exits non-zero; =navigisto --dump-default-config= writes a
   starter file from the key table; =--print-config= prints the resolved
   values.  The same findings appear in =*Messages*=.
+- *Paths are a platform capability.*  Config, data, cache and runtime
+  directories come from the platform crate (XDG on Linux, Application
+  Support/Preferences on macOS, AppData on Windows).  =--config= and
+  =--data-dir= override them.  The core contains no =/usr/share=
+  literal and no home-directory guess.
 - *The running image is the documentation.*  Every command, mode,
   variable, and hook has a docstring; =C-h f=, =C-h k=, =C-h m= and
   =describe-variable= read it from the live module.  =docs/api= is
   generated from the live module, not by parsing source text.
 - *The REPL is an opt-in server.*  The core uses Guile's own
-  =(system repl server)= with =make-unix-domain-server-socket= and
-  =spawn-server= on a socket in =$XDG_RUNTIME_DIR=, mode =0600=,
-  peer-credential checked.  =navigisto repl= connects; =C-x C-e=
-  evaluates in the current buffer.
+  =(system repl server)= with a Unix-domain socket (Linux/macOS) or a
+  named pipe/loopback socket (Windows) in the user's runtime directory,
+  mode =0600=, peer-credential checked.  =navigisto repl= connects;
+  =C-x C-e= evaluates in the current buffer.
 - *The REPL does not touch the UI thread.*  Guile is thread-affine and
-  GTK is not thread-safe.  If the REPL runs on its own thread, every
-  call that would touch browser or chrome state marshals to the main
-  loop (a =g_idle_add=-style queue) and returns an unspecified value;
-  it never calls GTK or the compositor directly.  A REPL that can
-  freeze the window is not a feature.
+  the chrome is not thread-safe.  If the REPL runs on its own thread,
+  every call that would touch browser or chrome state marshals to the
+  main loop (a =g_idle_add=-style queue) and returns an unspecified
+  value; it never calls the chrome or the view backend directly.  A REPL
+  that can freeze the window is not a feature.
 - *Internal modules are not API.*  The core exposes =navigisto/api=
   only.  Internal modules are named =navigisto/internal/*= and carry no
   stability promise.
@@ -624,6 +946,46 @@ details.  The rules for navigisto:
 The host owns the database schema and migrations; the core owns the
 *meaning* of a row through a typed API.  No SQL leaks into Scheme.
 
+** 6.6 The hackability contract
+
+Hackability is not "the source is available".  It is a promise with
+tests, and it is what keeps the performance rules from turning the
+browser into a sealed product.
+
+1. *Configure.*  Every default is changeable from =config.scm= without
+   recompiling.  =--check-config= proves a config is read;
+   =--print-config= shows the result.
+2. *Extend.*  A mode is a file: commands, hooks, keymap, capabilities,
+   docstrings, tests.  A mode loaded from the user's config directory
+   can be enabled per buffer.
+3. *Operate.*  The REPL can inspect and change every object a command
+   can; =C-x C-e= evaluates in the live image.  Nothing is
+   "internal-only" to the REPL.
+4. *Discover.*  Every command is in =M-x=, every key in =C-h k=, every
+   mode in =C-h m=, every variable in =describe-variable=.  A command
+   without a docstring fails the docs gate.
+5. *Reload.*  A config or mode save preserves buffers, windows,
+   history, the prompt and the reading position.  Reload is measured
+   and must fit its budget.
+6. *No private APIs.*  User code imports =navigisto/api=; internal
+   modules are named as such and may change between minors.
+7. *No slow mode by accident.*  A mode declares the events it needs;
+   the host forwards only those.  A hook that exceeds its budget is
+   reported, and in strict mode disabled.  A mode cannot put Scheme in
+   the frame loop.
+8. *Same everywhere.*  The same config, commands and modes run on
+   Linux, macOS and Windows.  Platform services are capabilities, not
+   forks; a mode that needs one says so.
+9. *A mode is testable.*  A mode loads in a headless core with a fake
+   renderer and is asserted without an engine or a display.
+10. *Docs are the code.*  Docstrings generate the manual and the API
+    reference; =dokgen check= fails on an undocumented export.
+
+The contract is measured at M3 and M8: a new mode in 30 minutes, a
+config reload inside 100 ms, a REPL round-trip under 5 ms, and zero
+hot-path Scheme.  A feature that cannot meet those numbers is either
+redesigned or honestly declared slow; it is not merged silently.
+
 * 7. The engine layer
 
 ** 7.1 The renderer interface
@@ -634,7 +996,7 @@ generics.
 
 | Capability | Meaning |
 |------------+---------|
-| =create-view= / =destroy-view= | a toplevel surface with an isolated context |
+| =create-view= / =destroy-view= | a native view, texture or surface with an isolated context |
 | =navigate= / =reload= / =stop= / =back= / =forward= | history and loading |
 | =evaluate= / =add-preload-script= | script in the page, isolated or main world |
 | =find= | native or content-script find, with match count |
@@ -647,81 +1009,90 @@ generics.
 | =screenshot= / =print= | tests, exports, print-to-PDF |
 | =devtools= | open the engine's inspector where possible |
 | =a11y-tree= | accessibility export where supported |
+| =display-capabilities= | native/texture/surface/frame backend, GPU import, overlays, video, HDR |
 
 Capability negotiation is mandatory: the UI shows only what the
 current engine can do, and tests assert that an unsupported command
 fails with a reason, not a crash.
 
-The interface is deliberately wider than Chromium and Gecko: it is the
-contract four renderers will implement.  An adapter may implement a
-capability natively (WebKit's content blockers, Chromium's Fetch
-interception, Gecko's BiDi network module) or report it missing; the
-core never asks which engine is underneath.
+The interface is deliberately wider than Chromium and WebKit: it is the
+contract the supported engines will implement.  An adapter may
+implement a capability natively (WebKit's content blockers, CEF's
+request interception, Servo's embedding controls) or report it
+missing; the core never asks which engine is underneath.
 
-** 7.2 Chromium
+The interface is also display-backend-neutral.  A view is created by
+the host, and the adapter asks the view backend for a native surface, a
+texture or a frame; the core sees a view and a capability set, not a
+Wayland object or a platform handle.
 
-- Transport: CDP over =--remote-debugging-pipe= (file descriptors 3/4,
-  NUL-delimited JSON).  No TCP port, no WebSocket, no auth token to
-  leak.  A WebSocket transport remains available for remote debugging.
-- Process model: one browser process per profile, with browser
-  contexts for isolation (cookies, storage, proxy, permissions).
-  Each visible buffer is a target with its own toplevel.
-- Window: =--app= (no omnibox) plus Wayland Ozone; the compositor
-  supplies geometry.  Never =--no-sandbox=.
-- Control: =Target.createTarget=, =Target.attachToTarget= (flatten),
-  =Page=, =Runtime=, =Network= / =Fetch=, =Emulation=,
-  =Browser.setDownloadBehavior=, =Browser.setPermission=,
-  =Storage=, =Accessibility=.
-- Preload: =Page.addScriptToEvaluateOnNewDocument= with isolated
-  worlds where available.
-- Fallback: =Page.startScreencast= only for the headless/remote mode,
-  never for the normal compositor path.
-- Binary discovery: =$NAVIGISTO_CHROMIUM=, then =chromium=,
-  =chromium-browser=, =google-chrome-stable=, =google-chrome=.  The
-  chosen binary and version are reported by =navigisto --engines=.
+** 7.2 Chromium (required)
 
-** 7.3 Gecko
+- *Embedding*: CEF (Chromium Embedded Framework) on Linux, macOS and
+  Windows; WebView2 on Windows is an optional system alternative.  CEF
+  is the only portable way to embed Chromium, and it bundles Chromium:
+  the browser ships a pinned CEF and updates it with security releases.
+- *View*: a CEF child view where the platform supports it; CEF OSR with
+  a GPU shared texture where the host must compose; WebView2 visual on
+  Windows.  The CEF sandbox is never disabled.
+- *Control*: CEF's =CefBrowser=/=CefFrame= APIs for load, history,
+  JavaScript, find, zoom, print, download, permission, request
+  interception, cookies and DevTools.  CDP remains available for
+  automation and tests, and for WebView2.
+- *Preload*: CEF's context-created hook and =ExecuteJavaScript= for
+  user scripts; content scripts live in the adapter.
+- *Process model*: CEF's browser, renderer, GPU and utility processes;
+  one browser per profile with request contexts for isolation.
+- *Packaging*: pin a CEF distribution, ship its helper binaries and
+  resources, codesign/notarize on macOS, sandbox on Linux.  A CEF
+  security update is release work, not an afterthought.
+- *Discovery*: =$NAVIGISTO_CEF=, the bundled CEF, or the system
+  WebView2 runtime; the version is reported by =--engines= and
+  =--doctor=.
+- *Risk*: accelerated OSR on Linux is the open question (Section 16).
+  The Linux =surface= candidate exists for exactly that case; if CEF
+  OSR is fast enough, the surface backend is unnecessary.
 
-- Transport: Firefox Remote Agent, WebDriver BiDi over WebSocket
-  (launched with =--remote-debugging-port=; the actual URL is read from
-  stderr).  =geckodriver= is optional and used only where session
-  negotiation or a missing command requires it.
-- Process model: one Firefox process per profile, toplevels per
-  visible buffer; containers/user contexts for isolation where BiDi
-  supports them.
-- Window: =--kiosk= (chromeless) with a dedicated profile and
-  =--no-remote=; prefs pin BiDi on, disable default-browser checks,
-  and set scrollbar/theme behaviour.
-- Control: =browsingContext= (create/navigate/history), =script=
-  (evaluate, preload, realms), =network= (interception),
-  =permissions=, =browser= (downloads where available), =input= (only
-  for the headless fallback; normal input goes through Wayland).
-- Gaps: DevTools embedding and some media/DRM capabilities are
-  engine-specific; they are capabilities, not assumptions.  Marionette
-  fills gaps (screenshot, print, addon install) behind the same
-  interface.
-- Baseline: pin a minimum Firefox ESR after the M0 spike proves BiDi,
-  kiosk toplevel titles, and IME.  Do not promise versions the spike
-  did not exercise.
+** 7.3 Servo (experimental, M12)
+
+- *What it is*: an independent Rust engine (LibWeb, LibJS, WebRender),
+  embeddable as =libservo=.  It is not a Chromium replacement and not
+  Gecko; it is the experimental open engine.
+- *Why it is a good match*: it is Rust-native, shares the host's
+  language, is embeddable as a library (no compositor), and proves the
+  renderer seam with an engine that is not Chromium or WebKit.
+- *Embedding*: the =servo= crate / =WebViewBuilder= API, rendering into
+  a GL texture (native/texture backend) or into a helper process with
+  a crash boundary.  Pin a commit/version; the API is unstable.
+- *Control*: navigate, evaluate script, load events, title/URL, find,
+  zoom where exposed, screenshot.  Capabilities are probed and often
+  missing.
+- *Limits*: web compatibility, media/DRM, extensions and accessibility
+  maturity; performance on complex pages.  It is not a 1.0 dependency.
+- *Security*: experimental, unprivileged, not for credentials by
+  default; no sandbox claim until it is proven.
+- *Exit ramp*: if Servo's embedding API stabilizes, promote it; if not,
+  keep it as a lab engine and say so.
 
 ** 7.4 The symmetry we actually need
 
 The browser-level contract is the same for every engine (Chromium,
-Gecko, WebKitGTK, Ladybird):
+WebKit, Servo; Ladybird optional external):
 
 - create/destroy a view; navigate; report URL, title, load state,
   history;
 - evaluate script and preload scripts;
-- route native input through the compositor;
+- route native input through the view backend;
 - expose events (load, title, URL, crash, download, permission,
   certificate);
 - block requests, clear storage, query capabilities.
 
 Everything else is optional and negotiated.  "Same page rendering" is
 explicitly *not* a contract; "same commands and modes" is.  An
-engine-specific feature is allowed to be better -- WebKit's content
-blocker, Chromium's Fetch interception -- as long as the capability
-table says so and the UI degrades honestly elsewhere.
+engine-specific feature is allowed to be better -- CEF request
+interception, WebKit's content blocker, Servo's embedding controls --
+as long as the capability table says so and the UI degrades honestly
+elsewhere.
 
 ** 7.5 Failure model
 
@@ -729,175 +1100,161 @@ table says so and the UI degrades honestly elsewhere.
 |---------+-----------+----------|
 | engine crashes | process exit / target destroyed | buffer shows a crash page; =R= restarts the view; history preserved |
 | engine hangs | control timeout | cancel request; offer restart; page stays visible |
-| surface lost | toplevel destroyed | recreate view at the same URL |
-| core dies | IPC socket closes | host keeps surfaces/chrome alive; launcher restarts core; session restored |
-| host/compositor dies | launcher wait | restart host; core reconnects; engines re-attached or recreated |
+| view lost | native view/texture/surface destroyed | recreate view at the same URL |
+| core dies | IPC socket closes | host keeps views/chrome alive; launcher restarts core; session restored |
+| host/view backend dies | launcher wait | restart host; core reconnects; engines re-attached or recreated |
 | chrome UI dies | child exit | relaunch chrome; re-send state snapshot |
 
 The launcher owns the restart policy (backoff, max attempts, safe
 mode with no user config).  A failure is always visible in =*Messages*=
 and in the status area.
 
-** 7.6 WebKitGTK (M9, post-1.0)
+** 7.6 WebKit (M9 Linux, M10 macOS)
 
-WebKitGTK is the third engine and the first one with a supported
-in-process embedding API.  That makes it both easier and different: we
-do not need WebDriver to reach the interesting parts, but we do need a
-helper process because our browser is a compositor, not a GTK widget
-tree.
+WebKit is the supported second engine and the first one with a native
+embedding API on each platform it supports.  That makes it easier than
+CEF in some ways: we do not need a bundled Chromium, and the engine is
+a system component.  It is also narrower: no Windows.
 
-- *Helper process.*  =navigisto-webkit= is a small GTK 4 application
-  whose window contains a =WebKitWebView=.  It connects to the
-  compositor as an ordinary Wayland client, so WebKit's accelerated
-  compositing, video and IME paths stay intact.  One helper serves a
-  profile and can host several windows/views; the M9 spike decides
-  whether one process per view is worth the isolation.
-- *Control plane.*  A private, versioned JSON protocol over a Unix
-  socket between host and helper: =view.create=, =view.destroy=,
-  =load=, =stop=, =reload=, =back= and =forward=, =evaluate=,
-  =add-user-script=, =add-user-style=, =find=, =zoom=, =print=,
-  =screenshot=, =inspector=, =download=, =permission=, =cookie=,
-  =storage=, =proxy=, =capabilities=.  The helper executes against
-  WebKitGTK's C API; the host translates to the renderer interface.
+- *Embedding.*  WebKitGTK is a GTK widget embedded in the Linux host
+  window (or in a small helper process for crash isolation); WKWebView
+  is an =NSView= in the macOS host.  No compositor is required.  One
+  process can host several views; the M9 spike decides whether a helper
+  process is worth the isolation.
+- *Control plane.*  In-process, the adapter calls WebKitGTK/WKWebView
+  directly; in a helper, a private, versioned JSON protocol over a
+  socket carries =view.create=, =view.destroy=, =load=, =stop=,
+  =reload=, =back= and =forward=, =evaluate=, =add-user-script=,
+  =add-user-style=, =find=, =zoom=, =print=, =screenshot=,
+  =inspector=, =download=, =permission=, =cookie=, =storage=,
+  =proxy=, =capabilities=.
 - *Why not WebDriver alone.*  =WebKitWebDriver= drives MiniBrowser and
   exposes a subset: no content blockers, no native permission or
   download policy, no inspector control, and a second browser stack.
   We keep a =webkit-webdriver= adapter for CI and headless runs, behind
   the same capability table.
-- *What WebKitGTK gives us natively.*  =WebKitUserContentFilterStore=
-  for blocklists; =WebKitWebsiteDataManager= for ephemeral and isolated
+- *What WebKit gives us natively.*  =WebKitUserContentFilterStore= for
+  blocklists; =WebKitWebsiteDataManager= for ephemeral and isolated
   sessions; =WebKitNetworkSession= for proxy and cookie policy;
   =WebKitFindController= for find; =WebKitDownload= for downloads;
   =WebKitPermissionRequest= for camera/mic/geolocation; the Web
-  Inspector as a separate window or surface; print and PDF; media
+  Inspector as a separate window or view; print and PDF; media
   playback with WebKit's own pipelines.
 - *Sandbox.*  WebKit's bubblewrap sandbox, Web and Network processes
-  stay on.  The helper is not a sandbox bypass; it is the UI process of
-  a normal WebKit application.
-- *Version.*  WebKitGTK 6.0 (the GTK 4 API) is the target; pin a
-  minimum after the M9 spike proves Wayland, DMA-BUF, IME, inspector
-  surface and sandbox behaviour on the distributions we support.
+  stay on.  The UI process is not a sandbox bypass; it is a normal
+  WebKit application.
+- *Version.*  WebKitGTK 6.0 (the GTK 4 API) and current WKWebView are
+  the targets; pin a minimum after M9/M10 prove DMA-BUF, IME,
+  inspector and sandbox behaviour on the platforms we support.
 - *Rendering differences are the point.*  WebKit is the closest engine
   to Safari; a page that differs from Chromium is the engine choice
   working, not a bug to normalise.
-- *Fallback.*  If the helper cannot be built or packaged, =--engines=
-  reports WebKit as unavailable and the rest of the browser is
-  unaffected.  WebKit never becomes a build requirement for navigisto.
+- *Fallback.*  If WebKit cannot be built or packaged, =--engines=
+  reports it unavailable and the rest of the browser is unaffected.
+  WebKit never becomes a build requirement for navigisto.
 
-** 7.7 Ladybird (M10, experimental, post-1.0)
+** 7.7 Ladybird (optional external, no milestone)
 
-Ladybird is the fourth engine and the one with the least stable
-surface.  It is included because engine diversity is a project value
-and because a browser that can host a young engine is a browser whose
-renderer seam is real.  It is not a 1.0 dependency.
+Ladybird is a young independent engine.  It is not embedded: it runs in
+its own window under W3C WebDriver.  It is useful as a preview and as a
+test of the renderer seam, but it has no splits, no chrome integration
+and no release gate.
 
-- *Display.*  Stock Ladybird (Qt) runs as a Wayland client in the
-  compositor.  The window is configured to fill its view rectangle;
-  browser chrome is still ours.  If Ladybird's client-side decorations
-  cannot be hidden cleanly, the compositor hides or crops them and the
-  adapter reports the limitation.
-- *Control.*  W3C WebDriver (the =WebDriver= binary Ladybird ships)
-  through the shared =engine-webdriver= adapter: navigate, URL, title,
-  execute script, back/forward, screenshot where supported, window
-  management.  Input goes through Wayland, not WebDriver, in the
-  normal path.
-- *Capabilities are expected to be thin.*  Network interception,
-  permissions, downloads, inspector and content blocking may be
-  missing or partial.  The adapter probes them at session creation and
-  the UI degrades with an explicit reason.  A missing capability is a
-  test, not a crash.
-- *Versioning.*  Ladybird moves quickly and has no long-term support
-  line.  Pin a release/commit, record the exact version in =--doctor=,
-  and treat an unknown version as "capabilities unknown", not "assume
-  the last release".
-- *Security posture.*  Ladybird's sandbox and site isolation are
-  younger than Chromium's or Firefox's.  Run it unprivileged, surface
-  an "experimental engine" warning on first use, and do not use it for
-  credentials by default.
-- *Performance.*  LibWeb is not yet competitive with Chromium/Gecko on
-  complex pages.  Budgets for Ladybird are reported separately; the
-  browser does not promise 1.0 performance on it.
-- *Exit ramp.*  If Ladybird ships a stable embedding or native control
-  protocol, replace the WebDriver adapter with a native one.  The
-  renderer interface does not change.
+- *Control.*  WebDriver (navigate, URL/title, execute script, screenshot
+  where supported); input stays in its own window.
+- *Capabilities are thin.*  Network interception, permissions,
+  downloads and inspector may be missing or partial.  The adapter
+  probes them and reports the reason.
+- *Security and performance.*  Experimental; run unprivileged, do not
+  use it for credentials by default, and report its budgets separately.
+- *Exit ramp.*  If Ladybird ships an embedding API, add a native
+  adapter; the renderer interface does not change.
 
 ** 7.8 The engine matrix
 
 | Engine | Process | Control plane | Display | Status | Milestone |
 |--------+---------+---------------+---------+--------+-----------|
-| Chromium | stock | CDP over pipe | Wayland client | supported | M0 |
-| Gecko (Firefox) | stock | WebDriver BiDi | Wayland client | supported | M0 |
-| WebKitGTK | helper | private Unix IPC (WebDriver fallback) | Wayland client | supported after 1.0 | M9 |
-| Ladybird | stock | W3C WebDriver | Wayland client | experimental | M10 |
+| Chromium | CEF | CEF API / CDP | native/texture | required | M0 (Linux), M10 (macOS), M11 (Windows) |
+| WebKit | native/helper | WebKitGTK / WKWebView API | native | supported | M9 (Linux), M10 (macOS) |
+| Servo | =libservo= | Servo embedding API | texture/helper | experimental | M12 |
+| Ladybird | external | W3C WebDriver | external window | optional | none |
 | mock | in-process | scripted replies | none | test double only | M0 |
 
-The matrix is the whole answer to "which engines?"  A new engine is a
-new adapter crate, a capability table, and a Wayland client; it is not
-a new browser.
+This table is the engine dimension.  Platform availability is Section
+4.8.  A new engine is a new adapter crate, a capability table and a
+view; it is not a new browser.
 
 * 8. Rendering, input, and chrome
 
 ** 8.1 Layout model
 
-- The output is divided into: a content region for engine surfaces and
-  a chrome layer.  Chrome rows are one line each: mode line under each
+- The output is divided into: a content region for engine views and a
+  chrome layer.  Chrome rows are one line each: mode line under each
   window, an echo/status line at the bottom, and an optional
   tabs/workspaces strip.
 - A frame's window tree maps to rectangles.  Each leaf owns an engine
-  view and gets an xdg-toplevel configured to its rectangle.
-- Splits, resizes, and moves send new configure events; the engine
-  relayouts its page natively.
-- Chrome is a GTK 4 layer-shell client drawing above the engine
-  surfaces.  It receives a declarative state snapshot (rows, spans,
-  styles, completion items, hint badges) and diffs it into widgets.
+  view and gets a rectangle from the view backend (a Wayland toplevel
+  on Linux, a texture window on macOS/Windows, a composited frame in
+  the fallback).
+- Splits, resizes, and moves send new geometry; the engine relayouts
+  its page natively.
+- Chrome is a native client or a =navigisto:ui= page drawing above the
+  views.  It receives a declarative state snapshot (rows, spans,
+  styles, completion items, hint badges) and diffs it.
   Empty areas are input-transparent so clicks reach the page.
 - Link-hint badges are drawn by chrome at engine-reported element
   rectangles, not injected into the DOM (no page mutation, no CSS
   conflicts).  The content script supplies rectangles in viewport
   coordinates; the host maps them to output coordinates.
-- The model does not special-case an engine.  A stock engine's
-  toplevel, the WebKit helper's =WebKitWebView= window and Ladybird's
-  Qt window are all rectangles the compositor was told to place; the
-  adapter decides how the engine fills one.
+- The model does not special-case an engine.  A CEF view, a WebKit
+  view, a Servo texture and an optional external window are all
+  rectangles the view backend was told to place; the adapter decides
+  how the engine fills one.
 
 ** 8.2 Rendering path and performance
 
-- Engine surfaces are composited with their GPU buffers (DMA-BUF)
-  where the host compositor supports the format; SHM is the fallback.
-  Fullscreen video gets a direct-scanout fast path when chrome is
-  hidden.
+- Engine views are composited with their GPU buffers: a native view
+  keeps the engine's own GPU surface, =texture= uses a shared texture,
+  the Linux =surface= candidate uses DMA-BUF, and =frame= uses a
+  converted frame.  Fullscreen video gets a direct-scanout fast path
+  when the backend supports it.
 - Chrome is damaged and redrawn only when its state changes.  A
   keystroke that types into a page never repaints chrome.
-- Text for chrome uses the platform's shaping stack (Pango via GTK),
-  with a glyph cache; chrome is a handful of rows, so its cost is
-  irrelevant next to a page.
+- Text for native chrome uses the platform's shaping stack (Pango via
+  GTK, Core Text on macOS, DirectWrite on Windows), with a glyph cache.
+  Page chrome is HTML styled by Scheme-generated CSS; the engine shapes
+  it.
 - Fractional scaling: per-output scale, passed to engines through
-  their viewport/metrics mechanism and to chrome through GTK.
+  their viewport/metrics mechanism and to chrome through the platform.
 - HiDPI, multi-monitor, and display hotplug are host concerns; the
   core only sees named outputs.
-- WebKitGTK's accelerated compositor and Chromium/Firefox's GPU
-  processes all produce surfaces the host composites.  A driver that
-  forces software compositing is reported by =--doctor= and by the
-  engine's capability table; it is not silently papered over.
+- CEF's GPU process, WebKit's accelerated compositor and Servo's
+  WebRender all produce surfaces the host embeds or composites.  A
+  driver that forces software rendering is reported by =--doctor= and
+  by the engine's capability table; it is not silently papered over.
 
 ** 8.3 Input, IME, clipboard, accessibility
 
-- The compositor implements pointer, keyboard, =text-input-v3=, and
-  the input-method protocols; the focused engine surface receives
-  native events, including preedit and commit strings.
+- =native= and =texture= backends receive the platform's native input
+  (Wayland/X11, Cocoa, Win32/TSF) and route it to the focused engine
+  view; the =surface= candidate implements =text-input-v3= and the
+  input-method protocols; the =frame= backend uses the engine's input
+  protocol.
 - The chrome client receives focus when a prompt or overlay is open;
-  focus transfer is explicit and restores to the right engine surface.
-- Clipboard and primary selection are Wayland data devices.  The core
-  adds a kill-ring view for commands that need it; the engine's own
+  focus transfer is explicit and restores to the right engine view.
+- Clipboard and primary selection come from the platform crate
+  (Wayland data device, NSPasteboard, Win32 clipboard).  The core adds
+  a kill-ring view for commands that need it; the engine's own
   copy/paste is untouched.
-- WebKit and Ladybird receive the same =text-input-v3= events; their
-  own UI processes handle IME inside the page.  The M9/M10 spikes
-  assert this for CJK, not assume it.
-- Accessibility: chrome is a GTK client (AT-SPI for free).  Page
-  accessibility needs an export of the engine's tree (CDP
-  =Accessibility= for Chromium; Firefox's a11y via AT-SPI/Marionette
-  where available) into the host's AT-SPI tree.  This is a later
-  milestone, but the renderer interface reserves the capability now.
+- WebKit and Servo receive the same input path; their own UI processes
+  handle IME inside the page.  Ladybird's external window handles its
+  own input.  The M9/M12 spikes assert CJK, not assume it.
+- Accessibility: native chrome is a platform client (AT-SPI on Linux,
+  NSAccessibility on macOS, UIA on Windows).  Page accessibility needs
+  an export of the engine's tree (CEF/Chromium accessibility, WebKit
+  native APIs, Servo where available) into the platform a11y tree.
+  This is a later milestone, but the renderer and platform interfaces
+  reserve the capability now.
 
 * 9. Security and privacy
 
@@ -910,22 +1267,36 @@ a new browser.
 | core | trusted browser logic | all browser commands | bypass engine sandbox |
 | mode/extension | user-installed code | whatever its capabilities allow | silently gain filesystem/network access |
 | host | trusted platform layer | all OS calls it implements | eval untrusted payloads |
+| platform crate | trusted OS adapter | paths, clipboard, IME, notifications, signing | decide browser policy |
 
 ** 9.2 Rules
 
 - Never disable the engine sandbox, site isolation, or certificate
   validation.  No "ignore certificate errors" flag; a certificate
   exception is an explicit, per-origin, expiring user decision.
-- The WebKit helper keeps WebKit's bubblewrap sandbox and its Web and
-  Network processes on.  =WEBKIT_DISABLE_SANDBOX= is never set by the
-  browser; a distribution that cannot build the sandbox reports WebKit
-  as unavailable rather than silently running it unsandboxed.
+- CEF runs with its sandbox and helper processes on every platform.
+  The pinned CEF version is a security dependency: a CVE in Chromium is
+  a release blocker, and the update is part of the release, not an
+  afterthought.
+- WebKit keeps its bubblewrap sandbox and Web/Network processes on
+  Linux, and the platform sandbox on macOS.  =WEBKIT_DISABLE_SANDBOX=
+  is never set; a distribution that cannot build the sandbox reports
+  WebKit as unavailable rather than running it unsandboxed.
 - The WebDriver endpoint for Ladybird (and the WebKit CI fallback)
   listens on loopback only, on a random port, with a session id; it is
   never exposed on a network interface.
-- Ladybird is marked experimental in =--engines= and on first use.
-  Its sandbox is younger, so it is not the default engine and not the
-  engine for credentials in the shipped configuration.
+- Ladybird is optional and external; it is marked experimental in
+  =--engines= and on first use, and is not the engine for credentials.
+- Servo is experimental: run it unprivileged, do not use it for
+  credentials by default, and make no sandbox claim until it is proven.
+- Page chrome runs in a separate engine context and origin with a
+  typed, allowlisted bridge.  Web content cannot reach the chrome
+  bridge or the core; the chrome page cannot navigate the browser.
+- macOS and Windows keep the platform sandbox and hardened runtime on
+  (codesign entitlements, AppContainer/WebView2 sandbox).  The
+  browser does not ask for an entitlement it does not need, and a
+  platform build that cannot sandbox reports the engine unavailable
+  rather than running it unsandboxed.
 - The content-script bridge is typed and allowlisted.  Page JS can
   never invoke a core function directly; the core drives the page, not
   the reverse.
@@ -956,12 +1327,23 @@ a new browser.
 | shell window visible, warm | <= 120 ms | launcher timestamps |
 | command dispatch (core) | p95 <= 5 ms | core benchmark |
 | chrome update (prompt filter, 10k items) | p95 <= 16 ms | chrome benchmark |
-| key-to-page (native input path) | p95 <= 16 ms | compositor timestamp pair |
-| compositor frame, 1080p, 1 surface | p95 <= 4 ms CPU | frame histogram |
+| key-to-page (native input path) | p95 <= 16 ms | view backend timestamp pair |
+| native view frame, 1080p, 1 view | p95 <= 4 ms CPU | frame histogram (CEF/WebKit) |
+| surface candidate frame, 1080p, 1 view | p95 <= 4 ms CPU | frame histogram (Linux) |
 | engines' scroll/video | engine refresh rate | visual + dropped-frame counter |
 | memory, empty browser | <= 150 MB total | cgroup/proc sampling |
 | memory, 20 tabs (engine-dependent) | documented, not promised | benchmark report |
 | engine crash recovery | <= 1 s to a usable buffer | e2e test |
+| prompt ranking, 100k rows | p95 <= 16 ms | host benchmark |
+| config reload | p95 <= 100 ms | core benchmark |
+| policy bundle diff | p95 <= 10 ms | core/host benchmark |
+| REPL round-trip | p95 <= 5 ms | core benchmark |
+| texture frame, 1080p, 1 view | p95 <= 6 ms CPU | frame histogram (CEF OSR/Servo) |
+| page-chrome input | p95 <= 16 ms | host timestamp pair |
+
+Budgets are per tier and per backend.  Native, texture and surface are
+not compared with each other; each has its own numbers and hardware
+notes.
 
 ** 10.2 Tactics
 
@@ -970,10 +1352,9 @@ a new browser.
   queue one per frame.
 - Chrome state is a diff, not a full redraw; chrome renders only on
   change.
-- Zero-copy surface composition, damage tracking, cached glyph atlases.
-- One engine process per profile, many toplevels; contexts for
-  isolation.  Avoid one process per buffer unless isolation requires
-  it.
+- Zero-copy view composition, damage tracking, cached glyph atlases.
+- One CEF browser per profile with request contexts; one view per
+  buffer.  Avoid one browser per buffer unless isolation requires it.
 - Lazy engines: do not start an engine until a page needs one; the
   start buffer is chrome-only.
 - Session restore is lazy: restore the layout immediately, load pages
@@ -991,15 +1372,148 @@ a new browser.
 - Shipped Scheme modules are precompiled and packaged; user config is
   read as source with auto-compilation off, so a stale =.go= cannot
   win over the file just saved.
-- Four engines, one hot path: engine choice is a table lookup in the
-  adapter, never a branch in input routing or compositing.
-- The WebKit helper is a separate process with its own loops; its
-  control calls are asynchronous and it never calls back into the
-  compositor thread.
-- No synchronous disk or network I/O on the compositor or core loop.
+- Three engines, one hot path: engine choice is a table lookup in the
+  adapter, never a branch in input routing or view composition.
+- The WebKit helper (when used) is a separate process with its own
+  loops; its control calls are asynchronous and it never calls back
+  into the view backend thread.
+- No synchronous disk or network I/O on the view backend or core loop.
 - Compile keymaps and cache them; never recompute bindings per key.
 - Profile before optimizing; every optimization lands with a benchmark
   and a budget.
+
+** 10.3 The three paths
+
+Every event in the browser belongs to exactly one path.  Mixing them is
+how a browser becomes slow.
+
+| Path | Budget | Who handles it | Scheme involved? |
+|------+--------+----------------+------------------|
+| Input fast path | p95 <= 16 ms to the engine | view backend + engine | never |
+| Command path | p95 <= 5 ms to dispatch; command budget by kind | core | yes, once per human action |
+| Background path | seconds to minutes; never blocks input | host + engine + core events | only subscribed events |
+
+- *Input fast path*: pointer, wheel, text, IME, and unbound keys.  The
+  host looks up the compiled keymap; a bound chord becomes a command
+  event, an unbound one goes straight to the engine.  No allocation
+  per event, no Lisp, no engine round-trip.
+- *Command path*: one command per human action.  The core runs the
+  command, which may call the host asynchronously.  Commands never
+  block on an engine; they return a promise or an id.
+- *Background path*: loads, downloads, history queries, session
+  restore, config reload, engine supervision.  Work is chunked,
+  cancellable and coalesced; results reach the core as events or
+  replies, never as a callback on the view backend thread.
+
+A feature that needs Scheme on the input path is redesigned.  A feature
+that needs the engine synchronously on the command path is redesigned.
+A feature that blocks the background path without cancellation is a
+bug.
+
+** 10.4 Compiled policy, not interpreted policy
+
+The way to have both hackability and performance is to compile Scheme
+policy into data the host executes.
+
+The core turns =define-command=, =define-mode=, =define-hook=,
+=define-key=, prompt sources, intercept rules, chrome rows and content
+scripts into a *policy bundle*: a versioned, schema-validated value
+sent to the host on load, mode change and reload.
+
+| Bundle section | Compiled from | Host uses it for |
+|----------------+---------------+------------------|
+| =keys= | =define-key=, mode keymaps | per-key lookup, prefix state |
+| =events= | =define-hook=, mode event declarations | which events to forward, coalescing policy |
+| =prompt= | prompt sources and filters | source descriptors, Rust ranking, top-N |
+| =intercept= | blocklist/headers/HTTPS rules | request interception, no per-request Lisp |
+| =chrome= | mode line/prompt/hint state producers | rows/spans the chrome renderer draws |
+| =content= | user scripts/styles, reader mode | preload scripts and CSS injection |
+| =capabilities= | mode declarations | what the mode may ask the platform for |
+
+The host's event loop never evaluates Scheme.  The core evaluates Scheme
+once per policy change, diffs the bundle, and hot-swaps it.  Only events
+with a Scheme handler in =events= cross into the core; everything else
+is handled in the host or the engine.  That is why a mode can add a
+behaviour without making the browser slower, and why a mode that
+subscribes to every event is visible in =--dump-policy= and in the
+hook budget.
+
+The bundle is inspectable: =navigisto --dump-policy= prints the
+effective policy, and a test loads a mode, compiles it, validates the
+bundle and asserts the host would handle the right events.  A mode with
+no host artifacts still works: its commands run in the core.
+
+** 10.5 The Scheme performance playbook
+
+The core is a Lisp program, not a scripting layer bolted onto Rust.  It
+must be written like one.
+
+- *Compile ahead of time.*  Ship =.go= modules and put the installed
+  compiled directory on =%load-compiled-path=.  User config is read as
+  source with auto-compilation off, because a stale cache is worse
+  than a compile.  =guild compile= is part of the build.
+- *Do not =eval= per command.*  Macros expand at load; a command is a
+  procedure call; a keymap is data.  The only runtime =eval= is the
+  explicit =eval= command and the REPL.
+- *Use the right data structure.*  Records (SRFI-9) or vectors for hot
+  state; hash tables for indexes; GOOPS only at the user-facing
+  boundary.  A list is a sequence, not a database.
+- *Avoid O(n^2).*  Build with =cons=, =reverse=, =fold=, =unfold= or a
+  vector; never =append= inside a loop over thousands of items.
+- *Batch IPC.*  One request for a page of results, not one per row.
+  Use vectors for arrays; let the host rank/sort/filter large sets.
+- *Keep page and history data out of Scheme.*  The page lives in the
+  engine; history lives in SQLite; the core holds the smallest state
+  needed to render policy and UI.
+- *Cache derived state.*  The mode line, prompt matches, completion
+  metadata and keymap snapshot are computed on change, not on read.
+- *Stream and cancel.*  Prompt sources return incrementally; a query
+  that is superseded is cancelled, not awaited.
+- *Budget hooks.*  A hook has a deadline; exceeding it is reported and
+  (in strict mode) disables the hook.  Coalesce progress events.
+- *Profile before optimizing.*  =statprof=, =time=, the REPL profiler
+  and the host's tracing spans.  A change without a measurement is a
+  guess.
+- *Isolate the GC.*  The core is a separate process so a collection
+  never pauses a frame.  Do not defeat that by retaining page data or
+  building a giant history list.
+
+The rule of thumb: *if it must be fast, it is Rust; if it must be
+changeable, it is Scheme; if it must be both, compile Scheme into data
+and execute the data in Rust.*
+
+** 10.6 Benchmarks and gates
+
+Benchmarks are scenarios, not microbenchmarks:
+
+- cold/warm shell start; first paint; navigation to an interactive
+  page; back/forward; reload;
+- command dispatch and a representative command (open URL, switch
+  buffer, split);
+- prompt at 100k and 1M history rows; completion of 10k candidates;
+- config reload; policy bundle diff; mode enable/disable;
+- session restore of 20 buffers; engine switch; engine crash recovery;
+- scrolling and video frame pacing; memory after 1,000 navigations;
+- per-tier: CEF OSR/native on each OS; WebKit native; Servo experimental.
+
+Method: at least 30 runs, p50/p95/p99 and a histogram, cold and warm,
+the CPU/GPU and governor recorded, results as JSON artifacts.  A
+regression over 10% fails the gate unless the PR explains it and the
+budget is re-approved.
+
+| Gate | What must hold |
+|------+----------------|
+| M0 | startup, input, frame budgets on the Linux portable host |
+| M1 | command dispatch, chrome update, buffer switch |
+| M2 | prompt ranking at 100k, hint correctness under scroll/zoom |
+| M3 | config reload, policy diff, hook budget, REPL round-trip |
+| M4 | history query at 1M, session restore, downloads |
+| M9 | WebKit native budgets on Linux |
+| M10 | native/texture budgets on macOS; page chrome latency |
+| M11 | native/texture budgets on Windows; page chrome latency |
+| M12 | Servo budgets reported separately, not promised |
+
+No budget, no merge.  A number that is not measured is not a number.
 
 * 11. Testing
 
@@ -1011,12 +1525,17 @@ a new browser.
 | unit (Rust) | geometry, key routing, protocol codec, storage, URL handling | cargo test |
 | protocol | schema round-trip, versioning, malformed input | generated corpus + fuzzing |
 | fake host | core behaviour under scripted engine events | test double over a socket |
-| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted CDP/BiDi/helper/WebDriver scenarios |
+| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted CEF/WebKit/Servo/WebDriver scenarios |
 | config language | real Guile eval, diagnostics, includes, round-trip | Guile test binary (harness=false), golden files |
 | FFI boundary | audited libguile wrapper, ABI assumptions, no =Scm= storage | cargo tests + config integration |
 | helper protocol | WebKit helper lifecycle and capability report | scripted helper + real WebKit e2e (M9) |
-| WebDriver adapter | session creation, capability probe, degradation | fake WebDriver + Ladybird e2e (M10) |
-| e2e | real Chromium + Firefox (WebKit/Ladybird at their milestones) | one scenario suite, engine matrix |
+| WebDriver adapter | session creation, capability probe, degradation | fake WebDriver + Ladybird e2e (optional) |
+| policy bundle | Scheme -> bundle -> host; schema, diff, hot swap | core/host golden tests |
+| platform conformance | paths, clipboard, IME, notifications, menus, URL scheme, single instance | per-OS integration suite |
+| view backends | native/texture/surface/frame: present, input, resize, scale, damage | backend harness + real engine e2e |
+| chrome backends | native/page/headless against one declarative state | golden tests + screenshot diff |
+| e2e | real Chromium (CEF), WebKit; Servo experimental | one scenario suite, engine matrix |
+| cross-platform core | same config/modes/commands on Linux, macOS, Windows | per-OS CI + conformance |
 | visual (chrome only) | mode line, prompt, hint badges | golden images with tolerance |
 | performance | budgets and regressions | criterion + histogram gates |
 | soak | 1,000 navigations, crashes, restarts, no leaks | nightly |
@@ -1036,9 +1555,12 @@ a new browser.
   degradation, and the reason are asserted, not just the happy path.
 - Config tests run Guile for real.  A mocked settings language tests
   the mock; the sibling projects all learned this the same way.
-- The four-engine matrix is tested in layers: Chromium and Gecko gate
-  1.0; WebKit gates M9; Ladybird is labelled experimental and its
-  failures are reported without failing the 1.0 gate.
+- The engine/platform matrix is tested in layers: Chromium gates every
+  tier; WebKit gates M9; macOS gates M10; Windows gates M11; Servo is
+  experimental (M12) and its failures are reported without failing a
+  release gate; Ladybird is optional and external.
+- A platform test that cannot run on a runner is skipped with a named
+  reason, never silently passed.
 - Every crash path has an automated recovery test.
 - Performance numbers are stored as JSON artifacts so regressions are
   visible in review.
@@ -1052,14 +1574,22 @@ a new browser.
   config evaluation, in a single-threaded test binary.
 - config: =--check-config=, =--dump-default-config= and
   =--print-config= round-trip.
-- e2e: Chromium (latest stable, previous stable) and Firefox
-  (ESR, latest) in a headless nested compositor, software rendering.
-- e2e WebKit: from M9, WebKitGTK 6.0 on the distributions that ship
-  it; WebKitWebDriver fallback in the same job.
-- e2e Ladybird: from M10, pinned version, marked experimental and
-  allowed to be a non-blocking job.
-- packaging: Guix build, Nix build, Flatpak build (allow failure until
-  stable).
+- e2e: Chromium via CEF (latest pinned CEF) on Linux, macOS and
+  Windows; the same scenario suite on each tier.  The Linux =surface=
+  candidate runs the same suite against stock Chromium when enabled.
+- e2e WebKit: from M9 on Linux; WKWebView on macOS from M10;
+  WebKitWebDriver fallback in the same job.
+- e2e Servo: from M12, pinned commit, marked experimental and allowed
+  to be a non-blocking job.
+- e2e Ladybird: optional, external, non-blocking; no milestone.
+- platform conformance: paths, clipboard, IME, notifications, menus,
+  URL scheme, single instance, engine discovery, on each tier.
+- chrome backends: native (Linux), page (macOS/Windows), headless
+  (tests) against the same declarative state.
+- policy: =--dump-policy= golden files, schema validation, bundle diff
+  and hot-swap tests; a mode's event subscriptions are asserted.
+- packaging: Guix and Nix on Linux; .app/Homebrew on macOS;
+  MSIX/winget on Windows; Flatpak (allow failure until stable).
 - nightly: soak + benchmarks + engine version probe report.
 
 * 12. Repository and tooling (the shape after this README)
@@ -1086,27 +1616,41 @@ host/                       Rust workspace (navigisto-host)
   crates/
     navigisto-host/         main binary, supervision, launcher integration
     guile-safe/             audited libguile embedding boundary (shared)
-    compositor/             Smithay compositor, layout, surfaces
-    chrome/                 chrome state shadow + GTK client launcher
+    platform-linux/         paths, clipboard, IME, notifications, menus,
+    platform-macos/         URL scheme, single instance, signing hooks
+    platform-windows/
+    view-native/            CEF child view, WebKitGTK, WKWebView (default)
+    view-texture/           CEF OSR, Servo texture, WebView2 visual
+    view-surface/           Smithay nested compositor (Linux candidate)
+    view-frame/             CDP screencast / screenshot fallback
+    chrome-native/          GTK 4/AppKit/WinUI chrome (Linux first)
+    chrome-page/            the =navigisto:ui= page backend
     input/                  routing, keymap snapshot, IME
     engines/                renderer trait, capability model, supervision
-    engine-chromium/        CDP transport and adapter
-    engine-gecko/           BiDi transport and adapter
-    engine-webkit/          private IPC to the WebKit helper (M9)
-    engine-webdriver/       W3C WebDriver adapter (Ladybird, WebKit CI)
+    engine-chromium-cef/    CEF adapter (required)
+    engine-webview2/        WebView2 adapter on Windows (optional)
+    engine-webkit/          WebKitGTK/WKWebView adapter (M9/M10)
+    engine-servo/           libservo adapter (M12, experimental)
+    engine-webdriver/       W3C WebDriver adapter (Ladybird only)
     store/                  SQLite schema, history, bookmarks, downloads
     ipc/                    protocol types + codec
-    a11y/                   AT-SPI export (later)
+    a11y/                   AT-SPI/NSAccessibility/UIA export (later)
+  cef/                      C++/Rust shim for CEF, pinned version
   tests/
-    conformance/            engine matrix scenarios
+    conformance/            engine + platform + view scenarios
     e2e/
 protocol/                   one schema, generated both ways
-chrome-ui/                  GTK 4 layer-shell client (could live in host/)
-webkit-helper/              GTK 4 + WebKitWebView client (M9)
-ladybird/                   adapter notes, pinned version, capability probe (M10)
+chrome-ui/                  native chrome client (could live in host/)
+chrome-page/               =navigisto:ui= HTML/CSS from Scheme
+webkit-helper/              optional WebKitGTK helper (M9)
+servo-helper/               optional Servo crash boundary (M12)
+ladybird/                   optional external engine notes (no milestone)
+cef/                        pinned CEF distribution and license notes
 config/                     default config, keymaps, modes, key table
 packaging/
   guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
+  macos/                    .app, Homebrew cask, codesign/notarize scripts
+  windows/                  MSIX, winget, signing scripts
 scripts/
   dev.sh test.sh bench.sh ui-headless.sh release.sh
 maak.scm                    one task file for the whole gate
@@ -1126,8 +1670,15 @@ Tooling decisions:
 - *Formatting/linting:* =sift= for Scheme, =rustfmt= and =clippy= for
   Rust.  One gate, one command.
 - *Packaging:* Guix first (the project's native environment), then Nix,
-  then Debian, RPM, Arch, Void and Flatpak.  Copy the recipe shapes
-  from =hittir= and =vindauga=; engines are dependencies, not bundles.
+  then Debian, RPM, Arch, Void and Flatpak; macOS .app + Homebrew cask
+  (codesign/notarize); Windows MSIX/winget (Authenticode).  Copy the
+  recipe shapes from =hittir= and =vindauga=.  CEF is a pinned,
+  bundled dependency for Chromium; WebKit is a system dependency; Servo
+  is optional.  No engine is forked.
+- *CI:* native runners for Linux, macOS and Windows.  =maak ci= is the
+  same task file, but a Windows job may invoke the underlying commands
+  directly where the shell differs.  A platform matrix that only builds
+  is not a port; the conformance suite runs too.
 - *Docs:* this README for design; =docs/manual.org= for users;
   =docs/api.org= generated by =guile-dokgen= from the live modules;
   ADRs for decisions.
@@ -1140,16 +1691,20 @@ Tooling decisions:
 | Tag | What it is | Installable |
 |-----+------------+-------------|
 | =0.4.0= | the last reader implementation (archived in git) | yes, old |
-| =0.5.0= | this document: the reset and the plan | no |
-| =0.6.0= | M0: walking skeleton (Chromium + Gecko) | yes, alpha |
+| =0.5.0= | the first plan: the reset and the architecture | no |
+| =0.5.1= | this revision: performance, hackability, cross-platform, no Gecko | no |
+| =0.6.0= | M0: walking skeleton (Linux, Chromium) | yes, alpha |
 | =0.x= | one minor per milestone M1-M7 | yes, alpha |
-| =1.0.0= | M8: Chromium and Gecko, daily-drivable | yes |
-| =1.1.0= | M9: WebKitGTK | yes |
-| =1.2.0= | M10: Ladybird (experimental) | yes, experimental |
+| =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
+| =1.1.0= | M9: WebKit (Linux) | yes |
+| =1.2.0= | M10: macOS (Chromium + WebKit) | yes |
+| =1.3.0= | M11: Windows (Chromium) | yes |
+| =1.4.0= | M12: Servo (experimental) | yes, experimental |
 
 A design release is a real release: it is tagged, it has notes, and
-it says what it is not.  =0.5.0= is not installable, and the notes say
-so in the first sentence.
+it says what it is not.  =0.5.0= and =0.5.1= are not installable, and
+their notes say so in the first sentence.  Ladybird has no tag; it is
+an optional external engine.
 
 * 13. Milestones
 
@@ -1158,36 +1713,43 @@ tests.  Effort is a rough engineer-week range, not a promise.  Do not
 start the next milestone until the current exit criteria are met in
 CI.
 
-M0-M8 lead to 1.0.  M9 and M10 are post-1.0: they must not change the
-core API or the hot path, only add an adapter and a capability table.
-If a post-1.0 engine forces a core change, the renderer interface was
-wrong and the change is an ADR first.
+M0-M8 lead to 1.0 on Linux.  M9-M12 are post-1.0: they must not change
+the core API or the hot path, only add an adapter, a platform crate or
+a view backend.  If a post-1.0 engine or platform forces a core change,
+the interfaces were wrong and the change is an ADR first.
 
 ** M0 -- Walking skeleton (4-6 weeks)
 
 Scope:
 
-- Smithay nested compositor showing one window on Wayland and X11
-  hosts.
-- Chromium launched as a Wayland client in =--app= mode; one surface
-  mapped with the title-token handshake.
-- Firefox launched in =--kiosk= mode in the same compositor; BiDi
-  session; one surface mapped.
+- Portable host: a native window with =view/native= and =view/texture=
+  interfaces; one CEF Chromium view embedded and rendering.
+- CEF pinned and built; navigate, input, scroll, video; sandbox on.
+- Linux =surface= spike in parallel: stock Chromium as a Wayland client
+  in a nested compositor, same page set, same metrics.  No commitment:
+  it exists to answer the CEF OSR question.
 - Core (Guile) connects to the host, issues =view.create=,
   =navigate=, =quit=; receives load/title/URL events.
-- Chrome client draws a mode line and an echo line; =C-x C-c= quits.
-- Input typed into a page reaches the engine; scrolling and video work.
+- Native chrome draws a mode line and an echo line; =C-x C-c= quits;
+  page chrome stub exists for M10/M11.
+- =platform/linux= skeleton (paths, clipboard, notifications), the
+  =ViewBackend= trait, and no =#[cfg(target_os)]= in the core.
+- =--doctor= reports the tier, the view backend and the engine.
 - Performance harness records startup, input, and frame numbers.
 
 Exit criteria:
 
-- Open a real page in both engines, type in a field, play a video,
-  scroll at the display rate, and quit, on a Wayland host and an X11
-  host (nested).
-- Surface identity handshake is deterministic across 100 runs.
+- Open a real page in Chromium through the portable host, type in a
+  field, play a video, scroll at the display rate, and quit, on a
+  Wayland host and an X11 host.
+- The parallel surface spike produces the same metrics on the same
+  page set; the CEF-vs-surface bake-off decision is written (Section
+  4.13).
 - The spike answers the open questions in Section 16 that block ADRs
-  002, 003, and 009.
+  002, 003, 009, and 030-032.
 - No Lisp call occurs while typing or scrolling (verified by tracing).
+- The portability lint passes: no OS conditional outside
+  =platform/=, =view/= or an engine adapter.
 
 ** M1 -- Browser basics (4-6 weeks)
 
@@ -1197,19 +1759,23 @@ Scope:
 - =open-url=, =reload=, =stop=, =back=, =forward=, =quit=, =zoom=.
 - command registry, =M-x=, keymaps, =describe-command=,
   =describe-key=.
+- keymap snapshot as the first policy bundle (compiled keys, prefixes,
+  mode-aware routing).
 - engine switch per buffer; capability errors.
-- start buffer, error/crash pages, =--engines=, =--version=.
+- start buffer, error/crash pages, =--engines=, =--version=,
+  =--doctor=.
 - fake renderer + first core tests; Chromium conformance suite.
 
 Exit criteria: daily-drive simple sites; all commands reachable by
-name; a split shows two engines; engine crash recovers.
+name; a split shows two engines; engine crash recovers; a key lookup
+never evaluates Scheme on the input path.
 
 ** M2 -- Prompt, find, hints (3-4 weeks)
 
 Scope:
 
-- prompt buffer: sources, fuzzy filter, actions, async sources,
-  multi-selection.
+- prompt buffer: sources, host-side Rust fuzzy ranking, actions, async
+  sources, multi-selection; the core renders the top-N.
 - open URL/search, switch buffer, history search, bookmark jump.
 - find-in-page with match count and next/previous.
 - link hints via content script + chrome badges; click by label.
@@ -1223,15 +1789,20 @@ correct under scroll/zoom; prompt p95 within budget.
 Scope:
 
 - =define-mode=, lifecycle, keymap composition, mode priority.
-- =define-hook=, ordered hooks, error isolation.
+- =define-hook=, ordered hooks, error isolation, per-second budgets.
 - emacs and vi key schemes; insert/normal/passthrough modes.
 - config file, reload, =define-configuration=, safe mode.
+- the full policy bundle: keys, event subscriptions, prompt sources,
+  intercept rules, chrome rows, content scripts/styles, capabilities;
+  =--dump-policy= and hot swap.
 - REPL socket, =C-x C-e=, =*REPL*= buffer, introspection.
 - first real modes: blocklist, dark, force-HTTPS, zoom, user CSS.
 
 Exit criteria: a third-party mode file can add a keymap, hook a load
-event, and render a prompt, with docs and tests, without touching the
-core.
+event, render a prompt and add an intercept rule, with docs and tests,
+without touching the core; a mode that subscribes to every event is
+visible in =--dump-policy= and over budget; config reload keeps the
+session and stays inside 100 ms.
 
 ** M4 -- History, bookmarks, sessions, workspaces (3-4 weeks)
 
@@ -1260,20 +1831,23 @@ Scope:
 
 Exit criteria: camera/mic/geolocation prompts work per origin;
 passwords fill and save through an external backend; Tor buffer works
-in Chromium (and is reported unsupported in Gecko if it is).
+in Chromium, and engines that cannot do it say so.
 
-** M6 -- Gecko parity and engine matrix (3-4 weeks)
+** M6 -- Chromium parity and engine matrix (3-4 weeks)
 
 Scope:
 
-- close capability gaps; implement explicit degradations.
-- engine conformance suite green for Chromium and Firefox.
-- version probe, minimum versions, =--doctor= report.
+- close capability gaps in the CEF adapter; explicit degradations.
+- engine conformance suite green for Chromium (CEF) on Linux.
+- version probe, pinned CEF, minimum versions, =--doctor= report.
 - headless/remote mode (screenshot streaming) for CI and SSH.
+- the M0 bake-off result is implemented: if the Linux =surface=
+  candidate won, it is enabled for stock Chromium; otherwise it is
+  removed or parked as experimental.
 
-Exit criteria: every browser command either works on both engines or
-fails with a tested, documented reason; CI runs both engines on every
-PR.
+Exit criteria: every browser command either works on Chromium or fails
+with a tested, documented reason; WebKit and Servo are capability-
+probed and honestly labelled; CI runs Chromium on every PR.
 
 ** M7 -- Performance, accessibility, hardening (4-6 weeks)
 
@@ -1294,20 +1868,28 @@ passes; no P0 security findings in the threat model review.
 
 Scope:
 
-- Guix, Nix, Debian, RPM, Arch, Void, Flatpak.
+- Linux 1.0: Guix, Nix, Debian, RPM, Arch, Void, Flatpak.
+- platform abstraction complete: =platform/linux= behind the trait, the
+  =view= interface with =surface=, and compile-checked stubs for
+  =texture= (so macOS/Windows are not a rewrite).
+- the policy bundle and chrome state are stable enough to be a port
+  contract; no OS conditional outside the allowed crates.
 - docs: manual, hacking, API, migration note from v0.4.
 - release automation, reproducible builds, SBOM.
 - 1.0 release criteria from Section 2.5.
 
 Exit criteria: a person can install from at least Guix and one
-distribution package and daily-drive it.
+distribution package and daily-drive it on Linux; the portability lint,
+the texture-backend interface and the cross-platform core tests pass;
+the README says plainly that macOS/Windows are M10/M11, not 1.0.
 
-** M9 -- WebKitGTK renderer (5-6 weeks, post-1.0)
+** M9 -- WebKit renderer (5-6 weeks, post-1.0)
 
 Scope:
 
-- =navigisto-webkit= helper: GTK 4 + =WebKitWebView=, a Wayland client,
-  one or more views per profile, sandbox on.
+- =navigisto-webkit= helper: GTK 4 + =WebKitWebView= embedded in the
+  Linux host (or a helper process), one or more views per profile,
+  sandbox on.
 - private helper protocol: view lifecycle, load, stop, reload,
   back/forward, evaluate, preload scripts/styles, find, zoom, print,
   screenshot, inspector, downloads, permissions, cookies/storage,
@@ -1318,7 +1900,7 @@ Scope:
   =--doctor= report the WebKit version and feature set.
 - content blockers via =WebKitUserContentFilterStore=; ITP and
   ephemeral sessions; permission requests; download events.
-- inspector as a separate surface in the compositor.
+- inspector as a separate window/view.
 - packaging: WebKitGTK 6.0 is optional; a build without it still
   builds the browser.
 
@@ -1326,57 +1908,108 @@ Exit criteria:
 
 - Load, type, scroll, video, find, zoom, print, download and a
   permission prompt work in WebKitGTK, through the same commands as
-  Chromium and Gecko.
+  Chromium.
 - IME (CJK), fractional scaling and DMA-BUF are verified on at least
   two distributions.
 - Missing WebKit capabilities are reported by the capability probe and
   covered by tests, not discovered by a user.
-- No change to the core API or the input/compositing hot path.
+- No change to the core API or the input/view hot path.
 
-** M10 -- Ladybird renderer (4-6 weeks, experimental, post-1.0)
+** M10 -- macOS port (5-6 weeks, post-1.0)
 
 Scope:
 
-- stock Ladybird as a Wayland client; window geometry, decorations,
-  title-token surface identity.
-- =engine-webdriver= adapter shared with the WebKit CI fallback:
-  session creation, capability probe, navigate, URL/title, evaluate,
-  back/forward, screenshot where supported.
-- explicit "experimental engine" surfacing in =--engines=, on first
-  use and in =--doctor=; a pinned version and a version-mismatch
-  report.
-- input via Wayland; WebDriver input only for headless tests.
-- graceful degradation for missing network interception, permissions,
-  downloads and inspector.
-- packaging: Ladybird is never a build dependency; only a runtime
-  probe.
+- =platform/macos=: Application Support/Preferences paths,
+  NSPasteboard, NSTextInputClient, NSAccessibility, UserNotifications,
+  menu bar, URL scheme, single instance, engine discovery.
+- =view/native=: WKWebView as an NSView; =view/texture=: CEF OSR or a
+  CEF child view for Chromium.  One host window, native input.
+- =chrome-page=: the =navigisto:ui= chrome page as the default chrome
+  on macOS; a minimal native mode line remains the fallback.
+- packaging: =.app= bundle, Homebrew cask, codesign + notarization,
+  hardened runtime, entitlements, CEF helper bundles.
+- CI: a macOS runner with CEF Chromium and WKWebView smoke tests, and
+  the platform conformance suite.
 
 Exit criteria:
 
-- A page loads, scrolls and evaluates script in Ladybird through the
-  same commands as the other engines.
-- Every missing capability is a tested, named limitation.
-- Ladybird's CI job is non-blocking and labelled experimental.
-- No core change.
+- Daily-drive Chromium and WebKit on macOS with the same config,
+  commands and modes as Linux.
+- Input, IME, clipboard, notifications, menus, URL scheme and
+  downloads work.
+- Servo is available and labelled experimental if it builds; no other
+  engine is promised.
+- Budgets for the native/texture backends are measured and recorded.
+- No core change; no OS conditional outside platform/view/adapters.
 
-1.0 does not wait for M9 or M10.  If either engine slips, the release
-line in Section 12 slips the tag, not the release.
+** M11 -- Windows port (5-6 weeks, post-1.0)
+
+Scope:
+
+- =platform/windows=: AppData paths, Win32 clipboard, TSF IME, UIA,
+  toast notifications, Win32 menus, URL scheme registry, named-mutex
+  single instance, engine discovery.
+- =view/native= / =view/texture=: CEF or WebView2 for Chromium
+  (decided by the M11 spike), GPU composition, native input; no WebKit.
+- =chrome-page= as the default chrome; native mode line fallback.
+- packaging: MSIX and winget, Authenticode signing, CEF helper
+  binaries.
+- CI: a Windows runner with Chromium and a packaging smoke test, and
+  the platform conformance suite.
+
+Exit criteria:
+
+- Daily-drive Chromium on Windows with the same config, commands and
+  modes as Linux.
+- Input, IME, clipboard, notifications, menus, URL scheme and
+  downloads work.
+- WebKit's absence and Servo's experimental status are visible and
+  documented.
+- Budgets for the native/texture backends are measured and recorded.
+- No core change; no OS conditional outside platform/view/adapters.
+
+** M12 -- Servo renderer (4-6 weeks, experimental, post-1.3)
+
+Scope:
+
+- =libservo= embedding in a Rust adapter: render into a texture or a
+  helper process with a crash boundary.
+- navigation, evaluate script, load/URL/title events, find, zoom where
+  exposed, screenshot; capability probe and explicit degradations.
+- pinned Servo commit/version, recorded in =--doctor=; API churn is
+  expected and isolated in the adapter.
+- "experimental engine" surfacing in =--engines=, on first use and in
+  =--doctor=.
+- packaging: Servo is never a build dependency; it is a feature-gated
+  adapter or an optional helper.
+- no core change.
+
+Exit criteria:
+
+- A page loads, scrolls and evaluates script in Servo through the same
+  commands as Chromium.
+- Every missing capability is a tested, named limitation.
+- Servo's CI job is non-blocking and labelled experimental.
+- The adapter is isolated: removing it leaves the browser intact.
+
+1.0 does not wait for M9-M12.  If a post-1.0 engine or platform slips,
+the release line in Section 12 slips the tag, not the release.
 
 * 14. Nyxt parity matrix
 
-Statuses: =M0-M10= are milestones; =later= is post-1.2; =no= is an
+Statuses: =M0-M12= are milestones; =later= is post-1.4; =no= is an
 explicit non-goal.
 
 | Nyxt capability | navigisto design | Plane | Milestone |
 |-----------------+------------------+-------+-----------|
 | renderer abstraction | renderer trait, capability flags | host | M0 |
-| Chromium renderer | CDP + Wayland surface | host+engine | M0 |
-| Gecko renderer | Remote Agent BiDi + Wayland surface | host+engine | M0 |
-| WebKitGTK renderer | native helper + private IPC (WebDriver fallback) | host+helper | M9 |
-| Ladybird renderer | W3C WebDriver + Wayland surface (experimental) | host+engine | M10 |
-| Electron renderer | not supported (stock Chromium instead) | -- | no |
+| Chromium renderer | CEF (required) | host+engine | M0 (Linux), M10/M11 |
+| WebKit renderer | WebKitGTK/WKWebView (native) | host+engine | M9 (Linux), M10 (macOS) |
+| Servo renderer | =libservo= embedding (experimental) | host+engine | M12 |
+| Ladybird renderer | W3C WebDriver, external window (optional) | host+engine | none |
+| Electron renderer | not supported (CEF Chromium instead) | -- | no |
 | buffer | buffer object, one view | core | M1 |
-| window / frame | window tree, tiled surfaces | core+host | M1 |
+| window / frame | window tree, native/texture views | core+host | M1 |
 | workspaces | named frame trees, lazy restore | core | M4 |
 | prompt buffer | sources, fuzzy filter, actions, async | core+chrome | M2 |
 | commands / =M-x= | registry, interactive specs, docstrings | core | M1 |
@@ -1402,16 +2035,16 @@ explicit non-goal.
 | element hints | content script rects + chrome badges | core+script+chrome | M2 |
 | jump to heading | content script outline + prompt | core+script | M2 |
 | reader / small-web | extraction + engine-rendered page | core+script | M6 |
-| PDF | engine's PDF viewer (Ladybird: later) | engine | M1 |
-| devtools | Chromium and WebKit inspector; Gecko/Ladybird reported unsupported | engine | M5/M9 |
-| print to PDF | CDP/BiDi/WebKit print | host+engine | M5 |
-| screenshot | CDP/BiDi/WebDriver/WebKit screenshot | host+engine | M1 |
-| clipboard ring | Wayland clipboard + core ring | host+core | M3 |
+| PDF | engine's PDF viewer (Ladybird optional) | engine | M1 |
+| devtools | CEF and WebKit inspector; Servo/Ladybird reported unsupported | engine | M5/M9 |
+| print to PDF | CEF/WebKit print | host+engine | M5 |
+| screenshot | CEF/WebKit/WebDriver screenshot | host+engine | M1 |
+| clipboard ring | platform clipboard + core ring | host+core | M3 |
 | spellcheck | engine setting where available | engine+core | later |
 | notifications | engine events -> host notifications | host | M5 |
 | permissions | engine-neutral prompt + store | host+core | M5 |
 | certificate exceptions | explicit, expiring, per-origin | core+host | M5 |
-| a11y | chrome via GTK; page tree export | host | M7 |
+| a11y | native chrome/platform a11y; page tree export | host | M7 |
 | extensions | Scheme modes (WebExtensions later) | core | later |
 | feed reader | mode + engine-rendered page | core | later |
 | Gopher/Gemini | mode + custom scheme handler | core+host | later |
@@ -1420,9 +2053,15 @@ explicit non-goal.
 | start page | core-generated page rendered by engine | core | M1 |
 | crash recovery | restart view/core with session | host+core | M1 |
 | remote/headless browser | frame streaming mode | host | M6 |
-| content blocker | Chromium Fetch, Gecko intercept, WebKit content filter | host+engine | M3/M9 |
+| content blocker | CEF interception, WebKit content filter | host+engine | M3/M9 |
 | native find | engine-native where available, content-script fallback | host+script | M2/M9 |
-| engine matrix | four engines behind one interface, capability-probed | host | M0-M10 |
+| engine matrix | three engines behind one interface, capability-probed | host | M0-M12 |
+| platform abstraction | OS-neutral core, =platform/*= crates, no OS conditionals in core | host | M0-M11 |
+| display backends | native, texture, surface (Linux candidate), frame (fallback) | host | M0-M12 |
+| macOS port | CEF + WKWebView, page chrome, signing/notarization | host+platform | M10 |
+| Windows port | CEF or WebView2, page chrome, MSIX | host+platform | M11 |
+| page chrome | Scheme-generated =navigisto:ui= chrome rendered by the engine | core+host | M10 |
+| cross-platform config | same Scheme config/modes; platform services as capabilities | core | M0-M11 |
 
 ** Nyxt -> navigisto concept map
 
@@ -1442,11 +2081,11 @@ what the equivalent object is, and where the work happens.
 | =define-configuration= | =define-configuration= | core | class slots or instance slots |
 | =make-hook= / =add-hook= | =make-hook= / =add-hook= | core | ordered, error-isolated |
 | =renderer= | =renderer= | host | engine-neutral trait + capabilities |
-| =renderer-webkit= | =renderer-webkit= (M9) | host + helper | WebKitWebView helper + private IPC |
-| =renderer-electron= | *(not supported)* | -- | stock Chromium instead |
-| *(new)* | =renderer-chromium= | host | CDP + Wayland surface |
-| *(new)* | =renderer-gecko= | host | BiDi + Wayland surface |
-| *(new)* | =renderer-webdriver= | host | Ladybird, and the WebKit CI fallback |
+| =renderer-webkit= | =renderer-webkit= (M9/M10) | host + engine | WebKitGTK/WKWebView native view |
+| =renderer-electron= | *(not supported)* | -- | CEF Chromium instead |
+| *(new)* | =renderer-chromium= | host | CEF (or WebView2) |
+| *(new)* | =renderer-servo= | host | libservo embedding (M12) |
+| *(new)* | =renderer-webdriver= | host | Ladybird, external |
 | =history-entry= | =visit= | host store | SQLite row, typed core API |
 | =bookmark-entry= | =bookmark= | host store | Scheme export/import |
 | =download= | =download= | host | progress, cancel, resume |
@@ -1461,34 +2100,35 @@ what the equivalent object is, and where the work happens.
 | =nyxt:repl= | REPL socket | core | =navigisto repl=, =C-x C-e= |
 | =dispatch-command= | =call-interactively= | core | same idea, same discoverability |
 
-| Nyxt renderer generic | navigisto renderer operation | Chromium | Gecko |
-|-----------------------+------------------------------+----------+-------|
-| load URL | =navigate= | =Page.navigate= | =browsingContext.navigate= |
-| reload | =reload= | =Page.reload= | =browsingContext.reload= |
-| stop loading | =stop= | =Page.stopLoading= | =browsingContext.stop= (verify) |
-| back / forward | =back= / =forward= | =Page.navigateToHistoryEntry= | =browsingContext.traverseHistory= |
-| current URL | =url= | =Runtime.evaluate= / events | =browsingContext.url= |
-| title | =title= | events / =Runtime.evaluate= | =browsingContext.title= |
-| evaluate script | =evaluate= | =Runtime.evaluate= | =script.evaluate= |
-| add style | =inject-css= | preload script / =CSS.createStyleSheet= | =script.addPreloadScript= |
-| zoom | =zoom= | =Emulation.setPageScaleFactor= | viewport/pref (verify) |
-| block resource | =intercept= | =Network.setBlockedURLs= / =Fetch= | =network.addIntercept= |
-| download | =download= events | =Browser.setDownloadBehavior= | =browser= module (verify) |
-| print | =print= | =Page.printToPDF= | =browsingContext.print= |
-| screenshot | =screenshot= | =Page.captureScreenshot= | =browsingContext.captureScreenshot= |
-| devtools | =devtools= | target's =devtoolsFrontendUrl= | unsupported (capability) |
-| input focus | compositor focus | Wayland focus | Wayland focus |
+| Nyxt renderer generic | navigisto renderer operation | Chromium (CEF) | WebKit | Servo |
+|-----------------------+------------------------------+----------------+--------+-------|
+| load URL | =navigate= | =CefFrame::LoadURL= | =load_uri=/=load= | =WebView= navigate |
+| reload | =reload= | =CefBrowser::Reload= | reload | reload |
+| stop loading | =stop= | =CefBrowser::StopLoad= | stop | stop |
+| back / forward | =back= / =forward= | =GoBack=/=GoForward= | go_back/go_forward | history |
+| current URL | =url= | =CefFrame::GetURL= | uri | url |
+| title | =title= | title change / =GetTitle= | title | title |
+| evaluate script | =evaluate= | =CefFrame::ExecuteJavaScript= | =evaluate_javascript= | evaluate |
+| add style | =inject-css= | user style / script | user style | user style |
+| zoom | =zoom= | =SetZoomLevel= | zoom | zoom where exposed |
+| block resource | =intercept= | =CefRequestHandler= | content filters | network hooks |
+| download | =download= events | =CefDownloadHandler= | =WebKitDownload= | download hooks |
+| print | =print= | =CefBrowserHost::Print= | print | print where exposed |
+| screenshot | =screenshot= | =CefBrowserHost= capture | snapshot | screenshot where exposed |
+| devtools | =devtools= | CEF DevTools window | Web Inspector | unsupported |
+| input focus | view focus | native/OSR input | native view | native view |
 
-WebKit and Ladybird are deliberately absent from that table: WebKit's
-adapter maps to WebKitGTK's C API (load, evaluate, find, print,
-inspector, content filters) and Ladybird's maps to the W3C WebDriver
-subset.  Neither pretends to be CDP or BiDi; the renderer interface is
+WebKit and Servo are deliberately absent from the Chromium column:
+WebKit's adapter maps to WebKitGTK/WKWebView APIs (load, evaluate, find,
+print, inspector, content filters), and Servo's maps to =libservo='s
+embedding API.  Neither pretends to be CEF; the renderer interface is
 the only thing they share.
 
 What we intentionally do differently from Nyxt:
 
-- *Two stock engines over protocols and surfaces*, instead of an
-  in-process WebKitGTK/Electron view.  This is what buys Gecko.
+- *A portable host with CEF, WebKit and Servo*, instead of an in-process
+  WebKitGTK/Electron view and no compositor.  This is what makes the
+  browser cross-platform.
 - *The core is not in the frame or key hot path.*  Nyxt is a Lisp image
   that handles events directly; we compile keymaps into the host and
   route page input around Lisp.
@@ -1505,83 +2145,106 @@ What we intentionally do differently from Nyxt:
 
 | Risk | Likelihood | Impact | Mitigation |
 |------+------------+--------+------------|
-| Nested compositor complexity delays M0 | high | high | timebox; start from Smithay's smallvil; ship the "floating chrome" fallback if needed |
-| Gecko chromeless/BiDi gaps | medium | high | spike first; Marionette fallback; document degraded modes |
-| Surface-to-buffer mapping is racy | medium | high | title-token handshake; one process per view fallback; 100-run test |
-| Firefox memory per view | high | medium | one process per profile; contexts; LRU unmapping; benchmark and document |
+| CEF OSR on Linux is not fast enough | medium | high | M0 bake-off against stock Chromium; surface candidate as fallback; if CEF wins, delete the compositor |
+| CEF bundle size, updates and CVEs | high | high | pin a CEF release; treat security updates as release work; automate the bump; no fork of the engine |
+| CEF sandbox/helper packaging | medium | high | ship CEF helper binaries/resources; test sandbox on each OS; never disable it |
+| WebView2 vs CEF divergence on Windows | medium | medium | one adapter interface, one capability table; the M11 spike picks the default |
+| Servo API instability and web compatibility | high | medium | pin a commit; isolate in its own crate/helper; experimental label; no 1.0 dependency |
+| Servo security maturity | medium | high | unprivileged, no credentials by default, no sandbox claim until proven |
+| WebKit 6.0/WKWebView API gaps and no Windows | medium | medium | optional engine; capability probe; documented absence on Windows |
+| Nested compositor scope if the Linux candidate wins | high | high | timebox; start from Smithay's smallvil; ship only if the bake-off justifies it; otherwise delete |
+| Chromium is a single required engine | medium | high | CEF + WebView2 fallback; pinned version; conformance suite; early spikes |
 | Engine media/DRM differences | medium | medium | capability flags; test with real video; document proprietary codec caveat |
 | Guile GC/latency in core | medium | medium | core out of hot path; benchmark; SBCL escape hatch |
-| Chrome UI/IME/a11y gaps | medium | medium | GTK chrome client; test CJK IME; a11y milestone |
+| Native chrome/IME/a11y gaps | medium | medium | platform chrome first; page chrome fallback; test CJK IME; a11y milestone |
 | Scope creep toward reimplementing Nyxt | high | high | parity matrix; milestones; non-goals; delete features that need a custom engine |
 | Security regression in the bridge | medium | high | typed allowlist, fuzzing, threat-model review, no sandbox bypass |
-| X11-only users blocked | medium | medium | nested compositor runs on X11; document Wayland-first |
-| Engine version drift | high | medium | probe at startup; minimum versions; CI matrix; user-visible doctor |
-| Packaging engines is fragile | medium | medium | depend on system engines; no bundle; Flatpak portal plan |
-| WebKitGTK 6.0 availability and API churn | medium | medium | optional dependency; helper isolated; WebDriver fallback; pin version after M9 |
-| WebKit helper surface/IME/inspector mapping | medium | medium | M9 spike; private IPC announces the surface; inspector as a compositor surface |
-| Ladybird instability and thin WebDriver | high | medium | experimental label; pinned version; capability probe; non-blocking CI; not 1.0 |
-| Four-engine maintenance burden | high | high | one renderer interface; adapter crates; capability tests; no engine conditionals in the core |
-| Experimental engine security posture | medium | high | not the default; first-use warning; unprivileged; no credentials by default |
+| X11-only users blocked | medium | medium | nested/portable host runs on X11; document Wayland-first |
+| Engine version drift | high | medium | probe at startup; pinned versions; CI matrix; user-visible doctor |
+| Packaging engines is fragile | medium | medium | CEF and WebKit are dependencies with pinned versions; no engine fork |
+| Page chrome security and latency | medium | medium | separate engine context/origin; typed bridge; native fallback; budget the input path |
+| Windows Scheme runtime | medium | medium | core is a separate process; Guile/MSYS2 or an alternate Scheme core behind the IPC |
+| Code signing, notarization and CI cost | high | medium | automate; allow unsigned local builds; macOS/Windows runners in the matrix |
+| Platform conformance drift | high | medium | one =platform= trait, a conformance suite per tier, golden tests per OS |
+| Native/texture backend performance differences | medium | medium | per-tier budgets, backend capability report, no cross-tier benchmark comparisons |
 | A post-1.0 engine forces a core change | medium | high | ADR first; if it does, the renderer interface was wrong; do not ship that engine |
 
 * 16. Open questions and spikes
 
 The M0 questions (1-12) must be answered before the architecture is
-frozen.  The engine-expansion questions (13-19) are answered in the M9
-and M10 spikes; they are recorded now so they are not discovered late.
+frozen.  The engine and platform questions (13-29) are answered in the
+M9-M12 spikes; they are recorded now so they are not discovered late.
 
-1. *Smithay on X11 and Wayland hosts:* does a nested compositor window
-   work with both Chromium and Firefox clients at 60 fps, including
-   DMA-BUF and software fallback? Measure.
-2. *Surface identity:* does the title-token handshake work in
-   Chromium =--app= and Firefox =--kiosk= on Wayland? 100/100 runs?
-   What if a page sets its title during load?
-3. *Firefox BiDi without geckodriver:* which commands are available
-   from the Remote Agent, and which need geckodriver/Marionette? Pin a
-   minimum version.
-4. *IME:* do Chromium and Firefox Wayland clients receive
-   =text-input-v3= preedit/commit correctly through the compositor?
-   Test CJK.
-5. *Hardware video:* does a WebM/MP4 video use hardware decode and
-   direct scanout through the nested compositor? What formats need
-   conversion?
+1. *CEF OSR on Linux:* is accelerated paint (shared texture/DMA-BUF)
+   fast enough for video, scroll and HiDPI?  Compare it with stock
+   Chromium in the =surface= candidate on the same machine and pages.
+2. *CEF embedding model:* in-process via a C++/Rust shim, or a helper
+   process with a shared texture?  Which is simpler to sandbox, crash
+   and package?
+3. *CEF updates:* how are pinned CEF releases, CVEs and helper binaries
+   handled as release work?  What is the update cadence?
+4. *Input/IME:* does CEF OSR receive CJK preedit/commit correctly, and
+   how does focus work between native CEF views and OSR?
+5. *Media:* do WebM/MP4 use hardware decode and overlays in CEF OSR,
+   native CEF, WebKit and Servo?  What falls back to software?
 6. *Guile vs SBCL:* same conformance suite and event-throughput
    benchmark; decide ADR-003.
-7. *Process model:* one engine process per profile with many
-   toplevels, or one per buffer? Measure memory, startup, crash
-   isolation.
-8. *Chrome UI:* is a GTK 4 layer-shell client the right choice for
-   mode lines and prompt overlays? Does input-transparent overlay work
-   under both host backends?
-9. *Input latency:* compositor->engine direct input vs protocol input;
-   measure both and record why the fast path is chosen.
-10. *Accessibility:* what does the Chromium accessibility tree expose
-    through CDP, and what does Firefox expose through AT-SPI? Can they
+7. *Process model:* one CEF browser per profile with request contexts,
+   or one per view?  Measure memory, startup, crash isolation.
+8. *Chrome UI:* is the native backend or the =navigisto:ui= page
+   backend the better default on each tier?  Does the page backend
+   meet input latency, IME and a11y budgets?
+9. *Input latency:* native view vs OSR texture vs surface; measure and
+   record why the fast path is chosen.
+10. *Accessibility:* what do CEF, WebKit and Servo expose, and can it
     be unified behind one capability?
-11. *Downloads:* BiDi download events vs filesystem watching; which
-    is reliable in kiosk mode?
-12. *Packaging:* what does Guix need for Smithay/GTK/Guile in one
+11. *Downloads:* CEF download handlers vs filesystem watching; which is
+    reliable across platforms?
+12. *Packaging:* what do CEF, Guile, GTK/Qt and WebKit need in one
     store path, and can the host be built reproducibly?
 13. *WebKitGTK API and platform:* is WebKitGTK 6.0 available on the
-    distributions we target, and does its Wayland DMA-BUF, IME,
-    inspector surface and sandbox work inside the nested compositor?
-14. *WebKit helper model:* one helper process per profile with several
-    views, or one per view?  Can the surface be identified over the
-    private IPC instead of a title token?
+    distributions we target, and does its DMA-BUF, IME, inspector and
+    sandbox work in the portable host?
+14. *WebKit embedding model:* widget in-process or helper process?
+    Does WKWebView fit the same adapter on macOS?
 15. *WebKit content filters:* does =WebKitUserContentFilterStore=
-    cover the blocklist semantics we need (hosts, regex, per-buffer),
-    or do we need =WebKitWebsiteDataManager= and a second mechanism?
-16. *Ladybird WebDriver:* what does it actually support (screenshot,
-    script, back/forward, window management)?  Pin a version and
-    record the capability matrix as a test fixture.
-17. *Ladybird window:* can its Qt window be chromeless and tiled by the
-    compositor, and how are client-side decorations handled?
-18. *Ladybird security:* how mature are its sandbox and site
-    isolation?  Is it acceptable for untrusted pages in a preview, and
-    what warning do we show?
-19. *Four-engine fit:* does one renderer interface actually fit all
-    four engines without an =if engine == ...= in the core?  If not,
-    revise the interface before M9, not inside it.
+    cover the blocklist semantics we need (hosts, regex, per-buffer)?
+16. *Servo embedding:* which =libservo= API/version do we pin, how does
+    it render (GL texture, software), and what events/input does it
+    expose?
+17. *Servo scope:* what web compatibility, media, a11y and sandbox can
+    we honestly claim?  It is experimental; define the line.
+18. *Servo process model:* in-process with a crash boundary, or a
+    helper with a shared texture?
+19. *Three-engine fit:* does one renderer interface actually fit
+    Chromium, WebKit and Servo without an =if engine == ...= in the
+    core?  If not, revise the interface before M9.
+20. *macOS Chromium:* CEF OSR vs a CEF child view; GPU texture, input,
+    IME, downloads, permissions, devtools; licensing, updates and
+    bundle size.
+21. *Windows Chromium:* CEF vs WebView2; DevTools/CDP surface, GPU
+    composition, TSF input, packaging and the WebView2 runtime.
+22. *Compositor bake-off:* which metrics and thresholds decide whether
+    the Linux =surface= candidate ships?  Write them before measuring.
+23. *Surface scope:* stock Chromium only, or WebKitGTK too?  Does it
+    need to support splits/overlays to be worth keeping?
+24. *Page chrome:* can the =navigisto:ui= chrome page meet input
+    latency, IME and a11y budgets, and what is the security boundary
+    from web content?
+25. *Windows Scheme runtime:* Guile on MSYS2/MinGW, or an alternate
+    Scheme core behind the same IPC?  What does packaging cost?
+26. *Platform conformance:* what is the minimum suite per tier (paths,
+    clipboard, IME, notifications, menus, URL scheme, single instance,
+    engine discovery)?
+27. *Signing and updates:* what do codesign/notarize (macOS) and
+    Authenticode/MSIX (Windows) require, and what is the update
+    channel?
+28. *Texture performance:* measure CEF OSR, Servo, WebView2 and native
+    WebKit GPU paths, video overlays, HDR and multi-monitor scaling on
+    real hardware; set per-platform budgets.
+29. *Engine discovery and versions:* pinned CEF, WebKitGTK/WKWebView,
+    Servo commit; what are the minimum versions per platform, and how
+    does =--doctor= report them?
 
 * 17. Decision log
 
@@ -1591,25 +2254,38 @@ is the seed.
 | ID | Decision | Status | Revisit |
 |----+----------+--------+---------|
 | ADR-001 | The engine renders; no HTML/CSS/reader in the browser | accepted | never |
-| ADR-002 | A nested Wayland compositor hosts engine surfaces | accepted, spike M0 | if spike fails, floating-chrome fallback |
-| ADR-003 | The core is Guile 3 in a separate process | proposed | M0 benchmark vs SBCL |
+| ADR-002 | A nested Wayland compositor is a candidate for the Linux surface backend for stock Chromium; the portable host is the default | accepted, spike M0 | M0 bake-off; if CEF OSR wins, delete it |
+| ADR-003 | The core is Guile 3 in a separate process | proposed | M0 benchmark vs SBCL; M11 Windows runtime |
 | ADR-004 | Host-compiled keymap and direct input routing | accepted | if modes need per-key Lisp |
-| ADR-005 | Chromium via CDP, Gecko via BiDi, WebKit via helper IPC, Ladybird via WebDriver; no common protocol below our interface | accepted | if an engine's gaps grow |
+| ADR-005 | Chromium via CEF (or WebView2), WebKit via native APIs, Servo via =libservo=, Ladybird via WebDriver; no common protocol below our interface | accepted | if an engine's gaps grow |
 | ADR-006 | Storage in host SQLite with a typed core API | accepted | if core needs offline storage |
 | ADR-007 | Configuration is Scheme; extensions declare capabilities | accepted | never |
-| ADR-008 | Chrome is a GTK 4 layer-shell client | proposed | M0 spike |
-| ADR-009 | One engine process per profile, many toplevels, title-token mapping | proposed | M0 memory/spike |
+| ADR-008 | Chrome is a declarative state with native and page renderers; Linux starts native | proposed | M0 spike; M10 page backend |
+| ADR-009 | One CEF browser per profile with request contexts; one view per buffer | proposed | M0 memory/spike |
 | ADR-010 | Chrome (the browser) state is a declarative diff, not a draw list | accepted | never |
 | ADR-011 | Reader mode is a content script + engine rendering | accepted | never |
-| ADR-012 | Wayland-first; X11 via nested compositor | accepted | after M9 |
-| ADR-013 | WebKitGTK is a native helper process with a private IPC, not WebDriver-only | proposed | M9 spike; WebDriver fallback supported |
-| ADR-014 | Ladybird is a W3C WebDriver renderer, experimental and post-1.0 | proposed | M10; replace with native IPC if it appears |
+| ADR-012 | The portable host (native/texture) is the default; the Linux surface compositor is a candidate | accepted | M0 bake-off |
+| ADR-013 | WebKit is a native widget/view (WebKitGTK, WKWebView), optionally behind a helper process | proposed | M9/M10 spike; WebDriver fallback supported |
+| ADR-014 | Servo is an experimental =libservo= embedding, not a 1.0 dependency | proposed | M12; promote if the API stabilizes |
 | ADR-015 | The libguile boundary is audited and small: no =Scm= in Rust structs, roots protected, every call caught | accepted | never |
 | ADR-016 | One key-spec table is the source of defaults, validation names, starter config and docs | accepted | never |
 | ADR-017 | Large prompt sources are ranked in Rust (fuzzy, debounced, top-N); the core owns sources and actions | accepted | if ranking needs Lisp |
-| ADR-018 | The REPL is an opt-in Unix-socket server; UI calls from its thread marshal to the main loop | accepted | never |
+| ADR-018 | The REPL is an opt-in socket server; UI calls from its thread marshal to the main loop | accepted | never |
 | ADR-019 | Config reload re-evaluates source, resets the module, and preserves session state | accepted | never |
-| ADR-020 | Four renderers behind one interface; engine-specific code lives only in adapter crates | accepted | M9/M10 if the interface leaks |
+| ADR-020 | Chromium, WebKit and Servo behind one interface; engine-specific code lives only in adapter crates | accepted | M9/M12 if the interface leaks |
+| ADR-021 | The core is OS-neutral; OS code lives only in =platform/*=, =view/*= and engine adapters | accepted | a lint enforces it |
+| ADR-022 | Display backends are native, texture, surface (Linux candidate) and frame (fallback), behind one interface | accepted | M10/M11 benchmarks |
+| ADR-023 | Engine availability is per platform and honest: Chromium required, WebKit supported, Servo experimental, Gecko not supported | accepted | if Gecko ever ships an embedding API |
+| ADR-024 | Chrome is a declarative state with a native and a page backend; the page backend is the cross-platform path | proposed | M10/M11 security and latency spike |
+| ADR-025 | The Scheme core is replaceable behind the IPC; Guile first, an alternate runtime allowed on Windows | proposed | M11 packaging spike |
+| ADR-026 | A platform port includes packaging, signing and CI, not just a build | accepted | never |
+| ADR-027 | Scheme compiles policy into a versioned bundle; the host executes the data, not Lisp, per event | accepted | if a mode needs true per-event Scheme |
+| ADR-028 | The three paths (input, command, background) have separate budgets, and no feature may cross them | accepted | never |
+| ADR-029 | Performance and conformance budgets are per tier and per view backend | accepted | never |
+| ADR-030 | Chromium is the required engine; CEF is the portable embedding, WebView2 an optional Windows path | accepted | M11 spike |
+| ADR-031 | No nested compositor in the default architecture; the Linux surface backend is a measured candidate only | accepted | M0 bake-off |
+| ADR-032 | Servo replaces Gecko in the experimental open-engine slot; it is never a release gate | accepted | M12 |
+| ADR-033 | Gecko is not supported: no desktop embedding API, no compositor tax, no "later" | accepted | if Gecko ships an embedding API |
 
 * 18. Prior art, and what to take from each
 
@@ -1621,20 +2297,24 @@ is the seed.
 | Emacs EWW | text browser | command model, introspection | rendering text instead of using an engine |
 | Vimium / Tridactyl | WebExtension keyboard layers | hint UX, find UX | being a guest in someone else's browser |
 | Browsh / Carbonyl | engine rendered to a terminal | proof engines can be reused | frame streaming as the main display path |
-| Ladybird / Servo | independent engines | engine diversity; a young engine proves the seam | betting 1.0 on its stability |
-| Smithay / wlroots | compositor libraries | surface composition, input, DRM | writing a full desktop compositor |
-| GTK 4 / layer-shell | toolkit and shell protocol | chrome UI, text, IME, a11y | placing page content in widgets |
-| WebDriver BiDi | cross-browser automation standard | Gecko control plane; WebDriver fallback | assuming feature completeness |
-| CDP | Chromium debug protocol | full Chromium control | coupling the browser API to CDP |
-| WebKitGTK | embeddable engine with a native API | the third renderer (M9), via a helper | making it the only engine or a build requirement |
+| Servo | Rust engine, =libservo= embedding | the experimental third engine; proves the renderer seam | betting 1.0 on its web compatibility |
+| Gecko / Firefox | browser with no desktop embedding API | a lesson in what not to require | building a compositor just to host it |
+| Smithay / wlroots | compositor libraries | the Linux =surface= candidate | making a compositor the architecture |
+| GTK 4 / AppKit / WinUI | native chrome toolkits | native chrome, IME, a11y | placing page content in widgets |
+| WebDriver | automation standard | Ladybird's external control | driving the required engine through it |
+| CEF | portable Chromium embedding | the required Chromium path | forking Chromium or bundling it without a security-update plan |
+| WebKitGTK / WKWebView | native WebKit APIs | the supported second engine | making it a build requirement |
+| WebView2 | Windows Chromium view | an optional Windows path | the only Windows path before the M11 spike |
+| Tauri / wry | cross-platform webview shell | packaging/window lessons | a UI made only of web content |
 | hittir, vindauga, lambdock, loka, gagn, skyla, balkr, heill | home-grown Rust + Guile programs | the in-process libguile boundary, config language, REPL, release ritual | duplicating their 500-line bridge instead of extracting it (Section 19) |
 
 The most important thing to take from Nyxt is not its code; it is the
 *shape of the user-facing system*: a browser whose behaviour is a
 program you can read, change, and extend while it runs.  The most
 important thing to avoid is Nyxt's constraint of embedding a single
-engine in-process; our compositor is what buys Gecko, Chromium,
-WebKitGTK and Ladybird without adopting a custom renderer.
+engine in-process; our portable host (native/texture, with a Linux
+surface candidate) is what makes Chromium, WebKit and Servo usable
+without adopting a custom renderer or a Linux-only compositor.
 
 The strongest prior art for the Rust + Scheme split is not a browser at
 all: it is the family of home-grown GTK/Guile programs in =~/Hacking=.
@@ -1653,14 +2333,14 @@ the lessons rather than rediscover them.
 
 | Project | Shape | What to take for navigisto |
 |---------+-------+----------------------------|
-| vindauga | Rust GTK4 display studio + embedded Guile settings | the canonical =guile=/=sys=/=settings= boundary; config validation; round-trip dump; release script |
+| vindauga | Rust GTK4 display studio + embedded Guile settings | the canonical =guile=, =sys=, =settings= boundary; config validation; round-trip dump; release script |
 | hittir | Rust GTK4 layer-shell launcher + embedded Guile settings | one =KEY_SPECS= table; diagnostics; includes; live reload; Rust fuzzy scorer; starter config |
 | loka | Rust GTK4 lock screen + embedded Guile settings | a minimal =SchemeValue=; error reporting; packaging recipes |
 | gagn | Rust GTK4 desktop widgets + one Guile runtime for several modules | one runtime, many Scheme modules; theme/config split |
 | skyla | Rust GTK4 wallpaper engine + embedded Guile settings | the same boundary at small scale; file discovery |
 | balkr | Rust GTK4 bar + embedded Guile settings | versioned JSON snapshots; async commands with timeouts; module table |
 | heill, gna, kveld | Rust GTK4/Wayland tools + embedded Guile settings | the same pattern, repeated; evidence it is a pattern and not a one-off |
-| lambdock | Rust/GTK dock + bidirectional libguile, Scheme-defined items, REPL | =scm_c_define_gsubr=/=scm_c_export=; main-loop marshaling; protected procedures; poll budget; REPL server |
+| lambdock | Rust/GTK dock + bidirectional libguile, Scheme-defined items, REPL | =scm_c_define_gsubr=, =scm_c_export=; main-loop marshaling; protected procedures; poll budget; REPL server |
 | hygguile + olive-css | Guile SXML -> accessible HTML/CSS | =navigisto:= internal pages rendered by the engine; themes |
 | guile-dokgen | docs from a live Guile module | =docs/api= generated from docstrings, and a "no undocumented export" gate |
 | guile-openapi-generator | one schema -> client/server code | the same idea for the host/core IPC and the WebKit helper protocol |
@@ -1888,7 +2568,7 @@ an undocumented export is a gate worth having for =navigisto/api=.
 - *Scheme per event is fine; Scheme per frame is not.*  The home
   projects call Scheme on a timer, on a settings reload, or on a user
   action.  None of them calls Scheme to paint a frame.  navigisto's
-  input and frame hot paths must stay in Rust and the compositor.
+  input and frame hot paths must stay in Rust and the view backend.
 - *Budget callbacks.*  =lambdock= computes a polls-per-second budget
   (10/s) from every configured poll interval and warns when a config
   exceeds it.  A browser needs the same for hooks and timers: a mode
@@ -1909,7 +2589,7 @@ an undocumented export is a gate worth having for =navigisto/api=.
   =hittir= and =vindauga= both report a window in well under a second
   because the config path is cached and the heavy work is deferred.
 - *A GC in another process is a feature.*  The core is a separate
-  process precisely so Guile's collector never pauses the compositor;
+  process precisely so Guile's collector never pauses the view backend;
   the home projects run in-process because their UI is idle most of
   the time.  A browser is not idle.
 
@@ -1957,6 +2637,12 @@ an undocumented export is a gate worth having for =navigisto/api=.
 - *The working directory on the load path.*  A packaged app must not
   load whatever sits beside the caller; use the installed
   =share/guile/site/3.0= and an explicit override.
+- *Hard-coded Linux paths and XDG-only assumptions.*  The home
+  projects install under =/usr/share= and read XDG; a portable browser
+  asks the platform crate for config/data/cache/runtime paths.
+- *A build script that assumes one distro's =pkg-config= layout.*
+  Every platform needs its own engine and dependency discovery; the
+  core/host protocol must not depend on it.
 - *Scheme in the frame loop or on every keystroke.*  It is the one
   performance mistake that cannot be optimized away later.
 - *WebDriver as the only engine control plane.*  It is right for
@@ -1979,6 +2665,10 @@ a config language.
 - It is not published.  It is a workspace crate, so the host, the
   config test binary and any future single-binary mode share one
   boundary.
+- It is written to build on Linux and macOS.  Windows uses the Guile
+  toolchain chosen in M11 (MSYS2/MinGW or a direct library), and the
+  crate contains no OS-specific code; =build.rs= discovers Guile the
+  way the platform allows, the boundary stays the same.
 
 If the core stays a separate Guile process (ADR-003), the crate is
 still used by the host's config/REPL tooling and by the tests.  If the
@@ -1991,7 +2681,7 @@ The home projects prove each seam separately: a Rust program can embed
 Guile safely, a Scheme config can be a real language, a REPL can be a
 socket, a GTK chrome can be drawn by a toolkit, and a release can be
 one command.  navigisto is the first project that needs all of them at
-once, plus engines and a compositor.  That is why the seams are
+once, plus engines and view backends.  That is why the seams are
 explicit, versioned and tested: the browser is the composition, and a
 composition is only as good as its least examined boundary.
 
@@ -1999,58 +2689,62 @@ composition is only as good as its least examined boundary.
 
 ** Week 1 -- de-risk
 
-Day 1: create the workspace and the protocol schema; a host binary and
-a core binary that say hello over a Unix socket; =maak ci= runs both
-test suites.
+Day 1: create the workspace, the protocol schema, the =platform= trait
+and the =ViewBackend= trait skeleton; a host binary and a core binary
+that say hello over a socket; =maak ci= runs both test suites.
 
-Day 2: run Chromium in an existing nested compositor (=cage= or
-=weston --nested=) as a Wayland client; confirm a page renders, input
-works, video plays.  No browser code yet.
+Day 2: build CEF and embed one Chromium view (native child view first,
+OSR second); confirm a page renders, input works, video plays.  No
+browser code beyond the adapter.
 
-Day 3: run Firefox in the same nested compositor with =--kiosk= and
-the Remote Agent; connect BiDi; navigate, evaluate, read title/URL.
-Record which commands are missing.
+Day 3: embed WebKitGTK (widget or helper) and record what the adapter
+needs; on a macOS machine, the same for WKWebView.  No promises, just
+the capability notes.
 
-Day 4: stand up the Smithay skeleton (start from =smallvil=): one
-output, one xdg-toplevel client, one layer-shell chrome surface.
-Verify both engines as clients.
+Day 4: wire the portable host: native window, =view/native= and
+=view/texture= interfaces, one Chromium view, one WebKit view.
 
-Day 5: implement the title-token handshake; 100-run determinism test.
-Measure input and frame latency.
+Day 5: run the CEF-vs-stock-Chromium bake-off: same pages, same
+machine, startup, first paint, input, scroll/video, IME, packaging,
+LOC.  The =surface= candidate is built only as far as the measurement
+needs (Smithay smallvil + stock Chromium).
 
 Day 6: benchmark core IPC round-trip and event throughput; extract the
 =guile-safe= boundary from the home projects (one crate, one review,
-its tests), and benchmark a real config load through it.  Write
-ADR-003 and ADR-015.
+its tests), and benchmark a real config load and a keymap snapshot
+through it.  Write ADR-003 and ADR-015.
 
 Day 7: write the M0 task board, the threat model v0, and the
-performance harness contract.  Record what WebKitGTK and Ladybird will
-need for M9/M10 (no implementation yet).  Decide ADR-002/008/009
-go/no-go.
+performance harness contract.  Record what WebKit (M9), macOS (M10),
+Windows (M11) and Servo (M12) will need — no implementation yet.
+Decide ADR-002/008/009 and ADR-030-032 go/no-go.
 
 ** Week 2 -- walking skeleton
 
-- Core: buffer/window/frame records, command registry, keymap,
-  =open-url=, =reload=, =quit=.
+- Core: buffer/window/frame records, command registry, keymap, policy
+  bundle skeleton, =open-url=, =reload=, =quit=.
 - Host: view create/destroy, navigate, events, key routing, chrome
   state push, mode line and echo rendering.
 - Chrome: mode line (URL/title/load), echo area, quit key.
+- Platform: =--doctor= reports tier, view backend and engine; the
+  portability lint is wired into =maak ci=.
 - =guile-safe=: pointer-ABI, escaping, caught-exception, bounded-walk
   and symbol/string tests pass.
-- Tests: fake renderer for core; Chromium and Firefox smoke e2e.
-- Demo: open a page in either engine, split it, type into it, scroll
-  it, quit, restore nothing yet.
+- Tests: fake renderer for core; Chromium smoke e2e; WebKit smoke e2e
+  if the platform has it; Servo is not wired yet.
+- Demo: open a page in Chromium, split it, type into it, scroll it,
+  quit, restore nothing yet.
 
 Definition of done for the fortnight: the M0 exit criteria in Section
-13, or a written decision that a spike failed and which alternative
-we take.
+13, including the portability lint, or a written decision that a spike
+failed and which alternative we take.
 
 * 21. Glossary
 
 - *buffer*: a page (or a browser-owned text buffer) with modes and
   history; the unit a window shows.
-- *view*: the engine-side object that owns a toplevel surface for a
-  buffer.
+- *view*: the engine-side object that owns a native view, texture or
+  surface for a buffer.
 - *window*: a pane in a frame that shows one buffer.
 - *frame*: a tree of windows; the layout of one workspace.
 - *mode*: a composable behaviour unit attached to a buffer, with a
@@ -2060,28 +2754,44 @@ we take.
 - *prompt*: the incremental completion UI used by commands that need
   input.
 - *core*: the Guile process that owns browser policy.
-- *host*: the Rust process that owns the compositor, engines, input,
+- *host*: the Rust process that owns the view backends, engines, input,
   storage, and IPC.
-- *engine*: a stock Chromium, Firefox or Ladybird process, or the
-  WebKitGTK helper, each sandboxed, rendering pages.  The old text
+- *platform crate*: the per-OS implementation of paths, clipboard, IME,
+  notifications, menus, URL scheme, single instance and signing.
+- *view backend*: how a view's pixels reach the screen: =native= (CEF
+  child view, WebKitGTK, WKWebView), =texture= (CEF OSR, Servo,
+  WebView2), =surface= (Linux candidate), or =frame= (screenshot
+  fallback).
+- *engine*: Chromium through CEF (required), WebKit through
+  WebKitGTK/WKWebView (supported), Servo through =libservo=
+  (experimental), or Ladybird externally (optional).  The old text
   reader was not an engine.
 - *renderer*: the engine-neutral interface an adapter implements; the
   core and chrome see only this.
-- *adapter*: the crate that translates one engine's protocol or API
-  into the renderer interface (Chromium, Gecko, WebKit, WebDriver).
-- *helper*: the =navigisto-webkit= GTK process that owns a
-  =WebKitWebView= and speaks the private WebKit protocol.
+- *adapter*: the crate that translates one engine's API into the
+  renderer interface (CEF, WebKit, Servo, WebDriver).
+- *helper*: an optional process that owns a native engine view
+  (WebKitGTK/WKWebView) or a crash-prone engine (Servo) and speaks the
+  private IPC.
 - *engine matrix*: the tested table of which engine supports which
-  capability at which version.
+  capability at which version and on which platform.
+- *tier*: a support level (Linux portable, Linux surface candidate,
+  Linux X11, macOS, Windows, BSD) with its own engines, budgets and CI.
 - *key-spec*: one row of the configuration inventory: Scheme name,
   type, default, clamp and documentation.
+- *policy bundle*: the versioned data the core compiles from Scheme
+  commands/modes/hooks and sends to the host for per-event execution.
+- *page chrome*: the =navigisto:ui= chrome rendered by an engine, the
+  cross-platform chrome backend.
 - *SchemeValue*: the owned Rust enum a Scheme value becomes at the
   libguile boundary; it never borrows from Guile.
-- *surface*: a Wayland object an engine draws into.
-- *capability*: a renderer feature that may or may not exist; the UI
-  negotiates it.
-- *experimental engine*: an engine (Ladybird) that is runtime-detected,
-  version-pinned and explicitly labelled; it cannot block 1.0.
+- *surface*: a view's drawable: a Wayland surface in =surface=, a GPU
+  texture in =texture=, a composited frame in =frame=.
+- *capability*: a renderer or platform feature that may or may not
+  exist; the UI negotiates it.
+- *experimental engine*: an engine (Servo) that is runtime-detected,
+  version-pinned and explicitly labelled; it cannot block a release
+  gate.
 
 * License
 
