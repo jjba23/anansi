@@ -248,7 +248,5 @@ longer to ask a question than to answer it."
                                (host-call host "close"
                                           (list (cons 'handle
                                                       (json-ref* spawned 'handle 0))))
-                               (lambda args #f))
-                             (catch #t (lambda () (wire-close! host))
-                                    (lambda args #f))
-                             #t)))))))
+                               #t)
+                             (lambda args #f))))))))

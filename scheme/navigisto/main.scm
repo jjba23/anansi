@@ -118,12 +118,19 @@ text printed is the buffer's, which is the text the terminal UI draws: a
 reads, and a pipeline that piped it would pipe a page's source."
   (init-browser! #:engine engine #:url url)
   (ensure-engine! engine)
-  (let ((page (browse-url url #:width width)))
-    (let ((buffer (navigisto-buffer)))
-      (when buffer
-        (display (buffer-text buffer))
-        (newline)))
-    page))
+  ;; A page printed by a pipeline is a browser that closes what it
+  ;; started: an engine left running after `--render' returns is an
+  ;; engine the next render finds already holding its session.
+  (dynamic-wind
+    (lambda () #f)
+    (lambda ()
+      (let ((page (browse-url url #:width width)))
+        (let ((buffer (navigisto-buffer)))
+          (when buffer
+            (display (buffer-text buffer))
+            (newline)))
+        page))
+    (lambda () (close-session!))))
 
 (define* (run-browser #:key (url #f) (engine #f))
   "Open URL if it was given, and run the terminal UI, and return #t.

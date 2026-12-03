@@ -93,9 +93,10 @@ pipeline can pipe and what the tests read pages with.
 
 =--engines= lists the ones this computer has, because a browser that
 offered an engine it could not start would be a browser that failed on a
-page it said it could draw.  Firefox's Marionette is the least tested of
-them: its greeting is read by length and a session that does not answer
-is drawn as a page that says so, rather than as a browser that waits.
+page it said it could draw.  Firefox's Marionette counts a frame in bytes
+rather than in brackets, because a page's HTML has brackets in it; its
+frames, answers and pages are tested by =gecko-spec= without Firefox,
+and the driver is run against Firefox where it is installed.
 
 * The tests
 

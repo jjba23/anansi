@@ -266,9 +266,11 @@ impl Host {
     }
 
     fn tcp_recv_frame(&mut self, params: &Json) -> Result<Json, String> {
-        // Marionette writes `<123:{...}>' and then nothing: a reader that
+        // Marionette writes `123:{...}' and then nothing: a reader that
         // waited for a newline behind it would wait for the engine to close,
-        // and the engine would be waiting for the reader.
+        // and the engine would be waiting for the reader.  The length counts
+        // bytes, and the body is returned without the frame's bracket, so a
+        // page with a bracket in it is not cut short.
         let handle = number(params, "handle");
         match self.handles.get_mut(&handle) {
             Some(Handle::Tcp(reader, _)) => {
@@ -301,9 +303,13 @@ impl Host {
                 reader
                     .read_exact(&mut body)
                     .map_err(|error| error.to_string())?;
+                // The frame is a length and then the body; the body is
+                // what the protocol speaks, and a reader that looked for
+                // the frame's closing bracket would stop at the first `>'
+                // inside an HTML page.
                 Ok(Json::obj(vec![(
                     "text",
-                    Json::Str(format!("<{}:{}>", length, String::from_utf8_lossy(&body))),
+                    Json::Str(String::from_utf8_lossy(&body).to_string()),
                 )]))
             }
             _ => Err(format!("no socket named {}", handle)),

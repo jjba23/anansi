@@ -31,10 +31,11 @@ To add an engine:
 3. Add the driver to the list in =scheme/navigisto/init.scm=, with the
    program that has to be installed for it to be offered.
 4. Write its spec in =test/veritas/unit=: the mock driver is driven by
-   =engine-spec=, the file driver by =browse-spec=, and a driver that
-   speaks a socket is driven where its engine is installed, because a
-   =wire-pair= answers in the browser's JSON and a socket answers in the
-   engine's.
+   =engine-spec=, the file driver by =browse-spec=, and a socket driver
+   by its protocol's framing, as =gecko-spec= drives Marionette's; then
+   run it against its engine where that engine is installed, because a
+   =wire-pair= answers in the browser's JSON and a real socket answers
+   in the engine's bytes.
 
 * The tests
 

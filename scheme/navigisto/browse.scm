@@ -59,6 +59,7 @@
             page-links
             next-link-position
             browse-url
+            close-session!
             navigisto-quit
             init-keys!))
 

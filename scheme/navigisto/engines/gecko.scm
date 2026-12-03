@@ -38,9 +38,18 @@
   #:export (make-gecko-engine
             gecko-message
             gecko-payload
+            gecko-reply
+            gecko-result
             gecko-call
             gecko-connect
             gecko-page))
+
+;; Marionette protocol 3 speaks a command as `[0, id, name, parameters]'
+;; and answers `[1, id, error, result]'; protocol 2 spoke objects whose
+;; keys were `id', `name' and `parameters'.  The handshake says which
+;; one the engine speaks, and the default is the one every current
+;; Firefox speaks.
+(define *gecko-protocol* (make-parameter 3))
 
 (define (gecko-message id name parameters)
   "Return the Marionette message for ID, NAME and PARAMETERS.
@@ -48,28 +57,22 @@
 The length is the byte length, because a title with an accent in it is
 two bytes in a page and one character in a string, and Marionette
 counts bytes."
-  (let* ((json (json-write (list (cons 'id id)
-                                 (cons 'name name)
-                                 (cons 'parameters parameters))))
+  (let* ((message (if (>= (*gecko-protocol*) 3)
+                    (vector 0 id name parameters)
+                    (list (cons 'id id)
+                          (cons 'name name)
+                          (cons 'parameters parameters))))
+         (json (json-write message))
          (length (bytevector-length (string->bytevector json "UTF-8"))))
-    (format #f "<~a:~a>" length json)))
+    (format #f "~a:~a" length json)))
 
 (define (gecko-payload line)
-  "Return the JSON LINE carries, or #f when it carries none."
-  (if (string? line)
-    (let ((start (string-index line #\<))
-          (colon (string-index line #\:)))
-      (if (and start colon (< start colon))
-        (let* ((body (substring line (+ colon 1) (string-length line)))
-               (end (string-index body #\>)))
-          ;; The frame ends with `>', and the whitespace a protocol
-          ;; writes before its message is trimmed with the default
-          ;; set: srfi-13's set argument is a char set, and a string
-          ;; given there is a type error.
-          (json-read (string-trim-right
-                      (if end (substring body 0 end) body))))
-        #f))
-    #f))
+  "Return the JSON LINE carries, or #f when it carries none.
+
+The host has already read the frame's length and its body, so the body
+is the whole line: looking for the frame's closing `>` would stop at
+the first `>` in an HTML page."
+  (if (string? line) (json-read line) #f))
 
 (define* (gecko-connect host port #:key (timeout 100))
   "Return the handle of the Marionette socket on PORT, or #f.
@@ -89,11 +92,32 @@ starting."
                 (json-ref* reply 'handle #f)))
           (else (system "sleep 0.1") (loop (+ attempt 1))))))
 
+(define (gecko-reply reply)
+  "Return the ID, error and result of REPLY, a Marionette answer."
+  (cond ((vector? reply)
+         (values (json-ref* reply 1 -1)
+                 (json-ref* reply 2 'null)
+                 (json-ref* reply 3 #f)))
+        ((json-object? reply)
+         (values (json-ref* reply 'id -1)
+                 (json-ref* reply 'error #f)
+                 (json-ref* reply 'result #f)))
+        (else (values -1 #f #f))))
+
+(define (gecko-result result)
+  "Return RESULT's `value', or RESULT when it carries no value."
+  (if (and (json-object? result)
+        (assq 'value result))
+    (json-ref* result 'value #f)
+    result))
+
 (define* (gecko-call host socket name #:key (parameters '()) (timeout 400))
   "Send NAME with PARAMETERS on SOCKET, and return its result.
 
 The handshake's line is read before the first question is asked,
-because Marionette greets a client before it answers one."
+because Marionette greets a client before it answers one.  A `null'
+error is no error, because protocol 3 answers a successful command
+with one."
   (let* ((id (next-identifier!))
          (message (gecko-message id name parameters)))
     (host-call host "tcp-send"
@@ -105,13 +129,13 @@ because Marionette greets a client before it answers one."
                                  (list (cons 'handle socket)))))
           (if (json-object? framed)
             (let ((reply (gecko-payload (json-ref* framed 'text ""))))
-              (if (and (json-object? reply)
-                    (equal? id (json-ref* reply 'id -1)))
-                (let ((error (json-ref* reply 'error #f)))
-                  (if error
-                    (error "navigisto: the engine refused" name error)
-                    (json-ref* reply 'result #f)))
-                (loop (+ attempt 1))))
+              (call-with-values (lambda () (gecko-reply reply))
+                (lambda (reply-id error result)
+                  (if (equal? id reply-id)
+                    (if (or (eq? error #f) (eq? error 'null))
+                      (gecko-result result)
+                      (error (format #f "navigisto: the engine refused ~a: ~a" name error)))
+                    (loop (+ attempt 1))))))
             (loop (+ attempt 1))))))))
 
 (define (gecko-handshake host socket)
@@ -167,18 +191,23 @@ because Marionette greets a client before it answers one."
                                   host "spawn"
                                   (list (cons 'program program)
                                         (cons 'args (list->vector
-                                                     (list "-marionette"
+                                                     (list "--new-instance"
+                                                           "-no-remote"
+                                                           "-marionette"
                                                            "-headless"
                                                            "about:blank"))))))
                         (socket (gecko-connect host port))
-                        (handshake (and socket (gecko-handshake host socket))))
+                        (handshake (and socket (gecko-handshake host socket)))
+                        (protocol (if (json-object? handshake)
+                                    (json-ref* handshake
+                                               'marionetteProtocol 3)
+                                    3)))
                    ;; A socket without a greeting is not a session, and
                    ;; the page that says so is a page the browser draws.
                    (unless handshake
                      (error "navigisto: Marionette did not answer" port))
-                   (gecko-call host socket "WebDriver:NewSession"
-                               #:parameters (list (cons 'capabilities
-                                                        (list))))
+                   (parameterize ((*gecko-protocol* protocol))
+                     (gecko-call host socket "WebDriver:NewSession"))
                    (let ((replies '()))
                      (make-wire
                       #:write-line
@@ -186,12 +215,14 @@ because Marionette greets a client before it answers one."
                         (let* ((request (json-read line))
                                (method (json-ref* request 'method "navigate"))
                                (params (json-ref* request 'params '()))
-                               (value (gecko-dispatch
-                                       host socket
-                                       (if (string? method)
-                                         (string->symbol method)
-                                         method)
-                                       params))
+                               (value (parameterize
+                                        ((*gecko-protocol* protocol))
+                                        (gecko-dispatch
+                                         host socket
+                                         (if (string? method)
+                                           (string->symbol method)
+                                           method)
+                                         params)))
                                (reply (json-write
                                        (list (cons 'id (json-ref* request 'id 0))
                                              (cons 'ok #t)
