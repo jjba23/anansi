@@ -290,9 +290,51 @@ a raw-text element, `(text TEXT)` for a `<' that is not markup, and
     (close-top stack)
     stack))
 
+;; The start tags that end an element they cannot be inside, which is the
+;; table half of the same rule: HTML closes an open row with the next row, and
+;; a cell with the next cell.  A page leans on it -- Hacker News writes
+;; `<tr style="height:6px"/>', and the slash in it is a slash HTML ignores --
+;; so a reader that opened a row inside a row would read the table of the page
+;; as one cell holding everything.
+(define *closes-before*
+  '((tr . (tr td th))
+    (td . (td th))
+    (th . (td th))
+    (li . (li))
+    (dt . (dt dd))
+    (dd . (dt dd))
+    (option . (option))
+    (optgroup . (optgroup option))))
+
+(define (close-before stack tag)
+  "Return STACK with the elements the start tag TAG cannot be inside closed."
+  (let ((closes (assq-ref *closes-before* tag)))
+    (if (and (pair? closes) (pair? stack)
+          (memq (car (car stack)) closes))
+      (close-before (close-top stack) tag)
+      stack)))
+
+(define (push-void stack tag attributes)
+  "Return STACK with the void element TAG added to the frame that is open.
+
+A void element is whole the moment its tag is read -- there is nothing
+inside a `br' -- so it is added to the frame above it rather than opened.
+Opening it would make everything that follows a `br' a child of the
+`br', and a browser that drew the children of a line break would lose
+the rest of a paragraph at its first newline."
+  (if (null? stack)
+    stack
+    (let ((frame (car stack)))
+      (cons (list (car frame) (cadr frame)
+                  (cons (make-element tag attributes '()) (caddr frame)))
+            (cdr stack)))))
+
 (define (push-open stack tag attributes)
-  "Return STACK with the element TAG opened."
-  (cons (list tag attributes '()) (close-open-paragraph stack tag)))
+  "Return STACK with the element TAG opened, or added when TAG is void."
+  (if (memq tag *void-elements*)
+    (push-void stack tag attributes)
+    (cons (list tag attributes '())
+          (close-open-paragraph (close-before stack tag) tag))))
 
 (define (close-top stack)
   "Return STACK with the frame that is open closed into the one below it."

@@ -97,7 +97,40 @@
         (assert-equal #:expect "onetwo" #:got (dom-text p)
           #:name "The break inside the paragraph is empty")
         (assert-equal #:expect 1 #:got (length (dom-find-all dom 'br))
-          #:name "And it is an element of its own")))
+          #:name "And it is an element of its own")
+        (assert-equal #:expect 0
+          #:got (length (element-children (dom-find dom 'br)))
+          #:name "Nothing that follows a break is inside it")))
+
+    (test "The Words After A Void Element Are The Parent's"
+      (let* ((dom (html->dom "<p>one<img src=\"x.png\">two</p>"))
+             (image (dom-find dom 'img))
+             (p (dom-find dom 'p)))
+        (assert-equal #:expect 0 #:got (length (element-children image))
+          #:name "An image holds no text of the page's")
+        (assert-equal #:expect "onetwo" #:got (dom-text p)
+          #:name "And the words on either side of it are the paragraph's")))
+
+    (test "A Row Is Closed By The Next Row"
+      (let* ((dom (html->dom
+                   "<table><tr><td>a</td></tr><tr style=\"height:6px\"/><tr><td>b</td></tr></table>"))
+             (rows (dom-find-all dom 'tr)))
+        (assert-equal #:expect 3 #:got (length rows)
+          #:name "A row written with a slash HTML ignores is a row")
+        (assert-equal #:expect '(tr tr tr)
+          #:got (map (lambda (row) (and (element? row) (element-tag row)))
+                     (element-children (dom-find dom 'table)))
+          #:name "And the rows of the table are its rows, not one inside another")
+        (assert-equal #:expect 2 #:got (length (dom-find-all dom 'td))
+          #:name "Each cell is the cell of its own row")))
+
+    (test "An Item Is Closed By The Next Item"
+      (let ((dom (html->dom "<ul><li>one<li>two</ul>")))
+        (assert-equal #:expect 2 #:got (length (dom-find-all dom 'li))
+          #:name "An unclosed item ends where the next one begins")
+        (assert-equal #:expect '("one" "two")
+          #:got (map dom-text (dom-find-all dom 'li))
+          #:name "And each holds its own words")))
 
     (test "A Character Reference Is Its Character"
       (assert-equal #:expect "a & b < c > d \" e ' f"
