@@ -1,0 +1,10 @@
+[package]
+name = "navigisto-host"
+version = "0.1.0"
+edition = "2021"
+description = "The mechanism navigisto's Guile side cannot carry: sockets, websockets and child processes"
+license = "MIT"
+
+[[bin]]
+name = "navigisto-host"
+path = "src/main.rs"

@@ -1,0 +1,44 @@
+# navigisto -- an Emacs-like browser whose engine is a choice, not a fact
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# The Arch recipe: the host is compiled, and the Scheme tree is installed
+# as it is, because the browser is Guile and the interpreter is the
+# program.
+
+pkgname=navigisto
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="An Emacs-like browser whose engine is a choice, not a fact"
+arch=('any')
+url="https://github.com/jjbigorra/navigisto"
+license=('MIT')
+depends=('guile')
+makedepends=('cargo' 'rust')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  cargo build --offline --release -p navigisto-host
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  ./scripts/test.sh
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 bin/navigisto "$pkgdir/usr/bin/navigisto"
+  install -Dm755 target/release/navigisto-host \
+    "$pkgdir/usr/libexec/navigisto/navigisto-host"
+  install -d "$pkgdir/usr/share/navigisto"
+  cp -r scheme "$pkgdir/usr/share/navigisto/scheme"
+  install -Dm644 doc/navigisto.1 "$pkgdir/usr/share/man/man1/navigisto.1"
+  install -Dm644 navigisto.desktop \
+    "$pkgdir/usr/share/applications/navigisto.desktop"
+  install -Dm644 navigisto.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/navigisto.metainfo.xml"
+}

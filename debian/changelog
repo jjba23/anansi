@@ -1,0 +1,6 @@
+navigisto (0.1.0-1) unstable; urgency=medium
+
+  * First release: the browser, its four engine drivers, the Rust host and
+    the veritas test suite.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Thu, 03 Dec 2026 12:00:00 +0100

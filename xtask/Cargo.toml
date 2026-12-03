@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+description = "The browser's build chores: installing the Rust host beside the Scheme tree"
+license = "MIT"
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"

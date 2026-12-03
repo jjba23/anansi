@@ -1,0 +1,67 @@
+#+title: Hacking navigisto
+#+author: Josep Bigorra
+
+* The tree
+
+| Path | What it is |
+|------+------------|
+| =scheme/navigisto/= | the browser, in GNU Guile |
+| =scheme/navigisto/engines/= | one driver per engine |
+| =test/veritas/unit/= | the specs, one file per module |
+| =rust/= | the host: sockets and child processes |
+| =xtask/= | the build chores: installing the host |
+| =bin/navigisto= | the executable a person runs |
+| =maak.scm= | =maak test=, =maak fmt=, =maak lint=, =maak host=, =maak release= |
+
+* The seam
+
+Everything above =scheme/navigisto/engine.scm= knows only a page: its
+HTML, its title and its URL.  Everything below it knows only a protocol.
+A driver is a wire that answers =navigate=, =reload=, =back=, =forward=,
+=title=, =url=, =execute= and =screenshot= with a page, and the wire is
+the same JSON lines the Rust host speaks.
+
+To add an engine:
+
+1. Write =scheme/navigisto/engines/NAME.scm= exporting =make-NAME-engine=,
+   which returns =(make-engine 'NAME CAPABILITIES CONNECT)=.
+2. =CONNECT= returns a wire: a =make-wire= whose =write-line= takes the
+   request, does the protocol's work, and queues the reply, and whose
+   =read-line= answers it.
+3. Add the driver to the list in =scheme/navigisto/init.scm=, with the
+   program that has to be installed for it to be offered.
+4. Write its spec in =test/veritas/unit=: the mock driver is driven by
+   =engine-spec=, the file driver by =browse-spec=, and a driver that
+   speaks a socket is driven where its engine is installed, because a
+   =wire-pair= answers in the browser's JSON and a socket answers in the
+   engine's.
+
+* The tests
+
+#+begin_src sh
+guix shell --no-grafts -q guile guile-veritas -- \
+  guile -L ./scheme -L ./test -c '((@ (veritas runner) run-tests))'
+#+end_src
+
+The specs are veritas's: =test/veritas/unit/MODULE-spec.scm= exports
+=spec=, which runs a suite of tests, and the runner finds it by the file
+name.  A new module gets a new spec, and a bug gets a specimen in the
+spec of the module it is in.
+
+* The host
+
+#+begin_src sh
+cargo build --offline -p navigisto-host
+cargo run --offline -p xtask -- install --prefix /tmp/navigisto
+#+end_src
+
+The host speaks JSON lines: ={"id":1,"method":"ws-connect","params":{...}}=
+in, and ={"id":1,"ok":true,"value":{...}}= out.  It has no dependencies,
+on purpose: a host built from a registry would not be a host a
+distribution could build offline.
+
+* House style
+
+Two-space sentences in a comment, a docstring that says why rather than
+what, file reads that fail closed rather than guess, and no secrets in the
+tree.

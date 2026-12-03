@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- navigisto -- an Emacs-like browser whose engine is a choice, not a fact
+     SPDX-License-Identifier: MIT
+     Copyright © Josep Bigorra <jjbigorra@gmail.com> -->
+<component type="desktop-application">
+  <id>org.jointhefreeworld.Navigisto</id>
+  <name>Navigisto</name>
+  <summary>An Emacs-like browser whose engine is a choice, not a fact</summary>
+  <description>
+    <p>
+      A browser in GNU Guile that is Emacs-like in its buffers, windows,
+      keymaps, modes and minibuffer: `C-x C-f' opens a URL, `B' goes back,
+      `g' reloads and `RET' follows the link at the point.
+    </p>
+    <p>
+      Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
+      browser rather than four browsers, so a page looks and reads the same
+      whichever engine fetched it.
+    </p>
+  </description>
+  <launchable type="desktop-id">navigisto.desktop</launchable>
+  <url type="homepage">https://github.com/jjbigorra/navigisto</url>
+  <developer id="org.jointhefreeworld">
+    <name>Josep Bigorra</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-03"/>
+  </releases>
+</component>

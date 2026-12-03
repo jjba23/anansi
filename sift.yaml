@@ -1,0 +1,41 @@
+# navigisto
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# What sift formats and lints with, so the decisions live in the repository
+# instead of in a flag somebody has to remember.  `maak fmt` writes the
+# formatting, `maak check-formatting' asks whether a tree is formatted, and
+# `maak lint' is the gate: it reads the errors and warnings sift finds.
+
+dialect: scheme
+
+# This is Guile, and every `cond', `case' and `match' clause in the tree is
+# written with parentheses.  A formatter that bracketed them would rewrite the
+# files it is supposed to be checking, and a diff full of bracket churn hides
+# the one line that changed.
+brackets: parens
+
+# A warning or an error fails the gate, an informational suggestion does not.
+# Complexity and naming advice is worth reading and not worth blocking a
+# release over.
+severity: warning
+
+# The width rule is the one the formatter does not enforce: a docstring or a
+# long `format' line is prose, and wrapped prose is not what a reader of the
+# source is reading.  The formatter keeps the line breaks that are already
+# there, which is the part worth checking.
+line-length: 96
+
+# Two excludes have a reason rather than a preference.  They are sift's
+# findings about *this* tree, not a wish to be told less:
+#
+# - `sxml-empty-element' reads HTML void elements and `,@' splices as empty
+#   containers, and `(meta (@ (charset "UTF-8")))' is a void tag that must
+#   serialize as `<meta ... />'.
+# - `sxml-attributes' reads Guile's module-ref shorthand `(@ (maak maak) run)'
+#   as an SXML attribute list that is out of place.
+exclude-checkers:
+  - line-length
+  - sxml-empty-element
+  - sxml-attributes

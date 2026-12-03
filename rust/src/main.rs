@@ -1,0 +1,356 @@
+// navigisto -- an Emacs-like browser whose engine is a choice, not a fact
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The Rust host: what Guile on this computer cannot do for itself.
+//!
+//! Guile has HTTP and pipes but no sockets of its own, and two of the four
+//! engines speak sockets: Chrome's DevTools protocol is a WebSocket, and
+//! Firefox's Marionette is a TCP port.  So this program is the mechanism
+//! they are spoken to with, and it is deliberately ignorant of both: it
+//! spawns a program, it opens a socket, it reads a line and it writes a
+//! line.  Nothing here knows what a page is, and nothing here names an
+//! engine, which is what keeps the engines in Scheme where they belong.
+//!
+//! It speaks the same JSON lines the browser does: a request with a
+//! number, a method and its arguments, and a reply with the same number,
+//! whether it worked, and either a value or the reason.
+//!
+//! No crate is used on purpose: an installation that had to fetch a
+//! registry before it could start a browser would not be an installation
+//! a person could make offline, and the browser is meant to be one
+//! package of a distribution rather than a tower of them.
+
+mod json;
+mod ws;
+
+use json::Json;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+
+enum Handle {
+    Child(Child),
+    WebSocket(ws::WebSocket),
+    Tcp(BufReader<TcpStream>, TcpStream),
+}
+
+struct Host {
+    handles: HashMap<u64, Handle>,
+    next: u64,
+}
+
+fn main() {
+    let stdin = std::io::stdin();
+    let mut host = Host {
+        handles: HashMap::new(),
+        next: 1,
+    };
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request = match json::parse(&line) {
+            Ok(request) => request,
+            Err(reason) => {
+                println!(
+                    "{}",
+                    Json::obj(vec![
+                        ("id", Json::Num(0.0)),
+                        ("ok", Json::Bool(false)),
+                        ("error", Json::string(&reason)),
+                    ])
+                    .text()
+                );
+                let _ = std::io::stdout().flush();
+                continue;
+            }
+        };
+        let number = request.get("id").and_then(|id| id.as_u64()).unwrap_or(0);
+        let method = request
+            .get("method")
+            .and_then(|method| method.as_str())
+            .unwrap_or("")
+            .to_string();
+        let params = request
+            .get("params")
+            .cloned()
+            .unwrap_or(Json::Obj(Vec::new()));
+        let reply = match host.call(&method, &params) {
+            Ok(value) => Json::obj(vec![
+                ("id", Json::Num(number as f64)),
+                ("ok", Json::Bool(true)),
+                ("value", value),
+            ]),
+            Err(reason) => Json::obj(vec![
+                ("id", Json::Num(number as f64)),
+                ("ok", Json::Bool(false)),
+                ("error", Json::string(&reason)),
+            ]),
+        };
+        println!("{}", reply.text());
+        let _ = std::io::stdout().flush();
+    }
+}
+
+fn string(params: &Json, key: &str) -> String {
+    params
+        .get(key)
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn number(params: &Json, key: &str) -> u64 {
+    params
+        .get(key)
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0)
+}
+
+impl Host {
+    fn handle(&mut self) -> u64 {
+        let number = self.next;
+        self.next += 1;
+        number
+    }
+
+    fn call(&mut self, method: &str, params: &Json) -> Result<Json, String> {
+        match method {
+            "spawn" => self.spawn(params),
+            "ws-connect" => self.ws_connect(params),
+            "ws-send" => self.ws_send(params),
+            "ws-recv" => self.ws_recv(params),
+            "tcp-connect" => self.tcp_connect(params),
+            "tcp-send" => self.tcp_send(params),
+            "tcp-recv-line" => self.tcp_recv_line(params),
+            "tcp-recv-frame" => self.tcp_recv_frame(params),
+            "close" => self.close(params),
+            "which" => Ok(Json::Str(which(&string(params, "program")))),
+            other => Err(format!("no method named {}", other)),
+        }
+    }
+
+    fn spawn(&mut self, params: &Json) -> Result<Json, String> {
+        let program = string(params, "program");
+        let arguments: Vec<String> = params
+            .get("args")
+            .and_then(|args| args.as_arr())
+            .map(|args| {
+                args.iter()
+                    .filter_map(|argument| argument.as_str().map(|text| text.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let wait_for = string(params, "wait_for");
+        let mut child = Command::new(&program)
+            .args(&arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("could not start {}: {}", program, error))?;
+        let mut url = "".to_string();
+        if let Some(stderr) = child.stderr.take() {
+            let mut reader = BufReader::new(stderr);
+            if wait_for.is_empty() {
+                // Nothing to wait for: the stderr is drained in the
+                // background, because a program whose pipe fills would
+                // stop drawing the page it was started to draw.
+                std::thread::spawn(move || {
+                    let mut buffer = [0u8; 4096];
+                    let mut stderr = reader;
+                    while let Ok(count) = stderr.read(&mut buffer) {
+                        if count == 0 {
+                            break;
+                        }
+                    }
+                });
+            } else {
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            if let Some(index) = line.find(&wait_for) {
+                                url = line[index + wait_for.len()..].trim().to_string();
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                std::thread::spawn(move || {
+                    let mut buffer = [0u8; 4096];
+                    let mut stderr = reader;
+                    while let Ok(count) = stderr.read(&mut buffer) {
+                        if count == 0 {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
+        let pid = child.id() as f64;
+        let handle = self.handle();
+        self.handles.insert(handle, Handle::Child(child));
+        Ok(Json::obj(vec![
+            ("handle", Json::Num(handle as f64)),
+            ("pid", Json::Num(pid)),
+            ("url", Json::Str(url)),
+        ]))
+    }
+
+    fn ws_connect(&mut self, params: &Json) -> Result<Json, String> {
+        let url = string(params, "url");
+        let socket = ws::WebSocket::connect(&url)?;
+        let handle = self.handle();
+        self.handles.insert(handle, Handle::WebSocket(socket));
+        Ok(Json::obj(vec![("handle", Json::Num(handle as f64))]))
+    }
+
+    fn ws_send(&mut self, params: &Json) -> Result<Json, String> {
+        let handle = number(params, "handle");
+        let text = string(params, "text");
+        match self.handles.get_mut(&handle) {
+            Some(Handle::WebSocket(socket)) => {
+                socket.send_text(&text)?;
+                Ok(Json::Null)
+            }
+            _ => Err(format!("no websocket named {}", handle)),
+        }
+    }
+
+    fn ws_recv(&mut self, params: &Json) -> Result<Json, String> {
+        let handle = number(params, "handle");
+        match self.handles.get_mut(&handle) {
+            Some(Handle::WebSocket(socket)) => match socket.recv_text()? {
+                Some(text) => Ok(Json::obj(vec![("text", Json::Str(text))])),
+                None => Ok(Json::Null),
+            },
+            _ => Err(format!("no websocket named {}", handle)),
+        }
+    }
+
+    fn tcp_connect(&mut self, params: &Json) -> Result<Json, String> {
+        let host = string(params, "host");
+        let port = number(params, "port") as u16;
+        let stream = TcpStream::connect((host.as_str(), port))
+            .map_err(|error| format!("could not reach {}:{}: {}", host, port, error))?;
+        let reader = BufReader::new(stream.try_clone().map_err(|error| error.to_string())?);
+        let handle = self.handle();
+        self.handles.insert(handle, Handle::Tcp(reader, stream));
+        Ok(Json::obj(vec![("handle", Json::Num(handle as f64))]))
+    }
+
+    fn tcp_send(&mut self, params: &Json) -> Result<Json, String> {
+        let handle = number(params, "handle");
+        let text = string(params, "text");
+        match self.handles.get_mut(&handle) {
+            Some(Handle::Tcp(_, writer)) => {
+                writer
+                    .write_all(text.as_bytes())
+                    .map_err(|error| error.to_string())?;
+                writer.flush().map_err(|error| error.to_string())?;
+                Ok(Json::Null)
+            }
+            _ => Err(format!("no socket named {}", handle)),
+        }
+    }
+
+    fn tcp_recv_frame(&mut self, params: &Json) -> Result<Json, String> {
+        // Marionette writes `<123:{...}>' and then nothing: a reader that
+        // waited for a newline behind it would wait for the engine to close,
+        // and the engine would be waiting for the reader.
+        let handle = number(params, "handle");
+        match self.handles.get_mut(&handle) {
+            Some(Handle::Tcp(reader, _)) => {
+                let mut byte = [0u8; 1];
+                let mut head = String::new();
+                loop {
+                    match reader.read(&mut byte) {
+                        Ok(0) => return Ok(Json::Null),
+                        Ok(_) => {
+                            let ch = byte[0] as char;
+                            head.push(ch);
+                            if ch == ':' {
+                                break;
+                            }
+                            if head.len() > 16 {
+                                return Err("the frame has no length".to_string());
+                            }
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
+                }
+                let digits: String = head
+                    .trim_start_matches('<')
+                    .trim_end_matches(':')
+                    .to_string();
+                let length: usize = digits
+                    .parse()
+                    .map_err(|_| "the frame's length is not a number".to_string())?;
+                let mut body = vec![0u8; length];
+                reader
+                    .read_exact(&mut body)
+                    .map_err(|error| error.to_string())?;
+                Ok(Json::obj(vec![(
+                    "text",
+                    Json::Str(format!("<{}:{}>", length, String::from_utf8_lossy(&body))),
+                )]))
+            }
+            _ => Err(format!("no socket named {}", handle)),
+        }
+    }
+
+    fn tcp_recv_line(&mut self, params: &Json) -> Result<Json, String> {
+        let handle = number(params, "handle");
+        match self.handles.get_mut(&handle) {
+            Some(Handle::Tcp(reader, _)) => {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => Ok(Json::Null),
+                    Ok(_) => Ok(Json::obj(vec![("text", Json::Str(line))])),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
+            _ => Err(format!("no socket named {}", handle)),
+        }
+    }
+
+    fn close(&mut self, params: &Json) -> Result<Json, String> {
+        let handle = number(params, "handle");
+        match self.handles.remove(&handle) {
+            Some(Handle::Child(mut child)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Ok(Json::Null)
+            }
+            Some(_) => Ok(Json::Null),
+            None => Ok(Json::Null),
+        }
+    }
+}
+
+fn which(program: &str) -> String {
+    if program.is_empty() {
+        return String::new();
+    }
+    match Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {}", program))
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        }
+        _ => String::new(),
+    }
+}

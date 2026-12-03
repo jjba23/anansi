@@ -1,0 +1,33 @@
+# navigisto -- an Emacs-like browser whose engine is a choice, not a fact
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# A tag becomes a release with the host compiled for Linux, because the
+# browser is a shell script and the host is the only thing that has to be
+# built for the machine it runs on.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PromyLOPh/guix-install-action@v1
+      - name: Build
+        run: guix shell -m manifest.scm -- cargo build --offline --release -p navigisto-host
+      - name: Package
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir -p dist
+          tar czf "dist/navigisto-$version.tar.gz" \
+            scheme bin doc scripts txt 2>/dev/null || true
+          cp target/release/navigisto-host "dist/navigisto-host-$version"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

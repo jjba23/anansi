@@ -1,0 +1,129 @@
+#+title: navigisto
+#+subtitle: an Emacs-like browser whose engine is a choice, not a fact
+#+author: Josep Bigorra
+
+#+html: <p align="center"><img src="logo.svg" width="120" alt="navigisto"></p>
+#+html: <p align="center">
+#+html: <a href="https://github.com/jjba23/navigisto/actions/workflows/ci.yml"><img src="https://github.com/jjba23/navigisto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+#+html: <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+#+html: <a href="https://guix.gnu.org"><img src="https://img.shields.io/badge/made%20with-Guile-ff69b4.svg" alt="Made with Guile"></a>
+#+html: </p>
+
+A browser is usually a program with a rendering engine inside it: the
+engine draws the page and the browser is its chrome.  This one is the
+other way around.  The browser draws the page -- it reads the HTML, lays
+out the words, numbers the links and shows them in a buffer -- and the
+engine is a driver it asks for the HTML.
+
+Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
+browser rather than four browsers, so a page looks and reads the same
+whichever engine fetched it.
+
+* What it feels like
+
+A page is a buffer, a frame is a window tree, a key is a command, and the
+URL of a page is on the mode line under it.  The keys are Emacs's:
+
+| Key | What it does |
+|-----+--------------|
+| =B= | back in the engine's history |
+| =F= | forward in the engine's history |
+| =g= | fetch the page again |
+| =l=, =r= | back and forward again, as in EWW |
+| =w= | copy the URL of the page |
+| =RET= | follow the link at the point |
+| =TAB= | the next link |
+| =C-x C-f= | read a URL and open it |
+| =C-x C-r= | read a file and draw it |
+| =C-x b= | read an engine and draw with it |
+| =M-x= | run a command by name |
+| =C-x C-c= | quit |
+
+Everything a person types is a command, so =M-x= lists what the browser
+can do, and a command that is not on a key is still a command.
+
+* What it needs
+
+Guile 3.0, and whichever engines this computer has: Chrome, Firefox,
+WebKitGTK (for =WebKitWebDriver=) and Ladybird are each optional.  The
+Rust host is built for the two engines that speak sockets, and the file
+engine needs nothing at all.
+
+* Installing
+
+With Guix, from a checkout:
+
+#+begin_src sh
+guix package -f guix.scm
+#+end_src
+
+or the four distribution recipes, which all install the same plan:
+=debian/=, =opensuse/navigisto.spec=, =arch/PKGBUILD= and
+=void/template=.
+
+With Nix:
+
+#+begin_src sh
+nix-shell
+#+end_src
+
+* Running
+
+#+begin_src sh
+navigisto https://example.org
+navigisto --engine webkit https://example.org
+navigisto README.org
+navigisto --render README.org
+navigisto --engines
+#+end_src
+
+=--render= prints the page as the browser reads it, which is what a
+pipeline can pipe and what the tests read pages with.
+
+* The engines
+
+| Engine | How it is spoken to | What has to be installed |
+|--------+---------------------+--------------------------|
+| chrome | DevTools, over a WebSocket | =google-chrome=, the Rust host |
+| gecko | Marionette, over a socket | =firefox=, the Rust host |
+| webkit | W3C WebDriver, over HTTP | =WebKitWebDriver= |
+| ladybird | W3C WebDriver, over HTTP | =WebDriver=, the program it ships |
+| file | a file on this computer | nothing |
+| mock | pages written in Scheme | nothing |
+
+=--engines= lists the ones this computer has, because a browser that
+offered an engine it could not start would be a browser that failed on a
+page it said it could draw.  Firefox's Marionette is the least tested of
+them: its greeting is read by length and a session that does not answer
+is drawn as a page that says so, rather than as a browser that waits.
+
+* The tests
+
+#+begin_src sh
+guix shell -m manifest.scm -- \
+  guile -L ./scheme -L ./test -c '((@ (veritas runner) run-tests))'
+#+end_src
+
+The specs are [[https://github.com/jjba23/veritas][veritas]]'s, one file
+per module, under =test/veritas/unit=.  The formatter and linter are
+[[https://github.com/jjba23/sift][sift]]'s, and =maak.scm= runs them:
+
+#+begin_src sh
+guix time-machine --channels=channels.scm -- shell -m manifest.scm -- maak fmt
+guix time-machine --channels=channels.scm -- shell -m manifest.scm -- \
+  maak check-formatting lint test
+#+end_src
+
+=maak ci= asks all of them at once, which is what the pipeline asks.
+
+* Reading the tree
+
+- =VISION.md= is why the browser is the reader and the engine is the
+  driver.
+- =HACKING.org= is the seam, how to add an engine, and how to run the
+  tests.
+- =AI_POLICY.md= is what AI is used for here, and what it is not.
+
+* License
+
+MIT.

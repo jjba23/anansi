@@ -1,0 +1,82 @@
+.TH NAVIGISTO 1 "2026-12-03" "navigisto 0.1.0" "User Commands"
+.SH NAME
+navigisto \- an Emacs-like browser whose engine is a choice, not a fact
+.SH SYNOPSIS
+.B navigisto
+[\fIoptions\fR] [\fIURL or file\fR]
+.SH DESCRIPTION
+.B navigisto
+is a browser written in GNU Guile.  It is Emacs-like: a page is a buffer, a
+frame is a window tree, a key is a command, and the URL of a page is on the
+mode line under the page.
+.PP
+It is backend agnostic: Chrome, Gecko, Ladybird and WebKit are drivers of
+one page-reading browser rather than four browsers, and a page looks and
+reads the same whichever engine fetched it.
+.SH OPTIONS
+.TP
+.BR \-e ", " \-\-engine " " \fIname\fR
+Draw the page with the engine \fIname\fR.
+.TP
+.BR \-r ", " \-\-render " " \fIurl\fR
+Print the page as the browser reads it, and exit.
+.TP
+.BR \-l ", " \-\-engines
+List the engines this computer has.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print the usage and exit.
+.SH KEYS
+.TP
+.B B
+Go back in the engine's history.
+.TP
+.B F
+Go forward in the engine's history.
+.TP
+.B g
+Fetch the page again.
+.TP
+.B w
+Copy the URL of the page.
+.TP
+.B RET
+Follow the link at the point.
+.TP
+.B TAB
+Move the point to the next link.
+.TP
+.B C\-x C\-f
+Read a URL in the minibuffer and open it.
+.TP
+.B C\-x C\-r
+Read a file name in the minibuffer and draw that file.
+.TP
+.B C\-x b
+Read an engine in the minibuffer and draw the page with it.
+.TP
+.B M\-x
+Read the name of a command in the minibuffer and run it.
+.TP
+.B C\-x C\-c
+Quit.
+.SH ENVIRONMENT
+.TP
+.B NAVIGISTO_ENGINE
+The engine a page is opened with, when neither the URL nor an option
+names one.
+.TP
+.B NAVIGISTO_SCHEME
+The Scheme tree to load, when the browser is run from a checkout.
+.SH EXIT STATUS
+Zero when the browser quits, two when an option is not known, and one when
+the engine could not be started.
+.SH SEE ALSO
+.BR guile (1),
+.BR chromium (1),
+.BR firefox (1)
+.SH AUTHORS
+Josep Bigorra <jjbigorra@gmail.com>

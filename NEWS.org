@@ -1,0 +1,33 @@
+#+title: navigisto NEWS
+#+author: Josep Bigorra
+
+* 0.1.0
+
+** The browser
+
+- A page is a buffer, a frame is a window tree, a key is a command, and
+  the URL is on the mode line.  The keys are Emacs's: =C-x C-f= opens a
+  URL, =C-x C-r= a file, =C-x b= an engine, =M-x= a command by name, and
+  =C-x C-c= quits.
+- A page is read by the browser itself, so it looks and reads the same
+  whichever engine fetched it: the headings, the lists, the tables, the
+  links and their URLs, the images and the controls.
+- =--render= prints the page as the browser reads it, which is what the
+  tests read pages with and what a pipeline can pipe.
+
+** The engines
+
+- Chrome, through the DevTools protocol, over the Rust host's WebSocket.
+- Gecko, through Firefox's Marionette, over the Rust host's socket.  It
+  is the least tested of them: the greeting is read by length, and a
+  session that does not answer is a page that says so.
+- WebKit, through WebKitWebDriver, in Guile alone.
+- Ladybird, through its WebDriver, in Guile alone.
+- A file, which draws what is on this computer with no engine at all.
+- The engines are listed from what is installed, so =M-x
+  navigisto-switch-engine= offers what this computer can draw with.
+
+** The tests
+
+- The specs are veritas's, under =test/veritas/unit=, and =maak test=
+  runs them.

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Navigisto
+GenericName=Web Browser
+Comment=An Emacs-like browser whose engine is a choice, not a fact
+Exec=navigisto %u
+Icon=navigisto
+Terminal=true
+Categories=Network;WebBrowser;ConsoleOnly;
+Keywords=web;browser;internet;emacs;guile;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=false

@@ -1,0 +1,39 @@
+# navigisto -- an Emacs-like browser whose engine is a choice, not a fact
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# Every step runs in the environment channels.scm pins, which is what a
+# release runs in: a pipeline that tested with packages of its own would
+# be a pipeline that tested a browser nobody installs.  The formatter and
+# linter arrive from the same channel as the tests and the Rust host.
+
+name: ci
+
+on:
+  push:
+    branches: [trunk]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PromyLOPh/guix-install-action@v1
+      - name: Format and lint
+        run: >-
+          guix time-machine --channels=channels.scm --
+          shell -m manifest.scm -- ./scripts/lint.sh
+      - name: Test
+        run: >-
+          guix time-machine --channels=channels.scm --
+          shell -m manifest.scm -- ./scripts/test.sh
+      - name: Build
+        run: >-
+          guix time-machine --channels=channels.scm --
+          shell -m manifest.scm -- cargo build --offline -p navigisto-host
+      - name: Read a page
+        run: >-
+          guix time-machine --channels=channels.scm --
+          shell -m manifest.scm -- ./bin/navigisto --render README.org

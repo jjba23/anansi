@@ -1,0 +1,38 @@
+#!/bin/sh
+# navigisto -- an Emacs-like browser whose engine is a choice, not a fact
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# This is the executable a person runs, and it is a shell script rather
+# than a compiled program because the browser is Guile: the interpreter
+# is the program, and a compiled binary would have to carry Guile with it
+# to be the same browser.
+#
+# NAVIGISTO_SCHEME points at the Scheme tree when the browser is run from
+# somewhere other than the tree it was installed from, which is how a
+# checkout is run without being installed first.
+
+here=$(dirname "$0")
+if [ -n "$NAVIGISTO_SCHEME" ]; then
+    scheme=$NAVIGISTO_SCHEME
+elif [ -d "$here/../scheme/navigisto" ]; then
+    scheme=$here/../scheme
+elif [ -d "@prefix@/share/navigisto/scheme/navigisto" ]; then
+    scheme=@prefix@/share/navigisto/scheme
+else
+    scheme=$here/../share/navigisto/scheme
+fi
+
+# The host is spoken to by name, so it is on the PATH: a checkout's host
+# in target/, an installed one in libexec/, and a host a person built
+# elsewhere by naming it itself.
+for dir in "$here/../libexec/navigisto" "$here/../target/release" \
+           "$here/../target/debug" "@prefix@/libexec/navigisto"; do
+    if [ -d "$dir" ]; then
+        PATH="$dir:$PATH"
+    fi
+done
+export PATH
+
+exec guile -L "$scheme" -c '((@ (navigisto main) main))' "$@"
