@@ -1,267 +1,1312 @@
 #+title: navigisto
-#+subtitle: an Emacs-like browser whose engine is a choice, not a fact
+#+subtitle: a keyboard-driven, hackable browser that lets Chromium and Gecko render, and keeps Lisp in charge
 #+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
 
-#+html: <p align="center"><img src="logo.svg" width="120" alt="navigisto"></p>
-#+html: <p align="center">
-#+html: <a href="https://github.com/jjba23/navigisto/actions/workflows/ci.yml"><img src="https://github.com/jjba23/navigisto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-#+html: <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-#+html: <a href="https://guix.gnu.org"><img src="https://img.shields.io/badge/made%20with-Guile-ff69b4.svg" alt="Made with Guile"></a>
-#+html: </p>
+#+begin_quote
+*Status.* This repository is deliberately one file.  The entire v0.4
+implementation was deleted; the tag =v0.4.0= is its archive, and the
+history before this commit is the record of what we tried.  Nothing
+described below is implemented yet.  This document is the plan, the
+retrospective, and the set of decisions that the next implementation
+must start from.
+#+end_quote
 
-A browser is usually a program with a rendering engine inside it: the
-engine draws the page and the browser is its chrome.  This one is the
-other way around.  The browser draws the page -- it reads the HTML, lays
-out the words, marks the links and shows them in a window -- and the
-engine is a driver it asks for the HTML.
+* 1. Why the previous implementation is gone
 
-Chrome, Gecko, Ladybird and WebKit are drivers of one page-reading
-browser rather than four browsers, so a page looks and reads the same
-whichever engine fetched it.
+** 1.1 What v0.4 actually was
 
-It is a windowed program and not a terminal one: the page is drawn in a
-GTK 4 surface, in a monospace face with the browser's own colours, and
-the mouse scrolls it, clicks its links and drags its scrollbar.  The
-toolkit scales the text on a HiDPI screen, shapes a page in any script
-and puts a URL on the clipboard; where a line wraps, which word is a
-link and what the mode line says are still the browser's own.
+v0.4 was two browsers in one tree:
 
-* Status
+- a page reader and layout engine written in Scheme: an HTML parser, a
+  whitespace normaliser, a line filler, a table layout algorithm, a
+  face system, a text display list, and a GTK surface that painted
+  character cells; and
+- a thin engine client whose job was to fetch HTML over DevTools
+  (Chromium) or Marionette (Gecko) and hand it to that reader.
 
-0.4.0, and the number says what it is: a browser a person can read the
-web with, not a finished one.  What stands today, and what is still
-missing:
+The engine never rendered anything a person saw.  It was used as an
+HTTP client with a DOM serialiser.  Everything that makes the web the
+web -- CSS cascade and layout, JavaScript, canvas, WebGL, video,
+forms, accessibility, IME, bidi text, fonts, printed layout, security
+boundaries, service workers, cookies, sessions, CSP -- was either
+missing or approximated in Scheme.
 
-- Real pages are read and laid out.  [[https://news.ycombinator.com/][Hacker
-  News]] is the page the reader is measured against, the front page and a
-  page of comments, because it is a page of tables inside tables, cells
-  that span columns, spacer images, hidden form fields, an icon where a
-  word would be, and a link wrapped round a picture: most of what the
-  markup of the web does to a reader.  Its stories line up -- the rank at
-  the right of its column, the title in its own, the points and comments
-  under the title -- and a comment's reply is indented under the comment
-  it answers.
-- Chrome and Gecko both fetch it, and both give the same page to the
-  same reader: =--render= of the front page through Chrome and through
-  Firefox prints the same text, and the window draws that text with
-  either engine under it.
-- The window, the keys, the tabs, the buffers, the search, the zoom,
-  the bookmarks and the mouse are the ones below, and the specs under
-  =test/veritas/unit= pass.
-- A page is read without its stylesheet: the reader draws the markup a
-  page is written with, so a heading is a heading because it is an
-  =h1=, and not because a stylesheet made it big and bold.  What the
-  markup says about layout is honoured -- a column is as wide as its
-  cells, a cell says where its words go and how many columns it takes up,
-  a spacer is a gap -- and what a stylesheet says is not.
-- A picture is the word its =alt= text gives, and a picture that gives
-  none is not drawn: the images of the web are decoration or a word,
-  and a reader that guessed at them would be inventing the words.
-- A form is drawn and not sent.  =[Send]= is a button; pressing it does
-  nothing yet.
-- The WebKit and Ladybird drivers are written to the same seam and
-  their framing has specs, but neither has been run here: this computer
-  has no =WebKitWebDriver= and no Ladybird =WebDriver=.
-- A host that never answers -- a firewalled address rather than a
-  refused one -- keeps Chrome's fetch waiting, because the socket read
-  in the host has no timeout yet.  A page that comes back with an error
-  page is read as that page, with the reason in it.
+The project reached ~11,500 lines and could read Hacker News.  That is
+a real achievement and it is also the ceiling.  Every next page was a
+new layout algorithm; every engine difference was a bug to paper over;
+every feature of the modern web was a feature we would have had to
+reimplement.
 
-* How a page is read
+** 1.2 Why it could not become Nyxt
 
-The reader is the browser's own, and it has few rules; they are the
-ones the web needs and no more.
+Nyxt is not a better text browser.  It is a Lisp *operating
+environment* for real engines: WebKitGTK and Electron render, and
+Common Lisp supplies buffers, windows, modes, commands, hooks, a
+prompt buffer, a REPL, and a configuration language.  Its value comes
+from the split:
 
-- A block -- a paragraph, a heading, a list, a table, a quotation --
-  is on a line of its own, and a block that holds no words is not drawn
-  at all.  The indentation of a page's source is not the page.
-- Text is filled to the width of the window, and a word longer than the
-  window is cut where the window ends, because a URL in a paragraph is
-  usually longer than the window is wide.
-- A list item is drawn with a bullet or its number.
-- A table is laid out in columns, as a browser lays one out: a column is
-  as wide as the widest cell in it, a cell that says =align="right"=
-  puts its words at the right of its column, a cell that says
-  =colspan="2"= starts where the columns it covers start, a row with no
-  words in it is no line, and a cell that wraps wraps inside its column
-  and not under it.  A table whose cells hold tables -- a page that drew
-  itself with a table rather than a table of data -- is read the way it
-  is written, with a =|= between the cells of its rows.
-- A spacer is a gap: an image one pixel high with a width is how an old
-  page indents a row, and the reader counts eight pixels to a column.
-- A link is the face it is drawn in and the URL it carries, so =RET=
-  follows it wherever the line has been wrapped to.
-- A picture is =[its alt text]=, a control is =[its value]=, and a
-  hidden field is not drawn.
-- A break is a line and not the end of a paragraph, which is what
-  =br= means.
+- the engine does what engines are uniquely good at; and
+- Lisp does what a browser's *policy* is made of.
 
-* What it feels like
+v0.4 inverted that split.  Three consequences followed:
 
-A page is a buffer, a frame is a window tree, a key is a command, and the
-URL of a page is on the mode line under it.  The keys are Emacs's:
+1. *The engine was under-used.*  Choosing Chrome over Firefox changed
+   where the HTML came from and nothing else.  The stated goal -- "a
+   page looks the same in every engine" -- was the bug, not the
+   feature.  It forced every page down to the lowest common
+   denominator and made the engine's rendering, GPU path, JavaScript,
+   and security model irrelevant.
+2. *The hard part was being reimplemented badly.*  CSS layout is a
+   multi-decade, multi-team problem.  A few thousand lines of Scheme
+   could match the 2007 web and not the 2026 web.  Reader mode is a
+   feature; a reader is not a browser.
+3. *The architecture was slow in the wrong places.*  A page was
+   re-wrapped and re-filled when the window changed, the point moved
+   across runs to find links, and every line reached the window as a
+   JSON run.  There was no GPU compositing, no incremental layout, no
+   frame budget, and no way to display video or canvas at all.
 
-| Key | What it does |
-|-----+--------------|
-| =B= | back in the engine's history |
-| =F= | forward in the engine's history |
-| =g= | fetch the page again |
-| =l=, =r= | back and forward again, as in EWW |
-| =w= | copy the URL of the page |
-| =RET= | follow the link at the point |
-| =TAB= | the next link |
-| =C-v=, =M-v= | down and up a windowful, as =SPC= and =DEL= are |
-| =C-n=, =C-p= | a line down and up, as the arrow keys are |
-| =C-l= | the point's line in the middle of the window |
-| =M-<=, =M->= | the top and the bottom of the page |
-| =C-x C-f= | read a URL and open it |
-| =C-x C-r= | read a file and draw it |
-| =C-x b= | read an engine and draw with it |
-| =C-s=, =C-r= | search forward and backward as you type |
-| =C-x C-==, =C-x C--=, =C-x C-0= | zoom in, out, and back |
-| =C-x r m=, =C-x r b= | bookmark the page, jump to a bookmark |
-| =C-h f=, =C-h k= | what a command does, what a key runs |
-| =C-x t n=, =C-x t k= | open a tab, close the tab |
-| =C-x t o=, =C-x t p= | the next and the previous tab of the tree |
-| =C-x t c= | open the link at the point in a child tab |
-| =C-x t t= | hide or show the panel of tabs |
-| =C-x C-b= | ibuffer: the list of buffers |
-| =C-x 2=, =C-x 3= | split the frame below, or beside |
-| =C-x o=, =C-x 0=, =C-x 1= | the other window, this one only, all but this one |
-| =C-y= | paste into the minibuffer |
-| =M-x= | run a command by name |
-| =C-x C-c= | quit |
+The deeper mistake was philosophical: *we treated the engine as a
+fact to be normalised away instead of the power source to be
+operated.*  The next version must not do that.
 
-Everything a person types is a command, so =M-x= lists what the browser
-can do, and a command that is not on a key is still a command.  The
-mouse is the same commands: the wheel scrolls the window it is over, a
-click puts the point where the character was, a click on a link follows
-it, and a click on the scrollbar moves the page.
+** 1.3 What survives as a lesson
 
-A tab is a buffer, and the tabs are a tree: a page opened in a new tab is
-the child of the page it came from, the panel down the left draws that tree,
-and a closed tab gives its children to the page above it.  =C-x C-b= is
-ibuffer, which lists every buffer -- name, tab, size, mode, URL -- with
-marks for deletion, a sort that cycles through the columns and a =RET= that
-reads the buffer the line names.
+The code is gone; the following ideas are not:
 
-A search is incremental and the match is drawn in its own face, so
-reading a page and looking through it are the same act.  A buffer shown
-beside the page -- a =*help*=, a list of bookmarks -- is a buffer like
-any other: the keys that read the page read it, and =RET= follows the
-links in it.  A command that fails says why in the echo area and the
-browser carries on.
+- *The seam is real.*  An engine-neutral renderer interface, with
+  capability negotiation, is the right boundary.  One browser, many
+  engines, chosen per buffer.
+- *The Emacs/Nyxt interaction model is right.*  Buffers, windows,
+  frames, a prompt buffer, commands, keymaps, modes, hooks, a REPL,
+  and configuration-as-code are what make a browser hackable.  This
+  is the part worth copying from Nyxt, not its engine choices.
+- *Rust is the right mechanism layer.*  Sockets, processes, a
+  compositor, input, storage, and crash supervision belong in a
+  systems language with predictable latency.
+- *A fake renderer is essential for tests.*  But it is a *test
+  double*, not a page layout engine: it scripts URL/title/events and
+  never parses HTML.
+- *Documentation as design works.*  v0.4's best artifact was its
+  VISION and HACKING files.  This README takes that role.
 
-* What it needs
+** 1.4 What "deleted" means in git
 
-Guile 3.0 and GTK 4.  Whichever engines this computer has -- Chrome,
-Firefox, WebKitGTK (for =WebKitWebDriver=) and Ladybird -- are each
-optional: the Rust host is what speaks to the two engines that use
-sockets and what owns the window, and the file engine needs neither an
-engine nor a network.  A computer with no engine at all still draws the
-files it is given, and =--engines= is how it says which ones are
-missing.
+- Every file except this README was removed in the commit that
+  introduced this document.
+- =v0.4.0= (and earlier tags) still contain the full source, packaging,
+  tests, and release notes.  Nothing is lost; it is just not the
+  present.
+- There is no compatibility promise with v0.4: no module names, no
+  keymap file format, no engine protocol, no packaging recipes.  The
+  next release starts a new line.
 
-* Installing
+* 2. The product we are building
 
-With Guix, from a checkout:
+** 2.1 One paragraph
 
-#+begin_src sh
-guix package -f guix.scm
-#+end_src
+navigisto is a keyboard-driven browser for people who want to *operate*
+the web, not just visit it.  Chromium or Gecko renders every page with
+its real engine: CSS, JavaScript, media, and GPU compositing are
+theirs.  A Scheme core supplies the browser's policy: buffers and
+windows, modes that compose, commands discoverable by name, hooks,
+incremental completion, history, bookmarks, sessions, downloads,
+permissions, and a live REPL.  A Rust host owns the platform: a nested
+Wayland compositor that tiles engine surfaces and browser chrome,
+input routing, engine supervision, storage, and the IPC that keeps the
+two worlds apart.  Nothing in the frame loop waits on Lisp, and no part
+of the browser ever parses HTML for display.
 
-or the four distribution recipes, which all install the same plan:
-=debian/=, =opensuse/navigisto.spec=, =arch/PKGBUILD= and
-=void/template=.
+** 2.2 A session, concretely
 
-With Nix:
+- You start =navigisto=.  A window appears in well under a second,
+  before any engine has been asked for a page.
+- You press =C-x C-f= (or =o=, or type a search), a prompt opens at the
+  bottom with fuzzy completion over history, bookmarks, open buffers,
+  and engines.  =RET= opens the selection.
+- The page renders in Chromium or Gecko, in a surface the compositor
+  tiles.  Scrolling, typing into fields, video, and canvas behave
+  exactly as they do in that engine.
+- =f= labels every visible link/button; a label clicks it.  =s= opens a
+  find prompt.  =M-x= lists every command with its docstring.  =C-h k=
+  says what a key runs.
+- =C-x b= lists buffers; a split (=C-x 2=) shows two buffers side by
+  side, each with its own engine surface and mode line.  =C-x t= toggles
+  a tree of buffers/workspaces if you want tabs.
+- A mode (blocklist, dark, force-HTTPS, reader, password, zoom,
+  emacs-keys, vi-keys) is a file you can read; it attaches to a buffer,
+  adds a keymap, and hooks the events it cares about.
+- =C-x C-e= evaluates a form in the running core.  A REPL over a Unix
+  socket is always available.  Your config is Scheme and reloads
+  without restarting the browser.
+- Switching a buffer's engine is a command.  It reloads the page in the
+  other engine; the buffer, modes, history, and keys stay.
 
-#+begin_src sh
-nix-shell
-#+end_src
+** 2.3 Goals
 
-* Running
+1. *Engine-first rendering.*  Chromium and Gecko are first-class,
+   stock, sandboxed processes.  We never fork them, never disable their
+   sandbox, and never draw pages ourselves.
+2. *Nyxt-class hackability.*  Everything the UI can do is a command;
+   every behaviour is a mode or a hook; the running browser has a REPL;
+   configuration is code.
+3. *High performance by construction.*  The engine's GPU path is
+   preserved; browser chrome is composited, not laid out per frame; the
+   core is not in the input or frame hot path; input latency and frame
+   times have budgets and measurements.
+4. *Two engines, one browser.*  Feature parity at the *browser* level
+   (commands, modes, history), not pixel parity.  A capability the
+   engine lacks is reported and degraded explicitly.
+5. *Restartable, observable, boring.*  Engine crashes, core restarts,
+   and compositor restarts are normal events with recovery paths, not
+   process death.
+6. *Security is inherited, then extended.*  The engine's sandbox,
+   site isolation, certificate handling, and permission model stay on.
+   We add a narrow, auditable bridge -- never a bypass.
 
-#+begin_src sh
-navigisto https://news.ycombinator.com/
-navigisto --engine gecko https://news.ycombinator.com/
-navigisto --engine chrome https://news.ycombinator.com/
-navigisto README.org
-navigisto --render README.org
-navigisto --render https://news.ycombinator.com/ --engine gecko
-navigisto --engines
-#+end_src
+** 2.4 Non-goals
 
-A computer with no display is a browser that says so and exits one, and
-=--render= prints the page as the browser reads it -- the same text the
-window draws -- which is what a pipeline can pipe, what a machine with no
-screen can use, and what the tests read pages with.
+- Windows and macOS in v1.  Linux/Wayland first (nested on X11 and
+  inside existing desktops).  Other platforms are a later port with a
+  different platform layer.
+- A terminal renderer.  Browsh and Carbonyl prove it is possible and
+  also prove it is not a high-performance browser.  A text mode can be
+  a separate, later project built on the engine's accessibility tree.
+- WebExtension compatibility in v1.  Our extension unit is a Scheme
+  mode.  Chrome/Firefox extension support is a possible later bridge,
+  not the foundation.
+- Our own HTML parser, CSS engine, text layout engine, or page reader.
+  Reader mode is a content script plus engine rendering, not a second
+  renderer.
+- "The same page in every engine."  Pages should look like the engine
+  makes them.  We normalise *browser behaviour*, not *page pixels*.
+- Bundling an engine.  We use the system's Chromium/Firefox, probe
+  capabilities, and document minimum versions.  (An optional CEF build
+  is a distribution choice, not the architecture.)
 
-* The engines
+** 2.5 Success criteria for 1.0
 
-| Engine | How it is spoken to | What has to be installed | Run against |
-|--------+---------------------+--------------------------+-------------|
-| chrome | DevTools, over a WebSocket | =google-chrome=, the Rust host | Chrome 156, headless |
-| gecko | Marionette, over a socket | =firefox=, the Rust host | Firefox 158, headless |
-| webkit | W3C WebDriver, over HTTP | =WebKitWebDriver= | nothing yet |
-| ladybird | W3C WebDriver, over HTTP | =WebDriver=, the program it ships | nothing yet |
-| file | a file on this computer | nothing | every run |
-| mock | pages written in Scheme | nothing | every run |
+- Daily driving on: Hacker News, GitHub, YouTube, Google Docs (view),
+  Wikipedia, a bank, and a webmail.  Video plays; forms submit; IME
+  works; downloads work; a crashed tab recovers.
+- Opening a URL to interactive page: parity with the engine's own
+  first paint, plus < 150 ms of browser overhead.
+- Scrolling and video at the compositor's refresh rate; chrome input
+  latency p95 < 16 ms; no Lisp call in the frame loop.
+- A new mode can be written, loaded, and tested in under 30 minutes
+  using only this README and the API docs.
+- The core can be killed and restarted without losing buffers,
+  sessions, or the window; an engine can be killed and restarted
+  without losing the browser.
+- Every user-visible behaviour is reachable by name (=M-x=), documented
+  by a docstring, and covered by a test at the appropriate layer.
 
-The last column is the honest one: Chrome and Gecko are the two engines
-Hacker News has been read with, its front page and a page of its comments
-both, in =--render= and in the window.  The two WebDriver drivers are
-written to the same seam and their framing is the W3C's, and the specs
-drive them, but a driver that has not been run against its engine is a
-driver that has been read and not tried, and this table says so.
+* 3. Invariants
 
-A page looks the same in every one of them because none of them drew it:
-they answered with HTML, and the browser laid it out.  What changes when
-a person switches engine is where the HTML came from, which is the thing
-they wanted to change.
+These are not guidelines; violating one is a design bug.
 
-The two engines do not answer the same way and it does not matter to the
-reader: Chrome answers with the DOM as its scripts left it, Firefox with
-the source the server sent.  A page reads the same either way for the
-pages that do not build themselves in script, and Hacker News is one of
-them.
+1. *The engine renders.*  No HTML/CSS parsing or page layout outside
+   the engine.  The only exception is a test double that returns
+   scripted events.
+2. *No Lisp in the frame loop.*  The compositor never calls the core
+   to draw a frame, route a normal keystroke, or scroll a page.  The
+   core handles *commands* and *state changes*.
+3. *Input has a fast path.*  Pointer, wheel, text, and non-reserved
+   keys go compositor -> engine surface directly.  Only browser-bound
+   chords and mode transitions cross into Lisp.
+4. *State flows one way.*  The core owns browser state; the host owns
+   platform state.  Each state has exactly one writer.
+5. *No blocking cross-process call on the UI thread.*  Every engine and
+   storage call is asynchronous with timeouts and cancellation.
+6. *Capabilities, not assumptions.*  A renderer advertises what it can
+   do; the UI degrades explicitly and tests assert the degradation.
+7. *Security is the engine's.*  Sandbox on, site isolation on, no
+   silent certificate or permission bypass.  The bridge is allowlisted
+   and typed.
+8. *Standards before invention.*  Wayland, WebDriver BiDi, CDP, XDG
+   portals, SQLite, AT-SPI.  Invent only the browser policy layer.
+9. *Measure or it did not happen.*  Performance budgets are CI gates,
+   not aspirations.
+10. *One public API.*  User code imports =navigisto/api= only.  Internal
+    modules are explicitly internal and may change between minors.
 
-=--engines= lists the ones this computer has, because a browser that
-offered an engine it could not start would be a browser that failed on a
-page it said it could draw.  Firefox's Marionette counts a frame in bytes
-rather than in brackets, because a page's HTML has brackets in it; its
-frames, answers and pages are tested by =gecko-spec= without Firefox,
-and the driver is run against Firefox where it is installed.
+* 4. Architecture
 
-* The tests
+** 4.1 The three planes
 
-#+begin_src sh
-guix time-machine --channels=channels.scm -- shell -m manifest.scm -- \
-  ./scripts/test.sh
-#+end_src
+| Plane | Owner | Carries | Never carries |
+|-------+-------+---------+---------------|
+| Render/input | Host + engine (Wayland) | surfaces, buffers, frames, pointer/key/text/IME, resize, scale | browser policy, Lisp evaluation |
+| Control | Host <-> engine (CDP / WebDriver BiDi) | navigate, JS, events, network, permissions, downloads, find, screenshots | per-frame compositing |
+| Operate | Core (Lisp) <-> host (IPC) | commands, state diffs, events, queries, persistence | per-frame work, page rendering |
 
-The specs are [[https://github.com/jjba23/veritas][veritas]]'s, one file
-per module, under =test/veritas/unit=.  The formatter and linter are
-[[https://github.com/jjba23/sift][sift]]'s, and =maak.scm= runs them:
+The separation is the whole design.  Each plane can fail, restart, or
+be replaced without taking the others down.
 
-#+begin_src sh
-guix time-machine --channels=channels.scm -- shell -m manifest.scm -- maak fmt
-guix time-machine --channels=channels.scm -- shell -m manifest.scm -- \
-  maak check-formatting lint test
-#+end_src
+** 4.2 Process model
 
-=maak ci= asks all of them at once, which is what the pipeline asks: the
-workflow runs =maak ci=, so a red check here is a red pipeline there.
+#+begin_example
+navigisto                     launcher: paths, env, engine probe, crash policy
+├── navigisto-core            Guile 3: buffers, windows, modes, commands,
+│                             hooks, prompt, history, bookmarks, session,
+│                             config, REPL.  Restartable.  No GTK.
+├── navigisto-host            Rust: nested Wayland compositor, input router,
+│   │                         keymap snapshot, engine supervisor, IPC server,
+│   │                         SQLite, downloads, permissions, a11y export.
+│   ├── chromium              stock Chromium, one profile process,
+│   │                         one toplevel per visible view
+│   ├── firefox               stock Firefox (kiosk), one profile process,
+│   │                         one toplevel per visible view
+│   └── navigisto-chrome      GTK 4 layer-shell client: mode lines, echo area,
+│                             prompt/completion overlay, tabs/workspaces,
+│                             link-hint badges.  Talks to host over IPC.
+└── (optional) navigisto-repl client for the core's Unix socket
+#+end_example
 
-* Reading the tree
+Why separate the core and the chrome UI?
 
-- =VISION.md= is why the browser is the reader and the engine is the
-  driver, and why the window is drawn by the browser through a toolkit
-  it borrows rather than by an engine that draws for it.
-- =HACKING.org= is the seam, how to add an engine, and how to run the
-  tests.
-- =AI_POLICY.md= is what AI is used for here, and what it is not.
+- The core can crash or be reloaded from source without the window
+  disappearing.
+- Guile's GC never pauses the compositor.
+- The chrome UI can use GTK's text shaping, input methods, and
+  accessibility without the compositor linking a toolkit's widget
+  system.
+- Each process can be replaced: SBCL core, alternative chrome, or a
+  headless host for tests.
+
+The cost is IPC latency.  It is acceptable because *commands are
+human-scale*: a command per keystroke at 100 us is invisible, and
+normal typing never touches the core.
+
+** 4.3 Why a nested Wayland compositor
+
+To render with both Chromium and Gecko, the browser must own the
+surface the engine draws into and must place its own chrome around it.
+
+- Chromium can be embedded with CEF's offscreen rendering, but CEF
+  does not give us Gecko.
+- Gecko has no supported desktop embedding API; GeckoView is Android;
+  Servo is not Gecko.
+- Driving a headless engine and compositing JPEG/PNG frames
+  (CDP screencast, BiDi screenshots) is engine-neutral but adds
+  encode/decode latency, defeats hardware video overlays, and caps the
+  refresh rate.
+- A nested Wayland compositor makes *both* engines ordinary Wayland
+  clients.  Their real GPU path, media pipeline, IME, and input handling
+  stay intact.  The compositor tiles their surfaces, draws chrome above
+  them, and routes input.  This is the only architecture we found that
+  satisfies "Chromium and Gecko" and "high performance" together.
+
+The compositor is built on Smithay (the library behind COSMIC's
+compositor).  It starts as a nested compositor (winit backend: a normal
+window inside the user's Wayland or X11 session) and can later grow a
+DRM/KMS backend for a "browser as the session" mode.
+
+** 4.4 Alternatives considered
+
+| Approach | Chromium | Gecko | Perf | Effort | Verdict |
+|----------+----------+-------+------+--------+---------|
+| Text reader (v0.4) | via HTML | via HTML | poor | done | rejected: not a browser |
+| CEF offscreen | yes | no | good | medium | rejected: fails Gecko |
+| WebKitGTK / Electron | no | no | good | low | rejected: wrong engines |
+| Native engine window + floating chrome | yes | yes | good | low | fallback only: no splits/overlays |
+| Headless + frame streaming | yes | yes | poor | medium | test/remote fallback |
+| *Nested Wayland compositor* | yes | yes | good | high | *chosen* |
+| Fork an engine | yes | yes | n/a | impossible | rejected |
+
+** 4.5 Surface identity: which toplevel belongs to which buffer
+
+The compositor sees `wl_surface`s, not browser tabs.  It must map a
+new engine toplevel to the buffer that asked for it.  The handshake:
+
+1. The core asks for a view with a unique token.
+2. The host creates the engine target/window and, before navigation,
+   injects a preload script that sets =document.title= to the token.
+3. The compositor reads the =xdg_toplevel= title (and app-id) from
+   its own protocol state, so it sees the token without a helper
+   protocol, and assigns the matching surface to the view.
+4. It stops caring about titles; the engine can then change them
+   freely.
+5. The core navigates the view to its real URL.
+
+Fallbacks, in order: a unique =data:= URL whose own title is the token
+(works when a preload script cannot run before the first document);
+one engine process per view with a unique app-id; geometry plus
+creation-order match (documented as racy, used only in tests).  The
+token handshake must be proven in the M0 spike for both engines, in
+kiosk/app mode, before the architecture is frozen.
+
+* 5. The host (Rust)
+
+** 5.1 Responsibilities
+
+| Module | Owns | Must never |
+|--------+------+------------|
+| =compositor= | Wayland socket, outputs, surfaces, layer-shell, damage, frame callbacks, scaling, focus | contain browser policy |
+| =chrome= | spawning and supervising the GTK chrome client, chrome state shadow | draw page content |
+| =engines= | discovering, launching, supervising, restarting engines | parse HTML |
+| =chromium= | CDP transport (pipe), target/context/session lifecycle | leak engine-specific types upward |
+| =gecko= | Remote Agent (BiDi) transport, session lifecycle, Marionette fallback | leak engine-specific types upward |
+| =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
+| =ipc= | protocol codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
+| =store= | SQLite schema, history, bookmarks, downloads, sessions, migrations | expose SQL to the core |
+| =a11y= | export a unified tree to AT-SPI (later) | guess semantics from pixels |
+
+** 5.2 Concurrency
+
+- One compositor thread with a calloop event loop.  No allocations in
+  the per-frame path; glyph atlases and damage rectangles are reused.
+- Engine control (CDP/BiDi) runs on per-engine async tasks
+  (Tokio or calloop + zbus-style futures).  Replies are normalized and
+  forwarded to the core; the compositor never awaits them.
+- Storage runs on a blocking pool behind a channel.
+- The IPC server is async; incoming commands are validated and either
+  handled in the host or forwarded to the relevant task.
+- Every engine call has a timeout, cancellation, and a crash path.
+
+** 5.3 The IPC between core and host
+
+- Transport: Unix stream socket in =$XDG_RUNTIME_DIR/navigisto/=,
+  mode =0600=, =SO_PEERCRED= check, random handshake token.
+- Encoding: newline-delimited JSON for v0 (debuggable with =socat=).
+  One schema file generates Rust types and Scheme readers/writers.
+  MessagePack or a shared-memory ring is a later optimization only if
+  measurements demand it.
+- Version handshake at connect; unknown *fields* ignored, unknown
+  *methods* are errors; every message validated against the schema.
+- Requests carry ids and may time out; events carry no id and are
+  coalescible (title, URL, load progress) or reliable (download,
+  permission, crash).
+- The core can ask for a state snapshot at any time; the host can ask
+  the core to re-send a state diff after a reconnect.
+
+Sketch (not final syntax):
+
+#+begin_example
+core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
+host -> core   {"id":41,"ok":true,"value":{"view":"v7","surface":12}}
+host -> core   {"event":"view.load-changed","view":"v7","state":"finished","url":"..."}
+core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","script":"..."}}
+#+end_example
+
+** 5.4 Key routing and the compiled keymap
+
+The core owns keymaps.  On every change it pushes a compiled snapshot
+to the host:
+
+#+begin_example
+{"mode":"normal",
+ "bindings":{"C-x C-f":"open-url","f":"hint-links","g":"reload", ...},
+ "prefixes":["C-x","C-c","M-g"],
+ "passthrough":["C-z"]}
+#+end_example
+
+Routing rules:
+
+| Focus / mode | Key | Goes to |
+|--------------+-----+---------|
+| chrome/prompt | any | chrome UI -> core |
+| engine, =insert= | any except =C-z= leader | engine directly |
+| engine, =normal= | bound chord or prefix | core (command event) |
+| engine, =normal= | unbound chord | engine directly |
+| engine, =passthrough= | any except leader | engine directly |
+| pointer/wheel over page | any | engine directly |
+
+This is how an Emacs-like single-key browser stays fast: the common
+case (typing into a page, scrolling, video) never crosses into Lisp,
+while the browser's command grammar remains fully in Lisp.
+
+* 6. The core (Guile 3)
+
+** 6.1 Why Guile, and what would change the decision
+
+- Guile 3 has a JIT, cheap FFI, a mature module system, good Unicode,
+  and a distributions story that includes Guix (the project's primary
+  packaging target).
+- The core is deliberately a separate process, so the runtime choice is
+  reversible.  A small conformance suite (commands, modes, prompt,
+  hooks, IPC) must pass on any candidate.
+- SBCL is the strongest alternative (Nyxt's choice; better debugger
+  and performance in some paths).  It will be benchmarked in the M0
+  spike against the same conformance suite.  Decision record ADR-003.
+- The public API is Scheme; a runtime swap is an implementation detail.
+
+** 6.2 Object model
+
+- =buffer=: id, URL, title, load state, engine, view handle, modes,
+  keymap contributions, history position, session data, per-buffer
+  variables.
+- =window=: a pane showing one buffer, focus, scroll anchor, mode-line
+  data.
+- =frame=: a tree of windows (leaf/split), the layout the host and
+  chrome render, one per workspace.
+- =mode=: a class with slots, lifecycle generics (=enable=,
+  =disable=), a keymap, and hooks.  Modes compose in a defined order;
+  conflicts are resolved by priority and reported by =describe-mode=.
+- =command=: name, argument spec, docstring, interactive spec,
+  implementation.  The registry powers =M-x=, completion, =describe-*=
+  and generated documentation.
+- =hook=: named, ordered, error-isolated list of handlers, with a policy
+  for whether a failure aborts the operation.
+- =prompt=: sources, filter, actions, attributes, multi-selection,
+  preview.  Sources may be synchronous (in-memory) or asynchronous
+  (history DB via host, bookmarks, engines).
+
+Sketch only -- names will change:
+
+#+begin_scheme
+(define-command open-url (url)
+  "Open URL in the current buffer."
+  (interactive (list (prompt :url "Open URL")))
+  (buffer-load (current-buffer) url))
+
+(define-mode blocklist-mode (base-mode)
+  "Block network requests matching RULES."
+  ((rules '() :accessor blocklist-rules))
+  (enable-hook
+   (lambda (mode)
+     (view-set-blocklist (buffer-view (mode-buffer mode))
+                         (blocklist-rules mode)))))
+#+end_scheme
+
+** 6.3 Event loop
+
+- A single-threaded event loop over the host socket, the REPL socket,
+  and timers.
+- The core never blocks on an engine: every request returns an id and a
+  promise; replies and engine events arrive as messages.
+- Hooks are dispatched from a queue so that a slow hook cannot reorder
+  engine events.  A hook that exceeds its budget is reported (and, in
+  strict mode, disabled).
+- Long operations (history import, session restore) are chunked and
+  cancellable so a prompt stays responsive.
+
+** 6.4 Configuration, introspection, REPL
+
+- =~/.config/navigisto/config.scm= is evaluated at startup and on
+  =C-x C-e=/=M-x reload-config=.  A failing config keeps the previous
+  one and reports the error in =*Messages*=.
+- =define-configuration= sets slots on a class (all future instances)
+  or on the current instance.
+- Every command, mode, variable, and hook has a docstring; =C-h f=,
+  =C-h k=, =C-h m=, =describe-variable= read them from the live image.
+- The REPL is a Unix socket in =$XDG_RUNTIME_DIR=, mode =0600=,
+  peer-credential checked.  =navigisto repl= connects; =C-x C-e=
+  evaluates in the current buffer.
+- The core exposes =navigisto/api= only.  Internal modules are named
+  =navigisto/internal/*= and carry no stability promise.
+
+** 6.5 Persistence
+
+| Data | Store | Writer | Why |
+|------+-------+--------+-----|
+| history, visits | SQLite (host) | host | large, queryable, crash-safe |
+| downloads | SQLite + filesystem | host | resumable, supervised |
+| bookmarks | SQLite with a Scheme export | host | consistent with history; user-editable export |
+| sessions/workspaces | s-expression file | core | layout and modes are Lisp data |
+| config | s-expression | user/core | code, not data |
+| cookies/storage | engine profile/context | engine | never duplicated |
+
+The host owns the database schema and migrations; the core owns the
+*meaning* of a row through a typed API.  No SQL leaks into Scheme.
+
+* 7. The engine layer
+
+** 7.1 The renderer interface
+
+One engine-neutral protocol, with per-engine capability flags.  The
+interface is expressed in host terms and surfaced in Scheme as
+generics.
+
+| Capability | Meaning |
+|------------+---------|
+| =create-view= / =destroy-view= | a toplevel surface with an isolated context |
+| =navigate= / =reload= / =stop= / =back= / =forward= | history and loading |
+| =evaluate= / =add-preload-script= | script in the page, isolated or main world |
+| =find= | native or content-script find, with match count |
+| =zoom= / =viewport= / =device-scale= | per-view metrics |
+| =blocklist= / =intercept= | request blocking and header rewriting |
+| =cookies= / =clear-storage= | per-context data control |
+| =proxy= | per-context proxy where supported |
+| =downloads= | events, destination, cancel/resume |
+| =permissions= | query/ask/grant per origin |
+| =screenshot= / =print= | tests, exports, print-to-PDF |
+| =devtools= | open the engine's inspector where possible |
+| =a11y-tree= | accessibility export where supported |
+
+Capability negotiation is mandatory: the UI shows only what the
+current engine can do, and tests assert that an unsupported command
+fails with a reason, not a crash.
+
+** 7.2 Chromium
+
+- Transport: CDP over =--remote-debugging-pipe= (file descriptors 3/4,
+  NUL-delimited JSON).  No TCP port, no WebSocket, no auth token to
+  leak.  A WebSocket transport remains available for remote debugging.
+- Process model: one browser process per profile, with browser
+  contexts for isolation (cookies, storage, proxy, permissions).
+  Each visible buffer is a target with its own toplevel.
+- Window: =--app= (no omnibox) plus Wayland Ozone; the compositor
+  supplies geometry.  Never =--no-sandbox=.
+- Control: =Target.createTarget=, =Target.attachToTarget= (flatten),
+  =Page=, =Runtime=, =Network= / =Fetch=, =Emulation=,
+  =Browser.setDownloadBehavior=, =Browser.setPermission=,
+  =Storage=, =Accessibility=.
+- Preload: =Page.addScriptToEvaluateOnNewDocument= with isolated
+  worlds where available.
+- Fallback: =Page.startScreencast= only for the headless/remote mode,
+  never for the normal compositor path.
+- Binary discovery: =$NAVIGISTO_CHROMIUM=, then =chromium=,
+  =chromium-browser=, =google-chrome-stable=, =google-chrome=.  The
+  chosen binary and version are reported by =navigisto --engines=.
+
+** 7.3 Gecko
+
+- Transport: Firefox Remote Agent, WebDriver BiDi over WebSocket
+  (launched with =--remote-debugging-port=; the actual URL is read from
+  stderr).  =geckodriver= is optional and used only where session
+  negotiation or a missing command requires it.
+- Process model: one Firefox process per profile, toplevels per
+  visible buffer; containers/user contexts for isolation where BiDi
+  supports them.
+- Window: =--kiosk= (chromeless) with a dedicated profile and
+  =--no-remote=; prefs pin BiDi on, disable default-browser checks,
+  and set scrollbar/theme behaviour.
+- Control: =browsingContext= (create/navigate/history), =script=
+  (evaluate, preload, realms), =network= (interception),
+  =permissions=, =browser= (downloads where available), =input= (only
+  for the headless fallback; normal input goes through Wayland).
+- Gaps: DevTools embedding and some media/DRM capabilities are
+  engine-specific; they are capabilities, not assumptions.  Marionette
+  fills gaps (screenshot, print, addon install) behind the same
+  interface.
+- Baseline: pin a minimum Firefox ESR after the M0 spike proves BiDi,
+  kiosk toplevel titles, and IME.  Do not promise versions the spike
+  did not exercise.
+
+** 7.4 The symmetry we actually need
+
+The browser-level contract is the same for both engines:
+
+- create/destroy a view; navigate; report URL, title, load state,
+  history;
+- evaluate script and preload scripts;
+- route native input through the compositor;
+- expose events (load, title, URL, crash, download, permission,
+  certificate);
+- block requests, clear storage, query capabilities.
+
+Everything else is optional and negotiated.  "Same page rendering" is
+explicitly *not* a contract; "same commands and modes" is.
+
+** 7.5 Failure model
+
+| Failure | Detection | Recovery |
+|---------+-----------+----------|
+| engine crashes | process exit / target destroyed | buffer shows a crash page; =R= restarts the view; history preserved |
+| engine hangs | control timeout | cancel request; offer restart; page stays visible |
+| surface lost | toplevel destroyed | recreate view at the same URL |
+| core dies | IPC socket closes | host keeps surfaces/chrome alive; launcher restarts core; session restored |
+| host/compositor dies | launcher wait | restart host; core reconnects; engines re-attached or recreated |
+| chrome UI dies | child exit | relaunch chrome; re-send state snapshot |
+
+The launcher owns the restart policy (backoff, max attempts, safe
+mode with no user config).  A failure is always visible in =*Messages*=
+and in the status area.
+
+* 8. Rendering, input, and chrome
+
+** 8.1 Layout model
+
+- The output is divided into: a content region for engine surfaces and
+  a chrome layer.  Chrome rows are one line each: mode line under each
+  window, an echo/status line at the bottom, and an optional
+  tabs/workspaces strip.
+- A frame's window tree maps to rectangles.  Each leaf owns an engine
+  view and gets an xdg-toplevel configured to its rectangle.
+- Splits, resizes, and moves send new configure events; the engine
+  relayouts its page natively.
+- Chrome is a GTK 4 layer-shell client drawing above the engine
+  surfaces.  It receives a declarative state snapshot (rows, spans,
+  styles, completion items, hint badges) and diffs it into widgets.
+  Empty areas are input-transparent so clicks reach the page.
+- Link-hint badges are drawn by chrome at engine-reported element
+  rectangles, not injected into the DOM (no page mutation, no CSS
+  conflicts).  The content script supplies rectangles in viewport
+  coordinates; the host maps them to output coordinates.
+
+** 8.2 Rendering path and performance
+
+- Engine surfaces are composited with their GPU buffers (DMA-BUF)
+  where the host compositor supports the format; SHM is the fallback.
+  Fullscreen video gets a direct-scanout fast path when chrome is
+  hidden.
+- Chrome is damaged and redrawn only when its state changes.  A
+  keystroke that types into a page never repaints chrome.
+- Text for chrome uses the platform's shaping stack (Pango via GTK),
+  with a glyph cache; chrome is a handful of rows, so its cost is
+  irrelevant next to a page.
+- Fractional scaling: per-output scale, passed to engines through
+  their viewport/metrics mechanism and to chrome through GTK.
+- HiDPI, multi-monitor, and display hotplug are host concerns; the
+  core only sees named outputs.
+
+** 8.3 Input, IME, clipboard, accessibility
+
+- The compositor implements pointer, keyboard, =text-input-v3=, and
+  the input-method protocols; the focused engine surface receives
+  native events, including preedit and commit strings.
+- The chrome client receives focus when a prompt or overlay is open;
+  focus transfer is explicit and restores to the right engine surface.
+- Clipboard and primary selection are Wayland data devices.  The core
+  adds a kill-ring view for commands that need it; the engine's own
+  copy/paste is untouched.
+- Accessibility: chrome is a GTK client (AT-SPI for free).  Page
+  accessibility needs an export of the engine's tree (CDP
+  =Accessibility= for Chromium; Firefox's a11y via AT-SPI/Marionette
+  where available) into the host's AT-SPI tree.  This is a later
+  milestone, but the renderer interface reserves the capability now.
+
+* 9. Security and privacy
+
+** 9.1 Trust boundaries
+
+| Component | Trust | Can do | Cannot do |
+|-----------+-------+--------+-----------|
+| engine | untrusted web content, sandboxed | render, run page JS | touch browser files or core memory |
+| content scripts | privileged bridge code | read/write page, report to host | call arbitrary Lisp |
+| core | trusted browser logic | all browser commands | bypass engine sandbox |
+| mode/extension | user-installed code | whatever its capabilities allow | silently gain filesystem/network access |
+| host | trusted platform layer | all OS calls it implements | eval untrusted payloads |
+
+** 9.2 Rules
+
+- Never disable the engine sandbox, site isolation, or certificate
+  validation.  No "ignore certificate errors" flag; a certificate
+  exception is an explicit, per-origin, expiring user decision.
+- The content-script bridge is typed and allowlisted.  Page JS can
+  never invoke a core function directly; the core drives the page, not
+  the reverse.
+- Modes declare capabilities (=network=, =filesystem=, =clipboard=,
+  =page-write=, =process=).  The core prompts on install/first use and
+  records the grant; =describe-mode= shows it.
+- IPC is a private Unix socket with peer credentials and a random
+  token; every message is schema-validated and size-bounded.
+- Downloads are written by the host, with explicit paths and safe
+  names; executable content is never auto-opened.
+- Permissions (camera, microphone, geolocation, notifications) are
+  prompted by the core, per origin, with an engine-neutral UI; grants
+  live in the store and can be revoked.
+- Privacy defaults: HTTPS-first, third-party cookie policy inherited
+  from a chosen profile, blocklists available, no telemetry, no
+  network calls except the user's pages and engines' own update
+  mechanisms.
+- Crash reports and logs stay local unless explicitly exported;
+  URLs are redacted in logs by default.
+
+* 10. Performance
+
+** 10.1 Budgets (targets, enforced in CI where possible)
+
+| Metric | Budget | Measured by |
+|--------+--------+-------------|
+| shell window visible, cold | <= 300 ms | launcher timestamps |
+| shell window visible, warm | <= 120 ms | launcher timestamps |
+| command dispatch (core) | p95 <= 5 ms | core benchmark |
+| chrome update (prompt filter, 10k items) | p95 <= 16 ms | chrome benchmark |
+| key-to-page (native input path) | p95 <= 16 ms | compositor timestamp pair |
+| compositor frame, 1080p, 1 surface | p95 <= 4 ms CPU | frame histogram |
+| engines' scroll/video | engine refresh rate | visual + dropped-frame counter |
+| memory, empty browser | <= 150 MB total | cgroup/proc sampling |
+| memory, 20 tabs (engine-dependent) | documented, not promised | benchmark report |
+| engine crash recovery | <= 1 s to a usable buffer | e2e test |
+
+** 10.2 Tactics
+
+- Keep the core out of the frame and input hot paths (Section 5.4).
+- Coalesce events: title/URL/load-progress are latest-wins; never
+  queue one per frame.
+- Chrome state is a diff, not a full redraw; chrome renders only on
+  change.
+- Zero-copy surface composition, damage tracking, cached glyph atlases.
+- One engine process per profile, many toplevels; contexts for
+  isolation.  Avoid one process per buffer unless isolation requires
+  it.
+- Lazy engines: do not start an engine until a page needs one; the
+  start buffer is chrome-only.
+- Session restore is lazy: restore the layout immediately, load pages
+  only when selected (configurable).
+- Prompt data is prepared off the UI path: sources provide data and a
+  cheap filter; large sources can ask the host to filter in Rust.
+- No synchronous disk or network I/O on the compositor or core loop.
+- Compile keymaps and cache them; never recompute bindings per key.
+- Profile before optimizing; every optimization lands with a benchmark
+  and a budget.
+
+* 11. Testing
+
+** 11.1 Layers
+
+| Layer | What is tested | Tooling |
+|-------+----------------+---------|
+| unit (Scheme) | buffers, windows, modes, hooks, prompt, keymaps, config | veritas or SRFI-64; no engine |
+| unit (Rust) | geometry, key routing, protocol codec, storage, URL handling | cargo test |
+| protocol | schema round-trip, versioning, malformed input | generated corpus + fuzzing |
+| fake host | core behaviour under scripted engine events | test double over a socket |
+| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted BiDi/CDP scenarios |
+| e2e | real Chromium + Firefox in a nested headless compositor | one scenario suite, engine matrix |
+| visual (chrome only) | mode line, prompt, hint badges | golden images with tolerance |
+| performance | budgets and regressions | criterion + histogram gates |
+| soak | 1,000 navigations, crashes, restarts, no leaks | nightly |
+
+** 11.2 Principles
+
+- Never test our reader against pages (there is no reader).  Test the
+  *browser contract* against engines.
+- The fake renderer is a test double: scripted URL/title/events and
+  recorded engine replies.  It must never grow an HTML parser.
+- Engine tests assert semantics (title, URL, JS result, event order,
+  element click), not pixels.  Engine rendering is the engine's own
+  test problem.
+- Every capability has a "missing capability" test that asserts a
+  clear error.
+- Every crash path has an automated recovery test.
+- Performance numbers are stored as JSON artifacts so regressions are
+  visible in review.
+
+** 11.3 CI matrix
+
+- formatting + lint: rustfmt, clippy (deny warnings), Scheme linter.
+- unit: Rust + Scheme.
+- protocol: fuzz smoke test.
+- e2e: Chromium (latest stable, previous stable) and Firefox
+  (ESR, latest) in a headless nested compositor, software rendering.
+- packaging: Guix build, Nix build, Flatpak build (allow failure until
+  stable).
+- nightly: soak + benchmarks + engine version probe report.
+
+* 12. Repository and tooling (the shape after this README)
+
+#+begin_example
+README.org                  this document
+LICENSE                     MIT
+docs/
+  adr/                      decision records (see Section 17)
+  manual.org                user manual
+  hacking.org               contributor guide
+  api.org                   generated public API
+core/                       Guile 3 (navigisto-core)
+  navigisto/
+    api.scm                 the only stable import
+    buffer.scm window.scm frame.scm
+    mode.scm command.scm keymap.scm hook.scm
+    prompt.scm history.scm bookmark.scm session.scm
+    download.scm permission.scm
+    ipc.scm config.scm repl.scm
+  tests/
+host/                       Rust workspace (navigisto-host)
+  crates/
+    navigisto-host/         main binary, supervision, launcher integration
+    compositor/             Smithay compositor, layout, surfaces
+    chrome/                 chrome state shadow + GTK client launcher
+    input/                   routing, keymap snapshot, IME
+    engines/                renderer trait, capability model, supervision
+    engine-chromium/        CDP transport and adapter
+    engine-gecko/           BiDi transport and adapter
+    store/                  SQLite schema, history, bookmarks, downloads
+    ipc/                    protocol types + codec
+    a11y/                   AT-SPI export (later)
+  tests/
+    conformance/            engine matrix scenarios
+    e2e/
+protocol/                   one schema, generated both ways
+chrome-ui/                  GTK 4 layer-shell client (could live in host/)
+config/                     default config, keymaps, modes
+packaging/
+  guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
+scripts/
+  dev.sh test.sh bench.sh release.sh
+#+end_example
+
+Tooling decisions:
+
+- *Build:* =cargo xtask= for host tasks; a small =just= or =make= at
+  the root orchestrates Rust + Scheme + protocol generation.  One
+  command must do the whole gate: =just ci=.
+- *Packaging:* Guix first (the project's native environment), then Nix,
+  then distribution recipes, then Flatpak.  Engines are dependencies,
+  not bundles.
+- *Docs:* this README for design; =docs/manual.org= for users;
+  =docs/api.org= generated from docstrings; ADRs for decisions.
+- *Versioning:* the browser and the public Lisp API are semver from
+  1.0.  Internal modules are not.  IPC has its own protocol version.
+
+* 13. Milestones
+
+Each milestone is independently reviewable and ends with a demo plus
+tests.  Effort is a rough engineer-week range, not a promise.  Do not
+start the next milestone until the current exit criteria are met in
+CI.
+
+** M0 -- Walking skeleton (4-6 weeks)
+
+Scope:
+
+- Smithay nested compositor showing one window on Wayland and X11
+  hosts.
+- Chromium launched as a Wayland client in =--app= mode; one surface
+  mapped with the title-token handshake.
+- Firefox launched in =--kiosk= mode in the same compositor; BiDi
+  session; one surface mapped.
+- Core (Guile) connects to the host, issues =view.create=,
+  =navigate=, =quit=; receives load/title/URL events.
+- Chrome client draws a mode line and an echo line; =C-x C-c= quits.
+- Input typed into a page reaches the engine; scrolling and video work.
+- Performance harness records startup, input, and frame numbers.
+
+Exit criteria:
+
+- Open a real page in both engines, type in a field, play a video,
+  scroll at the display rate, and quit, on a Wayland host and an X11
+  host (nested).
+- Surface identity handshake is deterministic across 100 runs.
+- The spike answers the open questions in Section 16 that block ADRs
+  002, 003, and 009.
+- No Lisp call occurs while typing or scrolling (verified by tracing).
+
+** M1 -- Browser basics (4-6 weeks)
+
+Scope:
+
+- buffers, windows, frames, splits, focus, mode lines.
+- =open-url=, =reload=, =stop=, =back=, =forward=, =quit=, =zoom=.
+- command registry, =M-x=, keymaps, =describe-command=,
+  =describe-key=.
+- engine switch per buffer; capability errors.
+- start buffer, error/crash pages, =--engines=, =--version=.
+- fake renderer + first core tests; Chromium conformance suite.
+
+Exit criteria: daily-drive simple sites; all commands reachable by
+name; a split shows two engines; engine crash recovers.
+
+** M2 -- Prompt, find, hints (3-4 weeks)
+
+Scope:
+
+- prompt buffer: sources, fuzzy filter, actions, async sources,
+  multi-selection.
+- open URL/search, switch buffer, history search, bookmark jump.
+- find-in-page with match count and next/previous.
+- link hints via content script + chrome badges; click by label.
+- =C-h m= mode help; message buffer.
+
+Exit criteria: navigate a site without a mouse; hint labels are
+correct under scroll/zoom; prompt p95 within budget.
+
+** M3 -- Modes, hooks, configuration, REPL (4-6 weeks)
+
+Scope:
+
+- =define-mode=, lifecycle, keymap composition, mode priority.
+- =define-hook=, ordered hooks, error isolation.
+- emacs and vi key schemes; insert/normal/passthrough modes.
+- config file, reload, =define-configuration=, safe mode.
+- REPL socket, =C-x C-e=, =*REPL*= buffer, introspection.
+- first real modes: blocklist, dark, force-HTTPS, zoom, user CSS.
+
+Exit criteria: a third-party mode file can add a keymap, hook a load
+event, and render a prompt, with docs and tests, without touching the
+core.
+
+** M4 -- History, bookmarks, sessions, workspaces (3-4 weeks)
+
+Scope:
+
+- SQLite history and visits; search and completion; per-buffer and
+  global history.
+- bookmarks with Scheme export/import.
+- session save/restore; workspace layouts; lazy restore.
+- downloads: events, progress, cancel, open, reveal.
+
+Exit criteria: restart the browser and return to the same buffers,
+layout, and positions; history completion is instant at 100k visits.
+
+** M5 -- Permissions, passwords, privacy modes (4-5 weeks)
+
+Scope:
+
+- permission prompts and persistence; per-origin revoke.
+- certificate exception flow (explicit, expiring).
+- password manager interface (external backend, e.g. pass/KeePassXC)
+  and autofill via content scripts.
+- proxy/Tor contexts where the engine supports it; blocklist rules
+  UI; cookie/storage clearing.
+- download safety and executable handling.
+
+Exit criteria: camera/mic/geolocation prompts work per origin;
+passwords fill and save through an external backend; Tor buffer works
+in Chromium (and is reported unsupported in Gecko if it is).
+
+** M6 -- Gecko parity and engine matrix (3-4 weeks)
+
+Scope:
+
+- close capability gaps; implement explicit degradations.
+- engine conformance suite green for Chromium and Firefox.
+- version probe, minimum versions, =--doctor= report.
+- headless/remote mode (screenshot streaming) for CI and SSH.
+
+Exit criteria: every browser command either works on both engines or
+fails with a tested, documented reason; CI runs both engines on every
+PR.
+
+** M7 -- Performance, accessibility, hardening (4-6 weeks)
+
+Scope:
+
+- frame/input budgets in CI; memory and leak soak.
+- accessibility export for chrome and page tree; screen-reader
+  smoke test.
+- IME matrix (CJK), bidi, fractional scaling, multi-monitor.
+- protocol fuzzing, crash recovery drills, config sandbox,
+  capability prompts.
+- direct scanout for fullscreen video.
+
+Exit criteria: budgets met on a mid-range machine; a11y smoke test
+passes; no P0 security findings in the threat model review.
+
+** M8 -- Packaging and 1.0 (3-4 weeks)
+
+Scope:
+
+- Guix, Nix, Debian, RPM, Arch, Void, Flatpak.
+- docs: manual, hacking, API, migration note from v0.4.
+- release automation, reproducible builds, SBOM.
+- 1.0 release criteria from Section 2.5.
+
+Exit criteria: a person can install from at least Guix and one
+distribution package and daily-drive it.
+
+* 14. Nyxt parity matrix
+
+Statuses: =M0-M8= are milestones; =later= is post-1.0; =no= is an
+explicit non-goal.
+
+| Nyxt capability | navigisto design | Plane | Milestone |
+|-----------------+------------------+-------+-----------|
+| renderer abstraction | renderer trait, capability flags | host | M0 |
+| WebKitGTK renderer | not supported (wrong engines) | -- | no |
+| Electron renderer | not supported (CEF is optional) | -- | no |
+| Chromium renderer | CDP + Wayland surface | host+engine | M0 |
+| Gecko renderer | Remote Agent BiDi + Wayland surface | host+engine | M0 |
+| buffer | buffer object, one view | core | M1 |
+| window / frame | window tree, tiled surfaces | core+host | M1 |
+| workspaces | named frame trees, lazy restore | core | M4 |
+| prompt buffer | sources, fuzzy filter, actions, async | core+chrome | M2 |
+| commands / =M-x= | registry, interactive specs, docstrings | core | M1 |
+| keymaps / key schemes | compiled snapshot, emacs/vi/cua | core+host | M1/M3 |
+| modes | composable classes, lifecycle, keymaps | core | M3 |
+| hooks | named, ordered, isolated | core | M3 |
+| configuration | Scheme, reload, =define-configuration= | core | M3 |
+| REPL | Unix socket, live eval, introspection | core | M3 |
+| history | SQLite, completion, per-buffer/global | host+core | M4 |
+| bookmarks | SQLite + Scheme export | host+core | M4 |
+| sessions | s-expression layout + lazy load | core | M4 |
+| downloads | host-supervised, progress/cancel | host | M4 |
+| password manager | external backend + autofill | core+script | M5 |
+| proxy / Tor | per-context where supported | host+engine | M5 |
+| blocklist | protocol interception | host+engine | M3 |
+| force-HTTPS | navigation policy + upgrade | core+host | M3 |
+| reduce tracking | cookie/referrer policy, interception | host+engine | M5 |
+| autofill | content script + stored profiles | core+script | M5 |
+| find in page | content script, match count | core+script | M2 |
+| zoom | per-view metrics | host | M1 |
+| dark mode | injected CSS + engine preference | core+script | M3 |
+| user CSS | injected style mode | core+script | M3 |
+| element hints | content script rects + chrome badges | core+script+chrome | M2 |
+| jump to heading | content script outline + prompt | core+script | M2 |
+| reader / small-web | extraction + engine-rendered page | core+script | M6 |
+| PDF | engine's PDF viewer | engine | M1 |
+| devtools | Chromium yes; Gecko reported unsupported | engine | M5 |
+| print to PDF | CDP/BiDi print | host+engine | M5 |
+| screenshot | CDP/BiDi screenshot | host+engine | M1 |
+| clipboard ring | Wayland clipboard + core ring | host+core | M3 |
+| spellcheck | engine setting where available | engine+core | later |
+| notifications | engine events -> host notifications | host | M5 |
+| permissions | engine-neutral prompt + store | host+core | M5 |
+| certificate exceptions | explicit, expiring, per-origin | core+host | M5 |
+| a11y | chrome via GTK; page tree export | host | M7 |
+| extensions | Scheme modes (WebExtensions later) | core | later |
+| feed reader | mode + engine-rendered page | core | later |
+| Gopher/Gemini | mode + custom scheme handler | core+host | later |
+| process/shell commands | explicit commands with capability | core | M5 |
+| annotations | mode + store + content script | core | later |
+| start page | core-generated page rendered by engine | core | M1 |
+| crash recovery | restart view/core with session | host+core | M1 |
+| remote/headless browser | frame streaming mode | host | M6 |
+
+** Nyxt -> navigisto concept map
+
+Use this when porting a Nyxt feature or reading Nyxt's source: it says
+what the equivalent object is, and where the work happens.
+
+| Nyxt concept | navigisto equivalent | Where it lives | Notes |
+|--------------+----------------------+----------------+-------|
+| =buffer= | =buffer= | core | one engine view when it is a page |
+| =window= | =window= | core | a pane in a frame |
+| =frame= (layout) | =frame= | core + host | the tree maps to surface rectangles |
+| =prompt-buffer= | =prompt= | core + chrome | sources, filter, actions, attributes |
+| =status-buffer= | status area | chrome | URL, load state, modes |
+| =message-buffer= | =*Messages*= + echo line | core + chrome | errors never kill the session |
+| =mode= | =mode= | core | lifecycle, keymap, hooks, capabilities |
+| =define-command= | =define-command= | core | interactive spec + docstring |
+| =define-configuration= | =define-configuration= | core | class slots or instance slots |
+| =make-hook= / =add-hook= | =make-hook= / =add-hook= | core | ordered, error-isolated |
+| =renderer= | =renderer= | host | engine-neutral trait + capabilities |
+| =renderer-webkit= | *(not supported)* | -- | wrong engine for this project |
+| =renderer-electron= | *(not supported)* | -- | stock Chromium instead |
+| *(new)* | =renderer-chromium= | host | CDP + Wayland surface |
+| *(new)* | =renderer-gecko= | host | BiDi + Wayland surface |
+| =history-entry= | =visit= | host store | SQLite row, typed core API |
+| =bookmark-entry= | =bookmark= | host store | Scheme export/import |
+| =download= | =download= | host | progress, cancel, resume |
+| =session= | =session= | core | s-expression layout + lazy load |
+| =workspace= | =workspace= | core | named frame tree |
+| =nyxt-url= | =navigisto:= URL | core + engine | generated page rendered by the engine |
+| =request-resource-hook= | =intercept-request= hook | host + core | protocol interception, not a proxy |
+| =keymap-schemes= | key schemes | core + host | compiled snapshot per scheme |
+| =override-map= | mode priority / override | core | resolved into the snapshot |
+| =password-store= | password backend | core + content script | external backend, typed bridge |
+| =search-engine= | =search-engine= | core | prompt source + URL template |
+| =nyxt:repl= | REPL socket | core | =navigisto repl=, =C-x C-e= |
+| =dispatch-command= | =call-interactively= | core | same idea, same discoverability |
+
+| Nyxt renderer generic | navigisto renderer operation | Chromium | Gecko |
+|-----------------------+------------------------------+----------+-------|
+| load URL | =navigate= | =Page.navigate= | =browsingContext.navigate= |
+| reload | =reload= | =Page.reload= | =browsingContext.reload= |
+| stop loading | =stop= | =Page.stopLoading= | =browsingContext.stop= (verify) |
+| back / forward | =back= / =forward= | =Page.navigateToHistoryEntry= | =browsingContext.traverseHistory= |
+| current URL | =url= | =Runtime.evaluate= / events | =browsingContext.url= |
+| title | =title= | events / =Runtime.evaluate= | =browsingContext.title= |
+| evaluate script | =evaluate= | =Runtime.evaluate= | =script.evaluate= |
+| add style | =inject-css= | preload script / =CSS.createStyleSheet= | =script.addPreloadScript= |
+| zoom | =zoom= | =Emulation.setPageScaleFactor= | viewport/pref (verify) |
+| block resource | =intercept= | =Network.setBlockedURLs= / =Fetch= | =network.addIntercept= |
+| download | =download= events | =Browser.setDownloadBehavior= | =browser= module (verify) |
+| print | =print= | =Page.printToPDF= | =browsingContext.print= |
+| screenshot | =screenshot= | =Page.captureScreenshot= | =browsingContext.captureScreenshot= |
+| devtools | =devtools= | target's =devtoolsFrontendUrl= | unsupported (capability) |
+| input focus | compositor focus | Wayland focus | Wayland focus |
+
+What we intentionally do differently from Nyxt:
+
+- *Two stock engines over protocols and surfaces*, instead of an
+  in-process WebKitGTK/Electron view.  This is what buys Gecko.
+- *The core is not in the frame or key hot path.*  Nyxt is a Lisp image
+  that handles events directly; we compile keymaps into the host and
+  route page input around Lisp.
+- *Storage is in the host.*  Nyxt keeps more in Lisp; we keep large,
+  queryable, crash-sensitive data in SQLite behind a typed API.
+- *A mode can be sandboxed by capability.*  Nyxt trusts loaded Lisp;
+  we want to trust it only as far as it declares.
+- *No Electron.*  Electron is Chromium plus a Node runtime; we use the
+  user's Chromium and a small protocol adapter.
+- *No custom page renderer.*  Reader/small-web modes are content
+  scripts plus engine rendering.
+
+* 15. Risks and mitigations
+
+| Risk | Likelihood | Impact | Mitigation |
+|------+------------+--------+------------|
+| Nested compositor complexity delays M0 | high | high | timebox; start from Smithay's smallvil; ship the "floating chrome" fallback if needed |
+| Gecko chromeless/BiDi gaps | medium | high | spike first; Marionette fallback; document degraded modes |
+| Surface-to-buffer mapping is racy | medium | high | title-token handshake; one process per view fallback; 100-run test |
+| Firefox memory per view | high | medium | one process per profile; contexts; LRU unmapping; benchmark and document |
+| Engine media/DRM differences | medium | medium | capability flags; test with real video; document proprietary codec caveat |
+| Guile GC/latency in core | medium | medium | core out of hot path; benchmark; SBCL escape hatch |
+| Chrome UI/IME/a11y gaps | medium | medium | GTK chrome client; test CJK IME; a11y milestone |
+| Scope creep toward reimplementing Nyxt | high | high | parity matrix; milestones; non-goals; delete features that need a custom engine |
+| Security regression in the bridge | medium | high | typed allowlist, fuzzing, threat-model review, no sandbox bypass |
+| X11-only users blocked | medium | medium | nested compositor runs on X11; document Wayland-first |
+| Engine version drift | high | medium | probe at startup; minimum versions; CI matrix; user-visible doctor |
+| Packaging engines is fragile | medium | medium | depend on system engines; no bundle; Flatpak portal plan |
+
+* 16. Open questions and spikes
+
+These must be answered in M0 before the architecture is frozen.
+
+1. *Smithay on X11 and Wayland hosts:* does a nested compositor window
+   work with both Chromium and Firefox clients at 60 fps, including
+   DMA-BUF and software fallback? Measure.
+2. *Surface identity:* does the title-token handshake work in
+   Chromium =--app= and Firefox =--kiosk= on Wayland? 100/100 runs?
+   What if a page sets its title during load?
+3. *Firefox BiDi without geckodriver:* which commands are available
+   from the Remote Agent, and which need geckodriver/Marionette? Pin a
+   minimum version.
+4. *IME:* do Chromium and Firefox Wayland clients receive
+   =text-input-v3= preedit/commit correctly through the compositor?
+   Test CJK.
+5. *Hardware video:* does a WebM/MP4 video use hardware decode and
+   direct scanout through the nested compositor? What formats need
+   conversion?
+6. *Guile vs SBCL:* same conformance suite and event-throughput
+   benchmark; decide ADR-003.
+7. *Process model:* one engine process per profile with many
+   toplevels, or one per buffer? Measure memory, startup, crash
+   isolation.
+8. *Chrome UI:* is a GTK 4 layer-shell client the right choice for
+   mode lines and prompt overlays? Does input-transparent overlay work
+   under both host backends?
+9. *Input latency:* compositor->engine direct input vs protocol input;
+   measure both and record why the fast path is chosen.
+10. *Accessibility:* what does the Chromium accessibility tree expose
+    through CDP, and what does Firefox expose through AT-SPI? Can they
+    be unified behind one capability?
+11. *Downloads:* BiDi download events vs filesystem watching; which
+    is reliable in kiosk mode?
+12. *Packaging:* what does Guix need for Smithay/GTK/Guile in one
+    store path, and can the host be built reproducibly?
+
+* 17. Decision log
+
+Each ADR lives in =docs/adr/= once the repository grows; the list here
+is the seed.
+
+| ID | Decision | Status | Revisit |
+|----+----------+--------+---------|
+| ADR-001 | The engine renders; no HTML/CSS/reader in the browser | accepted | never |
+| ADR-002 | A nested Wayland compositor hosts engine surfaces | accepted, spike M0 | if spike fails, floating-chrome fallback |
+| ADR-003 | The core is Guile 3 in a separate process | proposed | M0 benchmark vs SBCL |
+| ADR-004 | Host-compiled keymap and direct input routing | accepted | if modes need per-key Lisp |
+| ADR-005 | Chromium via CDP, Gecko via BiDi; no common protocol below our interface | accepted | if BiDi gaps grow |
+| ADR-006 | Storage in host SQLite with a typed core API | accepted | if core needs offline storage |
+| ADR-007 | Configuration is Scheme; extensions declare capabilities | accepted | never |
+| ADR-008 | Chrome is a GTK 4 layer-shell client | proposed | M0 spike |
+| ADR-009 | One engine process per profile, many toplevels, title-token mapping | proposed | M0 memory/spike |
+| ADR-010 | Chrome (the browser) state is a declarative diff, not a draw list | accepted | never |
+| ADR-011 | Reader mode is a content script + engine rendering | accepted | never |
+| ADR-012 | Wayland-first; X11 via nested compositor | accepted | after M7 |
+
+* 18. Prior art, and what to take from each
+
+| Project | What it is | Take | Do not take |
+|---------+------------+------+-------------|
+| Nyxt | Lisp browser, WebKitGTK/Electron | modes, prompt, commands, hooks, REPL, renderer seam | text-era assumptions; single engine process assumptions |
+| qutebrowser | QtWebEngine, Python config | command/keymap UX, completion, download UX | a config DSL that stops at configuration |
+| luakit | WebKitGTK, Lua | small hackable core, modes | Lua-only extensions, WebKit-only |
+| Emacs EWW | text browser | command model, introspection | rendering text instead of using an engine |
+| Vimium / Tridactyl | WebExtension keyboard layers | hint UX, find UX | being a guest in someone else's browser |
+| Browsh / Carbonyl | engine rendered to a terminal | proof engines can be reused | frame streaming as the main display path |
+| Ladybird / Servo | independent engines | long-term engine diversity | building an engine now |
+| Smithay / wlroots | compositor libraries | surface composition, input, DRM | writing a full desktop compositor |
+| GTK 4 / layer-shell | toolkit and shell protocol | chrome UI, text, IME, a11y | placing page content in widgets |
+| WebDriver BiDi | cross-browser automation standard | Gecko control plane, future Chromium parity | assuming feature completeness |
+| CDP | Chromium debug protocol | full Chromium control | coupling the browser API to CDP |
+| WebKitGTK | embeddable engine | a possible third renderer later | making it the only engine |
+
+The most important thing to take from Nyxt is not its code; it is the
+*shape of the user-facing system*: a browser whose behaviour is a
+program you can read, change, and extend while it runs.  The most
+important thing to avoid is Nyxt's constraint of embedding a single
+engine in-process; our compositor is what buys Gecko and Chromium
+without adopting a custom renderer.
+
+* 19. The first two weeks, concretely
+
+** Week 1 -- de-risk
+
+Day 1: create the workspace and the protocol schema; a host binary and
+a core binary that say hello over a Unix socket; =just ci= runs both
+test suites.
+
+Day 2: run Chromium in an existing nested compositor (=cage= or
+=weston --nested=) as a Wayland client; confirm a page renders, input
+works, video plays.  No browser code yet.
+
+Day 3: run Firefox in the same nested compositor with =--kiosk= and
+the Remote Agent; connect BiDi; navigate, evaluate, read title/URL.
+Record which commands are missing.
+
+Day 4: stand up the Smithay skeleton (start from =smallvil=): one
+output, one xdg-toplevel client, one layer-shell chrome surface.
+Verify both engines as clients.
+
+Day 5: implement the title-token handshake; 100-run determinism test.
+Measure input and frame latency.
+
+Day 6: benchmark core IPC round-trip and event throughput; run the
+same suite against an SBCL sketch if feasible.  Write ADR-003.
+
+Day 7: write the M0 task board, the threat model v0, and the
+performance harness contract.  Decide ADR-002/008/009 go/no-go.
+
+** Week 2 -- walking skeleton
+
+- Core: buffer/window/frame records, command registry, keymap,
+  =open-url=, =reload=, =quit=.
+- Host: view create/destroy, navigate, events, key routing, chrome
+  state push, mode line and echo rendering.
+- Chrome: mode line (URL/title/load), echo area, quit key.
+- Tests: fake renderer for core; Chromium and Firefox smoke e2e.
+- Demo: open a page in either engine, split it, type into it, scroll
+  it, quit, restore nothing yet.
+
+Definition of done for the fortnight: the M0 exit criteria in Section
+13, or a written decision that a spike failed and which alternative
+we take.
+
+* 20. Glossary
+
+- *buffer*: a page (or a browser-owned text buffer) with modes and
+  history; the unit a window shows.
+- *view*: the engine-side object that owns a toplevel surface for a
+  buffer.
+- *window*: a pane in a frame that shows one buffer.
+- *frame*: a tree of windows; the layout of one workspace.
+- *mode*: a composable behaviour unit attached to a buffer, with a
+  keymap and hooks.
+- *command*: a named, documented, interactively callable operation.
+- *hook*: a named list of handlers run at a lifecycle point.
+- *prompt*: the incremental completion UI used by commands that need
+  input.
+- *core*: the Guile process that owns browser policy.
+- *host*: the Rust process that owns the compositor, engines, input,
+  storage, and IPC.
+- *engine*: a stock Chromium or Firefox process, sandboxed, rendering
+  pages.
+- *surface*: a Wayland object an engine draws into.
+- *capability*: a renderer feature that may or may not exist; the UI
+  negotiates it.
 
 * License
 
-MIT.
+MIT.  The full license text of the previous tree is preserved in the
+=v0.4.0= tag; the next commit that adds source will restore a
+=LICENSE= file with the same terms:
+
+#+begin_example
+Copyright (c) 2026 Josep Bigorra <jjbigorra@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#+end_example
