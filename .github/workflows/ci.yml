@@ -30,6 +30,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
     with:
+      # Named rather than read off the run: the daemon keeps one clone per
+      # project, and a project it could not name is a clone it did not have.
+      project: navigisto
+      branch-name: trunk
+      clone-url: https://github.com/jjba23/navigisto.git
       tasks: maak-ci
       poll-limit: "450"
     secrets: inherit
