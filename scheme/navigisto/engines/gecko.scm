@@ -29,6 +29,7 @@
   ;; and the message's length is measured in its bytes.
   #:use-module (ice-9 format)
   #:use-module (navigisto engine)
+  #:use-module (navigisto engines protocol)
   #:use-module (navigisto json)
   #:use-module (navigisto wire)
   #:use-module (rnrs bytevectors)
@@ -40,18 +41,6 @@
             gecko-call
             gecko-connect
             gecko-page))
-
-(define *identifier* (make-parameter 0))
-
-(define (next-identifier!)
-  (*identifier* (+ 1 (*identifier*)))
-  (*identifier*))
-
-(define* (host-call host method params)
-  "Send METHOD to the Rust host HOST and return its value, or raise its reason."
-  (call-with-values (lambda () (wire-call host method params))
-    (lambda (ok? value)
-      (if ok? value (error "navigisto: the host failed" value)))))
 
 (define (gecko-message id name parameters)
   "Return the Marionette message for ID, NAME and PARAMETERS.

@@ -23,11 +23,9 @@
   #:use-module (navigisto util)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
+  #:use-module (veritas support)
   #:use-module (veritas veritas)
   #:export (spec))
-
-(define (contains? text needle)
-  (not (eq? #f (string-contains text needle))))
 
 (define (plain html)
   "Return the text HTML is read as at width 80, with the edges trimmed."

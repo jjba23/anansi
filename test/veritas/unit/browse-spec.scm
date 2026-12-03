@@ -28,6 +28,7 @@
   #:use-module (navigisto window)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
+  #:use-module (veritas support)
   #:use-module (veritas veritas)
   #:export (spec))
 
@@ -48,9 +49,6 @@
 
 (define (file-url path)
   (string-append "file://" path))
-
-(define (contains? text needle)
-  (not (not (string-contains text needle))))
 
 (define (setup-pages!)
   (write-page one-path "One" "Two" two-path)

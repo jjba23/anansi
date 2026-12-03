@@ -20,11 +20,9 @@
   #:use-module (navigisto engine)
   #:use-module (navigisto engines mock)
   #:use-module (navigisto util)
+  #:use-module (veritas support)
   #:use-module (veritas veritas)
   #:export (spec))
-
-(define (contains? text needle)
-  (not (eq? #f (string-contains text needle))))
 
 (define (register-mock-pages!)
   "Register the mock engine with the two pages these tests follow."
@@ -39,10 +37,7 @@
   (suite "engine test suite"
     #:shuffle? #f #:concurrent? #f
     (test "An Engine Is Registered By Its Name"
-      (register-engine! (make-mock-engine
-                         #:pages (list (mock-page "https://one.invalid"
-                                                  #:title "One"
-                                                  #:html "<p>one</p>"))))
+      (register-mock-pages!)
       (assert-true (not (not (find-engine 'mock)))
         #:name "The engine is found after it was registered")
       (assert-equal #:expect #f

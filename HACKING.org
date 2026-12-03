@@ -38,12 +38,15 @@ To add an engine:
 
 * The tests
 
-#+begin_src sh
-guix shell --no-grafts -q guile guile-veritas -- \
-  guile -L ./scheme -L ./test -c '((@ (veritas runner) run-tests))'
-#+end_src
+The tests are the ones README.org documents: =./scripts/test.sh= in
+the pinned environment, not a second copy of the command here.  A
+contributor reads one command, not two that can drift.
 
-The specs are veritas's: =test/veritas/unit/MODULE-spec.scm= exports
+=veritas= runs a suite's tests shuffled and concurrently by default.
+Every suite here says =#:shuffle? #f #:concurrent? #f=, because the
+specs share one browser -- its session, its mode registry and its hooks
+-- and =browse-spec= reads the page the previous test opened.  The
+specs are veritas's: =test/veritas/unit/MODULE-spec.scm= exports
 =spec=, which runs a suite of tests, and the runner finds it by the file
 name.  A new module gets a new spec, and a bug gets a specimen in the
 spec of the module it is in.

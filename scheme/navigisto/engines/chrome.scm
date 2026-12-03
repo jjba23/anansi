@@ -25,6 +25,7 @@
 (define-module (navigisto engines chrome)
   #:use-module (ice-9 format)
   #:use-module (navigisto engine)
+  #:use-module (navigisto engines protocol)
   #:use-module (navigisto json)
   #:use-module (navigisto wire)
   #:use-module (srfi srfi-1)
@@ -35,18 +36,6 @@
             chrome-session
             chrome-page
             chrome-wait-for-load))
-
-(define *identifier* (make-parameter 0))
-
-(define (next-identifier!)
-  (*identifier* (+ 1 (*identifier*)))
-  (*identifier*))
-
-(define* (host-call host method params)
-  "Send METHOD to the Rust host HOST and return its value, or raise its reason."
-  (call-with-values (lambda () (wire-call host method params))
-    (lambda (ok? value)
-      (if ok? value (error "navigisto: the host failed" value)))))
 
 (define* (chrome-spawn host #:key (program "google-chrome")
                        (arguments '("--headless=new")))

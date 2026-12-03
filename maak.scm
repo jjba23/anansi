@@ -27,13 +27,17 @@
   "find . -maxdepth 6 \\( -name target -o -name reports -o -name dist -o -name .git \\) -prune -o -name \"*.scm\" -type f -print0")
 
 (define (test)
-  "Run the browser's tests, which are the veritas specs under test/.
+  "Run the browser's Scheme and Rust tests.
 
-The script is the one the four distribution recipes call, so a red
-check here and a red check in the pipeline are the same check: it
+The Scheme script is the one the four distribution recipes call, so a
+red check here and a red check in the pipeline are the same check: it
 removes the `.go' a bridge's reused clone may hold and gives the run its
-own cache before the specs are run."
-  (time-machine-manifest-shell (list "./scripts/test.sh") #:verbose? #t))
+own cache before the specs are run.  The host has tests of its own, and
+a gate that only built it would let them rot."
+  (time-machine-manifest-shell (list "./scripts/test.sh") #:verbose? #t)
+  (time-machine-manifest-shell
+   (list "sh" "-c" "cd rust && cargo test --offline")
+   #:verbose? #t))
 
 (define (host)
   "Build the Rust host, which is the mechanism Guile cannot carry."
@@ -76,13 +80,13 @@ own cache before the specs are run."
 (define (check-formatting)
   "Fail when a file is not the way the formatter would write it."
   (time-machine-manifest-shell
-   (list "./scripts/lint.sh")
+   (list "./scripts/lint.sh" "check")
    #:verbose? #t))
 
 (define (lint)
   "Fail when sift or clippy reports a warning about the tree."
   (time-machine-manifest-shell
-   (list "./scripts/lint.sh")
+   (list "./scripts/lint.sh" "lint")
    #:verbose? #t))
 
 (define (ci)

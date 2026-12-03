@@ -19,11 +19,9 @@
 (define-module (veritas unit dom-spec)
   #:use-module (navigisto dom)
   #:use-module (srfi srfi-13)
+  #:use-module (veritas support)
   #:use-module (veritas veritas)
   #:export (spec))
-
-(define (contains? text needle)
-  (not (eq? #f (string-contains text needle))))
 
 (define dom-test-suite
   (suite "dom test suite"

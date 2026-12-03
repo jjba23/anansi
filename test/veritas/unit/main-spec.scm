@@ -18,13 +18,11 @@
   #:use-module (navigisto init)
   #:use-module (navigisto main)
   #:use-module (navigisto util)
+  #:use-module (veritas support)
   #:use-module (veritas veritas)
   #:export (spec))
 
 (define page-path "/tmp/navigisto-main-spec.html")
-
-(define (contains? text needle)
-  (not (not (string-contains text needle))))
 
 (define (write-page! path)
   (call-with-output-file path
