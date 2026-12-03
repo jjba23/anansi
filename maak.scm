@@ -36,7 +36,7 @@ own cache before the specs are run.  The host has tests of its own, and
 a gate that only built it would let them rot."
   (time-machine-manifest-shell (list "./scripts/test.sh") #:verbose? #t)
   (time-machine-manifest-shell
-   (list "sh" "-c" "cd rust && cargo test --offline")
+   (list "cargo" "test" "--offline" "--manifest-path" "rust/Cargo.toml")
    #:verbose? #t))
 
 (define (host)
