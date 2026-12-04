@@ -218,6 +218,39 @@ fn run() -> i32 {
                     .ok_or_else(|| format!("the field holds {answer:?}"))
             }),
     );
+    // Video: the page's own decoder, driven through the same engine.
+    match video_page() {
+        None => println!(
+            "skipped: NAVIGISTO_VIDEO names no readable WebM, so playback is not on this run's menu (README.org, Section 9)"
+        ),
+        Some(page) => {
+            report.check(
+                "a page with a video loads",
+                engine
+                    .navigate(view, &page)
+                    .map_err(|error| error.to_string()),
+            );
+            let _ = wait_for_load(&mut engine);
+            // Muted on purpose: the browser's autoplay policy blocks a video with
+            // sound until the user asks for it, and a probe that tripped that policy
+            // would be testing the policy and not the engine.
+            let played = engine
+                .evaluate(
+                    view,
+                    "(function(){var v=document.getElementById('v');v.muted=true;v.play();return v.readyState})()",
+                )
+                .map_err(|error| error.to_string());
+            report.check("the page starts its video", played.map(|_| ()));
+            report.check(
+                "the video actually plays",
+                match wait_for_playback(&mut engine, view) {
+                    Some(seconds) => Ok(println!("pass: played {seconds:.2} s")),
+                    None => Err("the video never advanced past 0.2 s".to_owned()),
+                },
+            );
+        }
+    }
+
     report.check(
         "the view is destroyed",
         engine.destroy(view).map_err(|error| error.to_string()),
@@ -264,6 +297,62 @@ fn has_load_state(events: &[ViewEvent], state: LoadState) -> Result<(), String> 
         .any(|event| matches!(event, ViewEvent::LoadChanged { state: reported, .. } if *reported == state))
         .then_some(())
         .ok_or_else(|| format!("no {state} event in {events:?}"))
+}
+
+/// A page whose only content is a video, from the fixture `NAVIGISTO_VIDEO` names.
+///
+/// The bytes are inlined as a `data:` URL so the run needs no server and no
+/// network, and the fixture is generated (`maak cef` uses `ffmpeg`) rather than
+/// committed: a binary in the tree is a binary nobody can read in a diff.
+fn video_page() -> Option<String> {
+    let path = std::env::var_os("NAVIGISTO_VIDEO")?;
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "data:text/html,<title>navigisto video</title><video id=v width=160 height=120 autoplay src=\"data:video/webm;base64,{}\"</video>",
+        base64(&bytes)
+    ))
+}
+
+/// Standard base64, which is all a `data:` URL needs and one page of code.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * index)) & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Ask the page how far its video has played until it moves or time runs out.
+fn wait_for_playback(engine: &mut ChromiumEngine, view: ViewId) -> Option<f64> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let reported = engine
+            .evaluate(view, "document.getElementById('v').currentTime")
+            .ok()?;
+        if let Ok(seconds) = reported.parse::<f64>() {
+            if seconds > 0.2 {
+                return Some(seconds);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
 }
 
 /// Ask for a frame until one arrives: OSR paints only after a resize and an

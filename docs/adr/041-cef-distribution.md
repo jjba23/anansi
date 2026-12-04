@@ -164,9 +164,17 @@ The host drives it now: `maak cef` starts the real launcher, host and core with
 reported.  `--engines` also stopped believing a directory: a build compiled without
 the adapter says so even when `NAVIGISTO_CEF` names one (invariant 6).
 
-Still open, and why this record does not report M0-06 finished: video playback is
-reported `negotiated` and is not proven, typed input is proven at the adapter (in
-`cef-probe`) but has no `view.command` that carries it end to end, the conformance
-suite has no `ChromiumDriver`, and the serve loop has no event tick — a navigate
-waits for its load (bounded) and carries the events back with the answer, which is
-a v0 shape and not the final one.
+M0-06's four clauses now pass, on this machine and with the sandbox on: a real page
+loads (through the launcher, host, IPC and core), typed input reaches it
+(`cef-probe` types and reads the field back), video plays (a generated 1 s VP8 WebM
+reaches `readyState` 4 and advances past 0.2 s), and the page's title arrives as
+`view.title-changed`, which the core renders in its mode line.  `maak cef` runs all
+of it and `maak ci` still needs neither a browser nor a distribution.
+
+What M0-06 does not settle, and what M0 still needs: the conformance suite has no
+`ChromiumDriver` (it cannot run inside libtest for the thread reason above), the
+serve loop has no event tick — a navigate waits for its load, bounded, and carries
+the events back with the answer, which is a v0 shape and not the final one — there
+is no `view.command` that forwards input end to end, and M0-11's bake-off with
+ADR-034's numbers is untouched.  Those are tasks, and the first two are the next
+ones.

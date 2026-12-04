@@ -346,13 +346,24 @@ a passing test."
                "--bins" "-p" "navigisto-engine-chromium-cef")
          #:env (list (string-append "CEF_PATH=" root))
          #:verbose? #t)
+    ;; A one-second video fixture, so the probe can play something.  Generated
+    ;; rather than committed, and skipped with a sentence when `ffmpeg` is not on
+    ;; the machine (README.org, Section 9).
+    (define video (string-append (getcwd) "/reports/cef/video.webm"))
+    (if (zero? (status:exit-val
+                (system* "ffmpeg" "-hide_banner" "-loglevel" "error"
+                         "-f" "lavfi" "-i" "testsrc=size=160x120:rate=10"
+                         "-t" "1" "-c:v" "libvpx" "-b:v" "60k" "-an" "-y" video)))
+        (log-info "video fixture: ~a" video)
+        (log-warning "no video fixture (ffmpeg failed), so playback is skipped"))
     ;; CEF finds its runtime files beside the binary, and `cef-dll-sys` puts them
     ;; in the target directory; the profile goes under `reports/', which git
     ;; ignores, so a run leaves nothing behind in the tree.
     (run (list "target/debug/cef-probe")
          #:env (list (string-append "CEF_PATH=" root)
                      (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef"))
+                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")
+                     (string-append "NAVIGISTO_VIDEO=" video))
          #:verbose? #t)
     ;; The whole pipeline, with the real engine: the launcher starts the real host
     ;; and the real core, the core opens a page through its command registry, the
