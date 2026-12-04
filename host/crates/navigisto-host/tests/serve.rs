@@ -274,8 +274,8 @@ async fn the_three_view_methods_name_the_capability_they_are_missing() {
                     body.message
                 );
                 assert!(
-                    body.message.contains("M0-06"),
-                    "{method}'s sentence must name where the engine adapter arrives, got {:?}",
+                    body.message.contains("cef-runtime") || body.message.contains("M0-06"),
+                    "{method}'s sentence must name what is missing to drive an engine, got {:?}",
                     body.message
                 );
             }

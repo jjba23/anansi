@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use navigisto_engine_mock::{MockEngine, Script};
 use navigisto_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use navigisto_view::{
-    Damage, Engine as _, RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
+    Damage, RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use navigisto_view_native::NativeBackend;
 
@@ -78,10 +78,15 @@ fn window_scale() -> Scale {
 }
 
 /// Which engine this host was asked to drive.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Engines {
     /// The scripted double, by explicit request: `NAVIGISTO_ENGINE=mock`.
     Mock,
+    /// Chromium through CEF, when this build carries the adapter (ADR-041) and a
+    /// distribution is configured.  It owns CEF's thread, so a host that drives it
+    /// runs a current-thread runtime on the thread that initialised it (ADR-042).
+    #[cfg(feature = "cef-runtime")]
+    Chromium(navigisto_engine_chromium_cef::ChromiumEngine),
     /// An engine this build cannot attach, with the reason a user reads.
     Absent {
         /// The engine that was asked for, as the variable spelled it.
@@ -90,6 +95,25 @@ pub enum Engines {
         reason: String,
     },
 }
+
+/// Two answers name the same engine when they name the same engine.
+///
+/// The comparison is by name and not by value because an engine is a process: two
+/// handles to one Chromium are one engine, and a `PartialEq` derived over a handle
+/// would compare pointers and call them unequal.
+impl PartialEq for Engines {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Mock, Self::Mock) => true,
+            #[cfg(feature = "cef-runtime")]
+            (Self::Chromium(_), Self::Chromium(_)) => true,
+            (Self::Absent { name: one, .. }, Self::Absent { name: other, .. }) => one == other,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Engines {}
 
 impl Engines {
     /// The engine the environment asks for.
@@ -111,12 +135,7 @@ impl Engines {
     pub fn from_name(name: &str) -> Self {
         match name {
             "mock" => Self::Mock,
-            "chromium" => Self::Absent {
-                name: name.to_owned(),
-                reason: format!(
-                    "the Chromium adapter is not built into this host: it arrives with M0-06, and where its CEF distribution comes from is ADR-041's. Set {ENGINE_VARIABLE}=mock to run the scripted double instead"
-                ),
-            },
+            "chromium" => Self::chromium(name),
             other => Self::Absent {
                 name: other.to_owned(),
                 reason: format!(
@@ -126,11 +145,38 @@ impl Engines {
         }
     }
 
+    /// Chromium, or the reason this build cannot drive it.
+    ///
+    /// Two reasons and not one: a build without the adapter says so, and a build
+    /// with it says what CEF itself said -- a distribution that is not there, or an
+    /// initialisation that refused to start (the sandbox is never disabled to make
+    /// it start).
+    #[cfg(feature = "cef-runtime")]
+    fn chromium(name: &str) -> Self {
+        match navigisto_engine_chromium_cef::ChromiumEngine::new() {
+            Ok(engine) => Self::Chromium(engine),
+            Err(reason) => Self::Absent {
+                name: name.to_owned(),
+                reason: reason.to_owned(),
+            },
+        }
+    }
+
+    #[cfg(not(feature = "cef-runtime"))]
+    fn chromium(name: &str) -> Self {
+        Self::Absent {
+            name: name.to_owned(),
+            reason: navigisto_engine_chromium_cef::UNAVAILABLE_REASON.to_owned(),
+        }
+    }
+
     /// The engine's name, for a log line or an error sentence.
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
             Self::Mock => "mock",
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(_) => "chromium",
             Self::Absent { name, .. } => name,
         }
     }
@@ -140,8 +186,134 @@ impl Engines {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Mock => None,
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(_) => None,
             Self::Absent { reason, .. } => Some(reason),
         }
+    }
+}
+
+/// The engine of a view the host refused to create.
+///
+/// It cannot be reached -- `Browser::create` answers `capability-missing` before it
+/// builds one -- and it exists so that the engine table's absent case has a value
+/// that refuses rather than a panic in a library that a test could trip.
+#[derive(Debug)]
+struct NoEngine;
+
+impl navigisto_view::Engine for NoEngine {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+
+    fn capabilities(&self) -> navigisto_view::EngineCapabilities {
+        navigisto_view::EngineCapabilities::declare(|capability| navigisto_view::Support::No {
+            reason: match capability {
+                navigisto_view::EngineCapability::Navigate
+                | navigisto_view::EngineCapability::Evaluate
+                | navigisto_view::EngineCapability::ForwardedInput
+                | navigisto_view::EngineCapability::Frames
+                | navigisto_view::EngineCapability::Video
+                | navigisto_view::EngineCapability::AccessibilityTree => {
+                    "this host has no engine process to attach"
+                }
+            },
+        })
+    }
+
+    fn attach(
+        &mut self,
+        _view: ViewId,
+        _rect: Rect,
+        _scale: Scale,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::Refused {
+            reason: "this host has no engine process to attach".to_owned(),
+        })
+    }
+
+    fn destroy(&mut self, view: ViewId) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn focus(&mut self, view: ViewId, _focused: bool) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn set_view_rect(
+        &mut self,
+        view: ViewId,
+        _rect: Rect,
+        _scale: Scale,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn navigate(&mut self, view: ViewId, _url: &str) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn evaluate(
+        &mut self,
+        view: ViewId,
+        _script: &str,
+    ) -> Result<String, navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn take_frame(
+        &mut self,
+        _view: ViewId,
+    ) -> Result<Option<navigisto_view::Frame>, navigisto_view::EngineError> {
+        Ok(None)
+    }
+
+    fn pointer(
+        &mut self,
+        view: ViewId,
+        _event: &navigisto_view::PointerEvent,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn wheel(
+        &mut self,
+        view: ViewId,
+        _event: &navigisto_view::WheelEvent,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn key(
+        &mut self,
+        view: ViewId,
+        _event: &navigisto_view::KeyEvent,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn text(&mut self, view: ViewId, _text: &str) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn ime(
+        &mut self,
+        view: ViewId,
+        _event: &navigisto_view::ImeEvent,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn scroll(
+        &mut self,
+        view: ViewId,
+        _event: &navigisto_view::ScrollEvent,
+    ) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn drain_events(&mut self, _out: &mut Vec<ViewEvent>) -> usize {
+        0
     }
 }
 
@@ -155,7 +327,10 @@ impl Engines {
 struct OpenView {
     handle: String,
     id: ViewId,
-    engine: MockEngine,
+    /// The control-plane handle: `view.command` drives this, and `collect` drains
+    /// its events.  It is boxed because the engine is the environment's choice and
+    /// not this struct's.
+    engine: Box<dyn navigisto_view::Engine>,
 }
 
 /// The views of one window, on one display backend, with the one engine this build
@@ -173,10 +348,7 @@ impl Browser {
     pub fn new() -> Self {
         let engine = Engines::from_environment();
         match engine.reason() {
-            None => announce(&format!(
-                "engine {} (the scripted double: it renders nothing and reports everything, and M0-06 brings Chromium)",
-                engine.name()
-            )),
+            None => announce(&format!("engine {} attached", engine.name())),
             Some(reason) => announce(&format!("no engine to attach: {reason}")),
         }
         Self {
@@ -219,9 +391,9 @@ impl Browser {
         self.next += 1;
         let handle = format!("v{}", self.next);
         let id = ViewId::new(self.next);
-        let engine = MockEngine::new(Script::new().answering_any_url());
+        let (control, presented) = self.handles();
         self.backend
-            .attach(id, Box::new(engine.clone()), window_rect(), window_scale())
+            .attach(id, presented, window_rect(), window_scale())
             .map_err(|error| {
                 ErrorBody::new(
                     ErrorKind::CapabilityMissing,
@@ -232,10 +404,36 @@ impl Browser {
         self.views.push(OpenView {
             handle: handle.clone(),
             id,
-            engine,
+            engine: control,
         });
         announce(&format!("view.create {handle} attached"));
         Ok(json!({ "view": handle }))
+    }
+
+    /// Two handles to the engine this host drives: one for the backend that
+    /// presents it, one for the control plane that commands it.
+    ///
+    /// Two, because a view's engine is moved into its backend and never handed back
+    /// (README.org, Section 3.3) while `view.command` still has to navigate and
+    /// evaluate.  Both are handles to the same engine: the double shares its state,
+    /// and the CEF adapter shares its process.
+    fn handles(
+        &self,
+    ) -> (
+        Box<dyn navigisto_view::Engine>,
+        Box<dyn navigisto_view::Engine>,
+    ) {
+        match &self.engine {
+            Engines::Mock => {
+                let engine = MockEngine::new(Script::new().answering_any_url());
+                (Box::new(engine.clone()), Box::new(engine))
+            }
+            #[cfg(feature = "cef-runtime")]
+            Engines::Chromium(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
+            // `create` refuses before it gets here when there is no engine; this arm
+            // exists so that the match stays exhaustively checked.
+            Engines::Absent { .. } => (Box::new(NoEngine), Box::new(NoEngine)),
+        }
     }
 
     /// Answer `view.command`: `navigate` and `evaluate`, and the events each causes.
@@ -284,10 +482,26 @@ impl Browser {
             "navigate" => {
                 let url = text(&arguments, "url", "navigate")?;
                 announce(&format!("view.command {handle} navigate {url}"));
-                view.engine
-                    .navigate(view.id, &url)
+                // The engine borrowed here is dropped before the pump below, which
+                // needs `self` again.
+                let (id, engine) = (view.id, &mut view.engine);
+                engine
+                    .navigate(id, &url)
                     .map_err(|error| refused(&handle, &error))?;
-                self.collect(&handle, events)?;
+                // v0 has no event pump beside the request loop yet, so a command
+                // that starts a load waits for that load to end and carries the
+                // events back with its answer: the core learns the title and the
+                // final state without a second round trip (README.org, Section 5.3).
+                // The wait is bounded -- a page that never finishes is a page that
+                // failed to finish, and the answer says so (invariant 5).
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    self.collect(&handle, events)?;
+                    if load_ended(events) || std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
                 Ok(json!({}))
             }
             "evaluate" => {
@@ -366,6 +580,21 @@ impl Browser {
         }
         Ok(())
     }
+}
+
+/// Whether the events queued so far include the end of a load.
+///
+/// It reads the protocol payload rather than the engine's own event type because
+/// this is the boundary where events become messages: what the core will learn is
+/// what this asks about.
+fn load_ended(events: &[Outgoing]) -> bool {
+    events.iter().any(|event| {
+        event.name == EventName::ViewLoadChanged
+            && matches!(
+                event.payload.get("state").and_then(Value::as_str),
+                Some("finished" | "failed")
+            )
+    })
 }
 
 impl Default for Browser {

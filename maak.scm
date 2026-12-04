@@ -135,6 +135,12 @@ letting every suite fail with the same missing-module backtrace."
 (define %demo-url
   "https://example.org/")
 
+;; The page `maak cef` opens through the whole pipeline.  A `data:` URL because the
+;; point of the run is the browser, the IPC and the core, not the network, and a
+;; machine in CI has none.
+(define %cef-demo-url
+  "data:text/html,<title>navigisto cef</title><h1>hello</h1>")
+
 ;; Where the demo's session keeps its socket: under `reports/', which git ignores, so
 ;; a demo leaves nothing behind in the tree.  It is absolutised because the endpoint
 ;; refuses a relative path -- two processes with one relative path would mean two
@@ -347,6 +353,24 @@ a passing test."
          #:env (list (string-append "CEF_PATH=" root)
                      (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                      (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef"))
+         #:verbose? #t)
+    ;; The whole pipeline, with the real engine: the launcher starts the real host
+    ;; and the real core, the core opens a page through its command registry, the
+    ;; host drives Chromium, and the three `view.*` events come back as the mode
+    ;; line.  This is M0-06's *done when* minus video.
+    (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
+               "--bins" "-p" "navigisto-host")
+         #:env (list (string-append "CEF_PATH=" root))
+         #:verbose? #t)
+    (run (list "target/debug/navigisto")
+         #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
+                     "NAVIGISTO_CORE_DIR=core"
+                     "NAVIGISTO_ENGINE=chromium"
+                     (string-append "CEF_PATH=" root)
+                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")
+                     (string-append "NAVIGISTO_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
+                     (string-append "NAVIGISTO_OPEN_URL=" %cef-demo-url))
          #:verbose? #t)))
 
 (define (ci)

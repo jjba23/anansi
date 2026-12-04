@@ -158,11 +158,15 @@ Four things had to be got right, and each looked like something else:
    Chromium profile lives; CEF's default `$HOME/.config/cef_user_data` is neither
    this browser's data directory nor its to fill (Section 4.7).
 
-What is still open, and why this record does not report M0-06 finished: the host
-does not drive the adapter yet (`NAVIGISTO_ENGINE=chromium` still answers
-`capability-missing`), so the events above have not travelled to the core as
-`view.load-changed` / `view.title-changed` / `view.url-changed`; video playback is
-reported `negotiated` and is not proven; and the conformance suite has no
-`ChromiumDriver`.  Those are the next three tasks, and the host's threading
-decision — CEF must own the thread that initialised it, which the async serve loop
-does not give it — is ADR-042.
+The host drives it now: `maak cef` starts the real launcher, host and core with
+`NAVIGISTO_ENGINE=chromium`, and the core prints the mode line from
+`view.load-changed`, `view.url-changed` and `view.title-changed` that a real page
+reported.  `--engines` also stopped believing a directory: a build compiled without
+the adapter says so even when `NAVIGISTO_CEF` names one (invariant 6).
+
+Still open, and why this record does not report M0-06 finished: video playback is
+reported `negotiated` and is not proven, typed input is proven at the adapter (in
+`cef-probe`) but has no `view.command` that carries it end to end, the conformance
+suite has no `ChromiumDriver`, and the serve loop has no event tick — a navigate
+waits for its load (bounded) and carries the events back with the answer, which is
+a v0 shape and not the final one.

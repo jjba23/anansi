@@ -1266,6 +1266,7 @@ dependencies = [
 name = "navigisto-host"
 version = "0.6.0"
 dependencies = [
+ "navigisto-engine-chromium-cef",
  "navigisto-engine-mock",
  "navigisto-ipc",
  "navigisto-platform-linux",

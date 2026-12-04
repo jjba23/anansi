@@ -21,9 +21,17 @@
 //! own contract wrong, so it is reported as such (one sentence, non-zero exit)
 //! rather than papered over by picking a mode.
 //!
-//! `#[tokio::main]` is enough for both modes today.  Where the async runtime
-//! lives once there is a GTK main loop beside it is M0-05's and M0-08's problem,
-//! and guessing at the answer here would only constrain them.
+//! # Which thread, and why the runtime is built by hand
+//!
+//! The engine decides the thread before the runtime exists (ADR-042).  Chromium
+//! must be initialised on, pumped on and called from one thread, so when the
+//! environment asks for it this program bootstraps CEF on the main thread and then
+//! builds a *current-thread* runtime on that same thread: every task, and so every
+//! engine call, lands where CEF was started.  Every other engine -- the scripted
+//! double included -- keeps the multi-threaded runtime the rest of the tree uses.
+//!
+//! That is why `main` is not `#[tokio::main]`: the attribute picks the runtime
+//! before any of this can be read.
 
 use std::process::ExitCode;
 
@@ -31,9 +39,21 @@ use navigisto_host::cli;
 use navigisto_host::serve::{self, HostError, Start};
 use navigisto_ipc::Served;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    // The flags come first: someone asking `--doctor` wants the report, not a
+fn main() -> ExitCode {
+    // CEF's child processes come first, before any option is parsed: CEF spawns
+    // them by re-executing this binary with `--type=…`, and a child that answered
+    // "that is not an option this program knows" would take the browser down with
+    // it.  A child is recognised by that flag and by nothing else.
+    #[cfg(feature = "cef-runtime")]
+    if std::env::args().any(|argument| argument.starts_with("--type=")) {
+        return match navigisto_engine_chromium_cef::bootstrap() {
+            Ok(Some(code)) => exit_code(code),
+            // A child that CEF did not claim is still a child of this program, and
+            // leaving quietly is the only safe answer.
+            Ok(None) | Err(_) => ExitCode::SUCCESS,
+        };
+    }
+    // The flags come second: someone asking `--doctor` wants the report, not a
     // session, even when a launcher's environment happens to be in reach.
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match cli::parse(&arguments) {
@@ -56,11 +76,71 @@ async fn main() -> ExitCode {
             eprintln!("{}: {error}", navigisto_host::NAME);
             ExitCode::FAILURE
         }
-        Start::Serve(endpoint) => match serve::run(&endpoint).await {
+        Start::Serve(endpoint) => serve_session(&endpoint),
+    }
+}
+
+/// Serve one session on the runtime shape the engine needs.
+fn serve_session(endpoint: &navigisto_ipc::Endpoint) -> ExitCode {
+    // ADR-042: the thread that initialises CEF is the thread that serves.  A child
+    // process CEF spawned answers with an exit code and leaves; the browser process
+    // goes on to build the runtime here.
+    #[cfg(feature = "cef-runtime")]
+    if asks_for_chromium() {
+        match navigisto_engine_chromium_cef::bootstrap() {
+            Ok(Some(code)) => return exit_code(code),
+            Ok(None) => {}
+            Err(reason) => {
+                eprintln!("{}: {reason}", navigisto_host::NAME);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!(
+                "{}: the host could not start its runtime: {error}",
+                navigisto_host::NAME
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async {
+        match serve::run(endpoint).await {
             Ok(served) => ended(served),
             Err(error) => failed(&error),
-        },
+        }
+    })
+}
+
+/// Whether the environment asks for the engine that owns its own thread.
+#[cfg(feature = "cef-runtime")]
+fn asks_for_chromium() -> bool {
+    std::env::var(navigisto_host::browser::ENGINE_VARIABLE)
+        .map(|name| name == navigisto_host::browser::DEFAULT_ENGINE)
+        .unwrap_or(true)
+}
+
+/// The runtime this session serves on.
+///
+/// Current-thread when Chromium is the engine (ADR-042), multi-threaded otherwise.
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    #[cfg(feature = "cef-runtime")]
+    if asks_for_chromium() {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
     }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+}
+
+/// A child process's exit code, as the process's own.
+#[cfg(feature = "cef-runtime")]
+fn exit_code(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
 /// The exit code a finished session gives the process.

@@ -38,6 +38,13 @@ name = "navigisto"
 path = "src/bin/navigisto.rs"
 doc = false
 
+[features]
+# ADR-042: CEF runs on the thread that initialised it, so a build that drives
+# Chromium needs its own runtime shape.  The feature forwards to the adapter's and
+# is off by default, which is what keeps `maak ci` offline and distribution-free.
+default = []
+cef-runtime = ["navigisto-engine-chromium-cef/cef-runtime"]
+
 [dependencies]
 # The scripted double.  It is a *runtime* dependency since `maak demo`: the host is
 # the process that can drive an engine, and `NAVIGISTO_ENGINE`'s `mock` value is
@@ -46,6 +53,10 @@ doc = false
 # host that opened a page nothing renders without being asked would be the silent
 # approximation this project refuses (README.org, Section 3.6).
 navigisto-engine-mock = { path = "../engine-mock" }
+# The required engine (M0-06).  Without the `cef-runtime` feature this is the
+# adapter's `Unavailable` half, which answers every question with a reason, so the
+# host compiles the same way on a machine that has no CEF.
+navigisto-engine-chromium-cef = { path = "../engine-chromium-cef" }
 navigisto-ipc = { path = "../ipc" }
 # The CLI's report is composed from these rather than restated: the platform
 # crate owns the directories and services, and the view backends answer for

@@ -212,9 +212,9 @@ pub const ENGINES: &[(&str, &str, &str)] = &[
     (
         "chromium",
         "NAVIGISTO_CEF",
-        "the CEF distribution is not installed or bundled: the Chromium adapter and the \
-         pinned CEF runtime arrive with M0-06, and NAVIGISTO_CEF names the directory a \
-         build without a bundled copy should use",
+        "the CEF distribution is not installed or bundled: NAVIGISTO_CEF names the cache \
+         root the bindings find their pinned distribution in, and this build was compiled \
+         without the adapter's cef-runtime feature (ADR-041)",
     ),
     (
         "webkit",
@@ -251,6 +251,9 @@ pub fn engines() -> Vec<Availability> {
     ENGINES
         .iter()
         .map(|(name, variable, reason)| {
+            if *name == "chromium" {
+                return chromium(variable, reason);
+            }
             if engine_present(variable) {
                 Availability::present(name)
             } else {
@@ -258,6 +261,23 @@ pub fn engines() -> Vec<Availability> {
             }
         })
         .collect()
+}
+
+/// Chromium's answer, which is two questions and not one.
+///
+/// A directory in the environment is not an adapter: a build compiled without the
+/// `cef-runtime` feature cannot drive Chromium however well configured it is, and
+/// report it available would be the assumption invariant 6 forbids.  So the adapter
+/// is asked first, and the distribution second.
+fn chromium(variable: &str, reason: &str) -> Availability {
+    if let Some(why) = navigisto_engine_chromium_cef::unavailable_reason() {
+        return Availability::absent("chromium", why);
+    }
+    if engine_present(variable) {
+        Availability::present("chromium")
+    } else {
+        Availability::absent("chromium", reason)
+    }
 }
 
 /// The view backends this build carries, each asked for its own capability set.

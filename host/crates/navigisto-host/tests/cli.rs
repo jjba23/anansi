@@ -97,14 +97,27 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
         // This environment has no CEF, no WebKit and no Servo, so every one of
         // them is absent -- and an absent engine must say what is missing.
         assert_eq!(entry["available"], false, "{name} cannot be available here");
-        assert_eq!(entry["reason"], *reason, "{name} must carry its reason");
+        let reported = entry["reason"].as_str().unwrap_or_default();
+        if *name == "chromium" {
+            // Two absences wear one name: no adapter compiled in, or an adapter with
+            // no distribution to drive.  Both name what is missing, and this build
+            // is the first kind.
+            assert!(
+                reported.contains("cef-runtime") || reported == *reason,
+                "{name} must say what is missing: {reported}"
+            );
+        } else {
+            assert_eq!(reported, *reason, "{name} must carry its reason");
+        }
     }
 }
 
 #[test]
-fn an_engine_whose_directory_exists_is_reported_available() {
-    // The probe is a directory that is really there, which is all this task can
-    // honestly check before there is a CEF runtime to probe (M0-06).
+fn a_distribution_without_the_adapter_is_still_reported_absent() {
+    // A directory in the environment is not an adapter (invariant 6).  This build
+    // compiles the adapter out -- `maak ci` is distribution-free -- so the report
+    // must say so even when `NAVIGISTO_CEF` names a directory that exists, and the
+    // reason must name what is missing.
     let present = std::env::temp_dir().join(format!("navigisto-cef-{}", std::process::id()));
     std::fs::create_dir_all(&present).expect("a temporary directory");
     let output = host()
@@ -120,10 +133,14 @@ fn an_engine_whose_directory_exists_is_reported_available() {
         .iter()
         .find(|entry| entry["name"] == "chromium")
         .expect("chromium is one of the engines");
-    assert_eq!(chromium["available"], true);
+    assert_eq!(
+        chromium["available"], false,
+        "a directory is not an engine: {chromium}"
+    );
+    let reason = chromium["reason"].as_str().unwrap_or_default();
     assert!(
-        chromium.get("reason").is_none(),
-        "an available engine carries no reason"
+        reason.contains("cef-runtime"),
+        "the reason names the feature that is missing: {reason}"
     );
     std::fs::remove_dir_all(&present).ok();
 }

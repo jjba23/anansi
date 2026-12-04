@@ -154,8 +154,8 @@ async fn the_demo_opens_a_page_reports_its_title_and_quits() {
     // 2. The engine is the double, and the line says which one it is.
     let engine = expect_line(&mut lines, &mut seen, "engine mock").await;
     assert!(
-        engine.contains("M0-06"),
-        "the line names where the real adapter arrives, got {engine:?}"
+        engine.ends_with("engine mock attached"),
+        "the line names the engine this host drives, got {engine:?}"
     );
 
     // 3. The core opened the URL through the command registry, and the host attached
