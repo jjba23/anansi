@@ -670,8 +670,9 @@ round-trip under 5 ms, zero hot-path Scheme.
   other users out and the token proves the process that connected is the one the
   launcher started; they are two independent gates on purpose.  Peer-credential
   verification is the third gate and is *not* in v0: it is a per-OS syscall, so
-  it lands with =platform-linux= (M0-04) beside the runtime-directory path, and
-  until then the mode and the token are what there is.
+  it lands with the platform crate that owns the socket (M0-04 declares the
+  service and refuses it with a reason until then), and until it exists the mode
+  and the token are what there is.
 - Encoding: newline-delimited JSON for v0, debuggable with =socat=, one message
   per line and a line bounded to 1 MiB.  One schema file,
   =protocol/schema.json= (JSON Schema 2020-12), is the single source of truth for
@@ -1137,7 +1138,10 @@ siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
 config/                     default config, keymaps, modes, key table
 packaging/                  guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
                             macos/ windows/
-scripts/                    dev.sh test.sh bench.sh release.sh
+scripts/                    the tree's own tooling, run by =maak=:
+                            portability-lint.scm (invariant 12's gate, wired
+                            into =maak lint=), and the dev/bench/release helpers
+                            as their tasks land
 maak.scm                    one task file for the whole gate
 manifest.scm channels.scm   the Guix environment the tasks run in
 #+end_example

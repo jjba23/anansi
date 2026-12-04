@@ -1,0 +1,57 @@
+# navigisto-guile-safe -- the one audited libguile boundary
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-guile-safe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The audited libguile boundary of navigisto: Guile is global, thread-affine and unsafe, so it is started, guarded and caught here and nowhere else"
+publish = false
+
+[lib]
+name = "navigisto_guile_safe"
+path = "src/lib.rs"
+
+# The build script finds Guile through pkg-config and emits the link
+# directives.  It is a direct version rather than a workspace dependency
+# because it is used by exactly one crate and the workspace's dependency table
+# is not this crate's file to edit; a second crate that needs pkg-config adds a
+# line to the root `Cargo.toml` and switches this one to `.workspace = true`.
+[build-dependencies]
+pkg-config = "0.3"
+
+# The five properties this milestone is accepted on, each a binary with its own
+# `main`: Guile is global and thread-affine, so a test that touches it must run
+# on the thread that started it, and libtest runs tests on worker threads.  A
+# `harness = false` target is one process, one thread, one interpreter; the
+# `main` in each file prints a summary and exits with the count.
+[[test]]
+name = "abi"
+path = "tests/abi.rs"
+harness = false
+
+[[test]]
+name = "caught"
+path = "tests/caught.rs"
+harness = false
+
+[[test]]
+name = "walk"
+path = "tests/walk.rs"
+harness = false
+
+[[test]]
+name = "allocator"
+path = "tests/allocator.rs"
+harness = false
+
+[[test]]
+name = "symbol_string"
+path = "tests/symbol_string.rs"
+harness = false

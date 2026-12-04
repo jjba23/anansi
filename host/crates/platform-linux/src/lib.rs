@@ -1,0 +1,112 @@
+// navigisto-platform-linux -- the Linux implementation of the platform services.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The Linux platform services of navigisto (README.org, Sections 3.5 and 5.1;
+//! task M0-04).
+//!
+//! This crate is where the tree's OS-specific code is *allowed* to live.  The
+//! host, the core and everything between them are written against a portable
+//! vocabulary -- paths, a clipboard, notifications, an IME, menus, a URL scheme,
+//! a single instance, file dialogs, fonts, dark mode, power events, signing hooks
+//! (Section 3.5) -- and the only place that vocabulary meets a system call is a
+//! `platform-*` crate.  Invariant 12 of Section 2 is the rule this crate exists
+//! to satisfy: no OS conditional outside `platform/`, `view/` and the engine
+//! adapters, and a lint enforces it.
+//!
+//! # What is implemented today, and what is only declared
+//!
+//! *Implemented* is [`Paths`]: the config, data, cache and runtime directories
+//! resolved by the XDG base-directory rules with explicit overrides, an error that
+//! names the variable it needed, [`Paths::create`] making them with the modes this
+//! design promises, and the socket and data-file paths derived from them.  Paths
+//! are a capability and not a guess (Section 4.4): with this module in place the
+//! rest of the tree may hold a `PathBuf` and no rule about where it came from.
+//!
+//! *Declared and refusing* is every other service in the list.  [`services`]
+//! carries the two traits this milestone needs ([`Clipboard`] and
+//! [`Notifications`]) and a Linux implementation of each which returns
+//! [`ServiceError`] with a reason that names what the service still needs; the
+//! ten remaining services are declared as values of [`Service`] with the same kind
+//! of reason.  A silent no-op is the one thing none of them does, and nothing is
+//! emulated by a different service -- `wl-copy`, `xclip`, `notify-send` and the
+//! desktop portal are all *different* services with different semantics, which
+//! Section 3.5 forbids substituting, so no program is spawned and no portal,
+//! D-Bus or GTK dependency is taken on.
+//!
+//! [`doctor`] assembles both halves into the report `--doctor` will print
+//! (M0-09): the tier, the resolved paths, every service with its reason, and the
+//! versions this crate can state without guessing.
+//!
+//! # Why there is no OS conditional in this crate
+//!
+//! There is nothing for one to select.  This crate *is* the Linux implementation,
+//! so an OS conditional here would mean the code it guards belongs in a generic
+//! module instead, and a second platform crate reads the same shapes without it.
+//!
+//! Which platform crate a host builds against is a decision made once, where the
+//! host names its dependency, and cargo resolves it at build time; it is not a
+//! conditional sprinkled through the code that uses the services.  This crate
+//! carries no conditional-compilation attribute of any kind, so
+//! `grep -rn 'cfg(target_os' host/crates/platform-linux` finds nothing and the
+//! portability lint of M0-04 has nothing to except here.
+//!
+//! # The public surface carries no OS type
+//!
+//! Every public item here is `PathBuf`, `String`, a number or one of this crate's
+//! own types.  A caller never names a Unix type, which is what Section 5.1 asks of
+//! a `platform-*` module ("must never leak OS types into the core") and what makes
+//! `platform-windows` a counterpart rather than a rewrite.  The single
+//! `std::os::unix` import in the crate is inside [`paths::Paths::create`], where a
+//! directory mode is set, and it is named there for what it selects.
+//!
+//! # No `unsafe`, no threads, no blocking call on an interactive path
+//!
+//! The crate forbids unsafe code, starts no thread and has no clock: every
+//! function is a computation or a single filesystem call.  [`Paths::create`] does
+//! touch the filesystem, and it is meant to be called once, at start-up, by the
+//! process that owns the platform state (invariant 4) -- there is no UI path in
+//! this build for it to block, and there will not be one when the chrome arrives,
+//! because nothing here is called per frame.
+
+#![deny(missing_docs)]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![forbid(unsafe_code)]
+
+pub mod doctor;
+pub mod paths;
+pub mod services;
+
+pub use doctor::{Doctor, PathsReport, Platform, ReportedPaths, ServiceReport, VersionReport};
+pub use paths::{DirKind, PathError, Paths};
+pub use services::{
+    Clipboard, LinuxClipboard, LinuxNotifications, Notifications, Service, ServiceError,
+};
+
+/// The name this crate answers to, in a report and in a sentence.
+///
+/// It is the package name, spelled the way a log line and a JSON field would want
+/// it: lowercase, hyphenated, and the same token the workspace's member list uses.
+pub const NAME: &str = "navigisto-platform-linux";
+
+/// The platform's name, as the platform tier table spells it (README.org,
+/// Section 3.5).
+pub const PLATFORM: &str = "linux";
+
+/// The platform tier this crate is: Linux is tier 1, the tier 1.0 ships on.
+///
+/// The number is the table's, not an invention: Section 3.5 orders Linux first
+/// because it is the only tier where every engine of the portfolio has an
+/// embedding path today.
+pub const TIER: u8 = 1;
+
+/// The version this crate was built as.
+///
+/// The package inherits the workspace version, so the number is written once, in
+/// the root `Cargo.toml`, and this reads it at compile time.  The doctor report
+/// publishes it; nothing else reads it, and nothing should have to.
+#[must_use]
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

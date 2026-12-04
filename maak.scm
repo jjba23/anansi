@@ -45,10 +45,17 @@
 ;; ====== What the tree is made of ======
 
 ;; The directories that hold navigisto's own Scheme: `core/navigisto' is the
-;; user-facing and internal modules, `core/tests' the Veritas specs.  Naming the
-;; root keeps the generated `reports/' directory out of the gate.
+;; user-facing and internal modules, `core/tests' the Veritas specs, and
+;; `scripts/' the tree's own tooling -- of which the portability lint is the
+;; first.  Naming the roots leaves the generated `reports/' directory out.
 (define %scheme-roots
-  '("core"))
+  '("core" "scripts"))
+
+;; The portability lint: the program that fails the gate when an OS conditional
+;; appears outside the crates whose job is to be one platform's answer
+;; (README.org, invariant 12).  Its own commentary lists what it accepts and why.
+(define %portability-lint
+  "scripts/portability-lint.scm")
 
 ;; How a Veritas suite in this tree is found.  The runner walks
 ;; `SCAN_DIR/TEST_TOP_DIR/TEST_MODULE/TEST_TYPE' and loads each file it finds as
@@ -147,7 +154,7 @@ anything: what a gate reports has to be the tree as it was handed to it."
   (run (append (list "sift" "format" "--check") %scheme-roots) #:verbose? #t))
 
 (define (lint)
-  "Read the tree with clippy and sift, warnings fatal.
+  "Read the tree with clippy, sift and the portability lint, warnings fatal.
 
 Clippy is the Rust linter and runs over every target, tests included, with
 `-D warnings': a warning that a gate tolerates is a warning nobody reads.  sift
@@ -156,12 +163,22 @@ every informational note -- sift's `info' level includes stylistic advice this
 tree deliberately does not follow (a `;;' header rather than `;;;', a name that
 is a single letter in a small test), and a gate that failed on taste would be
 turned off within a week.  Warnings and errors are the two levels that name
-something wrong."
+something wrong.
+
+The third reader is `scripts/portability-lint.scm`, which is not a style linter
+at all: it fails the gate when an OS conditional appears outside the crates whose
+job is to be one platform's answer, which is what makes invariant 12 structural
+rather than aspirational (README.org, Section 2)."
   (run (list "cargo" "clippy" "--workspace" "--all-targets" "--locked" "--"
              "-D" "warnings")
        #:verbose? #t)
   (run (append (list "sift" "lint" "--severity" "warning") %scheme-roots)
-       #:verbose? #t))
+       #:verbose? #t)
+  ;; The portability lint is the third reader and the only one that knows what
+  ;; the tree is made of: it is what makes invariant 12 a gate rather than a
+  ;; promise.  It runs on every interpreter the tree already needs, because it
+  ;; uses nothing but the standard library.
+  (run (list "guile" %portability-lint) #:verbose? #t))
 
 (define (build)
   "Build every crate of the workspace.

@@ -1,0 +1,51 @@
+# navigisto-platform-linux -- the Linux implementation of the platform services
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-platform-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The Linux platform services of navigisto: paths, and an honest refusal for every service this build does not have"
+publish = false
+
+[lib]
+name = "navigisto_platform_linux"
+path = "src/lib.rs"
+
+# Dependencies are the point of the list, so there is exactly one, and the
+# reasoning for its absence is as important as the one for its presence.
+#
+# serde is here because the doctor report is the JSON `--doctor` prints
+# (README.org, Section 11, M0-09): the type derives `Serialize` once, in the
+# crate that owns the report, instead of the CLI growing a hand-written mirror of
+# it that could drift.  It is a workspace dependency, so this crate picks no
+# version and no feature of its own.
+#
+# What is deliberately *not* here: libc (the crate has no `unsafe` code and no
+# syscall of its own), any GTK/D-Bus/portal client (a build dependency this
+# milestone does not need is worse than an honest refusal), and any crate that
+# would let a service be emulated by shelling out to another program
+# (README.org, Section 3.5).
+[dependencies]
+serde.workspace = true
+
+# A dev-dependency, and only for the tests and the `doctor` example: they print
+# and parse the report as JSON to prove its shape.  The library itself never
+# encodes anything, because serialising a report is the caller's job and the
+# caller is the CLI (M0-09).
+[dev-dependencies]
+serde_json.workspace = true
+
+# The path rules are proved in a binary with its own `main`, because they are
+# proved against a real process environment -- see the module documentation of
+# `tests/paths.rs` for why that needs a harness rather than libtest's threads.
+[[test]]
+name = "paths"
+path = "tests/paths.rs"
+harness = false
