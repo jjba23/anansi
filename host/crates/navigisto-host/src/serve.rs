@@ -77,12 +77,14 @@ use std::cell::RefCell;
 use std::io;
 use std::time::Duration;
 
+use navigisto_chrome::ChromeWindow;
 use navigisto_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use navigisto_ipc::{
     BindError, Endpoint, EndpointError, ErrorBody, HandshakeError, Listener, Method, Outgoing,
     ServeError, Served, Value,
 };
 use serde_json::json;
+use tokio::sync::oneshot;
 
 use crate::NAME;
 use crate::browser::Browser;
@@ -95,6 +97,38 @@ use crate::browser::Browser;
 /// behind a window that will never appear is worse than one that reports the
 /// failure and lets the launcher decide what comes next (Section 6.5).
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The variable that asks this host for a chrome window, and what it must say.
+///
+/// `1` opens the window and anything else -- including an unset variable -- does not;
+/// both this process and the core read the same variable, so they cannot disagree about
+/// whether a user is there.  The core's half is that a windowed session waits for its
+/// user instead of quitting when the page settles (`core/navigisto/core.scm`).
+pub const WINDOW_VARIABLE: &str = "NAVIGISTO_WINDOW";
+
+/// Whether the environment asks for the chrome window.
+///
+/// The value is compared and not interpreted: `1` is the only yes, because an
+/// environment this process half-understands is a launcher bug and not a request
+/// (Section 6.5).  Only `1` is accepted so that the host and the core, which reads the
+/// same variable with the same rule, always make the same decision.
+#[must_use]
+pub fn window_requested() -> bool {
+    std::env::var(WINDOW_VARIABLE).is_ok_and(|value| value == "1")
+}
+
+/// How a windowed session ended.
+///
+/// It is this crate's type and not [`Served`]: `Served` is the protocol's answer about a
+/// core connection, and a user closing the window is not something the core did.  `main`
+/// is the only caller and needs exactly this distinction to print the right sentence.
+#[derive(Debug)]
+pub enum Ended {
+    /// The core connection ended, for one of [`Served`]'s reasons.
+    Core(Served),
+    /// The window was closed, so the session is over from the user's side.
+    Window,
+}
 
 /// What the environment asks the `navigisto-host` program to do.
 ///
@@ -149,7 +183,7 @@ pub fn start_from_env() -> Start {
 pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
     let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
-    let outcome = answer_core(&listener).await;
+    let outcome = answer_core(&listener, None).await;
     // The socket this host bound is removed on the way out, so that a finished
     // session leaves no path behind for the next one to trip over.  The launcher
     // removes it as well, because a host that is killed cannot -- a killed
@@ -160,13 +194,48 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
     outcome
 }
 
+/// Serve one core with a chrome window beside it, and end the session when either side
+/// ends.
+///
+/// It is [`run`] plus the window: the same socket, the same handshake, the same answers,
+/// and a fourth way for the session to be over -- the user closed the window.
+/// `closed` is the other half of the window's handle: the window fires it once when it
+/// closes (the close button or `C-x C-c`), and a sender that goes away without firing
+/// counts the same, because a window thread that is gone is a window nobody can see.
+///
+/// # Errors
+///
+/// What [`run`] answers: the socket could not be bound, or serving failed.  A closed
+/// window is not an error -- it is a clean end, which is why it has an [`Ended`] of its
+/// own.
+pub async fn run_windowed(
+    endpoint: &Endpoint,
+    window: ChromeWindow,
+    closed: oneshot::Receiver<()>,
+) -> Result<Ended, HostError> {
+    let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
+    announce(&format!("listening on {}", listener.path().display()));
+    let outcome = tokio::select! {
+        served = answer_core(&listener, Some(window)) => Ended::Core(served?),
+        _ = closed => Ended::Window,
+    };
+    // The same cleanup as `run`: the socket goes with the session that bound it, whichever
+    // side ended it.
+    drop(listener);
+    remove_socket(endpoint);
+    Ok(outcome)
+}
+
 /// Accept the core, say who connected, and answer it until the connection ends.
 ///
 /// The peer is printed as soon as the handshake has completed, which is the whole
 /// reason the ipc crate hands the identity out of `accept`: a line printed at the
 /// first request would report a connection that had not been made yet at the
 /// moment it was reported.
-async fn answer_core(listener: &Listener) -> Result<Served, HostError> {
+async fn answer_core(
+    listener: &Listener,
+    window: Option<ChromeWindow>,
+) -> Result<Served, HostError> {
     let accepted = listener.accept(HANDSHAKE_TIMEOUT).await?;
     announce(&format!("core connected ({})", accepted.peer));
     // One browser, reached from both halves of the loop: the handler creates,
@@ -175,7 +244,10 @@ async fn answer_core(listener: &Listener) -> Result<Served, HostError> {
     // engines and two sets of views -- the core would be stating a layout to a browser
     // that does not hold the view it is describing.  Neither borrow outlives its
     // closure, so the cell is only ever borrowed for the length of one message.
-    let browser = RefCell::new(Browser::new());
+    let browser = RefCell::new(match window {
+        Some(window) => Browser::windowed(window),
+        None => Browser::new(),
+    });
     let mut events = Vec::new();
     accepted
         .serve_with_notifications(

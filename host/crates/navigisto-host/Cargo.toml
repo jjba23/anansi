@@ -57,6 +57,11 @@ navigisto-engine-mock = { path = "../engine-mock" }
 # adapter's `Unavailable` half, which answers every question with a reason, so the
 # host compiles the same way on a machine that has no CEF.
 navigisto-engine-chromium-cef = { path = "../engine-chromium-cef" }
+# The window and its chrome (M0-08's crate, finally owned by a process): the
+# declarative state, the GTK backend, the repaint rule and the browser window.
+# The host is what decides which view is focused and what the mode line says, so
+# it is the host that builds the state; the crate draws it and nothing more.
+navigisto-chrome = { path = "../chrome" }
 navigisto-ipc = { path = "../ipc" }
 # The CLI's report is composed from these rather than restated: the platform
 # crate owns the directories and services, and the view backends answer for

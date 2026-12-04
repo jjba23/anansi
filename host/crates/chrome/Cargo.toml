@@ -34,14 +34,26 @@ path = "src/lib.rs"
 # finds out.  The feature set is the sibling projects' (`v4_18`), so this crate
 # does not pick a different GTK surface from the rest of the tree.
 #
-# What is deliberately not here: no serde (nothing here is serialised -- the
-# chrome state is built from IPC events by the host, not decoded from a message),
-# no engine or view backend (chrome draws chrome, README.org, Section 5.1), no
-# async runtime (nothing here waits for anything), and no crate that would let
-# this one reach a core, a file or a socket.
+# `serde` and `serde_json` are here for one wire and one direction: the window is a
+# process of its own (ADR-043), so the state the bar draws is also the state that
+# crosses the pipe to it.  It is the same `ChromeState` and not a second message
+# type, so the window cannot draw something the host did not say.
+#
+# What is deliberately not here: no engine or view backend (chrome draws chrome,
+# README.org, Section 5.1), no async runtime (nothing here waits for anything), no
+# socket, and no crate that would let this one reach a core or a file.
 [dependencies]
 navigisto-view = { path = "../view" }
 gtk4 = { version = "0.11", features = ["v4_18"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# The window process (ADR-043): GTK on its own main thread, in its own process, fed
+# the state the host composes.  The host starts the binary beside itself; nothing in
+# this crate starts it.
+[[bin]]
+name = "navigisto-window"
+path = "src/bin/navigisto-window.rs"
 
 # The native backend is proved in a binary with its own `main` rather than under
 # libtest, because GTK may only be initialised on the process's main thread and

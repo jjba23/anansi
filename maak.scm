@@ -13,6 +13,7 @@
 ;;   maak build     the gate's fourth step on its own
 ;;   maak unit      the gate's fifth step on its own
 ;;   maak demo      the pipeline, run once end to end with the scripted double
+;;   maak window    the browser window: a page in Chromium, its mode line, its frame
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
@@ -45,7 +46,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench browse build cef ci demo docs fmt fmt-check lint unit)
+  #:export (bakeoff bench browse build cef ci demo docs fmt fmt-check lint unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -160,6 +161,11 @@ letting every suite fail with the same missing-module backtrace."
 
 (define (demo-runtime-dir)
   (string-append (getcwd) "/reports/demo/runtime"))
+
+;; Where `maak window` keeps its socket and its profile: its own ignored directory, so a
+;; windowed run and a headless one never share a runtime or a cache.
+(define (window-runtime-dir)
+  (string-append (getcwd) "/reports/window/runtime"))
 
 ;; Where the IPC suite leaves the `socat' transcript it produced.  M0-02 asks for
 ;; that transcript in the test's output, and a passing test's own output is
@@ -309,7 +315,8 @@ without one that can load @code{(json)}.
 Not part of @code{ci}: a demo is a thing to look at, not a claim to assert.  The claim
 is @code{host/crates/navigisto-host/tests/demo.rs}, which starts the same binary and
 asserts the same transcript."
-  (run (list "cargo" "build" "--locked" "--bins" "-p" "navigisto-host")
+  (run (list "cargo" "build" "--locked" "--bins"
+             "-p" "navigisto-host" "-p" "navigisto-chrome")
        #:verbose? #t)
   (run (list "target/debug/navigisto")
        #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
@@ -332,16 +339,15 @@ runs the probe that proves the distribution works on this machine).
 What happens: the launcher starts the host and the core, the core opens the URL
 through its command registry, the host drives Chromium windowless on the thread
 CEF owns (ADR-042), and the core prints the mode line from the @code{view.*}
-events the real page reported.  There is no window yet -- M0-08 draws chrome and
-M1-01 splits a frame -- so this is the engine and the pipeline, not the browser
-to sit in front of."
+events the real page reported.  It opens no window -- @code{maak window} is the
+same page in one -- so this is the engine and the pipeline seen from outside it."
   (let* ((root (or (getenv "NAVIGISTO_CEF") (getenv "CEF_PATH")))
          (url (or (getenv "NAVIGISTO_URL") %browse-url)))
     (unless root
       (task-error "no CEF distribution is named, so there is no Chromium to visit a page in"
                   #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041)."))
-    (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
-               "--bins" "-p" "navigisto-host")
+    (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
+               "--bins" "-p" "navigisto-host" "-p" "navigisto-chrome")
          #:env (list (string-append "CEF_PATH=" root))
          #:verbose? #t)
     (log-info "visiting ~a" url)
@@ -354,6 +360,53 @@ to sit in front of."
                      (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                      (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/browse/cache")
                      (string-append "NAVIGISTO_RUNTIME_DIR=" (browse-runtime-dir)))
+         #:verbose? #t)))
+
+(define (window)
+  "Open the browser window on a real page: the frame, the chrome, and Chromium.
+
+This is `browse', with the one thing the tree did not have: a window.  The host
+starts the window process beside itself, tells it the frame the core laid out and
+the mode line the engine's events describe, and the page loads off-screen in
+Chromium while the mode line reports what it said.  The page's own pixels land in that pane when the
+texture backend composites them (ADR-034, ADR-043); what this task shows today is
+the window, the frame and the chrome, live.
+
+Closing the window -- or typing @code{C-x C-c} in it -- ends the session: the host
+closes the socket, the core stops through its clean `closed' path, and the launcher
+stops the other process.  So this task is a session to sit in front of, not a run
+that ends by itself; the URL is @env{NAVIGISTO_URL}, defaulting to
+@code{%browse-url}.
+
+It needs what `browse' needs and one thing more: @env{NAVIGISTO_CEF} naming the
+pinned CEF distribution (@code{maak cef} proves it works), and a display.  With no
+display the host reports what GTK said and this task fails; it does not hang behind
+a window that cannot exist.
+
+Without CEF there is still a window: @code{NAVIGISTO_WINDOW=1 maak demo} runs the
+scripted double behind the same window, which is the path the tests and a machine
+with no browser use.  Both tasks build the window binary beside the host, because
+the host starts it as a sibling and refuses the session when it is missing."
+  (let* ((root (or (getenv "NAVIGISTO_CEF") (getenv "CEF_PATH")))
+         (url (or (getenv "NAVIGISTO_URL") %browse-url)))
+    (unless root
+      (task-error "no CEF distribution is named, so there is no Chromium to show in the window"
+                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `NAVIGISTO_WINDOW=1 maak demo' for the scripted double."))
+    (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
+               "--bins" "-p" "navigisto-host" "-p" "navigisto-chrome")
+         #:env (list (string-append "CEF_PATH=" root))
+         #:verbose? #t)
+    (log-info "opening the window on ~a" url)
+    (run (list "target/debug/navigisto")
+         #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
+                     (string-append "NAVIGISTO_CORE_DIR=" (getcwd) "/core")
+                     "NAVIGISTO_ENGINE=chromium"
+                     "NAVIGISTO_WINDOW=1"
+                     (string-append "NAVIGISTO_OPEN_URL=" url)
+                     (string-append "CEF_PATH=" root)
+                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/window/cache")
+                     (string-append "NAVIGISTO_RUNTIME_DIR=" (window-runtime-dir)))
          #:verbose? #t)))
 
 (define (bench)

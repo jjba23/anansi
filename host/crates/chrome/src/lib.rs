@@ -32,9 +32,10 @@
 //! [`chord`] is the fourth thing and it is deliberately tiny: the `C-x C-c` sequence of
 //! M0-08, recognised as a *pure* function over a two-state machine.  It produces a
 //! [`ChromeCommand`] and nothing else -- it does not quit, does not call a core, and does
-//! not know what a command is.  In M0 the host answers [`ChromeCommand::Quit`] by sending
-//! the core's `quit`; wiring the chord to that is the input router's job (M1-03), and it
-//! is named as a seam here rather than implemented.
+//! not know what a command is.  [`window`] is the fifth: the one top-level window, a page
+//! area that draws the frame the core laid out, and the bar at its bottom.  It answers
+//! [`ChromeCommand::Quit`] by closing itself and telling its host, which is the end of
+//! the session from the window's side.
 //!
 //! # What this milestone does not model, on purpose
 //!
@@ -108,6 +109,7 @@ pub mod headless;
 pub mod native;
 pub mod repaint;
 pub mod state;
+pub mod window;
 
 pub use backend::{ChromeBackend, ChromeError};
 pub use capabilities::{ChromeCapabilities, ChromeCapability};
@@ -116,6 +118,7 @@ pub use headless::HeadlessChrome;
 pub use native::NativeChrome;
 pub use repaint::{BoxedChrome, Chrome};
 pub use state::{ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole};
+pub use window::{ChromeWindow, Pane, WindowState, run_window_process};
 
 /// The name this crate answers to, in a report and in a sentence.
 ///

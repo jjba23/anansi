@@ -35,9 +35,11 @@
 
 use std::process::ExitCode;
 
+use navigisto_chrome::ChromeWindow;
 use navigisto_host::cli;
-use navigisto_host::serve::{self, HostError, Start};
+use navigisto_host::serve::{self, Ended, HostError, Start};
 use navigisto_ipc::Served;
+use tokio::sync::oneshot;
 
 fn main() -> ExitCode {
     // CEF's child processes come first, before any option is parsed: CEF spawns
@@ -96,6 +98,17 @@ fn serve_session(endpoint: &navigisto_ipc::Endpoint) -> ExitCode {
             }
         }
     }
+    // The window is opened before the socket is bound, and it is the whole reason a
+    // machine with no display gets a sentence instead of a session nobody can see: a
+    // requested window that cannot exist is a failure to serve, reported here, before
+    // the core is told to connect.
+    let window = match open_window() {
+        Ok(window) => window,
+        Err(error) => {
+            eprintln!("{}: {error}", navigisto_host::NAME);
+            return ExitCode::FAILURE;
+        }
+    };
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -107,11 +120,48 @@ fn serve_session(endpoint: &navigisto_ipc::Endpoint) -> ExitCode {
         }
     };
     runtime.block_on(async {
-        match serve::run(endpoint).await {
-            Ok(served) => ended(served),
-            Err(error) => failed(&error),
+        match window {
+            Some((window, closed)) => match serve::run_windowed(endpoint, window, closed).await {
+                Ok(Ended::Core(served)) => ended(served),
+                Ok(Ended::Window) => {
+                    // The user closed the window: the socket goes with it, the core reads
+                    // that as its host going away, and the launcher stops it (Section 6.5).
+                    println!(
+                        "{}: the window was closed, so the session ends",
+                        navigisto_host::NAME
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => failed(&error),
+            },
+            None => match serve::run(endpoint).await {
+                Ok(served) => ended(served),
+                Err(error) => failed(&error),
+            },
         }
     })
+}
+
+/// The chrome window the environment asked for, and the other half of its handle.
+///
+/// `NAVIGISTO_WINDOW=1` asks for one; [`serve::window_requested`] is the one place that
+/// decides what counts as asking, so this process and the core cannot disagree.  The
+/// channel is what the window fires when it closes, and the host's select in
+/// [`serve::run_windowed`] is what turns that into the end of the session.
+fn open_window()
+-> Result<Option<(ChromeWindow, oneshot::Receiver<()>)>, navigisto_chrome::ChromeError> {
+    if !serve::window_requested() {
+        return Ok(None);
+    }
+    let (closed, receiver) = oneshot::channel();
+    match ChromeWindow::open(move || {
+        // The receiver may be gone if the session ended first; a closed window with
+        // nobody listening is not an error, it is a window that was closed.
+        let _ = closed.send(());
+    }) {
+        Ok(window) => Ok(Some((window, receiver))),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whether the environment asks for the engine that owns its own thread.

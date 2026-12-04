@@ -102,14 +102,18 @@ const ECHO_MESSAGE: &str = "navigisto-message";
 /// The CSS class an echoed error carries.
 const ECHO_ERROR: &str = "navigisto-error";
 
-/// A chrome backend that draws with GTK 4, in its own window.
+/// A chrome backend that draws with GTK 4.
 ///
-/// The window is created and filled by [`NativeChrome::new`]; a host that wants the
-/// chrome inside a window of its own takes [`NativeChrome::window`] and does as it likes
-/// with the widget.  Nothing here is `Send`: GTK widgets belong to the main thread, which
-/// is why the trait this implements has no `Send` bound on it either.
+/// [`NativeChrome::new`] builds a window that holds nothing but the bar; that is M0-08's
+/// backend and the window `tests/native.rs` constructs.  [`NativeChrome::bar`] builds the
+/// same bar without a window, which is what a browser window needs: a page area above the
+/// mode line, one top-level window, and the chrome packed at its bottom (see
+/// [`crate::window`]).  Nothing here is `Send`: GTK widgets belong to the thread that
+/// initialised GTK, which is why the trait this implements has no `Send` bound on it
+/// either.
 pub struct NativeChrome {
-    window: gtk::Window,
+    window: Option<gtk::Window>,
+    column: gtk::Box,
     mode_line: gtk::Box,
     echo: gtk::Label,
     mode_labels: Vec<gtk::Label>,
@@ -131,10 +135,9 @@ impl NativeChrome {
     /// It does not panic on a missing display: GTK's initialisation check is the
     /// non-fatal one, so this function's failure path is a [`Result`].  (The `gtk4`
     /// crate's widget constructors assert that GTK was initialised *on this thread*, and
-    /// this crate only calls them after a successful init, which is why
-    /// `tests/native.rs` owns its process instead of running under libtest's threads.)
+    /// this crate only calls them after a successful init.)
     pub fn new() -> Result<Self, ChromeError> {
-        gtk::init().map_err(|error| ChromeError::toolkit_unavailable(error.to_string()))?;
+        let mut chrome = Self::bar()?;
 
         let window = gtk::Window::new();
         window.set_title(Some(WINDOW_TITLE));
@@ -143,6 +146,21 @@ impl NativeChrome {
         // drawing of the same window's identity.
         window.set_decorated(false);
         window.set_default_size(800, 56);
+        window.set_child(Some(&chrome.column));
+        chrome.window = Some(window);
+        Ok(chrome)
+    }
+
+    /// The bar alone: the mode-line and echo widgets, with no window of their own.
+    ///
+    /// # Errors
+    ///
+    /// [`ChromeError::ToolkitUnavailable`] when GTK cannot initialise on this thread.
+    /// GTK may be initialised more than once on one thread, so a caller that already has
+    /// a window (a browser window, or a test of its own) does not have to sequence this
+    /// call behind anything.
+    pub(crate) fn bar() -> Result<Self, ChromeError> {
+        gtk::init().map_err(|error| ChromeError::toolkit_unavailable(error.to_string()))?;
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let mode_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -153,10 +171,10 @@ impl NativeChrome {
 
         column.append(&mode_line);
         column.append(&echo);
-        window.set_child(Some(&column));
 
         Ok(Self {
-            window,
+            window: None,
+            column,
             mode_line,
             echo,
             mode_labels: Vec::new(),
@@ -164,10 +182,21 @@ impl NativeChrome {
         })
     }
 
+    /// The box this backend draws into, for the window that holds it.
+    ///
+    /// It is what a browser window packs at the bottom of its column, under the page
+    /// area.  The box is the bar -- mode line, then echo area -- and nothing else.
+    pub(crate) fn column(&self) -> &gtk::Box {
+        &self.column
+    }
+
     /// The window this backend draws into, for a host that embeds or positions it.
+    ///
+    /// [`None`] for a bar built with [`NativeChrome::bar`]: that bar lives in whatever
+    /// window its owner puts it in.
     #[must_use]
-    pub fn window(&self) -> &gtk::Window {
-        &self.window
+    pub fn window(&self) -> Option<&gtk::Window> {
+        self.window.as_ref()
     }
 
     /// Show `spans` in the mode-line row, reusing the labels that are already there.
@@ -239,13 +268,20 @@ impl ChromeBackend for NativeChrome {
     }
 
     fn present(&mut self) -> Result<(), ChromeError> {
-        self.window.queue_draw();
-        if !self.presented {
-            // The first present is the one that puts the window on screen; later ones
-            // only ask for a redraw, so that a state change never raises a window the
-            // user has put behind another.
-            self.window.present();
-            self.presented = true;
+        match &self.window {
+            Some(window) => {
+                window.queue_draw();
+                if !self.presented {
+                    // The first present is the one that puts the window on screen; later
+                    // ones only ask for a redraw, so that a state change never raises a
+                    // window the user has put behind another.
+                    window.present();
+                    self.presented = true;
+                }
+            }
+            // A bar has no window to raise: its owner presented that once, and a repaint
+            // is a redraw of the bar and nothing more.
+            None => self.column.queue_draw(),
         }
         Ok(())
     }

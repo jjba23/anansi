@@ -59,10 +59,11 @@ use std::io::{self, Write as _};
 
 use serde_json::{Value, json};
 
+use navigisto_chrome::{ChromeState, ChromeWindow, Echo, ModeLine, Pane, WindowState};
 use navigisto_engine_mock::{MockEngine, Script};
 use navigisto_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use navigisto_view::{
-    Damage, RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
+    Damage, LoadState, RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use navigisto_view_native::NativeBackend;
 
@@ -357,6 +358,14 @@ struct OpenView {
     rect: Rect,
     /// Whether the core has told this host that this view has the keyboard focus.
     focused: bool,
+    /// The URL the engine last reported, or the one the last navigation named: the
+    /// mode line's identifier, and `None` before the view has been anywhere.
+    url: Option<String>,
+    /// The title the page last reported.  Empty is a title of length zero, not an
+    /// absent one: the window draws what the page said (README.org, Section 5.3).
+    title: String,
+    /// The load state the engine last reported, `None` before any navigation.
+    load: Option<LoadState>,
 }
 
 /// The views of one window, on one display backend, with the one engine this build
@@ -366,32 +375,98 @@ pub struct Browser {
     engine: Engines,
     views: Vec<OpenView>,
     next: u64,
+    /// Where every change of what a window would draw is sent, when this host has a
+    /// window.  It is a function and not the window itself so that this module knows no
+    /// toolkit: the host hands it [`ChromeWindow::show`], and a test hands it a channel
+    /// and reads what the window would have drawn.
+    sink: Option<Box<dyn Fn(WindowState)>>,
 }
 
 impl Browser {
     /// A host with no view open and the engine the environment asks for.
     #[must_use]
     pub fn new() -> Self {
-        Self::with(Engines::from_environment())
+        Self::with_sink(Engines::from_environment(), None)
     }
 
-    /// A host with no view open, driving `engine`.
+    /// A host with no view open, driving the environment's engine and drawing into
+    /// `window`.
     ///
-    /// It is the body of [`Browser::new`] and the way a caller that has already decided
-    /// which engine it wants -- the tests, which must not depend on whatever
-    /// `NAVIGISTO_ENGINE` the machine happens to have -- builds one without reading the
-    /// environment.
-    fn with(engine: Engines) -> Self {
+    /// Every change the window would show -- a view created, placed, focused, navigated,
+    /// titled, loaded -- reaches it as one [`WindowState`], so the window never has to
+    /// ask this host anything and this host never has to know which toolkit is drawing.
+    #[must_use]
+    pub fn windowed(window: ChromeWindow) -> Self {
+        Self::with_sink(
+            Engines::from_environment(),
+            Some(Box::new(move |state| window.show(state))),
+        )
+    }
+
+    /// The body of the constructors: the engine, the window's sink, and the first state
+    /// the window is shown before anything has happened.
+    fn with_sink(engine: Engines, sink: Option<Box<dyn Fn(WindowState)>>) -> Self {
         match engine.reason() {
             None => announce(&format!("engine {} attached", engine.name())),
             Some(reason) => announce(&format!("no engine to attach: {reason}")),
         }
-        Self {
+        let browser = Self {
             backend: NativeBackend::new(RecordingSurface::new()),
             engine,
             views: Vec::new(),
             next: 0,
-        }
+            sink,
+        };
+        browser.refresh_window();
+        browser
+    }
+
+    /// Send the window what it should draw now, when there is a window.
+    ///
+    /// It is called after every change a window can show; a host with no window pays one
+    /// `Option` check per change and nothing else.
+    fn refresh_window(&self) {
+        let Some(sink) = self.sink.as_ref() else {
+            return;
+        };
+        sink(self.window_state());
+    }
+
+    /// What the window would draw, from what this host knows.
+    ///
+    /// The mode line is the focused view's, or the first view's before the core has
+    /// focused one; the echo area says there is no page yet when there is none, and is
+    /// empty otherwise.  The panes are every view at the rectangle the core stated, which
+    /// is the only thing a window can draw before the engine's frames are composited
+    /// (ADR-043).
+    fn window_state(&self) -> WindowState {
+        let panes = self
+            .views
+            .iter()
+            .map(|open| Pane::new(open.rect, open.focused))
+            .collect();
+        let echo = if let Some(reason) = self.engine.reason() {
+            Echo::error(format!("no engine to attach: {reason}"))
+        } else if self.views.iter().all(|open| open.load.is_none()) {
+            Echo::message("no page yet")
+        } else {
+            Echo::nothing()
+        };
+        let shown = self
+            .views
+            .iter()
+            .find(|open| open.focused)
+            .or_else(|| self.views.first());
+        let mode_line = match shown {
+            Some(open) => match open.load {
+                Some(load) => {
+                    ModeLine::from_facts(open.url.as_deref().unwrap_or(""), &open.title, load)
+                }
+                None => ModeLine::empty(),
+            },
+            None => ModeLine::empty(),
+        };
+        WindowState::new(ChromeState::from_parts(mode_line, echo), panes)
     }
 
     /// The engine this host drives.
@@ -442,8 +517,12 @@ impl Browser {
             engine: control,
             rect: window_rect(),
             focused: false,
+            url: None,
+            title: String::new(),
+            load: None,
         });
         announce(&format!("view.create {handle} attached"));
+        self.refresh_window();
         Ok(json!({ "view": handle }))
     }
 
@@ -519,6 +598,14 @@ impl Browser {
             "navigate" => {
                 let url = text(&arguments, "url", "navigate")?;
                 announce(&format!("view.command {handle} navigate {url}"));
+                // The window shows the navigation as it starts: this is the URL the
+                // engine was just told to load, and `started` is the state every engine
+                // reports first.  The old page's title is cleared -- a title belongs to
+                // the page that reported it, and keeping it would put another page's
+                // name over this URL until the new one arrives.
+                view.url = Some(url.clone());
+                view.load = Some(LoadState::Started);
+                view.title.clear();
                 // The engine borrowed here is dropped before the pump below, which
                 // needs `self` again.
                 let (id, engine) = (view.id, &mut view.engine);
@@ -577,6 +664,9 @@ impl Browser {
             }
             None => announce(&format!("view.destroy {handle} was already gone")),
         }
+        // The pane the view filled is gone: a window that kept drawing it would be
+        // drawing a view this host no longer has.
+        self.refresh_window();
         Ok(json!({}))
     }
 
@@ -687,6 +777,9 @@ impl Browser {
             rect.width(),
             rect.height()
         ));
+        // The window draws the frame the core just stated, so a split is visible as
+        // soon as the second pane has a rectangle.
+        self.refresh_window();
         Ok(())
     }
 
@@ -731,6 +824,9 @@ impl Browser {
             })?;
         self.views[index].focused = focused;
         announce(&format!("view.focus {handle} {focused}"));
+        // Focus decides which view's mode line the window shows, so it is a change of
+        // the whole state and not only of a pane's border.
+        self.refresh_window();
         Ok(())
     }
 
@@ -790,8 +886,21 @@ impl Browser {
             }
         }
         for event in &pending {
+            // The window's facts are the engine's own: the same event that tells the core
+            // the title also tells the mode line, so the two cannot disagree.
+            match event {
+                ViewEvent::LoadChanged { state, url, .. } => {
+                    view.url = Some(url.clone());
+                    view.load = Some(*state);
+                }
+                ViewEvent::TitleChanged { title, .. } => view.title.clone_from(title),
+                ViewEvent::UrlChanged { url, .. } => view.url = Some(url.clone()),
+            }
             events.push(outgoing(event));
         }
+        // Called from inside `view.command`'s wait too, which is what makes the mode line
+        // change while a page is still loading rather than only when the answer is sent.
+        self.refresh_window();
         Ok(())
     }
 }
@@ -1025,7 +1134,7 @@ mod tests {
 
     /// A host driving the scripted double, with no view open.
     fn mock() -> Browser {
-        Browser::with(Engines::Mock)
+        Browser::with_sink(Engines::Mock, None)
     }
 
     /// The rectangle the named view's *attachment* is at, which is what the presented
@@ -1051,6 +1160,91 @@ mod tests {
             json!({ "view": "v2" })
         );
         assert_eq!(browser.view_count(), 2, "two views are open");
+    }
+
+    #[test]
+    fn the_window_is_told_what_the_host_knows_after_every_change() {
+        // A window is a sink: every change the host makes arrives as one state, and the
+        // last state is what a person would be looking at.  The sink here is a recording
+        // one, which is why this needs no display.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use navigisto_chrome::Pane;
+
+        let states: Rc<RefCell<Vec<navigisto_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock,
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+        );
+
+        // A host with nothing open still tells its window so: the echo area says there
+        // is no page, and there is no pane to draw.
+        let first = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("a window is told the empty state when it opens");
+        assert_eq!(first.chrome().echo().text(), "no page yet");
+        assert!(first.panes().is_empty(), "there is no view to place yet");
+
+        // One view, placed and focused, on a page that loaded: the pane is the core's
+        // rectangle, the mode line is the engine's three facts, and the echo is empty.
+        assert_eq!(
+            browser.create().expect("the double attaches a view"),
+            json!({ "view": "v1" })
+        );
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 800, 600] }),
+            )
+            .expect("a well-formed view.show is applied");
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+        let mut events = Vec::new();
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect("the double can navigate");
+
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the navigation sent a state");
+        assert_eq!(
+            last.panes(),
+            &[Pane::new(Rect::new(0, 0, Size::new(800, 600)), true)],
+            "the pane is the rectangle and focus the core stated"
+        );
+        let mode_line: Vec<&str> = last
+            .chrome()
+            .mode_line_spans()
+            .iter()
+            .map(|span| span.text())
+            .collect();
+        assert_eq!(
+            mode_line,
+            vec!["finished", "https://example.org/", "https://example.org/"],
+            "the mode line is the engine's load state, title and URL"
+        );
+        assert!(
+            last.chrome().echo().is_empty(),
+            "a page that exists needs no explanation in the echo area"
+        );
     }
 
     #[test]

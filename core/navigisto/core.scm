@@ -93,6 +93,21 @@
 (define %open-url-variable
   "NAVIGISTO_OPEN_URL")
 
+;; The variable that says the host has a window, and the value that says so.
+;;
+;; A window means a user is at the browser, and a browser waits for its user: with a
+;; window this session does not end when the page settles, because the end now comes
+;; from the window being closed (the host closes the socket, which is the clean end
+;; below).  The host reads the same variable and the same value -- `1' is the only yes
+;; (`navigisto-host/src/serve.rs' has the other half) -- so the two processes cannot
+;; disagree about whether anybody is there.
+(define %window-variable
+  "NAVIGISTO_WINDOW")
+
+;; The value of %window-variable that asks for a window.
+(define %window-requested
+  "1")
+
 ;; How long the host has to answer hello, in milliseconds.  A host that cannot
 ;; agree on a protocol version in five seconds is not going to agree later, and a
 ;; core that waits forever behind a window that will never appear is worse than
@@ -225,14 +240,17 @@
 ;; the host closes the socket.  Neither is a failure -- a host that exits has ended the
 ;; session -- so both return zero, and the launcher decides whether to start another.
 ;;
-;; OPEN? says this session was given a URL to open, and it changes one thing: when the
-;; page settles (finished, or failed with a reason) the session *quits* instead of
-;; waiting.  It quits through the same `quit` command `M-x` runs -- so the last two
-;; messages of `maak demo` are the ones a user's own `C-x C-c` will send -- and that is
-;; the demo's shape and not a browser's: a browser waits for its user, and the user
-;; arrives with the chrome and the event loop (M0-08, M2-01).  Saying so here keeps the
-;; shortcut out of the code that has no shortcut to make.
-(define (serve connection session open?)
+;; OPEN? says this session was given a URL to open, and WINDOW? says a user is at a
+;; window.  Together they change one thing: when the page settles (finished, or failed
+;; with a reason) and there is no window, the session *quits* instead of waiting.  It
+;; quits through the same `quit` command `M-x` runs -- so the last two messages of
+;; `maak demo` are the ones a user's own `C-x C-c` will send -- and that is the demo's
+;; shape and not a browser's: a browser waits for its user, and the user arrives with
+;; the window (M0-08's chrome, `maak window`).  With a window the settle prints the mode
+;; line and the loop waits for the next event; the user closes the window, the host
+;; closes the socket, and the `closed' branch below ends this process cleanly.  Saying so
+;; here keeps the shortcut out of the code that has no shortcut to make.
+(define (serve connection session open? window?)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
@@ -242,7 +260,7 @@
                  [else
                    (let ((settled (apply-event! session event)))
                      (when settled (print-mode-line session))
-                     (if (and open? settled)
+                     (if (and open? (not window?) settled)
                        (begin
                          (trace "the page settled, so the demo quits")
                          (session-dispatch session 'quit '())
@@ -265,9 +283,12 @@ same path a key binding will take -- and then applies every @code{view.*} event 
 the buffer until the page settles or the host goes away.
 
 With no URL it is a core that connects and waits, which is what a window with no
-page is until the start buffer of M1-04 exists.  With one it is the demo: the page
-settles, the mode line is printed, and the process ends with @code{0}, so that
-@code{maak demo} is a run and not a session to interrupt.
+page is until the start buffer of M1-04 exists.  With one and no window it is the
+demo: the page settles, the mode line is printed, and the process ends with
+@code{0}, so that @code{maak demo} is a run and not a session to interrupt.  With a
+window (@code{NAVIGISTO_WINDOW=1}) it is a browser: the page settles, the mode line is
+printed, and the session waits for the user to close the window, which closes the
+socket and ends this process through the clean `closed' path.
 
 A failure returns a non-zero code and writes one sentence to
 @code{(current-error-port)} naming what failed:
@@ -287,7 +308,8 @@ it returned; the launcher is what turns the number into a process status."
   (let* ((socket-path (getenv %socket-variable))
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
-                     (and given (> (string-length given) 0) given))))
+                     (and given (> (string-length given) 0) given)))
+         (window? (equal? %window-requested (getenv %window-variable))))
     (cond
       [(not socket-path)
        (stop-with
@@ -310,6 +332,6 @@ it returned; the launcher is what turns the number into a process status."
                          (when open-url
                            (trace "opening ~a" open-url)
                            (session-dispatch session 'open-url (list open-url)))
-                         (serve connection session (and open-url #t))))
+                         (serve connection session (and open-url #t) window?)))
                      (lambda () (ipc-close connection)))))
                (lambda (key error) (stop-with (failure-sentence error))))])))

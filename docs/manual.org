@@ -12,18 +12,22 @@ code disagree, the manual is wrong — and that is a bug worth reporting.
 
 * What you are running
 
-navigisto is two processes and a launcher:
+navigisto is a launcher, a Rust host, a Guile core, and -- when a window is open --
+a small process for the window:
 
 - =navigisto= — the launcher.  It resolves directories, probes the engine, starts
   the two children, and stops them together;
-- =navigisto-host= — Rust: the window, the engine views, input routing, the IPC
-  server, the derived index;
+- =navigisto-host= — Rust: the engine views, input routing, the IPC server, the
+  derived index, and the window's state;
 - =navigisto-core= — Guile 3: buffers, windows, modes, commands, hooks, prompt,
-  history, bookmarks, sessions, and a REPL.
+  history, bookmarks, sessions, and a REPL;
+- =navigisto-window= — GTK 4: the browser window, started by the host when
+  =NAVIGISTO_WINDOW=1=, fed one line of state at a time, and closed with the
+  session (ADR-043).
 
-Today the skeleton walks: a page really loads in Chromium, and the core prints a
-mode line built from what that page reported.  There is no visible window yet, so
-"using" navigisto means running one of the tasks below and reading what it says.
+Today the skeleton walks: a page really loads in Chromium, the core prints a mode
+line built from what that page reported, and =maak window= puts the frame and that
+mode line on screen.
 
 * Install
 
@@ -71,6 +75,7 @@ vendoring, no sandbox escape hatch — is [[file:adr/041-cef-distribution.md][AD
 | =maak demo= | the whole pipeline with the scripted engine double | no | no |
 | =maak cef= | the adapter's probe, then the pipeline with real Chromium | yes | no (windowless OSR) |
 | =maak browse= | visits =NAVIGISTO_URL= (default Hacker News) in real Chromium | yes | no |
+| =maak window= | the same visit, with the browser window, until you close it | yes | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak fmt= | writes the formatting the gate checks for | no | no |
 | =maak lint= | clippy, sift, and the portability lint | no | no |
@@ -112,8 +117,29 @@ maak browse
 NAVIGISTO_URL=https://en.wikipedia.org/wiki/Guile_(programming_language) maak browse
 #+end_src
 
-The visit ends when the page settles (there is no window yet), and what you
+The visit ends when the page settles: =maak browse= opens no window, and what you
 watch is the engine, the IPC and the core doing their jobs.
+
+** =maak window= — the browser window
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak window
+NAVIGISTO_URL=https://example.org maak window
+#+end_src
+
+The same page, in a window: the frame the core laid out -- the pane it placed and
+the focus it stated -- and the chrome bar under it, whose mode line is the
+engine's live report.  Close the window or type =C-x C-c= in it, and the session
+ends the way every session ends: the host closes the socket, the core stops
+through its =closed= path, and the launcher stops the other processes.
+
+The page area draws the frame, not the page.  Engine frames carry no pixels by
+design (invariant 1), so compositing the browser's output into that pane is the
+texture backend's task (ADR-034), and the window that will receive it is already
+here (ADR-043).  The window is a process of its own because GTK 4 and CEF each
+need the process's main thread and its GLib context, and one process cannot give
+both to both.
 
 * Windows and splits
 
@@ -134,10 +160,10 @@ each rectangle to the display backend and the engine, which is what makes a
 split resize both views.  Every command is reachable from =M-x= with its
 docstring, and =C-x 2= and =C-x o= are in the emacs key scheme.
 
-There is still no window on screen: M1-01 places the views and resizes them, and
-the chrome backend of M0-08 is the crate that will draw around them.  Until the
-window lands you can watch the placement in the host's own lines
-(=view.show v1 0,0 1280x400=) and in the tests, not on a display.
+The window draws those rectangles: =maak window= shows the split the core stated,
+with the focused pane marked, and its mode line follows the focused view.  What
+it does not draw yet is page content; until the texture backend lands, a split is
+visible as geometry and the page's pixels are not.
 
 * Configuration
 
@@ -155,7 +181,8 @@ them for its children; you override them from your shell.
 | =NAVIGISTO_HOST= | the host binary | the one beside the launcher |
 | =NAVIGISTO_RUNTIME_DIR= | directory for the socket, created 0700 | =$XDG_RUNTIME_DIR/navigisto=, else a temp dir |
 | =NAVIGISTO_IPC_SOCKET=, =NAVIGISTO_IPC_TOKEN= | the socket and the handshake token | set by the launcher |
-| =NAVIGISTO_URL= | the page =maak browse= visits | Hacker News |
+| =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
+| =NAVIGISTO_WINDOW= | =1= opens the browser window; the session waits for it to close | unset: no window |
 
 A *Scheme* configuration file — one key table that is the inventory of every
 setting, with defaults, validation and documentation in one place — is M3-04, and

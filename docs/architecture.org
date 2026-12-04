@@ -69,9 +69,10 @@ navigisto                launcher: paths, env, engine probe, restart policy
 ├── navigisto-core       Guile 3: buffers, windows, frames, modes, commands,
 │                        hooks, prompt, visit and bookmark trees, session,
 │                        config, REPL.  Restartable.  OS-neutral.
-├── navigisto-host       Rust: window, view backends, input router, compiled
-│   │                    keymap, engine supervisor, IPC server, derived SQLite
-│   │                    index, downloads, permissions, a11y export.
+├── navigisto-host       Rust: view backends, input router, compiled keymap,
+│   │                    engine supervisor, IPC server, derived SQLite index,
+│   │                    downloads, permissions, a11y export, the window's state;
+│   │                    starts navigisto-window when NAVIGISTO_WINDOW=1.
 │   ├── platform-linux   paths, clipboard, IME, notifications, menus,
 │   │                    URL scheme, single instance, signing hooks
 │   ├── platform-macos   (M10)   ├── platform-windows  (M11)
@@ -94,12 +95,17 @@ navigisto                launcher: paths, env, engine probe, restart policy
                          agent, no cookies, no engine, cancellable by signal.
 #+end_example
 
-Why two processes: the core can crash or be reloaded from source without the
-window disappearing, Guile's GC never pauses a view, native chrome gets the
+Why more than one process: the core can crash or be reloaded from source without
+the window disappearing, Guile's GC never pauses a view, native chrome gets the
 platform's text shaping and accessibility, and each side is replaceable
 (SBCL core, headless host for tests).  The cost is IPC latency, which is
 acceptable because *commands are human-scale*: normal typing never crosses
 into Lisp.
+
+The window is a third process while it is open (ADR-043), for a reason of its
+own: GTK 4 requires the default GLib main context on the process's main thread,
+and CEF's Linux pump needs that same thread, so the window cannot live in the
+host and the host cannot live in the window.
 
 An engine is not a branch in the core.  It is a process plus an adapter that
 implements the renderer interface; adding one adds a crate and a capability
@@ -141,13 +147,23 @@ A =ChromeBackend= draws it.
 
 | Backend | Where | Why |
 |---------+-------+-----|
-| =native= | GTK 4 in the host window (Linux, M1) | best IME/a11y, works with no engine loaded |
+| =native= | GTK 4 in the window process (Linux, M1) | best IME/a11y, works with no engine loaded |
 | =page= | any engine: a =navigisto:ui= HTML page from Scheme/SXML | portable and hackable; the cross-platform path for macOS/Windows |
 | =headless= | tests | deterministic, no display |
 
 The chrome page is a page, but it lives in a separate engine context and
 origin with a typed, allowlisted bridge: web content cannot reach the core
 and the chrome page cannot navigate the browser.
+
+*The window is a process of its own* (ADR-043).  GTK 4 requires the default GLib
+main context to be iterated on the process's main thread, and the =gtk4= crate's
+=gtk_init= acquires that context and leaks the acquisition; CEF's Linux message
+pump runs on the thread CEF was initialised on (ADR-042) and is GLib-based too.
+One process cannot give both toolkits the same owner, so the host starts
+=navigisto-window= beside itself and writes it one =WindowState= per line: the
+same chrome state the bar draws, plus the frame's panes as rectangles.  The
+window writes =ready= once and =closed= when the user closes it; a window that
+cannot open is a session that does not start, with the toolkit's own sentence.
 
 *The tab strip is chrome geometry.*  In =horizontal= it is a row of the chrome
 area; in the vertical layouts it is a resizable column and the content region

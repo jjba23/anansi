@@ -46,6 +46,7 @@
 use std::fmt;
 
 use navigisto_view::LoadState;
+use serde::{Deserialize, Serialize};
 
 /// What a [`Span`] is for, which is what a backend styles it by.
 ///
@@ -53,7 +54,8 @@ use navigisto_view::LoadState;
 /// (`Echo`).  They are a *drawing* vocabulary and not a second statement of the echo
 /// area's meaning: whether the echo text is a message or an error is
 /// [`EchoKind`]'s answer, and the style a backend applies is the two combined.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SpanRole {
     /// The mode line's mode or buffer name.  M0 has no modes (they arrive with M1-01),
     /// so [`ModeLine::from_facts`] emits none; the role exists because a mode line with
@@ -102,7 +104,7 @@ impl fmt::Display for SpanRole {
 /// The text is stored exactly as it was given: a span does not trim, elide, wrap or
 /// quote, because those are drawing decisions and a backend makes them once (README.org,
 /// Section 1.3: "same state, different renderers").
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Span {
     role: SpanRole,
     text: String,
@@ -136,7 +138,7 @@ impl Span {
 /// It is a struct and not a bare `Vec<Span>` so that the row keeps its own constructors
 /// (`from_facts`, `push`, `with`), which is what lets [`ChromeState::mode_line`] be the
 /// only place that decides what a mode line contains.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModeLine {
     spans: Vec<Span>,
 }
@@ -207,7 +209,10 @@ impl ModeLine {
 /// `navigisto-view` are separate from their reasons: the text says *what* and the kind
 /// says *how to read it*, and a renderer that had to infer "is this red?" from a prefix
 /// character would be parsing its own state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum EchoKind {
     /// Nothing is being echoed.
     #[default]
@@ -256,7 +261,7 @@ impl fmt::Display for EchoKind {
 /// differ by nothing a person can see, and [`ChromeState`]'s total equality would report
 /// a repaint that never happened.  One rule in one constructor is what makes the
 /// comparison mean "the frame differs".
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Echo {
     kind: EchoKind,
     spans: Vec<Span>,
@@ -334,7 +339,7 @@ impl Echo {
 /// keeps the state it built; it has no interior mutability, no handle and no reference,
 /// so "one writer per state" (invariant 4) is a property of the shape: whoever holds the
 /// value is the writer, and the backends are handed a borrow.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChromeState {
     mode_line: ModeLine,
     echo: Echo,

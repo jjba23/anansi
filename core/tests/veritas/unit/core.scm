@@ -47,6 +47,12 @@
 (define %token-variable
   "NAVIGISTO_IPC_TOKEN")
 
+;; The name the launcher sets the window in, and the only value that asks for one.
+;; It is a literal here for the same reason as the other two: the name is the
+;; contract the host reads too.
+(define %window-variable
+  "NAVIGISTO_WINDOW")
+
 ;; A token of the shape the launcher mints: 64 lowercase hex characters.
 (define %token
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
@@ -89,12 +95,28 @@
        (set-unless-false %socket-variable socket-before)
        (set-unless-false %token-variable token-before)))))
 
+;; Call THUNK with NAVIGISTO_WINDOW set to "1", and put the environment back
+;; afterwards.  It is the one variable that tells this core a user is at a window,
+;; and the test below is the rule that follows from it.
+(define (with-window thunk)
+  (let ((before (getenv %window-variable)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (setenv %window-variable "1")
+       (thunk))
+     (lambda () (set-unless-false %window-variable before)))))
+
 ;; Run the core once and report what it returned and what it said: the exit code
 ;; under `code', and the whole of stderr under `stderr'.
 (define (run-main)
-  (let ((port (open-output-string)))
-    (let ((code (parameterize ((current-error-port port)) (main))))
-      (list (cons "code" code) (cons "stderr" (get-output-string port))))))
+  (let ((out (open-output-string))
+        (err (open-output-string)))
+    (let ((code (parameterize ((current-output-port out) (current-error-port err))
+                  (main))))
+      (list (cons "code" code)
+            (cons "stdout" (get-output-string out))
+            (cons "stderr" (get-output-string err))))))
 
 ;; The one line a run wrote, with its trailing newline removed.  A report is one
 ;; sentence, so a second line would arrive here as a newline inside the text.
@@ -178,6 +200,52 @@
 ;; A host that closes the socket as soon as the handshake is done, which is what
 ;; a host that is shutting down looks like.
 (define (host-hangs-up port)
+  (close-port port))
+
+;; A host that serves one page and then asks the core to stop.
+;;
+;; It answers the two requests a session makes -- `view.create' and the
+;; `view.command' that navigates -- and then states the facts of a load that
+;; finished, which is the moment the demo's shortcut is about.  An answer has the
+;; shape `navigisto ipc' defines: the request's id, `"ok": true', and the value.
+(define (host-with-a-page port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop)]
+            [(equal? method "view.command")
+             (answer message '())
+             ;; The page: a title, then the load that ends.  The title comes first
+             ;; because the mode line is printed when the load settles, and a test
+             ;; that wants to read the title there has to have sent it by then.
+             (write-message port (list (cons "event" "view.title-changed")
+                                       (cons "view" "v1")
+                                       (cons "title" "Example Domain")))
+             (write-message port (list (cons "event" "view.load-changed")
+                                       (cons "view" "v1")
+                                       (cons "state" "finished")
+                                       (cons "url" "https://example.org/")
+                                       (cons "error" #f)))
+             ;; Then ask the core to quit.  A session with no window may already be
+             ;; quitting by itself (the settle runs the quit command), so the host
+             ;; stays to answer that request: a socket closed under a waiting core
+             ;; is a dropped connection, not the clean end this fixture is about.
+             (write-message port (list (cons "event" "quit")))
+             (let drain ()
+               (let ((next (read-message port)))
+                 (when next
+                   (answer next '())
+                   (drain))))
+             (close-port port)]
+            [else (loop)])))))
   (close-port port))
 
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
@@ -294,6 +362,45 @@
         (assert-equal #:expect ""
           #:got (assoc-ref run "stderr")
           #:name "a clean end says nothing on stderr")))
+    (test "with a window the core stays after the page settles"
+      ;; The rule: a browser waits for its user, and the user arrives with the
+      ;; window.  The proof is what the core does *not* print: the demo's last line
+      ;; is the shortcut, and it must not run when NAVIGISTO_WINDOW=1.  The host
+      ;; then asks it to quit, which a core that had already stopped could not do.
+      (let* ((run (call-with-host host-with-a-page
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda () (with-window run-main)))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the exit code is zero")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a windowed session ends without a report")
+        (assert-true (and (string-contains out "mode-line b1") #t)
+          #:name "the page still printed its mode line")
+        (assert-false (string-contains out "the page settled, so the demo quits")
+          #:name "the demo's shortcut did not run, because a window is open")))
+    (test "without a window the same session ends at the settle"
+      ;; The control: the same host and the same page, one variable missing, and the
+      ;; line that says the demo quit is there.  Without this the test above would
+      ;; pass for a core that never quit at all.
+      (let* ((run (call-with-host host-with-a-page
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment path %token run-main)))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the exit code is zero")
+        (assert-true (and (string-contains out "the page settled, so the demo quits") #t)
+          #:name "a session with no window still ends when the page settles")))
     (test "a host that closes the socket ends the core cleanly"
       (let* ((run (hang-up-run))
              (code (assoc-ref run "code")))

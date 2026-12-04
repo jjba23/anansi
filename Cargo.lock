@@ -1230,6 +1230,8 @@ version = "0.2.0"
 dependencies = [
  "gtk4",
  "navigisto-view",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1266,6 +1268,7 @@ dependencies = [
 name = "navigisto-host"
 version = "0.2.0"
 dependencies = [
+ "navigisto-chrome",
  "navigisto-engine-chromium-cef",
  "navigisto-engine-mock",
  "navigisto-ipc",
