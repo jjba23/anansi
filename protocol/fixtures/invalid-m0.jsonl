@@ -1,0 +1,6 @@
+{"id":41,"method":"view.create","params":
+{"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
+{"id":47,"method":"view.show","params":{"view":"v7"}}
+{"id":48,"ok":false,"error":{"kind":"engine-exploded","message":"the renderer process died"}}
+{"event":"view.zoom-changed","view":"v7","zoom":1.25}
+{"id":49,"ok":"yes","value":{}}

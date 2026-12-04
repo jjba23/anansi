@@ -1,0 +1,57 @@
+#+title: protocol fixtures
+#+options: toc:nil num:nil
+
+The conformance corpus of the navigisto IPC contract.  Each file is UTF-8
+newline-delimited JSON, one message per line, exactly as it would appear on the
+wire (README.org, Section 5.3), and every line is validated against
+=protocol/schema.json= by the tests in =host/crates/ipc/tests/=.
+
+Both kinds of file exist for one reason: a schema that only ever sees messages
+it accepts proves nothing.  =valid-*= keeps a change from rejecting a message
+that is still legitimate, =invalid-*= keeps a change from quietly widening what
+the contract accepts.  Together they are the reason the schema is a gate and
+not a comment, and they are also documentation a reader can copy: the valid
+file is one short conversation from handshake to quit.
+
+* valid-m0.jsonl
+
+One conversation of the M0 minimum, in order: the handshake (=hello= from the
+core, =hello-ack= from the host), a =view.create= request and its answer, a
+=view.command= =navigate= and its answer, the three events a load produces, a
+=view.command= =evaluate= and its answer, a second navigation whose load fails
+(the navigation is answered =ok= and the engine's reason arrives in the event's
+optional =error=), a =view.destroy=, a =quit=, and their answers.
+
+Two lines carry a field named =x-unknown-field= that the schema does not name.
+They are not a mistake: they are the corpus's proof that an unknown *field* is
+ignored, which is what keeps a newer peer loadable.  Do not remove them; the
+unknown-field test fails without them.
+
+The values are the ones README.org's own transcript uses -- view =v7=, buffer
+=b7=, the =example.org= URLs -- so that the file and Section 5.3 can be read
+side by side.
+
+* invalid-m0.jsonl
+
+One line per rejection kind, and each line stays rejected:
+
+1. a line that is not JSON at all (a truncated request);
+2. a request with no =id=, which nothing could be answered to;
+3. a request naming =view.show=, a method that belongs to a later task and is
+   therefore an unknown method here -- an unknown method is an error, unlike an
+   unknown field;
+4. an error response whose kind is not in the schema's closed vocabulary;
+5. an event whose name the core does not know;
+6. a response whose =ok= is neither =true= nor =false=.
+
+The test is written so that a line that starts passing -- because someone
+loosened the schema -- fails the suite: for every line it asserts that the line
+is either not JSON or not schema-valid, so a line that becomes valid turns the
+suite red instead of being skipped.
+
+* Adding a fixture
+
+Add to =valid-<milestone>.jsonl= or =invalid-<milestone>.jsonl= rather than
+editing these, unless the change *is* the M0 minimum.  The test globs
+=protocol/fixtures/valid-*.jsonl= and =invalid-*.jsonl=, so a new file with one
+of those names is picked up with no test change.

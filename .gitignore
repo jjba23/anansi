@@ -1,0 +1,25 @@
+# navigisto -- build products that are not source
+#
+# SPDX-License-Identifier: MIT
+
+# cargo
+/target/
+**/*.rs.bk
+
+# Guile leaves a compiled copy of every module it reads in its own cache
+# directory, keyed by the source path, and a checkout keeps none of them: they
+# are a cache, and a stale one is worse than a compile (README.org, Section
+# 7.4).  The pattern is here for the one mode that still writes a `.go' beside
+# its source.
+*.go
+/ccache/
+
+# The test runner keeps the names that failed last time and the coverage report,
+# so a rerun needs no memory of the previous one.  Neither is a source file.
+/reports/
+
+# Editor and OS litter.
+.#*
+\#*\#
+*~
+.DS_Store

@@ -1,0 +1,25 @@
+# navigisto-host -- a skeleton so the workspace has a member to build
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description.workspace = true
+publish = false
+
+[lib]
+name = "navigisto_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "navigisto-host"
+path = "src/main.rs"
+
+[dependencies]

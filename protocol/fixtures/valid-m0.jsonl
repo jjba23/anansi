@@ -1,0 +1,19 @@
+{"hello":{"protocol":1,"name":"navigisto-core","version":"0.6.0","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0"}}
+{"hello-ack":{"protocol":1}}
+{"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
+{"id":41,"ok":true,"value":{"view":"v7"}}
+{"id":42,"method":"view.command","params":{"view":"v7","command":"navigate","arguments":{"url":"https://example.org/"}}}
+{"id":42,"ok":true,"value":{}}
+{"event":"view.load-changed","view":"v7","state":"started","url":"https://example.org/"}
+{"event":"view.url-changed","view":"v7","url":"https://example.org/"}
+{"event":"view.title-changed","view":"v7","title":"Example Domain"}
+{"event":"view.load-changed","view":"v7","state":"finished","url":"https://example.org/"}
+{"id":43,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
+{"id":43,"ok":true,"value":{"value":"Example Domain"}}
+{"id":44,"method":"view.command","params":{"view":"v7","command":"navigate","arguments":{"url":"https://example.org/x"},"x-unknown-field":"a newer core may send a field this version does not name"}}
+{"id":44,"ok":true,"value":{},"x-unknown-field":{"sent-by":"a newer host"}}
+{"event":"view.load-changed","view":"v7","state":"failed","url":"https://example.org/x","error":"net::ERR_ABORTED"}
+{"id":45,"method":"view.destroy","params":{"view":"v7"}}
+{"id":45,"ok":true,"value":{}}
+{"id":46,"method":"quit","params":{}}
+{"id":46,"ok":true,"value":{}}

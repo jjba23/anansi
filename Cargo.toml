@@ -1,0 +1,37 @@
+# navigisto -- a keyboard-driven browser that lets a real engine render and
+# keeps Lisp in charge.
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+# The workspace is the host side alone.  The Guile core in `core/` is not a
+# crate and is never built by cargo: it is a Guile 3 package that the host
+# launches as its own process (README.org, Section 3.2).  `protocol/` is data
+# both sides read, so it is not a crate either.
+#
+# Crates are found by the glob below rather than listed one by one: a milestone
+# adds a crate (a view backend, a platform crate, an engine adapter) by adding a
+# directory, and nothing in this file has to move for it.
+
+[workspace]
+resolver = "3"
+members = ["host/crates/*"]
+
+[workspace.package]
+# The design revision this checkout implements.  README.org is the spec and
+# names its own revision (0.5.x); the first tagged release is 0.6.0 at the end of
+# M0, so the tree says where it is going and `maak release' (M8-05) moves it.
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+authors = ["Josep Bigorra <jjbigorra@gmail.com>"]
+repository = "https://github.com/jjba23/navigisto"
+description = "A keyboard-driven browser whose policy is Guile Scheme and whose rendering is a real engine"
+
+# A dependency is named here once, at the version every crate agrees on.  A
+# crate that needs one writes `serde_json.workspace = true` and never picks a
+# version of its own, so two crates cannot disagree about what they speak.
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,150 @@
+;; navigisto
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The one task file: the gate, and the pieces the gate is made of.
+;;
+;;   maak ci        the gate: formatted, linted, built, and green
+;;   maak fmt       write the formatting the gate checks for
+;;   maak fmt-check the gate's first step on its own
+;;   maak lint      the gate's second step on its own
+;;   maak build     the gate's third step on its own
+;;   maak unit      the gate's fourth step on its own
+;;
+;; `ci' is the gate and it is the only thing a change has to pass: it is what
+;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
+;; asks for.  Its four steps run in a fixed order -- formatting, linting,
+;; building, testing -- because each is a weaker claim than the next, and a
+;; failure should be reported by the cheapest step that can see it.
+;;
+;; Two careful decisions live here, and both are about what a gate is.
+;;
+;; First, `ci' checks formatting instead of writing it.  A task that rewrote the
+;; tree it was judging would pass on a checkout that was not formatted a moment
+;; ago, and the change would land as a second diff nobody asked for.  `fmt'
+;; writes; `fmt-check' refuses; `ci' refuses.
+;;
+;; Second, the Scheme steps read the directories that hold first-party Scheme
+;; rather than the whole checkout.  The test runner writes
+;; `reports/last-failed.scm' beside the project, and that file is generated, is
+;; ignored by git, and is not ours to format or lint: a gate that judged it
+;; would fail for a reason the author cannot fix.  `%scheme-roots' is the list of
+;; directories that are ours; `config/' joins it when M3-04 creates it.
+;;
+;; The Guile core is not built here, because it is not built at all: it is a
+;; Guile 3 package read from source, and M0-01's own deliverable is that the host
+;; workspace builds and both suites pass.  Compiling the core ahead of time
+;; (`guild compile') is a packaging concern (M8-01), not a gate.
+
+(define-module (maak)
+  #:declarative? #t
+  #:export (build ci fmt fmt-check lint unit)
+  #:use-module (maak maak))
+
+;; ====== What the tree is made of ======
+
+;; The directories that hold navigisto's own Scheme: `core/navigisto' is the
+;; user-facing and internal modules, `core/tests' the Veritas specs.  Naming the
+;; root keeps the generated `reports/' directory out of the gate.
+(define %scheme-roots
+  '("core"))
+
+;; How a Veritas suite in this tree is found.  The runner walks
+;; `SCAN_DIR/TEST_TOP_DIR/TEST_MODULE/TEST_TYPE' and loads each file it finds as
+;; the module `(veritas TEST_TYPE <path>)', so the specs at
+;; `core/tests/veritas/unit/api.scm' are the module `(veritas unit api)'.
+;; `GUILE_LOAD_PATH' is what puts `(navigisto ...)' beside them: the runner
+;; derives the test tree's load path from the scan directory, but the core's own
+;; sources are ours to name.
+(define %scheme-test-scan-dir
+  "core")
+(define %scheme-test-top-dir
+  "tests")
+(define %scheme-test-module
+  "veritas")
+(define %scheme-test-type
+  "unit")
+
+;; ====== The steps ======
+
+(define (fmt)
+  "Format the tree: rustfmt for the crates, sift for the Scheme.
+
+This is the writing half of `fmt-check', and the reason it is a task of its own
+is that a gate must not rewrite what it judges: `maak ci' refuses, `maak fmt'
+fixes.  A Scheme file is rewritten only where the formatter and the linter are
+allowed to disagree about whitespace -- sift rewrites nothing it would not lint
+afterwards -- so running this is always safe to commit."
+  (run (list "cargo" "fmt" "--all") #:verbose? #t)
+  (run (append (list "sift" "format" "--write") %scheme-roots) #:verbose? #t))
+
+(define (fmt-check)
+  "Fail when the tree is not formatted, without touching a file.
+
+rustfmt is asked with `--check' and sift with `--check', and neither rewrites
+anything: what a gate reports has to be the tree as it was handed to it."
+  (run (list "cargo" "fmt" "--all" "--check") #:verbose? #t)
+  (run (append (list "sift" "format" "--check") %scheme-roots) #:verbose? #t))
+
+(define (lint)
+  "Read the tree with clippy and sift, warnings fatal.
+
+Clippy is the Rust linter and runs over every target, tests included, with
+`-D warnings': a warning that a gate tolerates is a warning nobody reads.  sift
+is the Scheme linter, and it is asked for warnings and errors rather than for
+every informational note -- sift's `info' level includes stylistic advice this
+tree deliberately does not follow (a `;;' header rather than `;;;', a name that
+is a single letter in a small test), and a gate that failed on taste would be
+turned off within a week.  Warnings and errors are the two levels that name
+something wrong."
+  (run (list "cargo" "clippy" "--workspace" "--all-targets" "--locked" "--"
+             "-D" "warnings")
+       #:verbose? #t)
+  (run (append (list "sift" "lint" "--severity" "warning") %scheme-roots)
+       #:verbose? #t))
+
+(define (build)
+  "Build every crate of the workspace.
+
+`--locked' is what makes this a gate rather than a suggestion: if `Cargo.toml'
+and `Cargo.lock' disagree, the build fails instead of quietly resolving a
+dependency graph nobody reviewed."
+  (run (list "cargo" "build" "--workspace" "--locked") #:verbose? #t))
+
+(define (unit)
+  "Run both suites: the Rust tests and the core's Veritas specs.
+
+The Rust suite is `cargo test --workspace --locked', which is every crate's
+unit tests, every integration test and the documentation tests.  The Scheme
+suite is the Veritas runner over `core/tests', run through the `veritas' CLI so
+that the test tree's load path is derived from the scan directory rather than
+spelled out here, with `GUILE_LOAD_PATH' naming the core's own sources.
+
+The runner shuffles the files it found and prints the seed, so a red run is
+replayable with `VERITAS_SEED'.  A suite that found no file is not a pass: the
+runner says so, and this task fails on it, because a gate whose tests silently
+disappeared is worse than one that is red."
+  (run (list "cargo" "test" "--workspace" "--locked") #:verbose? #t)
+  (run (list "veritas"
+             "--scan-dir" %scheme-test-scan-dir
+             "--test-top-dir" %scheme-test-top-dir
+             "--test-module" %scheme-test-module
+             "--test-type" %scheme-test-type)
+       #:env (list "GUILE_LOAD_PATH=./core")
+       #:verbose? #t))
+
+(define (ci)
+  "The gate a change passes: formatted, linted, built, and green.
+
+This is README.org, Section 11's @emph{done when}: `maak ci' passes on a clean
+checkout, and fails when a lint violation is introduced on purpose.  The list of
+steps is Section 10's: `maak ci' formats, lints, builds and tests.  It is also
+the task every later milestone adds its own gate to -- the portability lint
+(M0-04), the capability tests (M1-05) and the performance budgets (M0-10) -- so
+it stays a sequence of named tasks rather than a list of commands repeated
+here."
+  (fmt-check)
+  (lint)
+  (build)
+  (unit))

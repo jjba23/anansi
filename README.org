@@ -668,13 +668,30 @@ round-trip under 5 ms, zero hot-path Scheme.
   named pipe/loopback on Windows), mode =0600=, peer-credential check, random
   handshake token.
 - Encoding: newline-delimited JSON for v0, debuggable with =socat=.  One
-  schema file in =protocol/= generates Rust types and Scheme readers/writers.
+  schema file, =protocol/schema.json= (JSON Schema 2020-12), is the single
+  source of truth for every line that crosses the socket: its method table and
+  event table are the closed lists a message may name, and the =navigisto-ipc=
+  crate mirrors them so the host can be written against names it cannot
+  misspell.  Generating the Rust types and the Scheme readers from the schema is
+  M0-02's work; until it lands, that mirror is kept honest by a test that fails
+  when the schema and the crate disagree in either direction.
   MessagePack or a shared-memory ring only if measurements demand it.
-- Version handshake at connect; unknown *fields* are ignored, unknown
-  *methods* are errors; every message is schema-validated and size-bounded.
-- Requests carry ids and may time out.  Events carry no id and are either
-  coalescible (title, URL, load progress) or reliable (download, permission,
-  crash).
+- Version handshake at connect: =hello= (protocol version, the sender's name and
+  version, and the launcher's random token) answered by =hello-ack= (the
+  protocol version agreed to).  The handshake is its own envelope rather than a
+  request, because it happens before any request may be sent, and rejecting it
+  closes the socket instead of answering an id.  Unknown *fields* are ignored,
+  unknown *methods* are errors; every message is schema-validated and
+  size-bounded.
+- Requests carry ids and may time out; a method that takes no parameters still
+  carries =params=, an empty object, so a peer never has to read an absent field
+  as "defaults".  Events carry no id and are either coalescible (title, URL,
+  load progress) or reliable (download, permission, crash), and an event's
+  *direction* is part of its declaration: v0's event table holds the
+  host -> core view events (=view.load-changed=, =view.title-changed=,
+  =view.url-changed=), while the core -> host notifications (=tree.append=,
+  =view.suspend=, =view.show=) join the same table with the task that first
+  sends them.
 - The core can request a state snapshot at any time; after a reconnect the
   host asks for a state diff.
 - Tree traffic is delta-first: the core sends =tree.append= nodes and the host
@@ -692,10 +709,12 @@ round-trip under 5 ms, zero hot-path Scheme.
   where it lands (=open-new-tab-policy=).
 
 #+begin_example
+core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.6.0","token":"9f2a…"}}
+host -> core   {"hello-ack":{"protocol":1}}
 core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
 host -> core   {"event":"view.load-changed","view":"v7","state":"finished","url":"..."}
-core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","script":"..."}}
+core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
 core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]}
 core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
 core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks","budget_s":600}}
@@ -705,6 +724,15 @@ host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://exampl
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 #+end_example
+
+Two shapes in that transcript are worth reading twice.  A command's own
+parameters travel under =arguments= -- =navigate= takes ={"url"}=, =evaluate=
+takes ={"script"}= -- so that each command is validated against its own schema
+instead of against a bag of fields, and a command that grows an argument does
+not grow the envelope.  And =view.load-changed= carries =state= (=started=,
+=finished= or =failed=) plus the URL, with the engine's own reason in an
+optional =error= when it failed: an engine that fails without saying why still
+failed, and inventing a reason would be worse than reporting none.
 
 ** 5.4 Key routing and the compiled keymap
 

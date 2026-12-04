@@ -1,0 +1,401 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT -- Copyright © Josep Bigorra <jjbigorra@gmail.com>.  JSON has no comment syntax, so the header every source file in this tree carries is a $comment here; validators ignore it.",
+  "$id": "https://navigisto.org/protocol/v0/schema.json",
+  "title": "navigisto IPC v0 message",
+  "description": "One navigisto IPC message as it appears on the wire (README.org, Section 5.3): UTF-8, newline-delimited JSON, exactly one message per line, and no line break inside a message. Every line the core sends the host and every line the host sends the core is validated against this schema before it is looked at, so this file, and not a struct in either process, is the single source of truth for what may cross the socket. Two rules decide every case here: an unknown FIELD is ignored (no object in this schema is closed with \"additionalProperties\": false, so a newer peer can add to a message and an older peer still loads it), and an unknown METHOD or EVENT NAME is an error (a closed enum in $defs.methodName and $defs.eventName, answered with error kind \"unknown-method\"), because a peer that silently accepts a call it cannot answer is harder to debug than one that says so. The fields \"id\", \"method\", \"params\", \"ok\", \"error\", \"value\", \"event\", \"hello\" and \"hello-ack\" are reserved: they are what this schema discriminates envelopes on.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/hello" },
+    { "$ref": "#/$defs/helloAck" },
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/responseOk" },
+    { "$ref": "#/$defs/responseError" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "protocolVersion": {
+      "description": "The IPC protocol version this schema describes, and the only number a peer speaking it may declare or agree to. The version is an integer rather than a version string so that a comparison is a comparison and not a parse; a hello that declares another number is answered with error kind \"unsupported-version\" and the connection is closed, which is why this is a const and not a range.",
+      "type": "integer",
+      "const": 1
+    },
+    "requestId": {
+      "description": "A request identifier chosen by the core: an integer of at least 1, unique among the requests that are in flight. A response repeats the id of the request it answers, which is how a reply is matched to its request without a table on the wire. The parameter is left of the method name in the JSON because the id is the core's bookkeeping and the host only echoes it.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "handshakeToken": {
+      "description": "The random token the launcher prints and the core echoes in its hello, alongside the socket in the runtime directory that is mode 0600 and peer-credential checked (README.org, Section 5.3). It is the protocol's own proof that the process on the other end is the one the launcher started, so it is compared byte for byte and never interpreted; the length bounds are wide enough for hex, base64 or a UUID and narrow enough to reject an empty or absurd value.",
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 256
+    },
+    "bufferId": {
+      "description": "An opaque handle for one core buffer, minted by the core. The host records it with the view it created, so that a view can be reported against the buffer that owns it, but it never decides which buffer is current: buffers are core state (README.org, Section 4.2). It is a string, not an integer, because the core owns the numbering space and neither side should be able to do arithmetic on a handle.",
+      "type": "string",
+      "minLength": 1
+    },
+    "viewId": {
+      "description": "An opaque handle for one engine view, minted by the host and stable for the life of that view. The core stores it and passes it back in every message about that view; it is never interpreted, and it is not a buffer id, because one buffer can lose its view in an engine crash and be given another one (README.org, Section 6.5).",
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "description": "An absolute URL as the engine or the core spells it, kept verbatim. navigisto does not rewrite URLs on the way through IPC: the engine is the authority on what it loaded, and canonicalisation is araneola's job on the core side (README.org, Section 4.5). The pattern requires a scheme and forbids whitespace, which is all the protocol itself can check without owning a URL parser.",
+      "type": "string",
+      "maxLength": 8192,
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]*$"
+    },
+    "engine": {
+      "description": "Which engine renders a view, named as the user sees it. \"chromium\" is the required engine, \"webkit\" and \"servo\" are adapters with their own milestones, and \"mock\" is the in-process scripted test double (README.org, Section 1.1). The mock is a member of this enum rather than a test-only switch in the core, so that a test exercises the same messages a real engine does.",
+      "type": "string",
+      "enum": ["chromium", "webkit", "servo", "mock"]
+    },
+    "loadState": {
+      "description": "The load state of one view, as the engine reports it. \"started\" is sent when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when the engine gave up, in which case view.load-changed may carry the engine's own reason in its optional error field.",
+      "type": "string",
+      "enum": ["started", "finished", "failed"]
+    },
+    "viewCommand": {
+      "description": "A command addressed to one view. v0 declares exactly the two the walking skeleton needs: \"navigate\" loads a URL, and \"evaluate\" runs a script in the page. Every other engine operation (reload, stop, back, forward, find, zoom) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
+      "type": "string",
+      "minLength": 1,
+      "enum": ["navigate", "evaluate"]
+    },
+    "errorKind": {
+      "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). A failure that is none of these is a schema change, made in this file first.",
+      "type": "string",
+      "enum": [
+        "unknown-method",
+        "malformed",
+        "timeout",
+        "unsupported-version",
+        "capability-missing"
+      ]
+    },
+    "error": {
+      "description": "The body of a failed response: a kind the core switches on, a message a human can read, and an optional reason for the log and *Messages*. The message is required and non-empty because an error that says nothing is a bug in the peer that produced it, and this schema is where that is caught rather than in a user's bug report.",
+      "type": "object",
+      "required": ["kind", "message"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/errorKind" },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One sentence for a human, in plain English, saying what failed. It is shown, so it is not a stack trace and not a bare code."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The underlying detail: the engine's own error string, the capability name that was missing, or the parse position of a malformed line. Optional, because whether there is anything more to say is the failing side's decision."
+        }
+      }
+    },
+    "methodName": {
+      "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with navigisto_ipc::METHODS, so the three cannot drift.",
+      "type": "string",
+      "enum": ["view.create", "view.command", "view.destroy", "quit"]
+    },
+    "eventName": {
+      "description": "Every event the host may send. Like the method list, it is closed: an event name outside it is a malformed message, because a core that has to ignore unknown events would never notice that the host forgot to send a known one. All three v0 events are coalescible (README.org, Section 5.3): the host may drop an undelivered one of the same kind for the same view, because only the latest title, URL or load state matters. Reliable events, which may not be dropped, arrive with later milestones. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "type": "string",
+      "enum": ["view.load-changed", "view.title-changed", "view.url-changed"]
+    },
+    "hello": {
+      "description": "The first line the core sends after it connects: which protocol version it speaks, who it is, and the random handshake token. The handshake is its own envelope kind rather than a request, because it happens before any request may be sent, it has no id, and it is the one message whose rejection closes the connection instead of producing an error response. The host answers with hello-ack or closes the socket.",
+      "type": "object",
+      "required": ["hello"],
+      "properties": {
+        "hello": {
+          "type": "object",
+          "required": ["protocol", "name", "version", "token"],
+          "properties": {
+            "protocol": { "$ref": "#/$defs/protocolVersion" },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The sender's own name, as it would appear in a process listing and in a diagnostic, for example \"navigisto-core\"."
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The sender's own program version, for example \"0.6.0\". It is reported by --doctor and by *Messages*; it is not the protocol version and is never compared against one."
+            },
+            "token": { "$ref": "#/$defs/handshakeToken" }
+          }
+        }
+      }
+    },
+    "helloAck": {
+      "description": "The host's answer to hello: the protocol version it agreed to. This is the handshake's whole content, because the agreement is the only thing the core needs to proceed; an optional name and version would be diagnostics the host already prints, so v0 leaves them out and a later version may add them, which every peer will ignore.",
+      "type": "object",
+      "required": ["hello-ack"],
+      "properties": {
+        "hello-ack": {
+          "type": "object",
+          "required": ["protocol"],
+          "properties": {
+            "protocol": { "$ref": "#/$defs/protocolVersion" }
+          }
+        }
+      }
+    },
+    "request": {
+      "description": "A request: the core asks the host to do one named thing with one set of named parameters. \"id\", \"method\" and \"params\" are all required: the id matches the response, the method is chosen from the closed list in $defs.methodName, and params is always present even when the method takes none, so a peer never has to guess whether the absence of params means \"defaults\" or \"the sender forgot\". The params of a known method are validated against that method's schema in $defs.methods, which is the point of having a table rather than a bag of fields.",
+      "type": "object",
+      "required": ["id", "method", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "$ref": "#/$defs/methodName" },
+        "params": {
+          "type": "object",
+          "description": "The named parameters of this request, dispatched on \"method\" to the params schema in $defs.methods. An empty object means the method takes no parameters."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "view.create" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/view.create/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "view.command" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/view.command/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "view.destroy" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/view.destroy/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "quit" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/quit/params" }
+            }
+          }
+        }
+      ]
+    },
+    "responseOk": {
+      "description": "A successful response: the id of the request it answers, \"ok\": true, and the value. The value is an object or null, never a bare scalar, so that a method can return named fields (view.create answers {\"view\": ...}) and a method with nothing to say answers null or an empty object without a second response shape. What the value of a given method contains is declared once, in that method's result schema in $defs.methods.",
+      "type": "object",
+      "required": ["id", "ok", "value"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "ok": {
+          "const": true,
+          "description": "Literal true. A response whose ok is neither true nor false is not a message at all, because a core that had to interpret a third answer would have to invent policy for it."
+        },
+        "value": {
+          "type": ["object", "null"],
+          "description": "The method's result, as that method's result schema in $defs.methods describes it; null when the method has no result."
+        }
+      }
+    },
+    "responseError": {
+      "description": "A failed response: the id of the request it answers, \"ok\": false, and an error body. Every request the host cannot complete is answered with one of these rather than with silence, because the core has a timeout and would otherwise have to treat a missing answer and a refused one the same way.",
+      "type": "object",
+      "required": ["id", "ok", "error"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "ok": {
+          "const": false,
+          "description": "Literal false; see responseOk for why the answer is not a boolean in disguise."
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "event": {
+      "description": "An event: something happened in the host that the core asked to hear about, such as a view's title changing. An event carries no id and is never answered, which is what makes it an event and not a request; a message that carried both an event and an id would be neither, and is not a valid message. The rest of the line is the payload of the named event, declared once in $defs.events. A newline-delimited line is one of these envelopes, and the handler for a given event is chosen from the closed list in $defs.eventName.",
+      "type": "object",
+      "required": ["event"],
+      "properties": {
+        "event": { "$ref": "#/$defs/eventName" }
+      },
+      "oneOf": [
+        { "$ref": "#/$defs/events/view.load-changed" },
+        { "$ref": "#/$defs/events/view.title-changed" },
+        { "$ref": "#/$defs/events/view.url-changed" }
+      ]
+    },
+    "methods": {
+      "description": "The method table: every method a request may name, keyed by its name in request.method, with the schema of its params and the schema of its result. This table is the protocol, not a copy of it: the request envelope validates params against it, both processes read it to know what a call means, and a test asserts that its keys are exactly navigisto_ipc::METHODS. A name that is not a key here is an unknown-method error.",
+      "view.create": {
+        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The host chooses the rendering backend (native, texture or frame, README.org, Section 3.3) and the engine adapter, and answers with the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
+        "params": {
+          "type": "object",
+          "required": ["buffer", "engine"],
+          "properties": {
+            "buffer": { "$ref": "#/$defs/bufferId" },
+            "engine": { "$ref": "#/$defs/engine" }
+          },
+          "description": "The buffer the view belongs to and the engine asked to render it."
+        },
+        "result": {
+          "type": "object",
+          "required": ["view"],
+          "properties": {
+            "view": { "$ref": "#/$defs/viewId" }
+          },
+          "description": "The handle of the new view. Nothing else is answered: the window placement is the host's business and the view's first load state arrives as an event, not as part of the result."
+        }
+      },
+      "view.command": {
+        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares two commands, which is all the walking skeleton needs: \"navigate\" loads a URL, and \"evaluate\" runs a script in the page and answers with its result.",
+        "params": {
+          "type": "object",
+          "required": ["view", "command", "arguments"],
+          "properties": {
+            "view": { "$ref": "#/$defs/viewId" },
+            "command": { "$ref": "#/$defs/viewCommand" },
+            "arguments": {
+              "type": "object",
+              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and evaluate takes {\"script\": ...}. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": ["command"],
+                "properties": { "command": { "const": "navigate" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["url"],
+                    "properties": { "url": { "$ref": "#/$defs/url" } },
+                    "description": "The one argument of navigate: the URL to load in this view."
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": ["command"],
+                "properties": { "command": { "const": "evaluate" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["script"],
+                    "properties": {
+                      "script": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "The JavaScript source to evaluate in the page. It is a script, not a statement list with a wrapper: the engine's own semantics apply, and an empty script is rejected here rather than silently doing nothing."
+                      }
+                    },
+                    "description": "The one argument of evaluate: the script to run."
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "result": {
+          "type": ["object", "null"],
+          "properties": {
+            "value": {
+              "description": "For evaluate, the script's result when it can be represented as JSON; absent when the result was undefined, a function or otherwise not representable. The schema deliberately does not constrain this value: what a page returns is the page's business."
+            }
+          },
+          "description": "navigate answers with an empty object once the navigation has been started and an event reports how it went; evaluate answers with the script's result under \"value\". Neither answer waits for the page to finish loading, because a call that did would have to block the core."
+        }
+      },
+      "view.destroy": {
+        "description": "Destroy one engine view and release whatever the host holds for it: the engine view, its GPU surface and its place in the window. The buffer survives, because a buffer is core state and closing a view is not closing what the user is reading (README.org, Section 4.6). A view id that is already gone is not an error worth inventing a kind for: the host answers ok, since the view being absent is what was asked for.",
+        "params": {
+          "type": "object",
+          "required": ["view"],
+          "properties": {
+            "view": { "$ref": "#/$defs/viewId" }
+          },
+          "description": "The view to destroy."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The view is gone or was already gone; there is nothing to report."
+        }
+      },
+      "quit": {
+        "description": "Ask the host to shut down: close the window, stop the engines it supervises and exit. The core sends this when the user quits, so that the host, which owns the window and the engine processes, tears them down in its own order instead of being killed by a closed socket (README.org, Section 3.2). It takes no parameters and answers before the process goes away, so the core's last request gets a reply.",
+        "params": {
+          "type": "object",
+          "description": "Empty: quit has nothing to configure, and an empty object says so deliberately rather than leaving the field out."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The answer means the host has accepted the quit and is on its way out."
+        }
+      }
+    },
+    "events": {
+      "description": "The event table: every event the host may send, keyed by its name in event.event, with the schema of that event's payload. Each entry also states, machine-readably, whether the event is coalescible: a coalescible event may be dropped in favour of a later one of the same kind for the same view, because only the newest value is meaningful. All three v0 events are coalescible, which is what lets a page that fires a hundred title changes cost the core one message. A test asserts that these keys are exactly navigisto_ipc::EVENTS and that each entry's own \"event\" constant equals its key.",
+      "view.load-changed": {
+        "description": "The load state of a view changed. Coalescible: the host may drop an undelivered one for the same view when a newer one is ready, since only the latest state is meaningful and the walking skeleton's mode line shows exactly one. \"started\" arrives when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when it gave up; the event repeats the URL so that a core applying coalesced states out of order still knows which load it is looking at.",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view", "state", "url"],
+        "properties": {
+          "event": { "const": "view.load-changed" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "state": { "$ref": "#/$defs/loadState" },
+          "url": { "$ref": "#/$defs/url" },
+          "error": {
+            "type": "string",
+            "description": "The engine's own reason when the load failed, for example a network error string. Optional, because an engine that fails without a reason still failed, and inventing one would be worse than reporting none."
+          }
+        }
+      },
+      "view.title-changed": {
+        "description": "The page in a view reported a new title. Coalescible: a page retitles itself while it loads, and only the last title is worth a cell in the mode line, so the host may replace an undelivered one for the same view. The title is sent as the engine gave it, empty string included, because an empty title is a fact about the page and not a reason to fall back to the URL: that decision belongs to the core's mode line.",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view", "title"],
+        "properties": {
+          "event": { "const": "view.title-changed" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "title": {
+            "type": "string",
+            "description": "The new title, verbatim from the engine. It may be empty and may contain any Unicode text, since it is a page's choice and not a protocol value."
+          }
+        }
+      },
+      "view.url-changed": {
+        "description": "The view's current URL changed, which happens on a navigation and again when a page redirects or pushes a history entry. Coalescible: as with the title, only the newest URL matters to a mode line, so the host may drop an undelivered one for the same view. It is a separate event from view.load-changed on purpose: a URL can change without a load starting (a same-document pushState) and a load can start without the URL changing (a reload).",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view", "url"],
+        "properties": {
+          "event": { "const": "view.url-changed" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "url": { "$ref": "#/$defs/url" }
+        }
+      }
+    }
+  }
+}

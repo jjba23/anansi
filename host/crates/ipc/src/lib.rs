@@ -1,0 +1,120 @@
+// navigisto-ipc -- the contract the core and the host both read.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The IPC contract of navigisto (README.org, Section 5.3).
+//!
+//! The Guile core and the Rust host are two processes that speak one language:
+//! UTF-8 newline-delimited JSON, one message per line.  That language is
+//! described once, in `protocol/schema.json`, and this crate is the Rust side of
+//! the same declaration: the protocol version, the method names, the event
+//! names, the error kinds and the schema text itself, all in one place, so that
+//! the host can be written against a name it cannot misspell and a test can
+//! prove that the names and the schema still agree.
+//!
+//! The schema is the truth, not this crate.  Everything here is a mirror of it,
+//! and the integration tests in `tests/` fail when the mirror and the schema
+//! drift apart in either direction, which is what makes the pair a gate rather
+//! than a comment: a method added to one and not the other fails `cargo test`
+//! and therefore `maak ci`.
+//!
+//! # What this crate deliberately does not do
+//!
+//! There is no codec here -- no reader, no writer, no request ids in flight, no
+//! timeouts, no socket and no handshake.  Those are M0-02, they belong in this
+//! crate, and they are not M0-01's to guess at: what a milestone owes first is a
+//! contract both sides can be built against, and a contract that is only prose
+//! drifts the moment the second process exists.
+
+/// The version of the IPC protocol this tree speaks.
+///
+/// It is an integer, and it is compared rather than parsed: a peer that declares
+/// a different number is answered with the error kind `unsupported-version`, so
+/// that an old core and a new host fail at the handshake with a sentence instead
+/// of at the first message with a mystery.  It is duplicated in the schema
+/// (`$defs.protocolVersion.const`) and a test asserts that the two agree, because
+/// a version number that exists twice must be checked twice.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Every method a request may name, in the order the schema lists them.
+///
+/// The list is closed on purpose (README.org, Section 5.3): an unknown *field*
+/// is ignored so that a newer peer stays loadable, but an unknown *method* is an
+/// error, because a peer that quietly accepts a call it cannot answer is harder
+/// to diagnose than one that says `unknown-method` and stops.  Adding a method
+/// means editing the schema, this list and the milestone that implements it, in
+/// one commit; a test fails until the first two agree.
+pub const METHODS: &[&str] = &["view.create", "view.command", "view.destroy", "quit"];
+
+/// Every event the host may send, in the order the schema lists them.
+///
+/// All three are coalescible, as the schema records per event: the host may drop
+/// an undelivered one in favour of a newer one of the same kind for the same
+/// view, since only the latest title, URL or load state is meaningful.  Reliable
+/// events, which may never be dropped, arrive with the milestones that need them;
+/// an event name outside this list is a malformed message, not something a
+/// receiver is expected to skip.
+pub const EVENTS: &[&str] = &[
+    "view.load-changed",
+    "view.title-changed",
+    "view.url-changed",
+];
+
+/// Why a request can fail, as the small closed vocabulary the core switches on.
+///
+/// The list is short because a core has to handle each one differently and a
+/// vocabulary nobody switches on is decoration.  An engine that cannot do what
+/// was asked answers `capability-missing` with the capability's name in the
+/// reason, never a silent no-op and never a crash (README.org, Section 3.6).
+pub const ERROR_KINDS: &[&str] = &[
+    "unknown-method",
+    "malformed",
+    "timeout",
+    "unsupported-version",
+    "capability-missing",
+];
+
+/// The IPC schema, embedded at build time.
+///
+/// It is embedded rather than read at run time so that the host cannot start
+/// against a schema that was edited under it, and so that a test, a diagnostic
+/// and a peer all see exactly the bytes this binary was built with.  The path is
+/// relative to this file: `host/crates/ipc/src/` up four levels is the workspace
+/// root, where `protocol/` lives.
+pub const SCHEMA_JSON: &str = include_str!("../../../../protocol/schema.json");
+
+/// The embedded schema, parsed.
+///
+/// # Panics
+///
+/// Panics if `protocol/schema.json` is not valid JSON.  That cannot happen
+/// unnoticed: the file is embedded at compile time, and the tests in `tests/`
+/// parse it and validate the fixtures against it, so a schema that does not parse
+/// fails `cargo test` (and therefore `maak ci`) on the commit that breaks it, not
+/// the browser at run time.  The panic is the honest answer for the one caller
+/// that could still reach it -- a build whose own tests were not run.
+#[must_use]
+pub fn schema() -> serde_json::Value {
+    serde_json::from_str(SCHEMA_JSON)
+        .expect("protocol/schema.json is embedded but is not valid JSON")
+}
+
+/// Whether `name` is a method a request may name.
+///
+/// A decoder wants this before it dispatches, so that the rejection names
+/// `unknown-method` instead of falling through to a generic parse error.
+#[must_use]
+pub fn is_method(name: &str) -> bool {
+    METHODS.contains(&name)
+}
+
+/// Whether `name` is an event the core knows how to receive.
+///
+/// The same test as [`is_method`] for the other direction: an event name outside
+/// [`EVENTS`] means the two processes disagree about the protocol version, which
+/// is worth reporting as such.
+#[must_use]
+pub fn is_event(name: &str) -> bool {
+    EVENTS.contains(&name)
+}
