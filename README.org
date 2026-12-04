@@ -1212,7 +1212,9 @@ manifest.scm channels.scm   the Guix environment the tasks run in
 
 Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
 and tests; =maak cef= runs the real Chromium adapter when =NAVIGISTO_CEF= names
-a distribution; =maak bench= writes artifacts; =maak release= runs the ritual from
+a distribution, and =maak browse= visits a page in it (=NAVIGISTO_URL=, default
+Hacker News) from the tree's own shell -- =guix shell -m manifest.scm= or
+=nix develop=; =maak bench= writes artifacts; =maak release= runs the ritual from
 =hittir=: version source, version copies, changelog, gate, tag, push, forge
 release; =maak siblings= prints the pinned =lenkesamler= and =araneola= tags
 and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
