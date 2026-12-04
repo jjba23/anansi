@@ -71,3 +71,60 @@ build-time download from an unpinned URL.**
   an engine exists (M0-10).
 - Revisit when packaging (M8-01) picks the exact CEF version, which is also when
   ADR-009 (CEF process model) and ADR-030 (CEF vs WebView2) get their evidence.
+
+## Update 2026-12-04: the spike, run — what CEF actually needs on Linux
+
+The paragraph above was written from an environment with no CEF. It was then
+measured, and the measurement changes what the next session has to do, so it is
+recorded here rather than left to be rediscovered.
+
+**The distribution is fetchable and complete.** The pinned artefact
+`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2`
+(339.8 MB, SHA-1 `8254a68ce46a6eff19c76ad964dcab5f5d50b02d`) downloads from the
+index CEF publishes, unpacks to a cache root, and every shared library `libcef.so`
+names is present on this machine. The `cef` / `cef-dll-sys` 158.0.0 crates build
+against the version they pin (`cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89`,
+SHA-1 `ec558d6b418d5e31c8ee630f53c3983128d1cbe0`), which `cef-dll-sys` fetches and
+verifies itself into `$CEF_PATH/<version>/<os>_<arch>`.
+
+**Two traps, both real, both cheap once known:**
+
+1. *CEF refuses every app struct until the client declares its API version.*
+   `cef_execute_process` aborts with `CefApp_0_CToCpp called with invalid version
+   -1` — not only for the application passed in, but for CEF's own default app when
+   `None` is passed, which is what makes the message look like a broken
+   distribution. It is not: CEF 158 configures its API version from the *first*
+   call to `cef_api_hash(version, 0)`, and `cef_api_version()` answers `-1` until
+   one has been made (`include/cef_api_hash.h`). One call with
+   `CEF_API_VERSION_LAST` (`15800` for this distribution) before
+   `cef_execute_process` is the whole fix, and the adapter must make it before
+   anything else it does.
+2. *`cef-dll-sys` does not link the C++ wrapper on Linux.* Its `build.rs` builds
+   `libcef_dll_wrapper` for Windows and macOS and links it, and on Linux only
+   emits `cargo::rustc-link-lib=dylib=cef`. The wrapper is not needed for the
+   conversion (libcef carries its own), but a consumer that wants the C++ wrapper's
+   helpers has to build and link it itself; an upstream patch is worth a PR.
+
+**What the spike then proved, with the sandbox on** (`no_sandbox` left at 0, no
+`--no-sandbox` and no `WEBKIT_DISABLE_SANDBOX`-style escape): CEF initialises; a
+windowless (OSR) browser is created and loads a `data:` URL; `on_title_change`,
+`on_address_change` and `on_loading_state_change` report the page's title, URL and
+`finished`; `execute_java_script` plus `on_console_message` answers with the page's
+own value; and `on_paint` delivers an 800×600 frame after `was_resized()` and
+`invalidate(VIEW)`, which is the sequence an OSR view backend has to perform before
+it may expect a frame. This runs on the machine's real X11/Wayland session, from a
+process that called the CEF API on its main thread, with an external message pump
+(`do_message_loop_work()`).
+
+**What this does and does not settle.** M0-06 is startable: the recipe above is
+the adapter's first twenty lines. It is still not finished, and this record does
+not claim it is. What remains is the adapter crate itself
+(`engine-chromium-cef`), the host's threading decision (CEF must own the thread
+that initialised it, which the host's async serve loop does not currently give it),
+keyboard and IME delivery to the page, video playback under OSR with this
+distribution's codecs, and the end-to-end path that turns the events above into
+`view.load-changed` / `view.title-changed` / `view.url-changed` messages. The
+`--engines` placeholder that reports chromium available from an existing
+`NAVIGISTO_CEF` directory (`host/crates/navigisto-host/tests/cli.rs`) stays as it
+is until the adapter it is standing in for exists, because changing it without the
+adapter would replace one guess with another.
