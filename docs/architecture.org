@@ -1,0 +1,207 @@
+#+title: navigisto — Architecture and invariants
+#+subtitle: Sections 2-3 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 2. Invariants
+
+Violating one of these is a design bug, not a style issue.
+
+1. *The engine renders.*  No HTML/CSS parsing or layout outside the engine.
+   The only exception is a test double that replays scripted events.
+2. *No Lisp in the frame loop.*  The view backend never calls the core to
+   draw, route a normal keystroke, or scroll.  The core handles commands and
+   state changes.
+3. *Input has a fast path.*  Pointer, wheel, text, IME and unbound keys go
+   from the view backend to the engine directly.
+4. *One writer per state.*  The core owns browser state; the host owns
+   platform state.  Neither writes the other's.
+5. *No blocking cross-process call on the UI thread.*  Every engine and
+   storage call is asynchronous, with a timeout and a cancellation path.
+6. *Capabilities, not assumptions.*  An engine advertises what it can do; the
+   UI degrades explicitly and tests assert the degradation.
+7. *Security is the engine's.*  Sandbox on, site isolation on, no silent
+   certificate or permission bypass; the bridge is typed and allowlisted.
+8. *Standards before invention.*  CEF/WebKit embedding APIs, SQLite, AT-SPI,
+   XDG portals, WebDriver.  We invent only the browser policy layer.
+9. *Measured or it did not happen.*  Performance budgets are CI gates.
+10. *One public API.*  User code imports =navigisto/api=; internal modules
+    are named internal and may change between minors.
+11. *Policy is compiled, not interpreted per event.*  Scheme produces the
+    policy bundle; the host executes the data.
+12. *Portability is structural.*  No OS conditional outside =platform/=,
+    =view/= and engine adapters.  The lint of M0-04 enforces it over the whole
+    tree, and it reads *conditionals*, not OS *APIs*: two =std::os::unix= uses
+    still live outside those crates -- the socket's mode in =ipc='s transport,
+    and the launcher's own runtime directory -- and each moves out with the task
+    that relocates it rather than being hidden behind an allow-list.
+13. *Trees are the model; indexes are derived.*  Visits, bookmarks and site
+    outlines are trees whose canonical form is an s-expression.  SQLite is a
+    rebuildable index of them: deleting the database must not lose a node.
+14. *Background work never borrows the page.*  A crawl or a link check is a
+    supervised job process with its own HTTP client, user agent and budget.
+    It never drives an engine view, never shares the profile's cookies, never
+    blocks the core loop and never touches the frame path.
+
+* 3. Architecture
+
+** 3.1 The three planes
+
+| Plane | Owner | Carries | Never carries |
+|-------+-------+---------+---------------|
+| Render/input | host + engine view | surfaces, pointer/key/text/IME, resize, scale | browser policy, Lisp evaluation |
+| Control | host <-> engine (CEF, WebKit APIs, =libservo=) | navigate, JS, events, network, permissions, downloads, find, screenshots | per-frame compositing |
+| Operate | core (Scheme) <-> host (IPC) | commands, state diffs, events, queries, persistence | per-frame work, page rendering |
+
+Each plane can fail, restart or be replaced without taking the others down.
+
+** 3.2 Processes
+
+#+begin_example
+navigisto                launcher: paths, env, engine probe, restart policy
+├── navigisto-core       Guile 3: buffers, windows, frames, modes, commands,
+│                        hooks, prompt, visit and bookmark trees, session,
+│                        config, REPL.  Restartable.  OS-neutral.
+├── navigisto-host       Rust: window, view backends, input router, compiled
+│   │                    keymap, engine supervisor, IPC server, derived SQLite
+│   │                    index, downloads, permissions, a11y export.
+│   ├── platform-linux   paths, clipboard, IME, notifications, menus,
+│   │                    URL scheme, single instance, signing hooks
+│   ├── platform-macos   (M10)   ├── platform-windows  (M11)
+│   ├── view-native      CEF child view, WebKitGTK, WKWebView
+│   ├── view-texture     CEF OSR, Servo texture, WebView2 visual
+│   ├── view-frame       CDP screencast / screenshots (CI, SSH)
+│   ├── chrome-native    GTK 4 chrome (Linux default)
+│   ├── chrome-page      navigisto:ui chrome rendered by an engine
+│   ├── input            pointer/key/wheel/IME routing, keymap snapshot
+│   ├── engine-chromium-cef  CEF adapter (required); starts CEF's browser,
+│   │                    renderer, GPU and utility processes
+│   ├── engine-webview2      WebView2 on Windows (optional)
+│   ├── engine-webkit        WebKitGTK/WKWebView adapter (M9/M10)
+│   ├── engine-servo         libservo adapter (M12)
+│   ├── store            derived SQLite index: visits, bookmarks, outlines
+│   ├── jobs             spawns and supervises the job children below
+│   └── ipc              protocol types + codec
+└── jobs (on demand)     navigisto crawl | check-bookmarks | import-history:
+                         supervised Guile children.  Own HTTP client, own user
+                         agent, no cookies, no engine, cancellable by signal.
+#+end_example
+
+Why two processes: the core can crash or be reloaded from source without the
+window disappearing, Guile's GC never pauses a view, native chrome gets the
+platform's text shaping and accessibility, and each side is replaceable
+(SBCL core, headless host for tests).  The cost is IPC latency, which is
+acceptable because *commands are human-scale*: normal typing never crosses
+into Lisp.
+
+An engine is not a branch in the core.  It is a process plus an adapter that
+implements the renderer interface; adding one adds a crate and a capability
+table, not a condition in =buffer-load=.
+
+** 3.3 Display backends
+
+| Backend | Where | How | Performance |
+|---------+-------+-----+-------------|
+| =native= | all | CEF child view, WebKitGTK widget, WKWebView view: the engine owns its GPU surface | best |
+| =texture= | all | host owns the window; engine renders into a GPU texture (CEF OSR, Servo, WebView2 visual) | good |
+| =frame= | CI/SSH/fallback | headless engine, CDP screencast or screenshots | functional only |
+
+A =ViewBackend= contract: attach/destroy a view and its engine; present a
+frame at a rectangle, scale and damage; resize and focus a view; forward native
+input or, for =frame=, send it through the engine's input protocol; poll the
+events the engine produced; and report what the backend itself can do -- GPU
+import, overlays, video, HDR, a11y, damage rectangles, per-view scale, and
+whether input has to travel through the engine's own input API.  A capability is
+answered `yes`, `negotiated` or `no` with a reason, never left implicit, so a
+caller can see what is absent instead of discovering it at run time.  =native=
+is the default; =texture= is the portable fallback; =frame= is for tests and
+remote use.  The core sees a view and a capability set, nothing else.
+
+** 3.4 Chrome: one state, three renderers
+
+In M0 the walking skeleton's mode line is composed in the chrome crate from the
+facts the host already has (the URL, the title and the load state the view
+events carried), because the core sends no chrome rows yet; the authority moves
+to the core, where this section puts it, with the chrome message that arrives
+beside modes and prompts (M1/M3).  The renderer does not change when it does:
+the state is the same shape either way.
+
+Chrome is not a toolkit.  It is a declarative tree from the core: rows of
+text and spans, mode lines, echo area, prompt list, hint badges, and the tab
+strip in any of its four layouts (horizontal, vertical-left, vertical-right,
+off), including group headers, tree indentation and collapse triangles.
+A =ChromeBackend= draws it.
+
+| Backend | Where | Why |
+|---------+-------+-----|
+| =native= | GTK 4 in the host window (Linux, M1) | best IME/a11y, works with no engine loaded |
+| =page= | any engine: a =navigisto:ui= HTML page from Scheme/SXML | portable and hackable; the cross-platform path for macOS/Windows |
+| =headless= | tests | deterministic, no display |
+
+The chrome page is a page, but it lives in a separate engine context and
+origin with a typed, allowlisted bridge: web content cannot reach the core
+and the chrome page cannot navigate the browser.
+
+*The tab strip is chrome geometry.*  In =horizontal= it is a row of the chrome
+area; in the vertical layouts it is a resizable column and the content region
+is what remains.  The core sends rows, spans, indentation depth, group headers,
+group colours and collapse state; the host places views in the resulting
+rectangle and routes input.  Collapsing a node hides views and destroys
+nothing: a live hidden tab keeps its engine view, an unloaded one releases it.
+Drag and drop (reorder, re-parent, drop into a group) is a host gesture that
+becomes a core command, and every such command is also bound to a key, because
+the strip is never the only way to do it.  The strip is exposed to
+accessibility as a tab list with selected and expanded state, never as a
+canvas.
+
+** 3.5 Platform model and tiers
+
+- =platform-linux=, =platform-macos=, =platform-windows= implement one
+  trait: paths, clipboard, IME, notifications, menus, URL scheme, single
+  instance, file dialogs, fonts, dark mode, power events, signing hooks.
+- A missing service is a runtime error with a reason, reported by
+  =--doctor=, never emulated by a different service with different semantics.
+- Core/host protocol is OS-neutral: newline-delimited JSON, UTF-8, explicit
+  paths, no pointer-sized fields.
+
+| Tier | Platform | Engines | Milestone |
+|------+----------+---------+-----------|
+| 1 | Linux (Wayland; X11 supported with a performance caveat) | Chromium (CEF); WebKit (1.1); Servo experimental | 1.0 |
+| 2 | macOS | Chromium (CEF), WebKit (WKWebView); Servo experimental | 1.2 |
+| 3 | Windows | Chromium (CEF, WebView2 optional); no WebKit; Servo experimental | 1.3 |
+| 4 | BSD | whatever builds | source build |
+
+A port is accepted only when the platform crate has a test per service, the
+view backends present/resize/scale, an engine is discovered and supervised,
+the chrome backend renders the same declarative state, packaging and signing
+exist, CI runs, and the conformance suite passes.
+
+** 3.6 Engine capability matrix
+
+| Capability | Chromium (CEF) | WebKit | Servo |
+|------------+----------------+--------+-------|
+| create/destroy view | yes | yes | yes |
+| navigate/reload/stop/back/forward | yes | yes | yes |
+| URL/title/load events | yes | yes | yes |
+| evaluate script, preload scripts | yes | yes | yes |
+| inject CSS | yes | yes | yes |
+| find with match count | yes | native | partial |
+| zoom / viewport / device scale | yes | yes | partial |
+| request blocking / header rewrite | request interception | content filters | network hooks |
+| downloads | handler | native | partial |
+| permissions | yes | native | partial |
+| cookies / clear storage / proxy | request contexts | data manager | partial |
+| print / PDF / screenshot | yes | yes | partial |
+| devtools | CEF window | Web Inspector | no |
+| accessibility tree | yes | yes | partial |
+
+Everything outside this table is optional and negotiated.  An unsupported
+command fails with a reason and a test, never a crash.  Capabilities are per
+engine *version* and are probed at startup, not assumed.

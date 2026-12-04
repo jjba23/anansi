@@ -1,0 +1,188 @@
+#+title: navigisto — Prior art, the FFI boundary, siblings, glossary
+#+subtitle: Sections 15-18 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 15. Prior art, and what to take
+
+| Project | What it is | Take | Do not take |
+|---------+------------+------+-------------|
+| Nyxt | Lisp browser, WebKitGTK/Electron | modes, prompt, commands, hooks, REPL, renderer seam | single in-process engine assumptions |
+| qutebrowser | QtWebEngine, Python config | command/keymap UX, completion, downloads | a config DSL that stops at configuration |
+| luakit | WebKitGTK, Lua | small hackable core, modes | Lua-only extensions, WebKit-only |
+| Vimium / Tridactyl | WebExtension keyboard layers | hint and find UX | being a guest in someone else's browser |
+| Firefox tab groups, Sidebery, Arc | vertical and tree tabs, named groups | indentation, collapse, groups as nodes, tree-follows-opener | tabs as the only layout model; hidden auto-sorting |
+| Emacs EWW | text browser | command model, introspection | rendering text instead of a page |
+| CEF / WebView2 | portable Chromium embeddings | the required engine path | bundling without a security-update plan |
+| WebKitGTK / WKWebView | native WebKit APIs | the supported second engine | making it a build requirement |
+| Servo | Rust engine with an embedding API | the experimental third engine; proves the seam | betting 1.0 on its compatibility |
+| Browsh / Carbonyl | engine rendered to a terminal | proof engines can be reused | frame streaming as the main display path |
+| =lenkesamler= | Scheme bookmark manager: one file, many formats, a dead-link checker | the =dir=/=url= bookmark tree, browser import, the export formats, the check semantics | its CLI as our UI; a second bookmark format |
+| =araneola= | Scheme crawler and sitemap generator | URL canonicalisation, robots.txt, link extraction, the polite crawl loop, the sitemap writer | crawling as a browser feature; ranking pages |
+| =~/Hacking= Rust+Guile projects | vindauga, hittir, lambdock, loka, gagn, skyla, balkr, heill | the libguile boundary, config language, REPL, release ritual (Section 16) | copying their bridge nine times |
+
+The most important thing to take from Nyxt is not its code but the *shape of
+the user-facing system*: a browser whose behaviour is a program you can read,
+change and extend while it runs.  The most important thing to avoid is
+embedding one engine in-process and inheriting its constraints.
+
+* 16. The Rust + Scheme boundary, already paid for
+
+The =~/Hacking= projects (vindauga, hittir, loka, gagn, skyla, balkr, heill,
+gna, kveld, lambdock) each carry a 450-530 line libguile boundary, and the
+differences between those copies are exactly where the bugs live.  navigisto
+extracts one crate, =guile-safe=, and inherits the rules:
+
+1. *Guile is global and thread-affine.*  Initialize once on the main thread,
+   guard with an =AtomicBool=, never call it from a worker; a REPL call that
+   touches the UI marshals to the main loop and returns unspecified.
+2. *Never store an =Scm= in a Rust struct.*  Convert to owned data
+   immediately; protect anything that must outlive the call with
+   =scm_gc_protect_object= and unprotect exactly once on =Drop=.
+3. *Catch every call that can raise.*  =scm_internal_catch= at the boundary;
+   a Scheme exception becomes a =Result= and never unwinds through GTK or
+   Rust.  The message names the offending form.
+4. *Check a public reference before calling it.*  =scm_c_public_ref= can
+   return a false sentinel; verify with =scm_procedure_p= and degrade instead
+   of aborting on the GTK thread.
+5. *Respect the two allocators.*  Guile's =free= and GLib's =g_free= are not
+   interchangeable; convert and free in the same module.
+6. *Bound every walk.*  Config is user input: cap list and alist walks (4096)
+   and reject circular structures.
+7. *Do not confuse =#f= with C's zero.*  Cache the interpreter's true/false
+   values and compare words.
+8. *Accept symbols and strings for names*, and normalise at the boundary.
+9. *Use the UTF-8 API with a length*: =scm_to_utf8_stringn=, not
+   =scm_to_locale_string=.
+10. *Pick one initialization style.*  If the host owns the loop,
+    =scm_init_guile=; if Guile owns it, =scm_boot_guile=.  Never mix.
+11. *One runtime, many modules.*  A runtime belongs to the process; starting
+    a second one to read a second module is a bug.
+12. *Scheme -> Rust* uses =scm_c_define_gsubr= plus =scm_c_resolve_module=
+    and =scm_c_export= (defining without switching modules puts the procedure
+    where nobody finds it), returns the interpreter's unspecified value, and
+    queues any UI work.
+
+Also inherited, not invented: one key-spec table for defaults/validation/
+docs; =--check-config=/=--dump-default-config=/=--print-config=; source-eval
+reload with a file monitor; includes with cycle detection; a Rust fuzzy
+scorer; SXML internal pages; docs from the live module with an
+undocumented-export gate; one =maak.scm= gate and release ritual; real-Guile
+config tests in a single-threaded harness; packaging recipes for
+Guix/Nix/Debian/RPM/Arch/Void/Flatpak.
+
+Do not copy: nine copies of the bridge; defaults in two languages; Guile from
+arbitrary threads; an unprotected =Scm= in a struct; a =longjmp= across FFI;
+allocator roulette; auto-compilation in a packaged app; the working directory
+on the load path; hard-coded Linux paths; Scheme in the frame loop; WebDriver
+as the only engine control plane.
+
+* 17. The two sibling libraries: lenkesamler and araneola
+
+Both are Guile 3, MIT, and already answer questions we would otherwise answer
+twice: what a bookmark tree is and how it round-trips, and how to walk a site
+politely.  navigisto consumes their *modules*, never their command line.
+
+| Module | What we take | Used by | Runs in |
+|--------+--------------+---------+---------|
+| =(lenkesamler prelude)= | =dir=/=url= records, =url-string-with-protocol=, =absolute-url?=, the scheme list | bookmark tree; URL-versus-search in the prompt | core, per command |
+| =(lenkesamler importer)= | =bookmarks-of-import-text= (content sniffing, browser HTML and JSON) | import command, migration from another browser | core, per command |
+| =(lenkesamler renderer scheme)= | writes the bookmarks module back | the canonical bookmark file | core, per command |
+| =(lenkesamler renderer …)= | the export writers (Netscape HTML, XBEL, Org, Markdown, CSV, JSON) | export/share commands | core, per command |
+| =(lenkesamler checker)= | =check-bookmarks= with =#:probe=, and the gone/moved/not-a-page semantics | link-check job, =*Checks*= buffer | job process |
+| =(araneola url)= | =canonical-url=, =normalize-url=, =resolve-uri=, =same-site?= | sibling merge, crawl scope, index keys | core and job |
+| =(araneola robots)= | =parse-robots=, =robots-allowed?=, =robots-crawl-delay=, =robots-sitemaps= | crawl politeness; sitemap discovery | job process |
+| =(araneola html)= | =extract-links-from-sxml=, =page-links=, =noindex-content?= | the crawl frontier | job process |
+| =(araneola http)= | retry, exponential backoff, =Retry-After=, timeouts, size limit | the job's HTTP client | job process |
+| =(araneola sitemap)= | the streaming writer: temporary file, rename, index past 50k | sitemap export | job process |
+| =(araneola araneola)= | =araneola-crawl= | =navigisto crawl= | job process |
+
+Rules:
+
+1. *One wrapper per library.*  =navigisto/internal/lenkesamler.scm= and
+   =navigisto/internal/araneola.scm= are the only modules that import them;
+   the rest of the core talks in navigisto's own records.  Replacing,
+   forking or dropping a library is one file.
+2. *Pinned, not vendored.*  Tags are pinned in =siblings/=, =manifest.scm=,
+   =guix.scm= and the flake; =maak siblings= fails when they disagree, and the
+   upstream tests for the modules we use run in CI.  We do not copy code.
+3. *Their CLIs are not our UI.*  We call modules, never shell out to
+   =lenkesamler= or =araneola= — except the crawl, which is its own process
+   because a crawl is a batch loop by design (ADR-037).
+4. *The bookmark file is theirs.*  We keep the =lenkesamler= shape
+   byte-compatible: =(dir …)= and =(url …)= with =#:name=, =#:added= and
+   =#:tags=, and no navigisto-only keys.  Check results, visit counts and
+   last-seen times are derived state in the index (Section 4.7) and can be
+   rebuilt by re-running the check.  A test runs the real =lenkesamler= over
+   our file.
+5. *The crawl's output is ours.*  =araneola= writes a sitemap; navigisto's
+   outline tree is the richer form and the sitemap is one export of it.
+6. *No silent drift.*  A change we need goes upstream as a PR with a test; if
+   it cannot land, the wrapper adapts and =siblings/README= records why.
+7. *Licences and credit.*  Both are MIT; =siblings/= carries their licence
+   text, =--version= lists them, and the manual credits them.
+
+What we do not take: their option parsing and CLI (ours is the prompt and the
+command registry), their =scriba= logging (we pass the core's logger), their
+thread usage, their assumption that a crawl runs to completion, and their
+single global bookmarks file (ours is per profile and =--bookmarks=
+overrides it).
+
+* 18. Glossary
+
+- *buffer*: a page or browser-owned text; the unit a window shows.
+- *view*: the engine-side object that owns a native view or texture for a
+  buffer.
+- *window* / *frame*: a pane, and the split tree that one tab shows.
+- *tab*: a layout slot holding one frame, with a parent tab or group and a
+  lifecycle state (=live=, =unloaded=, =crashed=).
+- *tab group*: a named, coloured, collapsible interior node of the tab tree;
+  it carries no engine state.
+- *tab tree*: the forest of tabs and groups per workspace, where a tab opened
+  from another is its child.  It is the model behind "tab groups", "vertical
+  tabs" and "tree tabs": one feature, three presentations.
+- *tab strip*: the chrome that renders the tab tree in one of four layouts
+  (horizontal, vertical-left, vertical-right, off).
+- *unloaded tab*: a tab whose view has been destroyed; its buffer, cursor,
+  modes and history are kept and it reloads on activation.
+- *mode*: a composable behaviour attached to a buffer, with keymap, hooks,
+  declared events and capabilities.
+- *command* / *hook* / *prompt*: a named documented operation; a named list of
+  handlers; the incremental completion UI.
+- *core*: the Guile process that owns browser policy.
+- *host*: the Rust process that owns the window, view backends, engines,
+  input, the derived index and IPC.
+- *view backend*: =native=, =texture= or =frame= (Section 3.3).
+- *engine*: Chromium through CEF, WebKit through WebKitGTK/WKWebView, Servo
+  through =libservo=, or the mock test double.
+- *renderer*: the engine-neutral interface; *adapter*: the crate that
+  implements it for one engine.
+- *capability*: a renderer or platform feature that may not exist; the UI
+  negotiates it and tests assert its absence.
+- *policy bundle*: the versioned data compiled from Scheme commands, modes
+  and hooks for the host to execute per event.
+- *key-spec*: one row of the configuration inventory (name, type, default,
+  clamp, docs).
+- *SchemeValue*: the owned Rust enum a Scheme value becomes at the boundary.
+- *tier*: a support level with its own engines, budgets and CI.
+- *visit*: one navigation; a node in the visit tree with a parent, a URL, a
+  canonical URL, a time and a visit count.
+- *visit tree*: the tree of visits (browsing history).  A buffer's back and
+  forward are a cursor over a path in it; a new navigation from an older node
+  adds a branch instead of truncating one.
+- *bookmark tree*: the folder-and-link tree stored as one =lenkesamler=
+  bookmarks file.
+- *outline*: the tree a crawl of one site produces, exportable as a sitemap.
+- *index*: the SQLite database derived from a tree (or from downloads).  It
+  is rebuildable, never the truth, and never queried with SQL from Scheme.
+- *job*: a supervised background child (crawl, link check, import) with its
+  own HTTP client, budget, progress events and cancellation.
+- *sibling library*: =lenkesamler= or =araneola=, consumed through a wrapper
+  in =navigisto/internal/*= and pinned by tag.

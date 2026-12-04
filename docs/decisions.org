@@ -1,0 +1,134 @@
+#+title: navigisto — Risks, open questions, decision log
+#+subtitle: Sections 12-14 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 12. Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|------+------------+--------+------------|
+| CEF OSR/native composition is not fast enough on Linux | medium | high | M0 bake-off over both backends, per-platform default (ADR-034), texture path kept as fallback |
+| CEF bundle size, updates and CVEs | high | high | pin a release, automate the bump, treat security updates as release work, no engine fork |
+| CEF sandbox/helper packaging | medium | high | ship helper binaries and resources, test the sandbox on each OS, never disable it |
+| WebView2 vs CEF divergence on Windows | medium | medium | one adapter interface, one capability table, the M11 spike picks the default |
+| Servo API instability and web compatibility | high | medium | pin a version, isolate in its own crate, experimental label, no release dependency |
+| WebKit API gaps and no Windows | medium | medium | optional engine, capability probe, documented absence |
+| Scope creep toward reimplementing Nyxt | high | high | non-goals, milestone exit criteria, delete features that need a custom renderer |
+| Guile GC/latency in the core | medium | medium | core out of the hot path, benchmark, SBCL escape hatch |
+| Native chrome IME/a11y gaps | medium | medium | native chrome first, page chrome as fallback, CJK IME tests |
+| Security regression in the bridge | medium | high | typed allowlist, fuzzing, threat-model review, no sandbox bypass |
+| Engine version drift | high | medium | probe at startup, pinned versions, CI matrix, user-visible doctor |
+| Packaging engines is fragile | medium | medium | pinned dependencies, no fork, packaging CI per tier |
+| Windows Scheme runtime | medium | medium | core is a separate process: Guile/MSYS2 or an alternate runtime behind the IPC |
+| Signing and CI cost | high | medium | automate, allow unsigned local builds, native runners |
+| Coupling to a sibling library's changing API | medium | medium | pinned tags, one wrapper module per library, upstream tests in CI, a PR upstream instead of a local fork |
+| Index and s-expression drift | medium | high | the index is rebuildable and the round trip is a test; rebuild is the only file-to-index path; =--doctor= reports divergence |
+| A crawl looks like abuse or hammers a host | medium | high | robots.txt, crawl delay, URL/depth/time budgets, one job per site, a user agent with a contact URL, opt-in only |
+| The visit tree grows without bound | high | medium | retention job (age, depth, per-buffer cap), sibling merge with a visit count, long tail lives only in the index |
+| Many live tabs exhaust memory | high | high | unload policy (idle time, per-workspace cap), visible state in the strip, memory budget for 100 unloaded tabs, lazy session restore |
+| The tab tree confuses users | medium | medium | new-tab policy documented and per-variable, horizontal strip flattens the tree, keyboard-first commands, prompt shows the group path |
+| Hidden views keep GPU resources | medium | medium | =view.suspend= releases the surface; only the visible tab of a frame is attached |
+
+* 13. Open questions and spikes
+
+M0 questions must be answered before the architecture is frozen.
+
+1. *CEF on Linux*: is the native child view or OSR composition fast enough
+   (video, scroll, HiDPI) and which is the default per platform?  (ADR-034)
+2. *CEF embedding model*: in-process shim or helper process with a shared
+   texture, for sandboxing, crash isolation and packaging?
+3. *CEF updates*: cadence, CVE handling, helper-binary and resource shipping.
+4. *Input and IME*: does the chosen backend receive CJK preedit/commit
+   correctly, and how does focus move between chrome and the engine view?
+5. *Media*: hardware decode and video overlays in native CEF, CEF OSR and
+   (later) WebKit and Servo; what falls back to software?
+6. *Guile vs SBCL*: same conformance suite and event-throughput benchmark
+   (ADR-003).
+7. *Process model*: one CEF browser per profile with request contexts, or one
+   per view?  Measure memory, startup and crash isolation (ADR-009).
+8. *Chrome backend*: native or page per tier, against input-latency, IME and
+   a11y budgets (ADR-008/ADR-024).
+9. *Downloads*: CEF download handlers vs filesystem watching.
+10. *Packaging*: what CEF, Guile, GTK and WebKit need in one store path, and
+    is the host reproducibly buildable?
+11. *WebKit embedding* (M9): in-process widget or helper process; WKWebView
+    fit on macOS.
+12. *Servo* (M12): which version to pin, how it renders and what it exposes.
+13. *Windows runtime* (M11): Guile on MSYS2/MinGW or an alternate Scheme core.
+14. *Signing and updates* (M10/M11): codesign/notarize and
+    Authenticode/MSIX requirements, update channel.
+15. *Retention defaults* (M4): what age, depth and per-buffer cap keep the
+    visit tree useful without unbounded growth, and what "keep leaves" means
+    for a branch-heavy tree?
+16. *How much tree is hot* (M4): the whole session, the last N nodes, or
+    whatever the cursor can reach, paged from the index?
+17. *Job isolation* (M3/M6): one process per job, or a small pool shared by
+    crawl and link check?  What does a crawl cost in memory at 50k URLs?
+18. *Bookmark metadata* (M4): check results and visit counts live in the
+    index only (proposed) or in the file?  What does an index rebuild cost the
+    user?
+19. *Upstream changes* (M4): which small changes we need from =lenkesamler=
+    and =araneola= (a pluggable probe is already there; progress callbacks and
+    a logger parameter are not) land upstream, and which stay in the wrapper?
+20. *New-tab policy* (M1): is =child= the right default for =target=_blank=
+    in all three engines, and how does a page that opens six tabs at once
+    behave with it?  What does =noopener= change?
+21. *Unload thresholds* (M1/M7): idle time, per-workspace cap, and whether a
+    pinned or audibly playing tab is ever unloaded.
+22. *Group scope* (M2): are groups per workspace or global, and what happens
+    to a group when its last tab closes?
+23. *Tree in a horizontal strip* (M2): indentation, a breadcrumb of ancestry,
+    or a flat strip with the tree only in the prompt?
+
+* 14. Decision log
+
+ADRs live in =docs/adr/= once the repository grows; this is the seed.
+Withdrawn: ADR-002, ADR-012, ADR-022, ADR-031 (nested compositor and the
+surface backend) and ADR-033 (Gecko) are retired, not revisited.
+
+| ID | Decision | Status | Revisit |
+|----+----------+--------+---------|
+| ADR-001 | The engine renders; no HTML/CSS/reader in the browser | accepted | never |
+| ADR-003 | The core is Guile 3 in a separate process | proposed | M0 benchmark vs SBCL; M11 Windows runtime |
+| ADR-004 | Host-compiled keymap and direct input routing | accepted | if modes need per-key Lisp |
+| ADR-005 | Chromium via CEF/WebView2, WebKit via native APIs, Servo via =libservo=; no common protocol below our interface | accepted | if an engine's gaps grow |
+| ADR-006 | Storage: trees (visits, bookmarks, outlines) are s-expressions owned by the core; SQLite is a rebuildable index owned by the host (amended by ADR-035) | accepted | ADR-035 |
+| ADR-007 | Configuration is Scheme; modes declare capabilities | accepted | never |
+| ADR-008 | Chrome is declarative state with native and page renderers; Linux starts native | proposed | M10 page backend |
+| ADR-009 | One CEF browser per profile with request contexts; one view per buffer | proposed | M0 memory spike |
+| ADR-010 | Chrome state is a diff, not a draw list | accepted | never |
+| ADR-011 | Reader mode is a content script plus engine rendering | accepted | never |
+| ADR-013 | WebKit is a native view (WebKitGTK, WKWebView), optionally behind a helper | proposed | M9/M10 spike |
+| ADR-014 | Servo is an experimental =libservo= embedding, not a release dependency | proposed | M12 |
+| ADR-015 | The libguile boundary is audited and small: no =Scm= in Rust structs, roots protected, every call caught | accepted | never |
+| ADR-016 | One key-spec table is the source of defaults, validation names, starter config and docs | accepted | never |
+| ADR-017 | Large prompt sources are ranked in Rust (fuzzy, debounced, top-N); the core owns sources and actions | accepted | if ranking needs Lisp |
+| ADR-018 | The REPL is an opt-in socket server; UI calls from its thread marshal to the main loop | accepted | never |
+| ADR-019 | Config reload re-evaluates source, resets the module, preserves session state | accepted | never |
+| ADR-020 | Chromium, WebKit and Servo behind one interface; engine-specific code only in adapters | accepted | if the interface leaks |
+| ADR-021 | The core is OS-neutral; OS code lives only in =platform/*=, =view/*= and engine adapters | accepted | never; lint-enforced |
+| ADR-023 | Engine availability is per platform and honest: Chromium required, WebKit supported, Servo experimental | accepted | a new engine needs this ADR reopened |
+| ADR-024 | Chrome has native and page backends; page is the cross-platform path | proposed | M10/M11 latency and security spike |
+| ADR-025 | The Scheme core is replaceable behind the IPC; Guile first | proposed | M11 packaging spike |
+| ADR-026 | A platform port includes packaging, signing and CI, not just a build | accepted | never |
+| ADR-027 | Scheme compiles policy into a versioned bundle; the host executes data, not Lisp, per event | accepted | if a mode needs per-event Scheme |
+| ADR-028 | The three paths have separate budgets and no feature may cross them | accepted | never |
+| ADR-029 | Budgets are per tier and per view backend | accepted | never |
+| ADR-030 | Chromium is required; CEF is the portable embedding, WebView2 an optional Windows path | accepted | M11 spike |
+| ADR-032 | Servo is the experimental open engine; never a release gate | accepted | M12 |
+| ADR-034 | Display backends are native and texture only, with frame for tests; the chosen default is per platform and measured | proposed | M0 bake-off |
+| ADR-035 | Visits, bookmarks and site outlines are trees; the canonical form is a versioned s-expression and SQLite is a rebuildable index of it | accepted | if 1M-node indexing needs a different store |
+| ADR-036 | =lenkesamler= and =araneola= are consumed as pinned Guile libraries behind =navigisto/internal/*= wrappers; the bookmark file keeps the =lenkesamler= shape byte-compatible | accepted | if a library stops being maintained; the wrapper is the seam |
+| ADR-037 | Background network work (crawl, link check) runs in supervised job processes with their own HTTP client and budgets, never through an engine, the profile or the core loop | accepted | if a job ever needs profile cookies (it must not) |
+| ADR-038 | Tabs are layout slots: a workspace holds a tab forest, a tab holds one frame, a frame holds windows, so a split lives inside a tab and a tab switch destroys no layout | accepted | if tabs and frames ever need separating |
+| ADR-039 | The tab forest is the tab tree: a tab opened from a tab is its child, groups are interior nodes, and new tabs land as children by default (=open-new-tab-policy=) | proposed | M1/M2 UX spike; revisit if a site's popup storms make it wrong |
+| ADR-040 | The tab strip has four layouts (horizontal, vertical-left, vertical-right, off) drawn from the same declarative chrome state; unloading (=view.suspend=) is the memory policy | accepted | M2 strip spike; M7 memory numbers |
+| ADR-041 | The CEF distribution is a checksum-pinned release artefact, fetched by packaging and named by =NAVIGISTO_CEF= in a source checkout; the adapter is not built without it and the sandbox is never disabled to make it work (=docs/adr/041-cef-distribution.md=) | proposed | M0-06 / M8-01, with ADR-009 and ADR-030 |
+| ADR-042 | The thread that initialises CEF is the host's main thread, and serve mode runs a current-thread runtime on it, so no engine call crosses a thread the adapter did not start on (=docs/adr/042-cef-thread-owns-the-main-loop.md=) | proposed | if a toolkit loop demands the main thread (M1/M8) |

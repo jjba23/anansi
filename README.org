@@ -1,228 +1,276 @@
 #+title: navigisto
 #+subtitle: a keyboard-driven, hackable browser that lets a real engine render and keeps Lisp in charge
-#+author: Josep Bigorra
-#+options: toc:3 num:nil
+#+author: Josep Bigorra <jjbigorra@gmail.com>
+#+options: toc:2 num:nil
 #+startup: overview
 
-This README is the design *and* the implementation plan.  Section 11 is the
-work breakdown: every task has a stable id and the module it touches, and
-either a "done when" test or the milestone's exit criteria that prove it
-finished.  If code and this document disagree, the document is wrong: fix it
-in the same pull request.
+[[https://img.shields.io/badge/version-0.2.0-blue.svg][version]]
+[[https://img.shields.io/badge/license-MIT-green.svg][license]]
+[[https://img.shields.io/badge/Guile-3-ffcc00.svg][Guile 3]]
+[[https://img.shields.io/badge/Rust-2024%20edition-dea584.svg][Rust]]
+[[https://img.shields.io/badge/status-experimental-orange.svg][status]]
+[[https://img.shields.io/badge/gate-maak%20ci-success.svg][gate]]
 
-This checkout is tagged =v0.2.0=, an experimental snapshot: the tree is still
-experimenting, so its older tags were removed and one was set.  The revision
-numbers in this paragraph are the *design's* own, and the release line at the end
-names the plan; neither is a git tag.  Code, =Cargo.toml=, the core's
-=navigisto-version= and the tag agree on =0.2.0=.
+*A browser you operate, not one you point at.*  navigisto puts a real rendering
+engine behind an Emacs-shaped command loop: Chromium renders the page, and Guile
+Scheme owns everything you can change — buffers, windows, tabs, commands, keys,
+history, bookmarks, and the session itself.
 
-Revision =0.5.3= makes history and bookmarks *trees* (canonical
-s-expression, SQLite as a rebuildable index) and consumes the two sibling
-Guile projects =lenkesamler= (bookmarks) and =araneola= (crawl, robots, URL
-canonicalisation) as pinned libraries instead of reimplementing them.
-Revision =0.5.2= dropped Gecko and the nested compositor, reduced Ladybird to
-one sentence, and turned the milestones into task lists.
+> The engine renders.  Lisp decides.  Nothing in the frame loop waits on Lisp.
 
-* 1. What we are building
+**In a hurry?** Jump to the [[*Quick start][quick start]] below, or run
+=maak browse= from the tree's own shell and watch Hacker News load in real
+Chromium, through the whole pipeline, in about a minute.
 
-navigisto is a keyboard-driven browser for people who want to *operate* the
-web.  A real engine renders the page: CSS, JavaScript, media and GPU
-compositing are the engine's job, not ours.  A Guile 3 core owns browser
-policy: buffers, windows, frames, modes, commands, hooks, prompts, history,
-bookmarks, sessions, permissions, and a live REPL.  A Rust host owns the
-platform: one window, embedded engine views, input routing, engine
-supervision, SQLite, and the IPC that keeps the two worlds apart.  Nothing in
-the frame loop waits on Lisp, and nothing in the browser parses HTML.
+* What is navigisto?
 
-** 1.1 The engine portfolio (fixed for 1.0)
+navigisto is a keyboard-driven web browser with an unusual division of labour:
 
-| Engine | Embedding | Status | Milestone |
-|--------+-----------+--------+-----------|
-| Chromium | CEF (WebView2 optional on Windows) | *required*: a tier is not finished until Chromium works on it | M0 |
-| WebKit | WebKitGTK / WKWebView native APIs | *supported* second engine; absent on Windows | M9 (Linux), M10 (macOS) |
-| Servo | =libservo= | *experimental*: runtime-detected, version-pinned, never a release gate | M12 (post-1.3) |
-| mock | in-process scripted double | test double only | M0 |
+- a *Rust host* owns the platform: the window, the embedded engine, input
+  routing, sandboxing, the derived SQLite index, and the socket between the two
+  halves;
+- a *Guile 3 core* — a separate process — owns browser *policy*: buffers,
+  windows, frames, tabs, workspaces, modes, commands, hooks, prompts, history,
+  bookmarks, sessions, and a live REPL;
+- a *real engine* renders the web.  No HTML parser, no CSS engine, no text
+  layout, no compositor of our own.
 
-Hard constraints:
+The split is not decoration.  It means the core can be reloaded from source
+without the window disappearing, a mode is a file you can read and rewrite while
+the browser runs, and the fast paths — typing, scrolling, video, pointer input —
+never cross into Lisp at all.
 
-- *Chromium ships with us.*  A pinned CEF distribution and its helper
-  binaries are a release dependency; Chromium security updates are release
-  work, not an afterthought.  The CEF sandbox is never disabled.
-- *No nested Wayland compositor, ever.*  The display architecture is a
-  single host window holding platform views (a native engine child view, or a
-  GPU texture the host composites).  We do not run stock Chromium as a
-  Wayland client, and we do not reimplement a compositor to place it.  The
-  engine keeps its own internal compositing inside its own process.
-- *Gecko is out of scope.*  It has no supported desktop embedding API and
-  supporting it would force a second architecture.  Servo occupies the
-  experimental open-engine slot; Gecko is not a fallback and not a "later".
-- *Ladybird* is a distant, unplanned possibility (an external window driven
-  over WebDriver) and gates nothing.
-- *Platform order*: Linux is the 1.0 tier (M0-M8), macOS 1.2 (M10), Windows
-  1.3 (M11), BSD source-build only.  Core, commands, modes and config are
-  identical on every tier.
-- *Sibling Guile libraries are consumed, not copied.*  =lenkesamler= (MIT)
-  supplies the bookmark tree, browser import/export and link checking;
-  =araneola= (MIT) supplies URL canonicalisation, robots.txt, link extraction
-  and the crawl.  Both are pinned by tag, reached only through
-  =navigisto/internal/*= wrappers, and never re-exported by =navigisto/api=.
+**Who it is for:** people who live in Emacs or another Lisp and want the web to
+obey them; people who want to *program* their browser instead of configuring a
+settings page; people who think a browser should be a program, not an appliance.
 
-** 1.2 A session, concretely
+* Status: experimental, and honest about it
 
-- You start =navigisto=.  A window appears in well under a second, before any
-  engine has been asked for a page.
-- =C-x C-f= (or =o=, or a search string) opens a prompt at the bottom with
-  fuzzy completion over history, bookmarks, buffers and engines; =RET= opens
-  the selection.
-- The page renders in the buffer's engine view.  Scrolling, typing into
-  fields, video and canvas behave exactly as in that engine.
-- =f= labels every visible link and button; =s= opens find; =M-x= lists every
-  command with its docstring; =C-h k= says what a key runs.
-- =C-x b= lists buffers, =C-x 2= splits, each pane with its own engine view
-  and mode line.  A mode is a file you can read: it attaches to a buffer,
-  adds keys, and hooks the events it declared.
-- =C-x t 2= opens a tab, =C-x t RET= switches through a prompt that shows the
-  tab's place in the tree, and =C-x t v= moves the strip between the top, the
-  left and the right.  A split lives inside a tab, so switching tabs never
-  throws a layout away; a link opened from a tab becomes its child, which is
-  what the vertical (tree) strip draws.
-- =C-x w= switches workspaces; each holds its own tab forest.  Groups are
-  named, coloured and collapsible nodes of that same forest, so a group and a
-  parent tab are navigated the same way.
-- =C-x C-e= evaluates a form in the running core; the REPL is a socket away;
-  config reloads without restarting the browser and without losing buffers,
-  layout, prompt or scroll positions.
-- Switching a buffer's engine is a command: it reloads the page elsewhere and
-  keeps buffers, modes, history and keys.
-- =C-x h= shows the *visit tree*: what you did from this page, its siblings,
-  and the path back to the root.  Going back and then somewhere else adds a
-  branch instead of erasing one.
-- Bookmarks are a tree of folders and links in one Scheme file that
-  =lenkesamler= reads unchanged; importing a browser export and exporting
-  HTML, XBEL, Org, Markdown, CSV or JSON are commands.
-- =M-x check-bookmarks= and =M-x crawl-site= run as supervised background
-  jobs: dead links get marked, a site's outline is collected, and neither
-  touches the browser's pages or the frame loop.
+This checkout is tagged =v0.2.0=, an experimental snapshot.  The tags were reset
+while the tree is still moving; the plan towards =1.0.0= lives in the
+[[file:docs/milestones.org][milestone list]] and no tag promises anything yet.
 
-*What runs today.*  The skeleton walks: =maak demo= builds the workspace and
-starts the real launcher, which starts the real host and the real Guile core;
-the core opens its start URL through the command registry, the host attaches a
-view to a display backend, the scripted double reports the load, and the core
-applies the events and prints the mode line before quitting with the same
-=quit= command =C-x C-c= will run.  The engine is the scripted double
-(=NAVIGISTO_ENGINE=mock=) because the Chromium adapter is M0-06: what the demo
-proves is the *pipeline* -- handshake, =view.create=, =view.command navigate=,
-=view.load-changed= / =view.title-changed= / =view.url-changed= -- with no
-browser installed and no display.  Beside it, =maak cef= runs the same pipeline with
-the *real* engine: the Chromium adapter attaches a windowless (OSR) view to a real
-browser, the host drives it on the thread that initialised CEF (ADR-042), and the
-core prints the mode line from the events a real page reported --
-=view.load-changed=, =view.url-changed= and =view.title-changed=.  The adapter's own
-probe goes further than the pipeline does today: it evaluates a script, waits for a
-frame, types into a field and plays a generated video, with the CEF sandbox on.
-Nothing above in this section is implemented yet beyond those two paths: everything
-above is what the milestones add to the same three messages.
+**What works today, verified by the tree's own tasks:**
 
-** 1.3 Non-goals
+- the *whole pipeline* — launcher, Rust host, Guile core, IPC handshake,
+  =view.create=, =navigate=, the =view.*= events, a mode line — runs with a
+  scripted engine double and needs no browser, no display and no network
+  (=maak demo=);
+- the *real Chromium adapter* exists: a windowless (OSR) view, CEF's sandbox on,
+  page load, title/URL/load events, script evaluation, frames, and pointer, key,
+  text and IME input (=maak cef=);
+- a real page *through the whole browser*: the core opens a URL, the host drives
+  Chromium, and the core prints its mode line from what the page reported
+  (=maak browse=);
+- the *command registry*, the *key grammar*, the *window/buffer records* and the
+  *event vocabulary* with unit tests at every layer.
 
-- Gecko support, and any design that would need it.
-- A compositor (nested or otherwise), or stock-system-browser-as-primary.
-  Chromium is embedded through CEF; that is what makes it portable.
-- Our own HTML parser, CSS engine, text layout engine or page renderer.
-  Reader and small-web modes are content scripts plus engine rendering.
-- "The same page in every engine."  We normalise browser behaviour, not page
-  pixels.
-- Pixel-identical chrome across platforms.  Same state, different renderers.
-- A terminal renderer, WebExtension compatibility in v1, and any young
-  engine as a 1.0 blocker.
-- Crawling the web, building a search index, or ranking pages.  A crawl is a
-  user-requested walk of one site, for an outline and a sitemap.
-- Scraping page content for display.  The engine renders; background jobs read
-  only what they need (links, robots rules, canonical URLs).
-- A home-grown bookmark or history file format when a sibling project already
-  has one that round-trips.
-- A tab-only UI.  The strip is one presentation of a model that also has
-  buffers, splits and workspaces; no feature may exist *only* in the strip.
-- Automatic tab grouping heuristics.  A mode may group; the browser does not
-  rearrange a user's tabs by itself.
+**What does not exist yet:** there is no visible window, no prompt, no tabs, no
+modes, no history tree, no bookmarks.  Those are designed, not built; each has a
+task id in the [[file:docs/milestones.org][milestones]] and an exit criterion that
+will prove it.  If a sentence in these docs describes something you cannot run,
+it is the plan talking, and the milestone is where it gets its number.
 
-** 1.4 Success criteria for 1.0
+* Features
 
-- Daily driving on Hacker News, GitHub, YouTube, Google Docs (view),
-  Wikipedia, a bank and a webmail: video plays, forms submit, IME works,
-  downloads work, a crashed tab recovers.
-- URL to interactive page: the engine's own first paint plus < 150 ms of
-  browser overhead.  Scrolling and video at the display refresh rate.
-- Chrome input latency p95 < 16 ms; zero Lisp in the frame loop (tracing
-  proves it).
-- A new mode can be written, loaded and tested in under 30 minutes using only
-  this README and the generated API docs.
-- The core can be killed and restarted without losing buffers or windows; an
-  engine can be killed and restarted without losing the browser.
-- Every user-visible behaviour is a command reachable by =M-x=, documented by
-  a docstring, and covered by a test at the right layer.
-- =maak ci= is green on Linux; the portability lint, the capability tests and
-  the performance gates are part of it.
-- The visit tree answers "where did I go from here?" after a day of browsing,
-  and exporting it and re-importing it yields the same tree.
-- 50 tabs across two workspaces, half of them unloaded, survive a restart with
-  their splits, groups, tree order and scroll positions intact.
-- The bookmarks file is read and written by =lenkesamler= unchanged, and a
-  Firefox/Chromium export imports with its folders and tags intact.
+** Today
 
-* 2. Invariants
+- **Real engine, real page.**  Chromium through CEF, sandboxed, rendering into a
+  windowless surface; the host never parses HTML.
+- **Lisp in charge.**  Commands, keymaps, buffers and windows are Scheme values
+  in a separate, restartable process.
+- **No Lisp in the fast path.**  Pointer, wheel, text, IME and unbound keys go
+  straight to the engine; the compiled keymap lives in Rust.
+- **Capabilities, not guesses.**  Every engine and platform feature is reported
+  as =yes=, =negotiated= or =no= *with a reason*, and the tests assert the
+  absence, not just the presence.
+- **One gate.**  =maak ci= formats, lints, documents, builds and tests — and
+  fails on an undocumented command, an OS conditional outside its crate, or a
+  docstring a user cannot read in one line.
+- **A spec that is a living document.**  This README plus =docs/= is the design;
+  when code and spec disagree, both change in the same commit.
 
-Violating one of these is a design bug, not a style issue.
+** Designed (milestone in brackets)**
 
-1. *The engine renders.*  No HTML/CSS parsing or layout outside the engine.
-   The only exception is a test double that replays scripted events.
-2. *No Lisp in the frame loop.*  The view backend never calls the core to
-   draw, route a normal keystroke, or scroll.  The core handles commands and
-   state changes.
-3. *Input has a fast path.*  Pointer, wheel, text, IME and unbound keys go
-   from the view backend to the engine directly.
-4. *One writer per state.*  The core owns browser state; the host owns
-   platform state.  Neither writes the other's.
-5. *No blocking cross-process call on the UI thread.*  Every engine and
-   storage call is asynchronous, with a timeout and a cancellation path.
-6. *Capabilities, not assumptions.*  An engine advertises what it can do; the
-   UI degrades explicitly and tests assert the degradation.
-7. *Security is the engine's.*  Sandbox on, site isolation on, no silent
-   certificate or permission bypass; the bridge is typed and allowlisted.
-8. *Standards before invention.*  CEF/WebKit embedding APIs, SQLite, AT-SPI,
-   XDG portals, WebDriver.  We invent only the browser policy layer.
-9. *Measured or it did not happen.*  Performance budgets are CI gates.
-10. *One public API.*  User code imports =navigisto/api=; internal modules
-    are named internal and may change between minors.
-11. *Policy is compiled, not interpreted per event.*  Scheme produces the
-    policy bundle; the host executes the data.
-12. *Portability is structural.*  No OS conditional outside =platform/=,
-    =view/= and engine adapters.  The lint of M0-04 enforces it over the whole
-    tree, and it reads *conditionals*, not OS *APIs*: two =std::os::unix= uses
-    still live outside those crates -- the socket's mode in =ipc='s transport,
-    and the launcher's own runtime directory -- and each moves out with the task
-    that relocates it rather than being hidden behind an allow-list.
-13. *Trees are the model; indexes are derived.*  Visits, bookmarks and site
-    outlines are trees whose canonical form is an s-expression.  SQLite is a
-    rebuildable index of them: deleting the database must not lose a node.
-14. *Background work never borrows the page.*  A crawl or a link check is a
-    supervised job process with its own HTTP client, user agent and budget.
-    It never drives an engine view, never shares the profile's cookies, never
-    blocks the core loop and never touches the frame path.
+- Prompt with fuzzy completion over history, bookmarks, buffers and engines
+  (=M2=).
+- Modes: files that attach to a buffer, add keys and hook the events they
+  declare (=M3=).
+- Tabs as a *tree*: a tab opened from a tab becomes its child; groups are
+  interior nodes; four strip layouts (=M1–M2=).
+- History and bookmarks as s-expression *trees*, with SQLite as a rebuildable
+  index (=M4=).
+- =C-x h= visit tree, =M-x= with docstrings, =C-h k=, a live REPL (=M1–M3=).
+- A background crawl and link checker that never touch your pages (=M6=).
 
-* 3. Architecture
+* Requirements
 
-** 3.1 The three planes
+| Requirement | Why | Notes |
+|-------------+-----+-------|
+| Linux (tier 1) | the 1.0 platform | Wayland, or X11 with a performance caveat |
+| Rust 1.92+, edition 2024 | the host, the adapter, the tests | =rustup= or the Guix manifest |
+| Guile 3 with =guile-json= | the core | the gate picks an interpreter that can =(use-modules (json))= |
+| A CEF distribution | only for the real engine | fetched and checksum-verified by the =cef= crates; see below |
+| ~3.5 GB of disk | the pinned CEF runtime | not needed for =maak demo= or =maak ci= |
 
-| Plane | Owner | Carries | Never carries |
-|-------+-------+---------+---------------|
-| Render/input | host + engine view | surfaces, pointer/key/text/IME, resize, scale | browser policy, Lisp evaluation |
-| Control | host <-> engine (CEF, WebKit APIs, =libservo=) | navigate, JS, events, network, permissions, downloads, find, screenshots | per-frame compositing |
-| Operate | core (Scheme) <-> host (IPC) | commands, state diffs, events, queries, persistence | per-frame work, page rendering |
+macOS and Windows are [[file:docs/architecture.org][planned ports]] (M10, M11); WebKit (M9) and Servo (M12)
+are post-1.0 engines.  No engine other than Chromium is required to build.
 
-Each plane can fail, restart or be replaced without taking the others down.
+* Install
 
-** 3.2 Processes
+navigisto is not packaged yet, so "install" means "get a checkout to build and
+run".  Two ways:
+
+** With Guix (the environment the gate itself uses)
+
+The tree pins its whole toolchain — Guix, the task runner =maak=, the Scheme
+formatter/linter =sift= and the test framework =veritas= — in =channels.scm=
+and =manifest.scm=:
+
+#+begin_src shell
+git clone https://github.com/jjba23/navigisto
+cd navigisto
+guix time-machine --channels=channels.scm -- shell -m manifest.scm
+#+end_src
+
+You are now in a shell where =cargo=, =guile=, =maak=, =sift= and =veritas= are
+the exact versions the project tests against.
+
+** With your own toolchain
+
+Any shell with Rust (1.92+), Guile 3 plus =guile-json=, and the three tools above
+works.  The gate asks the interpreter whether it can load =(json)= rather than
+assuming the first =guile= on =PATH= is the right one, and says so if none can.
+
+** Getting a CEF distribution (real Chromium only)
+
+=maak demo= and =maak ci= need no browser at all.  To drive Chromium you need a
+pinned CEF build, which the =cef= crates fetch and verify themselves under the
+cache root you name:
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef   # any directory you own
+#+end_src
+
+The first build downloads the pinned distribution (~340 MB compressed), verifies
+its digest, and copies the runtime files beside the binaries.  Where that
+guarantee comes from, why it is not vendored, and what the sandbox needs are all
+in [[file:docs/adr/041-cef-distribution.md][ADR-041]].
+
+* Quick start
+
+Three commands, in increasing order of "wow".  All of them are safe to run in a
+fresh checkout.
+
+** 1. The pipeline, with no browser at all (=maak demo=)
+
+#+begin_src shell
+maak demo
+#+end_src
+
+The real launcher starts the real host and the real Guile core; the core opens a
+URL through its command registry; the host attaches a view to a display backend;
+a scripted engine double reports the load; the core applies the events, prints
+its mode line, and quits with the same =quit= command =C-x C-c= will run.
+
+#+begin_src text
+navigisto-host: listening on …/reports/demo/runtime/navigisto.sock
+navigisto-host: core connected (navigisto-core 0.2.0)
+navigisto-host: engine mock attached
+navigisto: opening https://example.org/
+navigisto-host: view.create v1 attached
+navigisto: view.url-changed v1 https://example.org/
+navigisto: view.title-changed v1 "https://example.org/"
+navigisto: view.load-changed v1 finished https://example.org/
+navigisto: mode-line b1  [https://example.org/]  https://example.org/  finished  chromium
+#+end_src
+
+(The mode line says =chromium= because it is built from what the *core* recorded:
+the engine it asked for.  The host's own line, =engine mock attached=, is what is
+actually serving the view — the host chooses the renderer, and =view.create=
+does not yet tell the core which one it chose.)
+
+** 2. The real engine, on a real page (=maak cef=)
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak cef
+#+end_src
+
+Two runs in one: the adapter's own probe (load, title, URL, evaluate, a frame,
+pointer/key/text/IME into a real field, and a generated video reaching
+=readyState= 4), then the whole pipeline with Chromium and a =data:= URL.
+
+** 3. Visit a page (=maak browse=)
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak browse                              # Hacker News
+NAVIGISTO_URL=https://example.org maak browse
+#+end_src
+
+Real Chromium, the real core, and the core's mode line built from what the page
+reported:
+
+#+begin_src text
+navigisto: view.title-changed v1 "Hacker News"
+navigisto: view.load-changed v1 finished https://news.ycombinator.com/
+navigisto: mode-line b1  [Hacker News]  https://news.ycombinator.com/  finished  chromium
+#+end_src
+
+There is no window yet, so the visit ends when the page settles.  What you are
+watching is the engine, the IPC and the core — the browser's skeleton, walking.
+
+* Configuration
+
+Today everything is an environment variable, and every one of them is set by the
+launcher for its children unless you override it:
+
+| Variable | Meaning | Default |
+|----------+---------+---------|
+| =NAVIGISTO_ENGINE= | which engine the host drives | =chromium= (=mock= for the double) |
+| =NAVIGISTO_OPEN_URL= | the page the core opens at start | unset: no page |
+| =NAVIGISTO_CEF= | cache root the CEF bindings fetch into | unset: no Chromium |
+| =NAVIGISTO_CACHE_DIR= | where the browser profile lives | a directory under the temp dir |
+| =NAVIGISTO_GUILE= | interpreter that runs the core | =guile= |
+| =NAVIGISTO_CORE_DIR= | the core's load path | =core= |
+| =NAVIGISTO_HOST= | the host binary | the one beside the launcher |
+| =NAVIGISTO_RUNTIME_DIR= | socket directory (0700) | =$XDG_RUNTIME_DIR/navigisto= or a temp dir |
+| =NAVIGISTO_IPC_SOCKET=, =NAVIGISTO_IPC_TOKEN= | set by the launcher for the two children | — |
+| =NAVIGISTO_URL= | the page =maak browse= visits | Hacker News |
+
+Browser *policy* becomes a Scheme file at M3-04: one key table that is the
+inventory of every setting, its default, its validation and its documentation.
+The shape is described in [[file:docs/core.org][the core]]; =--check-config=,
+=--print-config= and =--dump-default-config= are what will prove it.
+
+* Using it from Scheme
+
+The core's public surface is =navigisto/api= — one import, and everything else is
+internal and may move between minors.  The command registry is real today:
+
+#+begin_src scheme
+(use-modules (navigisto api))
+
+(define-command registry 'open-url '(url)
+  "Open URL in the current buffer."
+  (lambda (url) (open-url session url)))
+
+(define-command registry 'quit '()
+  "Close the session."
+  quit-session)
+#+end_src
+
+A command carries its name, its argument kinds, its docstring and its
+implementation in one place, so =M-x=, =C-h f=, completion and the generated
+documentation all read the *same* registry.  A command without a docstring fails
+the gate — that is a promise with a test, not a style rule.
+
+The full object model, modes, hooks, prompts, trees and the REPL are in
+[[file:docs/core.org][the core]] chapter; a hands-on walkthrough is in the
+[[file:docs/manual.org][manual]].
+
+* Architecture at a glance
 
 #+begin_example
 navigisto                launcher: paths, env, engine probe, restart policy
@@ -232,1769 +280,121 @@ navigisto                launcher: paths, env, engine probe, restart policy
 ├── navigisto-host       Rust: window, view backends, input router, compiled
 │   │                    keymap, engine supervisor, IPC server, derived SQLite
 │   │                    index, downloads, permissions, a11y export.
-│   ├── platform-linux   paths, clipboard, IME, notifications, menus,
-│   │                    URL scheme, single instance, signing hooks
-│   ├── platform-macos   (M10)   ├── platform-windows  (M11)
+│   ├── platform-linux   paths, clipboard, IME, notifications, menus
 │   ├── view-native      CEF child view, WebKitGTK, WKWebView
 │   ├── view-texture     CEF OSR, Servo texture, WebView2 visual
 │   ├── view-frame       CDP screencast / screenshots (CI, SSH)
-│   ├── chrome-native    GTK 4 chrome (Linux default)
-│   ├── chrome-page      navigisto:ui chrome rendered by an engine
+│   ├── chrome-*         GTK 4 chrome, page chrome, headless chrome
 │   ├── input            pointer/key/wheel/IME routing, keymap snapshot
-│   ├── engine-chromium-cef  CEF adapter (required); starts CEF's browser,
-│   │                    renderer, GPU and utility processes
-│   ├── engine-webview2      WebView2 on Windows (optional)
-│   ├── engine-webkit        WebKitGTK/WKWebView adapter (M9/M10)
-│   ├── engine-servo         libservo adapter (M12)
+│   ├── engine-chromium-cef   the required engine adapter (M0-06)
 │   ├── store            derived SQLite index: visits, bookmarks, outlines
-│   ├── jobs             spawns and supervises the job children below
+│   ├── jobs             spawns and supervises the job children
 │   └── ipc              protocol types + codec
-└── jobs (on demand)     navigisto crawl | check-bookmarks | import-history:
-                         supervised Guile children.  Own HTTP client, own user
-                         agent, no cookies, no engine, cancellable by signal.
+└── jobs (on demand)     navigisto crawl | check-bookmarks | import-history
 #+end_example
 
-Why two processes: the core can crash or be reloaded from source without the
-window disappearing, Guile's GC never pauses a view, native chrome gets the
-platform's text shaping and accessibility, and each side is replaceable
-(SBCL core, headless host for tests).  The cost is IPC latency, which is
-acceptable because *commands are human-scale*: normal typing never crosses
-into Lisp.
+Three planes, and every event belongs to exactly one of them: *render/input*
+(host + engine), *control* (host ↔ engine) and *operate* (core ↔ host).  Each can
+fail, restart or be replaced without taking the others down.
 
-An engine is not a branch in the core.  It is a process plus an adapter that
-implements the renderer interface; adding one adds a crate and a capability
-table, not a condition in =buffer-load=.
+The invariants that make this hold — fourteen of them, including *no Lisp in the
+frame loop* and *one writer per state* — are in
+[[file:docs/architecture.org][architecture and invariants]], along with the
+process model, the display backends, the chrome model, the platform tiers and the
+engine capability matrix.
 
-** 3.3 Display backends
+* Documentation map
 
-| Backend | Where | How | Performance |
-|---------+-------+-----+-------------|
-| =native= | all | CEF child view, WebKitGTK widget, WKWebView view: the engine owns its GPU surface | best |
-| =texture= | all | host owns the window; engine renders into a GPU texture (CEF OSR, Servo, WebView2 visual) | good |
-| =frame= | CI/SSH/fallback | headless engine, CDP screencast or screenshots | functional only |
+The spec is this README plus =docs/=; section numbers are stable, because the
+source tree cites them ("README.org, Section 5.3" means the IPC subsection,
+wherever it lives).  Start where your question is:
 
-A =ViewBackend= contract: attach/destroy a view and its engine; present a
-frame at a rectangle, scale and damage; resize and focus a view; forward native
-input or, for =frame=, send it through the engine's input protocol; poll the
-events the engine produced; and report what the backend itself can do -- GPU
-import, overlays, video, HDR, a11y, damage rectangles, per-view scale, and
-whether input has to travel through the engine's own input API.  A capability is
-answered `yes`, `negotiated` or `no` with a reason, never left implicit, so a
-caller can see what is absent instead of discovering it at run time.  =native=
-is the default; =texture= is the portable fallback; =frame= is for tests and
-remote use.  The core sees a view and a capability set, nothing else.
+| Section | File | Answers |
+|---------+------+---------|
+| 1 | [[file:docs/design.org][design.org]] | what we are building, for whom, non-goals, success criteria, engines |
+| 2–3 | [[file:docs/architecture.org][architecture.org]] | the fourteen invariants, planes, processes, display, chrome, tiers |
+| 4 | [[file:docs/core.org][core.org]] | the Guile core: object model, event loop, config, trees, tabs, REPL |
+| 5–6 | [[file:docs/host.org][host.org]] | the Rust host, IPC, key routing, and the engine layer |
+| 7–9 | [[file:docs/quality.org][quality.org]] | performance budgets, security and privacy, testing and CI |
+| 10 | [[file:docs/repository.org][repository.org]] | repository layout and the task runner |
+| 11 | [[file:docs/milestones.org][milestones.org]] | every task id, its module and its "done when" |
+| 12–14 | [[file:docs/decisions.org][decisions.org]] | risks, open questions, the decision log (ADRs) |
+| 15–18 | [[file:docs/background.org][background.org]] | prior art, the Rust+Scheme boundary, the sibling libraries, glossary |
+| — | [[file:docs/manual.org][manual.org]] | install, run, configure, troubleshoot |
+| — | [[file:docs/hacking.org][hacking.org]] | the gate, the conventions, your first patch |
+| — | [[file:docs/adr/][docs/adr]] | the decision records, one file each |
+| — | =scripts/=, =protocol/schema.json= | the gate's own tooling and the wire contract |
 
-** 3.4 Chrome: one state, three renderers
-
-In M0 the walking skeleton's mode line is composed in the chrome crate from the
-facts the host already has (the URL, the title and the load state the view
-events carried), because the core sends no chrome rows yet; the authority moves
-to the core, where this section puts it, with the chrome message that arrives
-beside modes and prompts (M1/M3).  The renderer does not change when it does:
-the state is the same shape either way.
-
-Chrome is not a toolkit.  It is a declarative tree from the core: rows of
-text and spans, mode lines, echo area, prompt list, hint badges, and the tab
-strip in any of its four layouts (horizontal, vertical-left, vertical-right,
-off), including group headers, tree indentation and collapse triangles.
-A =ChromeBackend= draws it.
-
-| Backend | Where | Why |
-|---------+-------+-----|
-| =native= | GTK 4 in the host window (Linux, M1) | best IME/a11y, works with no engine loaded |
-| =page= | any engine: a =navigisto:ui= HTML page from Scheme/SXML | portable and hackable; the cross-platform path for macOS/Windows |
-| =headless= | tests | deterministic, no display |
-
-The chrome page is a page, but it lives in a separate engine context and
-origin with a typed, allowlisted bridge: web content cannot reach the core
-and the chrome page cannot navigate the browser.
-
-*The tab strip is chrome geometry.*  In =horizontal= it is a row of the chrome
-area; in the vertical layouts it is a resizable column and the content region
-is what remains.  The core sends rows, spans, indentation depth, group headers,
-group colours and collapse state; the host places views in the resulting
-rectangle and routes input.  Collapsing a node hides views and destroys
-nothing: a live hidden tab keeps its engine view, an unloaded one releases it.
-Drag and drop (reorder, re-parent, drop into a group) is a host gesture that
-becomes a core command, and every such command is also bound to a key, because
-the strip is never the only way to do it.  The strip is exposed to
-accessibility as a tab list with selected and expanded state, never as a
-canvas.
-
-** 3.5 Platform model and tiers
-
-- =platform-linux=, =platform-macos=, =platform-windows= implement one
-  trait: paths, clipboard, IME, notifications, menus, URL scheme, single
-  instance, file dialogs, fonts, dark mode, power events, signing hooks.
-- A missing service is a runtime error with a reason, reported by
-  =--doctor=, never emulated by a different service with different semantics.
-- Core/host protocol is OS-neutral: newline-delimited JSON, UTF-8, explicit
-  paths, no pointer-sized fields.
-
-| Tier | Platform | Engines | Milestone |
-|------+----------+---------+-----------|
-| 1 | Linux (Wayland; X11 supported with a performance caveat) | Chromium (CEF); WebKit (1.1); Servo experimental | 1.0 |
-| 2 | macOS | Chromium (CEF), WebKit (WKWebView); Servo experimental | 1.2 |
-| 3 | Windows | Chromium (CEF, WebView2 optional); no WebKit; Servo experimental | 1.3 |
-| 4 | BSD | whatever builds | source build |
-
-A port is accepted only when the platform crate has a test per service, the
-view backends present/resize/scale, an engine is discovered and supervised,
-the chrome backend renders the same declarative state, packaging and signing
-exist, CI runs, and the conformance suite passes.
-
-** 3.6 Engine capability matrix
-
-| Capability | Chromium (CEF) | WebKit | Servo |
-|------------+----------------+--------+-------|
-| create/destroy view | yes | yes | yes |
-| navigate/reload/stop/back/forward | yes | yes | yes |
-| URL/title/load events | yes | yes | yes |
-| evaluate script, preload scripts | yes | yes | yes |
-| inject CSS | yes | yes | yes |
-| find with match count | yes | native | partial |
-| zoom / viewport / device scale | yes | yes | partial |
-| request blocking / header rewrite | request interception | content filters | network hooks |
-| downloads | handler | native | partial |
-| permissions | yes | native | partial |
-| cookies / clear storage / proxy | request contexts | data manager | partial |
-| print / PDF / screenshot | yes | yes | partial |
-| devtools | CEF window | Web Inspector | no |
-| accessibility tree | yes | yes | partial |
-
-Everything outside this table is optional and negotiated.  An unsupported
-command fails with a reason and a test, never a crash.  Capabilities are per
-engine *version* and are probed at startup, not assumed.
-
-* 4. The core (Guile 3)
-
-** 4.1 Why Guile, and what would change the decision
-
-- Guile 3 has a JIT, cheap FFI, a real module system, good Unicode, and a
-  Guix packaging story (the primary target).
-- The core is a separate process, so the runtime is reversible.  A
-  conformance suite (commands, modes, prompt, hooks, IPC) must pass on any
-  candidate; SBCL is benchmarked against the same suite in the M0 spike
-  (ADR-003).
-- The public API is Scheme and does not change if the runtime does.  On
-  Windows, Guile (MSYS2/MinGW) or an alternate Scheme core sits behind the
-  same IPC (ADR-025).
-
-** 4.2 Object model
-
-- =buffer=: id, URL, title, load state, engine, view handle, modes, keymaps,
-  a cursor into the visit tree, session data, buffer-local variables.
-- =window=: a pane showing one buffer, plus focus and scroll anchor.
-- =frame=: the split tree (leaf/split) that one tab shows; the host renders it.
-- =tab=: a layout slot holding one frame, with a parent tab or group, a
-  lifecycle state, pinning and muting (Section 4.6).
-- =tab-group=: a named, coloured, collapsible interior node of the tab tree.
-- =workspace=: one tab forest plus its own strip layout.
-- =mode=: a class with slots, =enable=/=disable= generics, a keymap, declared
-  events and declared capabilities.  Modes compose in priority order;
-  =describe-mode= reports conflicts.
-- =command=: name, argument spec, docstring, interactive spec,
-  implementation.  One registry powers =M-x=, completion, =describe-*= and
-  generated docs.
-- =hook=: named, ordered, error-isolated handlers with a policy for aborting.
-- =prompt=: synchronous or asynchronous sources, filter, actions,
-  attributes, multi-selection, preview.
-- =visit=: one navigation node (id, parent, URL, canonical URL, title, time,
-  engine, visit count).  A buffer's back/forward is a cursor over a path in
-  the visit tree (Section 4.5).
-- =bookmark=: a folder or a link node in the =lenkesamler= shape; the
-  bookmarks are one tree, stored as one Scheme file.
-- =outline=: the tree one site's crawl produces, offered to prompts and
-  exportable as a sitemap.
-- =job=: a supervised background child (crawl, link check, history import)
-  with a budget, progress events and a cancellation path.
-
-Sketch only; names will change:
-
-#+begin_scheme
-(define-command open-url (url)
-  "Open URL in the current buffer."
-  (interactive (list (prompt :url "Open URL")))
-  (buffer-load (current-buffer) url))
-
-(define-mode blocklist-mode (base-mode)
-  "Block network requests matching RULES."
-  ((rules '() :accessor blocklist-rules))
-  (enable-hook
-   (lambda (mode)
-     (view-set-blocklist (buffer-view (mode-buffer mode))
-                         (blocklist-rules mode)))))
-#+end_scheme
-
-** 4.3 Event loop
-
-- One event loop over the host socket, the REPL socket and timers.
-- The core never blocks on an engine: each request returns an id and a
-  promise; replies and engine events arrive as messages.
-- Hooks are dispatched from a queue so a slow hook cannot reorder engine
-  events.  A hook that exceeds its budget is reported and, in strict mode,
-  disabled.
-- Long operations (history import, session restore, a crawl) are chunked,
-  cancellable, and run as a job when they would otherwise block the loop.
-
-** 4.4 Configuration
-
-- *One key table is the inventory.*  A key-spec (Scheme name, type, default,
-  clamp, documentation) is the single source of defaults, validation names,
-  the starter config, completion choices and the manual.  Adding a key edits
-  one place.
-- *Scheme validates; Rust fills defaults.*  The config module accepts the
-  keys it knows, keeps unknown keys as diagnostics rather than errors,
-  normalises ='dark= and ="dark"=, and returns what the file *said*.  The
-  Rust decoder owns the defaults, so each default has exactly one home.
-- *=navigisto!= composes.*  Repeated calls overlay, last write wins.
-  =(navigisto-include "fragment.scm")= resolves relative to the including
-  file and refuses cycles; =#:allow-other-keys= keeps a newer file loadable.
-- *Reload is source evaluation, not =load=.*  Guile's =load= caches compiled
-  copies by a one-second timestamp.  The core reads the file, resets the
-  config module, sets the config path for includes, evaluates the source, and
-  swaps settings only on success.  A failed reload keeps the old
-  configuration and names the form that raised.
-- *Reload preserves the session.*  Buffers, windows, scroll positions, the
-  open prompt and history stay; only policy changes.  A file monitor on the
-  file (not its directory) triggers a debounced reload.
-- *Diagnostics are a feature.*  =--check-config= prints findings and exits
-  non-zero; =--dump-default-config= writes a starter file from the key table;
-  =--print-config= prints resolved values; =*Messages*= shows the same.
-- *Paths are a capability.*  Config/data/cache/runtime dirs come from the
-  platform crate's path rules -- the launcher still resolves its own runtime
-  directory by the same three rules until the task that moves it onto the
-  platform crate lands -- and =--config= and =--data-dir= override.  No
-  =/usr/share= literal and no home-directory guess anywhere in the core.
-- *The running image is the documentation.*  =C-h f=, =C-h k=, =C-h m= and
-  =describe-variable= read docstrings from the live module; =docs/api= is
-  generated from the live module, never parsed from source text.
-
-** 4.5 Trees: visits, bookmarks, outlines
-
-One model, three stored instances (plus a fourth, live one: the tab forest of
-Section 4.6): a tree of nodes, each node carrying an id, a parent id (or
-none), a payload and an ordering.  The tree is the truth; the SQLite database
-is an index of it.
-
-- *Visit tree (history).*  A node is one navigation: =(id parent url canonical
-  title visited-at engine visits)=.  Navigating from a page makes the new node
-  a child of the current node; going back and then elsewhere creates a
-  sibling branch, so both remain.  A buffer's back/forward is a cursor over a
-  path in the tree; =C-x h= renders the subtree, and the prompt offers
-  "subtree", "siblings", "path to root" and "visited from here".
-- *Bookmark tree.*  A node is a folder or a link, exactly the =lenkesamler=
-  model: =(dir "Name" (url "https://…" #:name "…" #:added "2026-02-11"
-  #:tags '(lisp web)) …)=.  The file is the truth, and it is a bookmarks file
-  =lenkesamler= itself reads and writes.
-- *Outline tree.*  A node is a page found by crawling one site:
-  =(url title depth discovered-from)=.  It is what a crawl produces, what a
-  sitemap export writes, and what a prompt offers as "pages on this site".
-
-Rules that apply to all three:
-
-1. *The canonical form is an s-expression.*  A tree serialises as a versioned
-   adjacency list: a =navigisto-history= (or =navigisto-outline=) form holding
-   nodes with explicit ids and parents, written atomically (temporary file,
-   then rename).  Bookmarks are the one exception, and deliberately so: their
-   canonical form is the =lenkesamler= bookmarks module itself, a
-   =define-module= whose =lenkesamler-bookmarks= variable holds the
-   =dir=/=url= tree.  Both are diffable, hand-editable, and readable by
-   another program.
-2. *SQLite is a derived index.*  The same nodes live in one table per tree
-   (=visit(id, parent, url, canonical, title, visited_at, engine, visits)=,
-   =bookmark(path, name, url, added, tags, checked_at, status, moved_to)=,
-   =outline_node(store, node, parent, url, title, depth)=) plus an FTS5 table
-   over titles and URLs.  =--rebuild-index= rebuilds it from the
-   s-expression; =--export-history= and =--export-bookmarks= write the
-   s-expression back out.
-3. *One writer per tree.*  The core owns the tree and writes the
-   s-expression.  The host owns the index and applies the node deltas it is
-   sent over IPC.  A rebuild is the only path that writes the index from a
-   file.
-4. *The round trip is a test.*  tree -> s-expression -> SQLite -> s-expression
-   must be identical for a fixture of 10k nodes with branches, duplicate URLs,
-   quotes and non-ASCII titles.
-5. *Sibling merge is keyed by the canonical URL.*  =araneola='s
-   =canonical-url= gives the key used for merging (the same page reached by a
-   redirect or a reordered query is one sibling whose visit count is
-   incremented) and for index lookup.  A merge never moves an existing branch,
-   and the node still records the URL that was actually visited.
-6. *Memory is bounded.*  The core holds the current session's trees in full
-   and pages the long tail in from the index.  Retention (age, depth,
-   per-buffer cap) is a policy applied by a background job, never by the input
-   path.
-
-#+begin_scheme
-;; The canonical serialisation: an adjacency list, not nested s-expressions,
-;; so it reads, diffs and loads into SQLite without a special parser.
-(navigisto-history
- (version 1)
- (node (id 12) (parent #f) (url "https://example.org/") (title "Example")
-       (at 1769260323) (engine chromium) (visits 1))
- (node (id 13) (parent 12) (url "https://example.org/a") (title "A")
-       (at 1769260331) (engine chromium) (visits 3))
- (node (id 14) (parent 12) (url "https://example.org/b") (title "B")
-       (at 1769260402) (engine chromium) (visits 1)))
-#+end_scheme
-
-** 4.6 Tabs, groups, and the tab tree
-
-Tabs are how many buffers stay alive at once without pretending a split is a
-window manager.  They are not a separate mode of the browser: a tab is a slot
-in the layout, and a frame is what a tab shows.
-
-- *The hierarchy*: a workspace holds a tab forest; a tab holds one frame; a
-  frame holds windows; a window shows a buffer.  Splitting happens *inside* a
-  tab, so switching tabs never destroys a layout.
-- *A tab* has: id, title, favicon, load state, its frame, a parent tab or
-  group, a group, pinned and muted flags, and a lifecycle state: =live= (an
-  engine view is attached), =unloaded= (buffer, cursor and modes kept, view
-  destroyed, reloaded on activation) or =crashed= (crash page; =R= reloads).
-  Unloading is the only real defence against memory, so it is a command, a
-  policy (idle time, per-workspace cap) and a visible state in the strip.
-- *A tab group* is a named, coloured, collapsible interior node that owns
-  tabs.  It carries no engine state, so moving a tab into or out of a group
-  never reloads a page.
-- *The tab tree*: tabs form a forest per workspace.  A tab opened from a link,
-  from =target=_blank=, or by a command is a *child* of the tab it came from.
-  That single rule is what makes tree tabs useful: the tree is the record of
-  where a page came from, and closing a parent can take its subtree with it.
-  Groups and parent tabs are the same kind of node to the strip, the prompt
-  and the keyboard, which is why "tab groups" and "tree tabs" are one feature
-  here, not two.
-- *Presentation* has four layouts: =horizontal= (top; tree flattened, groups
-  drawn as coloured runs), =vertical-left= and =vertical-right= (the tree
-  layout: indentation, collapse triangles, drag to re-parent, resizable
-  width), and =off= (buffers and frames only).  The strip is chrome state and
-  is drawn from the same declarative diff as the mode line.
-- *A buffer may be shown in more than one window*; it lives until its last
-  view closes.  A tab's frame has one focused window, and that window's buffer
-  is what the tab's title and the strip's selection show.
-
-Commands and keys (Emacs =tab-bar=, so muscle memory transfers):
-
-| Key | Command | Notes |
-|-----+---------+-------|
-| =C-x t 2= | =tab-new= | open the prompt's URL in a new tab |
-| =C-x t 0= | =tab-close= | a prefix argument closes the subtree |
-| =C-x t o= / =C-x t O= | =tab-next= / =tab-previous= | tree order, skipping collapsed nodes |
-| =C-x t RET= | =tab-switch= | prompt over the tab tree, showing the group path |
-| =C-x t g= | =tab-group= | group this tab, or the prompt selection |
-| =C-x t r= | =tab-rename=, =tab-group-rename= | names are data, so a mode may set them |
-| =C-x t m= | =tab-move= | reorder or re-parent, keyboard-first |
-| =C-x t u= | =tab-reopen= | the last closed tab *and its subtree* |
-| =C-x t e= | =tab-detach= | move a tab and its subtree to a new workspace |
-| =C-x t TAB= | =tab-toggle-collapse= | groups and parent tabs |
-| =C-x t v= | =tab-strip-position= | cycle horizontal / left / right / off |
-| =C-x t p= | =tab-pin= | pinned tabs stay at the front, outside groups |
-
-Rules:
-
-1. *Tabs are core state.*  The host draws the strip and shows or hides views;
-   it never decides which tab is current.
-2. *A switch destroys nothing.*  A hidden live tab keeps its view, scroll and
-   media state; an unloaded tab keeps buffer, cursor, modes and history, and
-   reloads on activation.
-3. *New-tab routing is policy*, =open-new-tab-policy=: =child= (default),
-   =sibling= or =window=.  It applies to =target=_blank=, to popups and to
-   commands, and it is reported by =describe-variable=.
-4. *The tab forest is session state* (Section 4.7): it is serialised as an
-   s-expression tree with its groups, collapse state, pinning and strip
-   layout, and restored lazily: layout first, pages on activation.
-5. *Closing is undoable.*  The closed subtree goes on the reopen stack, so
-   =tab-reopen= restores the branch, not one tab.  Closing a parent asks once
-   (configurable) and never silently discards children.
-6. *Keyboard first.*  Every strip operation has a command and a key; the strip
-   is never the only way to reach a tab, and =tab-switch= shows the tree path
-   so a collapsed node is still reachable by name.
-7. *No auto-grouping.*  A mode may group by site (=tab-group-by-site=), but
-   the browser never moves a user's tabs on its own.
-
-** 4.7 Persistence
-
-| Data | Canonical form | Index | Why |
-|------+----------------+-------+-----|
-| visit tree (history) | s-expression, core | SQLite =visit= + FTS | branches are Lisp data; 1M-row search is SQL |
-| bookmark tree | s-expression, the =lenkesamler= file | SQLite =bookmark= | the file outlives the browser; the index answers prompts |
-| site outlines | s-expression, one file per site | SQLite =outline_node= | a crawl result is data, not a service |
-| downloads | the files on disk | SQLite rows (host; a rebuild re-scans the directory) | resumable, supervised |
-| sessions/workspaces (tab tree, groups, frames) | s-expression | - | layout, tabs and modes are Lisp data |
-| config | s-expression | - | code, not data |
-| cookies/storage | engine profile | - | never duplicated |
-
-The host owns the schema and migrations of the *index*; the core owns the
-*meaning* of a node behind a typed API.  No SQL leaks into Scheme, and
-deleting the database loses no visit, bookmark or outline.
-
-** 4.8 REPL
-
-- Guile's own =(system repl server)= on a Unix socket (named pipe or loopback
-  on Windows) in the runtime directory, mode =0600=, peer-credential checked,
-  opt-in via config.
-- =navigisto repl= connects; =C-x C-e= evaluates in the current buffer.
-- The REPL never touches the UI thread: calls that would change browser or
-  chrome state marshal to the main loop and return unspecified.  A REPL that
-  can freeze the window is not a feature.
-- Only =navigisto/api= is stable; =navigisto/internal/*= may change.
-
-** 4.9 The hackability contract
-
-Hackability is a promise with tests, not "the source is available".
-
-1. *Configure*: every default is changeable from =config.scm=;
-   =--check-config= and =--print-config= prove it.
-2. *Extend*: a mode is a file with commands, keys, hooks, capabilities,
-   docstrings and tests.
-3. *Operate*: the REPL can inspect and change everything a command can.
-4. *Discover*: every command is in =M-x=, every key in =C-h k=, every mode in
-   =C-h m=.  A command without a docstring fails the docs gate, and so does a
-   docstring a user cannot read in one line: the gate applies Emacs's checkdoc
-   rules to the *live* registry -- first line capitalised, one complete
-   sentence, at most 79 columns -- and to every export of =navigisto/api=.
-5. *Reload*: a save preserves buffers, windows, history, prompt and reading
-   position, inside the 100 ms budget.
-6. *No private APIs*: user code imports =navigisto/api= only.
-7. *No accidental slowness*: a mode declares the events it needs; the host
-   forwards only those, and an over-budget hook is reported.
-8. *Same everywhere*: the same config, commands and modes on every tier, with
-   platform services as capabilities.
-9. *Testable*: a mode loads in a headless core with a fake renderer, no
-   engine and no display.
-10. *Docs are the code*: docstrings generate the manual and the API
-    reference; =dokgen check= fails on an undocumented export.
-11. *Your data is a file*: the visit tree, the bookmark tree and a site
-    outline are s-expressions you can read, edit and re-import.  SQLite is a
-    cache you may delete.
-
-Measured at M3 and M8: a new mode in 30 minutes, reload under 100 ms, REPL
-round-trip under 5 ms, zero hot-path Scheme.
-
-* 5. The host (Rust)
-
-** 5.1 Modules
-
-| Module | Owns | Must never |
-|--------+------+------------|
-| =platform-*= | paths, clipboard, IME, notifications, menus, URL scheme, single instance, signing | leak OS types into the core |
-| =view-native= | CEF child views, WebKitGTK widgets, WKWebView views, native input and focus; show/hide and release a tab's view | contain browser policy |
-| =view-texture= | CEF OSR, Servo texture, WebView2 visual, GPU texture composition, released on unload | know about modes |
-| =view-frame= | CDP screencast / screenshot stream (fallback and CI) | be the normal path |
-| =chrome= (native, page, headless) | the declarative chrome state: mode lines, prompt, echo, hints, and the tab strip in all four layouts, rendered by whichever backend the build carries | draw page content, or decide which tab is current |
-| =engines= | discover, launch, supervise, restart engines; capability probe | parse HTML |
-| =engine-chromium-cef= | CEF lifecycle, OSR/native view, requests, downloads, permissions, devtools | leak CEF types upward |
-| =engine-webkit= | WebKit adapter plus helper protocol, events, capability table | leak WebKit types upward |
-| =engine-servo= | =libservo= embedding and events (M12) | be a 1.0 dependency |
-| =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
-| =ipc= | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
-| =store= | the derived SQLite index: visit, bookmark, outline, download tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
-| =jobs= | spawning and supervising =navigisto crawl/check/import= children, progress, cancellation | fetch or render a page itself |
-| =guile-safe= | audited libguile boundary (config tooling, tests, future embedding) | store =Scm= in a Rust struct |
-
-** 5.2 Concurrency
-
-- =native= and =texture= backends use the platform event loop and GPU
-  surface; they share host state and the command path.
-- Engine control runs on per-engine async tasks; replies are normalised and
-  forwarded to the core, and the view backend never awaits them.
-- Storage runs on a blocking pool behind a channel.
-- The IPC server is async; commands are validated then handled or forwarded.
-- Every engine call has a timeout, a cancellation and a crash path.
-- Only the visible tab of a frame is attached; hidden tabs are hidden by the
-  host and unloaded tabs are suspended, so a view backend never holds a GPU
-  surface for a tab nobody is looking at.
-- The WebKit helper (when used) runs its own GLib/WebKit loop and sandboxed
-  web/network processes; the host only speaks its control socket.  Servo runs
-  behind its own crate boundary or helper process.
-
-** 5.3 IPC
-
-- Transport: private socket in the runtime directory (Unix domain socket, or
-  named pipe/loopback on Windows), mode =0600=, and a handshake token of 32
-  random bytes written as 64 lowercase hex characters.  The socket's mode keeps
-  other users out and the token proves the process that connected is the one the
-  launcher started; they are two independent gates on purpose.  Peer-credential
-  verification is the third gate and is *not* in v0: it is a per-OS syscall, so
-  it lands with the platform crate that owns the socket (M0-04 declares the
-  service and refuses it with a reason until then), and until it exists the mode
-  and the token are what there is.
-- Encoding: newline-delimited JSON for v0, debuggable with =socat=, one message
-  per line and a line bounded to 1 MiB.  One schema file,
-  =protocol/schema.json= (JSON Schema 2020-12), is the single source of truth for
-  every line that crosses the socket: its method table and event table are the
-  closed lists a message may name, and the =navigisto-ipc= crate mirrors them so
-  the host can be written against names it cannot misspell.  Both peers validate
-  the *envelope* as they decode it; the per-method =params= tables are enforced
-  by the conformance corpus and by the handler, because a shipping peer carries
-  no schema validator.  MessagePack or a shared-memory ring only if measurements
-  demand it.
-- Version handshake at connect: =hello= (protocol version, the sender's name and
-  version, and the launcher's token) answered by =hello-ack= (the protocol
-  version agreed to).  The handshake is its own envelope rather than a request,
-  because it happens before any request may be sent, and a refused handshake is
-  not answered at all: there is no id to answer, so the socket is closed and the
-  refusing side reports =unsupported-version= (or a bad token) locally.  Unknown
-  *fields* are ignored, unknown *methods* are errors; every message is
-  size-bounded.
-- Requests carry ids and may time out; a method that takes no parameters still
-  carries =params=, an empty object, so a peer never has to read an absent field
-  as "defaults".  Events carry no id and are either coalescible (title, URL,
-  load progress) or reliable (download, permission, crash), and an event's
-  *direction* is part of its declaration: v0's event table holds the
-  host -> core view events (=view.load-changed=, =view.title-changed=,
-  =view.url-changed=), while the core -> host notifications (=tree.append=,
-  =view.suspend=, =view.show=) join the same table with the task that first
-  sends them.
-- The core can request a state snapshot at any time; after a reconnect the
-  host asks for a state diff.
-- Tree traffic is delta-first: the core sends =tree.append= nodes and the host
-  applies them to the index; queries (=tree.subtree=, =tree.search=,
-  =tree.siblings=) go the other way and are answered with vectors, never with
-  one message per node.  =tree.rebuild= is the only method that writes the
-  index from a file.
-- Jobs are started with =job.start= (kind, arguments, budget) and report
-  coalescible =job.progress= events plus one reliable =job.finished=; =job.cancel=
-  sends a signal and waits for the exit.
-- Tab visibility is host-visible but core-owned: =view.show=, =view.hide=,
-  =view.suspend= and =view.resume= move a tab's view between attached,
-  hidden and released; the engine may ask for a tab with a
-  =view.new-tab-request= event (=target=_blank=, popups), and the core decides
-  where it lands (=open-new-tab-policy=).
+* Repository layout (abridged)
 
 #+begin_example
-core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0","token":"9f2a…"}}
-host -> core   {"hello-ack":{"protocol":1}}
-core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
-host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
-host -> core   {"event":"view.load-changed","view":"v7","state":"finished","url":"..."}
-core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
-core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]}
-core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
-core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks","budget_s":600}}
-host -> core   {"event":"job.progress","job":"j2","done":120,"total":480}
-host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
-host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://example.org/x","disposition":"foreground"}
-core -> host   {"event":"view.suspend","view":"v3"}
-core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
+README.org            this entry point
+docs/                 the spec's chapters, the manual, the hacking guide, ADRs
+core/                 Guile 3 core: navigisto/ (modules) and tests/ (veritas)
+host/crates/          the Rust workspace: one crate per seam
+protocol/             schema.json plus the fixture corpus it is tested with
+scripts/              portability lint, docs gate, policy snapshot
+maak.scm              the one task file: fmt, lint, docs, build, unit, cef, browse
+manifest.scm          the Guix environment those tasks run in
+channels.scm          the channel pin that makes the gate reproducible
 #+end_example
 
-Two shapes in that transcript are worth reading twice.  A command's own
-parameters travel under =arguments= -- =navigate= takes ={"url"}=, =evaluate=
-takes ={"script"}= -- so that each command is validated against its own schema
-instead of against a bag of fields, and a command that grows an argument does
-not grow the envelope.  And =view.load-changed= carries =state= (=started=,
-=finished= or =failed=) plus the URL, with the engine's own reason in an
-optional =error= when it failed: an engine that fails without saying why still
-failed, and inventing a reason would be worse than reporting none.
-
-*The two processes find each other through the environment the launcher sets.*
-=NAVIGISTO_IPC_SOCKET= is the socket the host binds and the core connects to;
-=NAVIGISTO_IPC_TOKEN= is the token both compare.  The launcher itself reads
-=NAVIGISTO_RUNTIME_DIR= (else =$XDG_RUNTIME_DIR/navigisto=, else a per-run
-directory under the temp dir, created =0700=), =NAVIGISTO_GUILE= (the interpreter
-that runs the core, default =guile=), =NAVIGISTO_CORE_DIR= (its load path,
-default =core=) and =NAVIGISTO_HOST= (the host binary, default the one beside the
-launcher).  Three more variables are read by the children, and they are what
-makes a session *start somewhere*: =NAVIGISTO_OPEN_URL= (the URL the core opens
-once it is connected; unset means a session with no page, which is what the
-launcher starts when it was given no argument), =NAVIGISTO_ENGINE= (the engine
-the host is asked for: =chromium= by default, and =mock= for the scripted
-double that makes the whole pipeline runnable with no browser installed) and
-=NAVIGISTO_CEF= (where a source checkout's pinned CEF distribution lives,
-ADR-041).  In v0 it spawns both, waits for the socket to appear without
-consuming it, and on =SIGINT=/=SIGTERM= it stops both children, removes the socket
-and exits 0; if a child leaves on its own first, the other gets a second to go
-and the launcher exits with that child's code.  The restart policy of
-Section 6.5 belongs to a later task, and until it exists a launcher that cannot
-start its children says which one failed and exits non-zero.
-
-The wire format is not only a document: =cargo test -p navigisto-ipc --test
-socat= drives a real =socat= process through a handshake, a =view.create=, an
-unknown method and a =quit=, and the gate prints the transcript it recorded.  A
-machine without =socat= skips exactly that test and says why.
-
-** 5.4 Key routing and the compiled keymap
-
-The core owns keymaps and pushes a compiled snapshot on every change:
-
-#+begin_example
-{"mode":"normal",
- "bindings":{"C-x C-f":"open-url","f":"hint-links","g":"reload"},
- "prefixes":["C-x","C-c","M-g"],
- "passthrough":["C-z"],
- "leader":"ESC"}
-#+end_example
-
-The five fields are the whole contract.  =mode= names the engine mode the
-bindings apply in, so a host that needs the =insert= rows routes them with an
-=insert= snapshot instead of inventing a branch.  =leader= is the one chord the
-table below sends to the core in every mode, which is what makes a page the user
-is typing into escapable; it is =ESC= unless a scheme says otherwise.
-
-| Focus / mode | Key | Goes to |
-|--------------+-----+---------|
-| chrome/prompt | any | chrome -> core |
-| engine, =insert= | any except the leader | engine directly |
-| engine, =normal= | bound chord or prefix | core (command event) |
-| engine, =normal= | unbound chord | engine directly |
-| engine, =passthrough= | any except the leader | engine directly |
-| pointer/wheel over page | any | engine directly |
-
-This is how an Emacs-like single-key browser stays fast: typing, scrolling
-and video never cross into Lisp, while the command grammar stays in Lisp.
-
-* 6. The engine layer
-
-** 6.1 The renderer interface
-
-One engine-neutral protocol with per-engine capability flags (Section 3.6),
-expressed in host terms and surfaced in Scheme as generics:
-=create-view=, =destroy-view=, =navigate=, =reload=, =stop=, =back=,
-=forward=, =evaluate=, =add-preload-script=, =inject-css=, =find=, =zoom=,
-=viewport=, =blocklist=, =intercept=, =cookies=, =clear-storage=, =proxy=,
-=downloads=, =permissions=, =screenshot=, =print=, =devtools=, =a11y-tree=.
-
-Capability negotiation is mandatory.  The interface is deliberately wider
-than any one engine: an adapter implements a capability natively or reports
-it missing, and the core never asks which engine is underneath.
-
-** 6.2 Chromium (required, M0)
-
-- *Embedding*: CEF on Linux, macOS and Windows; WebView2 is an optional
-  Windows alternative decided in the M11 spike.  CEF bundles Chromium, so the
-  browser ships a pinned CEF and updates it with security releases.
-- *View*: a CEF child view where the platform supports it (default), CEF OSR
-  into a GPU shared texture where the host must composite (fallback), WebView2
-  visual on Windows.  The sandbox is never disabled.
-- *Control*: =CefBrowser=/=CefFrame= for load, history, JavaScript, find,
-  zoom, print, download, permissions, request interception, cookies and
-  DevTools; CDP for automation and tests.
-- *Process model*: CEF's browser, renderer, GPU and utility processes; one
-  browser per profile with request contexts for isolation.
-- *Packaging*: pinned CEF distribution, helper binaries and resources,
-  codesign/notarize on macOS, sandbox on Linux.
-- *Discovery*: =$NAVIGISTO_CEF=, the bundled CEF, or the system WebView2
-  runtime; =--engines= and =--doctor= report versions.
-- *Open risk*: CEF OSR accelerated paint on Linux.  Mitigation: ship the
-  native child view first, measure both in M0, and pick per platform from
-  measurement (Section 13, question 1).
-
-** 6.3 WebKit (M9 Linux, M10 macOS)
-
-- *Embedding*: WebKitGTK as a GTK 4 widget in the host window, WKWebView as
-  an =NSView= on macOS; one process can host several views, and the M9 spike
-  decides whether a helper process is worth the isolation.  No Windows.
-- *Control*: in-process adapter calls (WebKitGTK/WKWebView APIs) for load,
-  history, script, user scripts/styles, find, zoom, print, screenshot,
-  inspector, downloads, permissions, cookies, storage and proxy.  A
-  =webkit-webdriver= adapter exists for CI and headless runs, behind the same
-  capability table.
-- *Not WebDriver alone*: =WebKitWebDriver= exposes a subset (no content
-  blockers, no native permission or download policy, no inspector control)
-  and a second browser stack.
-- *Native strengths*: =WebKitUserContentFilterStore= blocklists,
-  =WebKitWebsiteDataManager= ephemeral sessions, =WebKitNetworkSession=
-  proxy/cookies, =WebKitFindController=, =WebKitDownload=, permission
-  requests, Web Inspector, print/PDF, WebKit's media pipelines.
-- *Sandbox*: bubblewrap and the Web/Network processes stay on;
-  =WEBKIT_DISABLE_SANDBOX= is never set.  A distribution that cannot build
-  the sandbox reports WebKit unavailable.
-- *Fallback*: if WebKit cannot be built or packaged, =--engines= says so and
-  nothing else changes.  WebKit is never a build requirement.
-
-** 6.4 Servo (M12, experimental)
-
-- Embeddable Rust engine (=libservo=: LibWeb, LibJS, WebRender) that proves
-  the renderer seam with something that is neither Chromium nor WebKit.
-- Embedding: the =servo= crate's webview API rendering into a GL texture, or
-  a helper process with a crash boundary.  Pin a version; the API is
-  unstable, and that churn stays inside the adapter.
-- Control: navigate, evaluate, load/URL/title events, find, zoom where
-  exposed, screenshot.  Capabilities are probed and often missing.
-- Limits: web compatibility, media/DRM, accessibility and security maturity.
-  Unprivileged, not for credentials, no sandbox claim until proven.
-- Exit ramp: promote it if the embedding API stabilizes, keep it a lab
-  engine if not, and say which in =--engines=.
-
-** 6.5 Failure model
-
-| Failure | Detection | Recovery |
-|---------+-----------+----------|
-| engine crashes | process exit / target destroyed | buffer shows a crash page; =R= restarts the view; history kept |
-| engine hangs | control timeout | cancel, offer restart, keep the last frame |
-| view lost | view/texture destroyed | recreate at the same URL |
-| core dies | IPC socket closes | host keeps views and chrome alive; launcher restarts the core and restores the session |
-| host dies | launcher wait | restart host; core reconnects; views recreated |
-| chrome UI dies | child exit | relaunch chrome and re-send the state snapshot |
-
-The launcher owns the restart policy (backoff, max attempts, safe mode
-without user config).  Every failure is visible in =*Messages*= and the
-status area.
-
-* 7. Performance
-
-** 7.1 Budgets
-
-| Metric | Budget | Measured by |
-|--------+--------+-------------|
-| shell window visible, cold / warm | <= 300 ms / <= 120 ms | launcher timestamps |
-| command dispatch (core) | p95 <= 5 ms | core benchmark |
-| chrome update (prompt at 10k items) | p95 <= 16 ms | chrome benchmark |
-| key-to-page (native input path) | p95 <= 16 ms | view backend timestamp pair |
-| native view frame, 1080p, 1 view | p95 <= 4 ms CPU | frame histogram |
-| texture frame, 1080p, 1 view | p95 <= 6 ms CPU | frame histogram |
-| engines' scroll/video | display refresh rate | dropped-frame counter |
-| memory, empty browser | <= 150 MB | cgroup/proc sampling |
-| memory, 20 tabs | documented, not promised | benchmark report |
-| engine crash recovery | <= 1 s to a usable buffer | e2e test |
-| prompt ranking, 100k rows | p95 <= 16 ms | host benchmark |
-| visit append (core, with parent link) | p95 <= 1 ms | core benchmark |
-| tab switch (core + host show/hide) | p95 <= 50 ms | timestamp pair |
-| tab strip redraw, 100 tabs | p95 <= 16 ms | chrome benchmark |
-| session restore, 20 tabs | <= 300 ms to a usable layout | launcher timestamps |
-| memory, 100 unloaded tabs | <= 40 MB over the empty browser | benchmark report |
-| visit subtree, 1k nodes | p95 <= 16 ms | host index benchmark |
-| tree search over 1M nodes | p95 <= 16 ms | host benchmark |
-| tree export/import, 1M nodes | <= 10 s, background | job benchmark |
-| config reload | p95 <= 100 ms | core benchmark |
-| policy bundle diff | p95 <= 10 ms | core/host benchmark |
-| REPL round-trip | p95 <= 5 ms | core benchmark |
-
-Budgets are per tier and per view backend; =native= and =texture= are never
-compared with each other.
-
-** 7.2 The three paths
-
-Every event belongs to exactly one path.  Mixing them is how a browser
-becomes slow.
-
-| Path | Budget | Handled by | Scheme? |
-|------+--------+------------+---------|
-| Input fast path | p95 <= 16 ms to the engine | view backend + engine | never |
-| Command path | p95 <= 5 ms to dispatch | core | once per human action |
-| Background path | seconds; never blocks input | host + engine + core events | subscribed events only |
-
-A feature that needs Scheme on the input path is redesigned.  A feature that
-needs the engine synchronously on the command path is redesigned.  A
-background operation without cancellation is a bug.  Crawls, link checks and
-imports are the background path at its heaviest: they run in their own
-process, report coalesced progress and are cancelled with a signal.
-
-** 7.3 Compiled policy, not interpreted policy
-
-The core compiles =define-command=, =define-mode=, =define-hook=,
-=define-key=, prompt sources, intercept rules, chrome rows and content
-scripts into a versioned, schema-validated *policy bundle* sent to the host
-on load, mode change and reload.
-
-| Bundle section | Compiled from | Host uses it for |
-|----------------+---------------+------------------|
-| =keys= | =define-key=, mode keymaps | per-key lookup, prefix state |
-| =events= | =define-hook=, mode event declarations | which events to forward, coalescing |
-| =prompt= | prompt sources and filters | source descriptors, Rust ranking, top-N |
-| =intercept= | blocklist/header/HTTPS rules | request interception, no per-request Lisp |
-| =chrome= | mode line, prompt and hint producers | rows and spans to draw |
-| =content= | user scripts/styles, reader mode | preload scripts and CSS injection |
-| =capabilities= | mode declarations | what the mode may ask the platform for |
-
-The host never evaluates Scheme.  Only events with a handler in =events=
-cross into the core; everything else is handled in the host or the engine.
-=navigisto --dump-policy= prints the effective bundle, and a test asserts
-that a mode with no host artifacts still works (its commands run in the
-core).
-
-** 7.4 The Scheme playbook
-
-- *Compile ahead of time*: ship =.go= modules on the installed compiled path;
-  user config is read as source with auto-compilation off (a stale cache is
-  worse than a compile).
-- *No =eval= per command*: macros expand at load; a command is a procedure
-  call; a keymap is data.
-- *Right data structure*: records/vectors for hot state, hash tables for
-  indexes, GOOPS only at the user-facing boundary.
-- *Batch IPC*: one request per page of results, vectors for arrays, ranking
-  in Rust.
-- *Keep page data out of Scheme, and the tree small.*  The page lives in the
-  engine; the core holds the live session's visit tree and queries the index
-  for the long tail.  A Scheme list is never the search engine over 1M nodes.
-- *Cache derived state*: mode line, matches, completion metadata, keymap
-  snapshot are computed on change, not on read.
-- *Stream and cancel*: superseded queries are cancelled, not awaited.
-- *Budget hooks*: a deadline, a report, and strict-mode disable.
-- *Profile first*: =statprof=, =time=, the host's tracing spans.
-
-Rule of thumb: if it must be fast it is Rust; if it must be changeable it is
-Scheme; if it must be both, compile Scheme into data and execute the data in
-Rust.
-
-** 7.5 Gates
-
-Benchmarks are scenarios, not microbenchmarks: cold/warm start, first paint,
-navigate, back/forward, reload, command dispatch, prompt at 100k and 1M rows,
-a branch-heavy visit tree, tree export/import/rebuild, config reload, policy
-diff, mode enable, tab switching with 100 tabs, session restore of 20 tabs and
-20 buffers, engine switch, crash recovery, scroll/video pacing, memory after
-1,000 navigations.  Method: 30+
-runs, p50/p95/p99 plus histogram, cold and warm, hardware and governor
-recorded, JSON artifacts committed by CI.  A >10% regression fails the gate
-unless the PR re-approves the budget.
-
-| Gate | What must hold |
-|------+----------------|
-| M0 | startup, input and frame budgets on Linux =native= and =texture= |
-| M1 | command dispatch, chrome update, buffer switch, tab switch, strip redraw at 100 tabs |
-| M2 | prompt ranking at 100k; hint correctness under scroll and zoom; all strip layouts and unload/restore |
-| M3 | config reload, policy diff, hook budget, REPL round-trip |
-| M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
-| M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links |
-| M9 | WebKit budgets on Linux |
-| M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
-| M12 | Servo budgets reported separately, never promised |
-
-* 8. Security and privacy
-
-| Component | Trust | Can do | Cannot do |
-|-----------+-------+--------+-----------|
-| engine | untrusted page content, sandboxed | render, run page JS | touch browser files or core memory |
-| content scripts | privileged bridge code | read/write the page, report to the host | call arbitrary Lisp |
-| core | trusted browser logic | every browser command | bypass the engine sandbox |
-| mode/extension | user-installed code | what its declared capabilities allow | silently gain filesystem or network access |
-| host | trusted platform layer | the OS calls it implements | evaluate untrusted payloads |
-
-Rules:
-
-- Never disable the engine sandbox, site isolation or certificate
-  validation.  A certificate exception is explicit, per origin and expiring.
-- A Chromium CVE is a release blocker; the CEF bump is release work.
-- Servo is unprivileged, not for credentials by default, and makes no sandbox
-  claim until proven.
-- Page chrome lives in a separate engine context and origin with a typed,
-  allowlisted bridge; web content cannot reach it.
-- Modes declare capabilities (=network=, =filesystem=, =clipboard=,
-  =page-write=, =process=); the core prompts on first use, records the grant,
-  and =describe-mode= shows it.
-- IPC is a private socket with peer credentials and a random token; every
-  message is schema-validated and size-bounded.
-- Permissions are prompted per origin in an engine-neutral UI, stored, and
-  revocable.  Downloads are host-written, with safe names; executable content
-  is never auto-opened.
-- Privacy defaults: HTTPS-first, third-party cookie policy from the chosen
-  profile, blocklists available, no telemetry, logs local with URLs redacted.
-- Background jobs are unprivileged children: their own user agent, no cookie
-  jar, no cached credentials, no engine, a rate limit and a URL budget, and
-  they obey robots.txt for crawls.  They fetch only URLs the user named or
-  that a named page links to on the same site.
-- History and bookmark files are user data: created =0600= in the user's data
-  directory, written atomically, and never uploaded.  An outline from a crawl
-  is data in the same directory, not a shared index.
-
-* 9. Testing and CI
-
-| Layer | What is tested | Tooling |
-|-------+----------------+---------|
-| unit (Scheme) | buffers, windows, modes, hooks, prompt, keymaps, config | veritas |
-| unit (Rust) | geometry, key routing, codec, storage, URL handling | cargo test |
-| protocol | schema round-trip, versioning, malformed input | generated corpus + fuzz |
-| fake host | core behaviour under scripted engine events | test double over a socket |
-| policy bundle | Scheme -> bundle -> host: schema, diff, hot swap | golden tests |
-| config language | real Guile eval, diagnostics, includes, round-trip | Guile test binary (harness = false) |
-| guile-safe | pointer ABI, caught exception, bounded walk, escaping | cargo tests |
-| trees | tree -> s-expression -> SQLite -> tree round trip; branches, dupes, unicode; index rebuild | Guile + Rust golden tests |
-| sibling libraries | =navigisto/internal/= wrappers against pinned =lenkesamler=/=araneola= tags | vendored upstream tests |
-| jobs | crawl and link-check fixtures: robots, redirects, HEAD/405, rate limits, cancellation | local fixture site, no network |
-| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted scenarios |
-| platform conformance | paths, clipboard, IME, notifications, menus, URL scheme | per-OS suite |
-| view backends | present, input, resize, scale, damage | backend harness + real engine e2e |
-| chrome backends | native/page/headless on one declarative state | golden tests + screenshot diff |
-| tabs | tab forest shape, new-tab routing, unload/restore, reopen subtree, group moves, strip layouts | core tests + chrome golden images |
-| e2e | real Chromium (CEF), WebKit, Servo | one scenario suite, engine matrix |
-| performance | budgets and regressions | criterion + histogram gates |
-| soak | 1,000 navigations, crashes, restarts, no leaks | nightly |
-
-Principles:
-
-- The fake renderer is a test double with scripted URL/title/events; it never
-  grows an HTML parser.  Never test a reader against pages: test the *browser
-  contract* against engines.
-- Engine tests assert semantics (title, URL, JS result, event order, element
-  click), not pixels.
-- Every capability has a "missing capability" test asserting a clear error,
-  and every adapter has a capability-profile test.
-- Config tests run Guile for real; a mocked settings language tests the mock.
-- Tree tests own a fixture corpus (branches, duplicate URLs, 10k nodes,
-  non-ASCII titles, quotes) and assert the round trip and the rebuild, never
-  the SQL text.
-- The crawl and link-check tests run against a local fixture site (the one
-  =araneola= already ships), so CI needs no network; politeness, robots and
-  cancellation are asserted there.
-- A test that cannot run on a runner is skipped with a named reason, never
-  silently passed.  Every crash path has a recovery test.
-
-CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); unit
-tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
-(=--check-config=, =--dump-default-config=, =--print-config=); the tree round
-trip and index rebuild; the job fixture suite (crawl, robots, link check)
-against a local site; e2e Chromium via CEF on Linux (macOS from M10, Windows
-from M11); e2e WebKit from M9; e2e Servo from M12 as a non-blocking job;
-platform conformance per tier; chrome backends against the same state; policy
-golden files and hot-swap tests; tab golden images for all four strip layouts
-and the tab-forest model tests; packaging (Guix, Nix, Debian, RPM, Arch,
-Void, Flatpak; .app/Homebrew; MSIX/winget); nightly soak and benchmarks.
-
-* 10. Repository layout
-
-#+begin_example
-README.org                  this document (design + plan)
-LICENSE                     MIT
-docs/
-  adr/                      decision records (Section 14)
-  manual.org                user manual
-  hacking.org               contributor guide
-  api.org                   generated from the live modules
-core/                       Guile 3 (navigisto-core)
-  navigisto/
-    api.scm                 the only stable import
-    buffer.scm window.scm frame.scm mode.scm command.scm keymap.scm hook.scm
-    prompt.scm session.scm download.scm permission.scm ipc.scm config.scm
-    repl.scm
-    tree.scm                the generic node tree: ids, parents, ordering,
-                            s-expression I/O, atomic write
-    history.scm             the visit tree, buffer cursors, back/forward
-    bookmark.scm            the bookmark tree in the lenkesamler shape
-    outline.scm             site outlines produced by a crawl
-    tab.scm                 tabs, tab groups, the tab forest, unload policy
-    job.scm                 supervised background children, progress, cancel
-    crawl.scm linkcheck.scm the job-side commands (navigisto crawl|check)
-    core.scm                the program the launcher starts: connect, handshake,
-                            and hand the loop to the modules above
-    internal/
-      lenkesamler.scm       one wrapper over the lenkesamler modules we consume
-      araneola.scm          one wrapper over the araneola modules we consume
-    pages/                  SXML -> HTML for navigisto: pages
-  tests/                    unit specs, tree fixtures, the local fixture site
-host/                       Rust workspace (navigisto-host)
-  crates/
-    navigisto-host/         binary, supervision, launcher integration, the CLI
-    guile-safe/             audited libguile boundary (shared)
-    platform-linux/ platform-macos/ platform-windows/
-    view/                   the =ViewBackend= contract, geometry, capabilities,
-                            events, a recording surface (the seam of Section 3.3)
-    view-native/ view-texture/ view-frame/
-    engine-mock/            the in-process scripted double (test only)
-    chrome/                 the declarative chrome state, with the native and
-                            headless backends in one crate; chrome-page joins it
-                            when the page backend lands
-    input/ engines/ ipc/ store/ a11y/
-    jobs/                   spawn/supervise navigisto crawl|check children
-    prompt-rank/            fuzzy scorer (hittir port), debounce, top-N
-    engine-chromium-cef/ engine-webview2/ engine-webkit/ engine-servo/
-  cef/                      small C++/Rust shim, pinned CEF version
-  tests/conformance/        engine + platform + view scenarios
-  tests/e2e/
-protocol/                   one schema, generated both ways
-chrome-ui/                  native chrome client (may live in host/)
-webkit-helper/              optional WebKitGTK helper (M9)
-servo-helper/               optional Servo crash boundary (M12)
-cef/                        pinned CEF distribution and license notes
-siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
-                            upstream tests we run, and their MIT licence text;
-                            the record =manifest.scm=, =guix.scm= and the flake use
-config/                     default config, keymaps, modes, key table
-packaging/                  guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
-                            macos/ windows/
-scripts/                    the tree's own tooling, run by =maak=:
-                            portability-lint.scm (invariant 12's gate, wired
-                            into =maak lint=), and the dev/bench/release helpers
-                            as their tasks land
-maak.scm                    one task file for the whole gate
-manifest.scm channels.scm   the Guix environment the tasks run in
-#+end_example
-
-Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
-and tests; =maak cef= runs the real Chromium adapter when =NAVIGISTO_CEF= names
-a distribution, and =maak browse= visits a page in it (=NAVIGISTO_URL=, default
-Hacker News) from the tree's own shell -- =guix shell -m manifest.scm= or
-=nix develop=; =maak bench= writes artifacts; =maak release= runs the ritual from
-=hittir=: version source, version copies, changelog, gate, tag, push, forge
-release; =maak siblings= prints the pinned =lenkesamler= and =araneola= tags
-and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
-Tests: =veritas= for Scheme, =cargo test= for Rust, Guile config tests in a
-single-threaded harness, the upstream sibling tests where we depend on a
-module.  Docs: this README for design, =docs/manual.org= for users,
-=docs/api.org= from =guile-dokgen=, ADRs for decisions.  Versioning: browser
-and public Scheme API are semver from 1.0; internal modules, the IPC protocol
-and the WebKit helper protocol have their own versions.
-
-* 11. Milestones and tasks
-
-** 11.1 How to take work (read this first)
-
-- A task is one pull request.  Ids are =M<milestone>-<nn>= and are stable;
-  reference them in the branch (=m0-05-view-native=) and the PR title.
-- Do not start a milestone until the previous milestone's exit criteria pass
-  in CI.  Within a milestone, tasks may run in parallel unless a task says
-  what it is blocked by.
-- *Definition of done* for every task: code; a unit test; a conformance or
-  e2e test where the layer has one; a docstring and a manual entry for
-  user-visible behaviour; a budget artifact for anything perf-sensitive;
-  =maak ci= green; a changelog entry for user-visible changes.
-- Orientation for a new agent: Sections 2, 3.1, 4.5-4.6, 5.3, 10, then the
-  milestone.  Nothing else is required to start.
-- *Stop and write an ADR* before: changing the renderer interface, the
-  tab/frame hierarchy, making a breaking IPC schema change, changing the public
-  Scheme API after M3, adding an engine or a platform, or moving a performance
-  budget.
-- *Never*, in any task: put Scheme on the input or frame path; add an OS
-  conditional outside =platform/=, =view/= or an engine adapter; add an
-  engine branch in the core; disable the CEF/WebKit sandbox; edit a budget to
-  make a gate pass; assert on pixels for engine rendering; copy
-  =lenkesamler= or =araneola= code into the core instead of calling the
-  wrapper; write a tree node only to SQLite.
-- Blocked, ambiguous or bigger than a week: stop and write the question in
-  =docs/adr/= or ping the maintainer, do not guess.
-
-M0-M8 lead to 1.0 on Linux.  M9-M12 are post-1.0 and may add only an adapter,
-a platform crate or a view backend.  If a post-1.0 engine or platform forces
-a core change, the interface was wrong and that change is an ADR first.
-
-** M0 -- Walking skeleton (4-6 weeks)
-
-Goal: a real Chromium page in a real window, opened by a Guile command, with
-numbers recorded.
-
-1. *M0-01 Workspace, protocol schema, gate.*  =Cargo.toml= workspace,
-   =core/= skeleton, =protocol/schema.json=, =maak.scm= (=ci=: fmt, lint,
-   build, unit), =manifest.scm=.  Done when =maak ci= passes on a clean
-   checkout and fails when a lint violation is introduced on purpose.
-2. *M0-02 IPC hello.*  =host/crates/ipc=, =core/navigisto/ipc.scm=, launcher
-   spawning both, version handshake, request ids, timeouts, events.  Done
-   when tests prove round-trip, timeout, unknown-method error and malformed
-   message rejection, and a =socat= transcript is in the test output.
-3. *M0-03 =guile-safe= crate.*  Extract the audited boundary from the
-   =~/Hacking= projects (Section 16).  Done when the ABI, caught-exception,
-   bounded-walk, allocator and symbol/string tests pass.
-4. *M0-04 =platform-linux= skeleton + portability lint.*  Paths, clipboard,
-   notifications, and the =Doctor= report that =--doctor= will print (the flag
-   itself is M0-09).  Done when the lint fails on a
-   =#[cfg(target_os)]= planted outside the allowed crates.
-5. *M0-05 View backends.*  =view-native= (CEF child view) and =view-texture=
-   (CEF OSR) behind one =ViewBackend= trait with present/input/resize/scale/
-   capabilities.  Done when a fake engine can be presented by both and the
-   harness reports their capability sets.
-6. *M0-06 CEF adapter.*  Pin CEF, build the shim, create a browser, navigate,
-   load/title/URL events, input, scroll, video, sandbox on.  Done when a real
-   page loads, accepts typed input, plays video and reports a title through
-   =view.*= messages.
-7. *M0-07 Core skeleton.*  Buffer/window records, command registry,
-   =view.create=, =navigate=, =quit=.  Done when a Scheme command opens a URL
-   and quits, and a fake-host test asserts the message sequence.
-8. *M0-08 Native chrome minimum.*  Mode line (URL/title/load), echo line,
-   =C-x C-c=.  Done when it repaints only on state change (counter in the
-   test) and a headless chrome backend replaces it in tests.
-9. *M0-09 CLI.*  =--version=, =--engines=, =--doctor= (tier, view backend,
-   engine, versions).  Done when a JSON report is asserted by a test.
-10. *M0-10 Performance harness.*  Startup timestamps, key-to-page pair, frame
-    histogram, JSON artifact.  Done when =maak bench= writes the artifact and
-    the values appear in the PR.
-11. *M0-11 Backend bake-off.*  =native= vs =texture= on Linux: startup, first
-    interactive paint, input latency, scroll/video pacing, CJK IME, packaging
-    size, host LOC.  Done when the numbers and the chosen default per
-    platform are written into ADR-034.
-
-Exit criteria:
-
-- Open a page in Chromium, type in a field, play a video, scroll at the
-  display rate, split nothing yet, quit: on Wayland and on X11.
-- No Lisp call while typing or scrolling, proven by tracing.
-- The portability lint, the IPC timeout tests and the =guile-safe= tests are
-  in =maak ci=.
-- ADR-003 (Guile vs SBCL), ADR-009 (CEF process model), ADR-030 (CEF vs
-  WebView2) and ADR-034 (view backend default) are decided with evidence.
-
-** M1 -- Browser basics (4-6 weeks)
-
-1. *M1-01 Buffers, windows, frames, splits, focus, mode lines.*  Done when
-   =C-x 2= shows two engine views, focus moves between them, and a resize
-   message reaches both engines.
-2. *M1-02 Command registry.*  =define-command=, interactive specs,
-   docstrings, =M-x=, =describe-command=.  Done when an undocumented command
-   fails the docs gate.
-3. *M1-03 Keymaps and the compiled snapshot.*  Key schemes (emacs, cua),
-   prefixes, mode-aware routing, =describe-key=.  Done when a routing test
-   table (Section 5.4) passes for every row.
-4. *M1-04 Navigation commands.*  =open-url=, =reload=, =stop=, =back=,
-   =forward=, =zoom=, =quit=, plus the start buffer and error/crash pages
-   rendered from SXML.  Back and forward are a cursor over a path in the
-   in-memory visit tree, not a linear list.  Done when each command has a
-   docstring, a fake-host test and a keybinding that =C-h k= reports.
-5. *M1-05 Engine switch per buffer* and the first capability error path.
-   Done when switching engines keeps buffer, modes and history, and an
-   unsupported capability returns a named reason.
-6. *M1-06 Fake renderer and Chromium conformance suite v0.*  Done when the
-   core suite runs with no engine and the Chromium suite runs in CI.
-7. *M1-07 Crash recovery.*  Buffer shows a crash page, =R= restarts the view,
-   history survives.  Done when an e2e test kills a renderer process.
-8. *M1-08 Visit tree v0.*  =core/navigisto/tree.scm= and =history.scm=: node
-   records with parent links, a per-buffer cursor, branch creation on
-   navigation, =C-x h= rendering the subtree through the chrome.  Done when a
-   test walks a branch (A -> B -> back -> C) and both B and C are children of
-   A, and the tree round-trips through =tree->sexp= and =sexp->tree=.
-9. *M1-09 Tabs v0.*  =core/navigisto/tab.scm=: a tab owns a frame, a workspace
-   holds a tab forest, and the horizontal strip is chrome state;
-   =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move=, =tab-pin=,
-   and =open-new-tab-policy= (=child= by default) for =target=_blank= and
-   popups.  Done when a =target=_blank= link opens a child tab, switching tabs
-   keeps each tab's split and scroll position, and the strip redraws only on a
-   state change.
-10. *M1-10 Tab lifecycle.*  =live=/=unloaded=/=crashed= per tab,
-    =view.suspend= and =view.resume= in the host, reload on activation, a
-    per-tab crash page, and =tab-unload= with an idle policy.  Done when an
-    unloaded tab comes back with its URL, cursor and modes, and a 20-tab
-    benchmark shows the memory actually released.
-
-Exit criteria: daily-drive simple sites; every command reachable by name;
-a split shows two engines; two tabs each keep their own split and survive a
-switch; a =target=_blank= link lands as a child tab; a crash recovers in under
-a second; a key lookup never evaluates Scheme.
-
-** M2 -- Prompt, find, hints (3-4 weeks)
-
-1. *M2-01 Prompt buffer.*  =core/navigisto/prompt.scm= plus prompt rows in
-   the chrome.  Sources (sync and async), actions, attributes,
-   multi-selection, preview; the core renders the top-N.  Done when a slow
-   source updates the prompt without blocking, and fake-source tests cover
-   filter, selection and actions.
-2. *M2-02 Host-side ranking.*  =host/crates/prompt-rank/= (the =hittir=
-   =fuzzy.rs= scorer, ported with its tests) and its IPC method.  Debounce,
-   top-N, 100k-row benchmark.  Done when the prompt p95 budget holds at 100k.
-3. *M2-03 Prompt commands.*  Open URL/search, switch buffer, history search,
-   bookmark jump.  URL-versus-search is decided by the scheme list in
-   =navigisto/internal/lenkesamler.scm= (=url-string-with-protocol=,
-   =absolute-url?=), so =codeberg.org/x=, =mailto:…= and =magnet:…= need no
-   special cases.  Done when each command appears in =M-x= with a docstring
-   and has a fake-host test.
-4. *M2-04 Find in page.*  Adapter capability plus a content-script fallback,
-   with match count, next/previous, case and regex options.  Done when the
-   count comes from the engine, survives scroll, and a missing capability is
-   a named error.
-5. *M2-05 Link hints.*  Content script returns element rectangles; chrome
-   draws badges; a label clicks.  Done when labels stay correct under scroll,
-   zoom and fractional scale, and a test asserts the page DOM is not mutated.
-6. *M2-06 =C-h m= mode help and the =*Messages*= buffer.*  Done when every
-   enabled mode is listed with its keys, hooks and capabilities.
-7. *M2-07 Tree prompt sources.*  "Subtree", "siblings", "path to root" and
-   "visited from here" over the visit tree from M1-08, plus bookmark folders.
-   Done when each source has a fake-tree test and answering a 10k-node tree
-   stays inside the prompt budget.
-8. *M2-08 Tab switcher and tab tree commands.*  =tab-switch= shows each tab's
-   group path and tree depth; =tab-toggle-collapse=, =tab-reopen= (restoring a
-   subtree), =tab-detach= and =tab-close= with a prefix argument.  Done when a
-   tab three levels deep is reachable by name with its ancestors collapsed, and
-   =tab-reopen= restores the branch after closing the root.
-9. *M2-09 Vertical and tree tabs.*  =tab-strip-position= (horizontal, left,
-   right, off), indentation, collapse triangles, a resizable strip, and
-   drag-to-re-parent with a keyboard equivalent.  Done when the strip golden
-   images pass for all four layouts and a re-parent changes the tree without
-   reloading a page.
-10. *M2-10 Tab groups.*  Named, coloured, collapsible nodes: =tab-group=,
-    =tab-group-rename=, =tab-move= into and out of a group, and a group node
-    that navigates exactly like a parent tab.  Done when moving a tab between
-    groups keeps its view, its history and its scroll position.
-
-Exit criteria: navigate a site without a mouse; hints correct under
-scroll/zoom; prompt within budget; every tab operation available by key; all
-four strip layouts render from the same state and a re-parent reloads nothing.
-
-** M3 -- Modes, hooks, configuration, REPL (4-6 weeks)
-
-1. *M3-01 =define-mode=.*  =core/navigisto/mode.scm=: lifecycle, keymap
-   composition, priority, =describe-mode=.  Done when two modes claiming one
-   key resolve by priority and the conflict is reported.
-2. *M3-02 =define-hook=.*  =core/navigisto/hook.scm=: ordered handlers, error
-   isolation, per-second budget, strict mode.  Done when a raising handler
-   does not abort the operation, and an over-budget hook is reported (and
-   disabled in strict mode).
-3. *M3-03 Key schemes complete.*  =core/navigisto/keymap.scm= plus host
-   routing: insert/normal/passthrough and the vi scheme.  Done when every row
-   of the Section 5.4 table passes for both schemes and =C-h k= names the
-   command.
-4. *M3-04 Config file, key table, decoder.*  =core/navigisto/config.scm=,
-   =config/key-specs.scm=, the host decoder, =--check-config=,
-   =--dump-default-config=, =--print-config=, includes with cycle detection.
-   The tab keys (=strip-position=, =strip-width=, =open-new-tab-policy=,
-   =tab-unload-idle=) are rows in the same table.  Done when golden tests cover
-   an unknown key, a closed-set typo, an include cycle, and ='dark= vs
-   ="dark"=.
-5. *M3-05 Reload.*  Source evaluation, module reset, file monitor, session
-   preserved.  Done when a failed reload keeps the old config and names the
-   form, and a successful one stays inside 100 ms with the prompt open.
-6. *M3-06 The full policy bundle.*  Keys, events, prompt, intercept, chrome,
-   content, capabilities; =--dump-policy=; diff and hot swap.  Done when
-   golden bundles are asserted and a hot swap changes routing without a
-   restart.
-7. *M3-07 REPL.*  Opt-in socket, =navigisto repl=, =C-x C-e=, =*REPL*=
-   buffer, main-loop marshaling.  Done when the socket is =0600=, a
-   UI-touching call marshals to the main loop, and the round-trip budget
-   holds.
-8. *M3-08 First real modes:* blocklist, dark, force-HTTPS, user CSS, zoom.
-   Done when each is a file that loads in a headless core with its own tests,
-   and the core diff is empty.
-9. *M3-09 Jobs.*  =core/navigisto/job.scm= and =host/crates/jobs/=: spawn a
-   supervised child, stream coalesced progress, enforce a time and URL budget,
-   cancel by signal, surface state in a =*Jobs*= buffer.  Done when a fake job
-   that hangs is cancelled within a second and reports why.
-
-Exit criteria: a third-party mode file adds a keymap, hooks a load event,
-renders a prompt row and adds an intercept rule without touching the core; a
-mode subscribing to every event is visible in =--dump-policy= and over
-budget; reload keeps the session inside 100 ms.
-
-** M4 -- Trees: history, bookmarks, sessions (4-5 weeks)
-
-Goal: the visit tree and the bookmark tree are real, portable s-expressions
-with a SQLite index behind them; the two sibling libraries are wired in.
-
-1. *M4-01 Pinned siblings.*  =siblings/=, =manifest.scm=, =guix.scm=, the
-   flake and =maak siblings=; =navigisto/internal/lenkesamler.scm= and
-   =araneola.scm= wrappers with a smoke test per consumed module.  Done when
-   the pin check fails on a mismatched tag and the upstream tests we depend on
-   run in =maak ci=.
-2. *M4-02 Visit tree persistence.*  Versioned s-expression writer and reader
-   (=--export-history=, =--import-history=), atomic writes, =0600=.  Done when
-   a 10k-node fixture round-trips identically and a torn write is detected and
-   ignored rather than loaded.
-3. *M4-03 The derived index.*  =host/crates/store/=: =visit=, =bookmark=,
-   =outline_node=, FTS5, migrations, =tree.append=, =tree.subtree=,
-   =tree.search=, =tree.rebuild=.  Done when deleting the database and running
-   =--rebuild-index= reproduces the same search results, and no SQL string
-   exists in =core/=.
-4. *M4-04 Visit tree in the browser.*  One node per navigation, branch on
-   back-then-elsewhere, sibling merge by canonical URL with a visit count,
-   =C-x h= tree view, retention job.  Done when a day-long scripted session
-   produces the expected branch shape and the append budget holds.
-5. *M4-05 Bookmark tree.*  =core/navigisto/bookmark.scm= on the
-   =lenkesamler= shape: add/move/rename/delete folders, links with tags and
-   dates, write the file back, and answer prompts from the index.  Done when
-   =lenkesamler --file <our bookmarks file> --mode scheme= returns the same
-   tree.
-6. *M4-06 Bookmark import and export.*  Browser HTML and JSON import through
-   =(lenkesamler importer)=, export to HTML, XBEL, Org, Markdown, CSV and
-   JSON through =(lenkesamler renderer ...)=.  Done when a Firefox export
-   imports with folders and tags, and an export/import round trip is
-   byte-identical.
-7. *M4-07 Link checking.*  =M-x check-bookmarks= as a job over
-   =(lenkesamler checker)= with a probe routed through the job's own HTTP
-   client: gone, moved and not-a-page, stored per link in the index, reported
-   in a =*Checks*= buffer, exit status preserved for scripts.  Done when a
-   fixture site yields exactly one failure of each kind and no false failure
-   for =mailto:=.
-8. *M4-08 Sessions and workspaces.*  Save/restore the tab forest with its
-   groups, collapse state, pinning and strip layout, plus each tab's frame and
-   the visit tree cursor; lazy page load.  Done when a restart restores tabs,
-   splits, groups and positions, and an unselected page is not loaded.
-9. *M4-09 Downloads.*  Events, progress, cancel, open, reveal, safe names.
-   Done when progress and cancel are observed through events and unsafe
-   filenames are rewritten in a test.
-
-Exit criteria: a branched day of browsing survives a restart with its tree
-intact; tabs, splits, groups and collapsed state come back in the same order;
-export, import and index rebuild are lossless; the bookmarks file is readable
-by =lenkesamler= itself; a 1k-link check finishes inside its budget and marks
-the dead ones; history search is instant at 1M nodes.
-
-** M5 -- Permissions, passwords, privacy (4-5 weeks)
-
-1. *M5-01 Permission prompts.*  Per-origin persistence, revoke,
-   engine-neutral UI.  Done when grant, deny and revoke work through the same
-   commands for every engine, with no engine-specific core code.
-2. *M5-02 Certificate exceptions.*  Explicit, per origin, expiring.  Done
-   when an exception expires in a test and no global bypass flag exists.
-3. *M5-03 Password manager.*  An external backend (pass/KeePassXC) plus
-   autofill via a content script.  Done when fill and save go through the
-   backend and a locked store fails with a reason, not a crash.
-4. *M5-04 Proxy/Tor contexts* where the engine supports it, with an honest
-   capability error elsewhere.  Done when a Chromium context is verified
-   against an exit check and another engine reports the gap.
-5. *M5-05 Blocklist UI, storage clearing, download safety.*  Done when rules
-   round-trip through the policy bundle and clearing reports what it cleared.
-
-Exit criteria: camera/mic/geolocation prompts work per origin; passwords fill
-and save through the backend; Tor works in Chromium and engines that cannot
-do it say so.
-
-** M6 -- Chromium parity, headless, site crawl (4-5 weeks)
-
-1. *M6-01 Capability gap closure* in the CEF adapter, each gap with an
-   explicit, tested degradation.  Done when every row of Section 3.6 is
-   either implemented or a tested error.
-2. *M6-02 Chromium conformance suite green* on Linux in CI on every PR.  Done
-   when a deliberately planted adapter regression fails the suite.
-3. *M6-03 Version probe and =--doctor=.*  Pinned CEF, minimum versions,
-   discovered engines.  Done when an engine older than the minimum is reported
-   and refused, with the reason in =--doctor=.
-4. *M6-04 Headless/remote mode* (=view-frame=): screencast for CI and SSH.
-   Done when CI drives a page through it and asserts a screenshot.
-5. *M6-05 Reader and small-web modes* as content scripts, plus the docs that
-   prove a mode needs no core change.  Done when the core diff for both is
-   empty.
-6. *M6-06 Site crawl.*  =core/navigisto/crawl.scm= and the =navigisto crawl=
-   job over =(araneola araneola)=: robots.txt, crawl delay, scope, include and
-   exclude, canonical and noindex handling, capped by URL and depth budgets.
-   Results are an outline tree (s-expression plus =outline_node= rows) and an
-   optional sitemap written with =(araneola sitemap)= (temporary file, then
-   rename).  Done when the 5k-page fixture site crawls inside its rate budget,
-   obeys robots, and cancels cleanly mid-crawl.
-7. *M6-07 Sitemap-first discovery.*  Given a site, read =robots.txt= for its
-   sitemap and offer those URLs as a prompt source without crawling at all;
-   fall back to a bounded crawl when there is none.  Done when a fixture site
-   with a sitemap is never crawled and its pages are still offered.
-
-Exit criteria: every browser command either works on Chromium or fails with
-a tested, documented reason; Servo is capability-probed and honestly labelled
-where it builds; a site's outline is available from a sitemap or a bounded
-crawl, inside its politeness budget, without touching the browser's pages.
-
-** M7 -- Performance, accessibility, hardening (4-6 weeks)
-
-1. *M7-01 Frame and input budgets in CI*, with artifacts and a regression
-   gate.  Done when a seeded 10% slowdown fails the gate.
-2. *M7-02 Memory and leak soak* (1,000 navigations) nightly.  Done when the
-   run reports no growth beyond the agreed threshold.
-3. *M7-03 Accessibility.*  The chrome tree on the platform (including the tab
-   strip as a tab list with selected and expanded state), page tree export, and
-   a screen-reader smoke test.  Done when a screen reader reaches the strip,
-   the mode line, the prompt and the page tree, and can switch and collapse
-   tabs without a mouse.
-4. *M7-04 IME matrix* (CJK), bidi, fractional scaling, multi-monitor.  Done
-   when preedit and commit are verified on Wayland, on X11 and on the second
-   view backend.
-5. *M7-05 Protocol fuzzing, crash-recovery drills, config sandbox, capability
-   prompts* and a threat-model review.  Done when all drills pass and the
-   review has no P0 finding.
-
-Exit criteria: budgets met on a mid-range machine; the a11y smoke test
-passes; no P0 security findings.
-
-** M8 -- Packaging and 1.0 (3-4 weeks)
-
-1. *M8-01 Packaging*: Guix, Nix, Debian, RPM, Arch, Void, Flatpak.  Done when
-   =guix install= and one distribution package pass a smoke test in CI.
-2. *M8-02 Platform abstraction complete*: =platform-linux= behind the trait,
-   compile-checked stubs for macOS/Windows, no OS conditional outside the
-   allowed crates.  Done when the lint and a three-tier host build pass.
-3. *M8-03 Port contract*: the policy bundle and chrome state are versioned
-   and documented well enough to be the M10/M11 contract.
-4. *M8-04 Docs*: manual, hacking guide, generated API, migration note from
-   v0.4.  Done when the docs gate and =dokgen check= pass.
-5. *M8-05 Release automation*: reproducible builds, SBOM, version sync, tag
-   and notes.  Done when =maak release= dry-run produces identical artifacts
-   twice and an SBOM.
-
-Exit criteria: install from Guix and one distribution package and
-daily-drive it; the portability lint, the texture-backend interface and the
-cross-platform core tests pass; the README says macOS/Windows are M10/M11.
-
-** M9 -- WebKit renderer (5-6 weeks, post-1.0)
-
-1. *M9-01* =navigisto-webkit= helper or in-process GTK 4 view; sandbox on;
-   the spike decides which.
-2. *M9-02* Adapter behind the renderer interface: lifecycle, load, history,
-   evaluate, scripts/styles, find, zoom, print, screenshot, inspector,
-   downloads, permissions, cookies, proxy, capabilities.
-3. *M9-03* Content blockers via =WebKitUserContentFilterStore=; ephemeral
-   sessions; ITP.
-4. *M9-04* =webkit-webdriver= fallback for CI; packaging optional (a build
-   without WebKit still builds).
-
-Exit criteria: load, type, scroll, video, find, zoom, print, download and a
-permission prompt work through the same commands as Chromium; IME (CJK),
-fractional scaling and DMA-BUF verified on two distributions; missing
-capabilities are probed and tested; no core change.
-
-** M10 -- macOS port (5-6 weeks, post-1.0)
-
-1. *M10-01* =platform-macos=: Application Support/Preferences paths,
-   NSPasteboard, NSTextInputClient, NSAccessibility, UserNotifications, menu
-   bar, URL scheme, single instance, engine discovery.
-2. *M10-02* =view-native= WKWebView and CEF child view; native input.
-3. *M10-03* =chrome-page= as the default chrome, native mode line as fallback.
-4. *M10-04* Packaging: .app, Homebrew cask, codesign, notarization, hardened
-   runtime, entitlements, CEF helper bundles; macOS CI runner.
-
-Exit criteria: daily-drive Chromium and WebKit with the same config, commands
-and modes as Linux; input, IME, clipboard, notifications, menus, URL scheme
-and downloads work; budgets recorded; no core change.
-
-** M11 -- Windows port (5-6 weeks, post-1.0)
-
-1. *M11-01* =platform-windows=: AppData paths, Win32 clipboard, TSF IME, UIA,
-   toasts, Win32 menus, URL scheme registry, named-mutex single instance.
-2. *M11-02* Chromium view: CEF or WebView2, decided by the spike; GPU
-   composition and native input.
-3. *M11-03* =chrome-page= default, native mode line fallback.
-4. *M11-04* Packaging: MSIX, winget, Authenticode, CEF helper binaries;
-   Windows CI runner.
-
-Exit criteria: daily-drive Chromium with the same config, commands and modes;
-input, IME, clipboard, notifications, menus, URL scheme and downloads work;
-WebKit's absence and Servo's experimental status are visible; budgets
-recorded; no core change.
-
-** M12 -- Servo renderer (4-6 weeks, experimental, post-1.3)
-
-1. *M12-01* =libservo= embedding into a texture or a helper process with a
-   crash boundary; pinned version reported by =--doctor=.
-2. *M12-02* Navigate, evaluate, events, find, zoom where exposed, screenshot,
-   capability probe.
-3. *M12-03* Experimental labelling in =--engines=, on first use and in
-   =--doctor=; non-blocking CI job.
-
-Exit criteria: a page loads, scrolls and evaluates script through the same
-commands as Chromium; every gap is a tested, named limitation; removing the
-adapter leaves the browser intact.
-
-** Release line
-
-| Tag | What it is | Installable |
-|-----+------------+-------------|
-| =0.2.0= | this checkout: experimental snapshot, M0-06 closed | no |
-| =0.x= | further experimental snapshots while the tree still moves | no |
-| =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
-| =1.1.0= | M9: WebKit on Linux | yes |
-| =1.2.0= | M10: macOS | yes |
-| =1.3.0= | M11: Windows | yes |
-| =1.4.0= | M12: Servo, experimental | experimental |
-
-Tags were reset while the tree is still experimenting: =v0.2.0= is the only one,
-and it names a snapshot rather than a promise.  A release is a real release:
-tagged, with notes, saying what it is not.  1.0 does not wait for M9-M12; a slip
-moves the tag, not the release.
-
-* 12. Risks
-
-| Risk | Likelihood | Impact | Mitigation |
-|------+------------+--------+------------|
-| CEF OSR/native composition is not fast enough on Linux | medium | high | M0 bake-off over both backends, per-platform default (ADR-034), texture path kept as fallback |
-| CEF bundle size, updates and CVEs | high | high | pin a release, automate the bump, treat security updates as release work, no engine fork |
-| CEF sandbox/helper packaging | medium | high | ship helper binaries and resources, test the sandbox on each OS, never disable it |
-| WebView2 vs CEF divergence on Windows | medium | medium | one adapter interface, one capability table, the M11 spike picks the default |
-| Servo API instability and web compatibility | high | medium | pin a version, isolate in its own crate, experimental label, no release dependency |
-| WebKit API gaps and no Windows | medium | medium | optional engine, capability probe, documented absence |
-| Scope creep toward reimplementing Nyxt | high | high | non-goals, milestone exit criteria, delete features that need a custom renderer |
-| Guile GC/latency in the core | medium | medium | core out of the hot path, benchmark, SBCL escape hatch |
-| Native chrome IME/a11y gaps | medium | medium | native chrome first, page chrome as fallback, CJK IME tests |
-| Security regression in the bridge | medium | high | typed allowlist, fuzzing, threat-model review, no sandbox bypass |
-| Engine version drift | high | medium | probe at startup, pinned versions, CI matrix, user-visible doctor |
-| Packaging engines is fragile | medium | medium | pinned dependencies, no fork, packaging CI per tier |
-| Windows Scheme runtime | medium | medium | core is a separate process: Guile/MSYS2 or an alternate runtime behind the IPC |
-| Signing and CI cost | high | medium | automate, allow unsigned local builds, native runners |
-| Coupling to a sibling library's changing API | medium | medium | pinned tags, one wrapper module per library, upstream tests in CI, a PR upstream instead of a local fork |
-| Index and s-expression drift | medium | high | the index is rebuildable and the round trip is a test; rebuild is the only file-to-index path; =--doctor= reports divergence |
-| A crawl looks like abuse or hammers a host | medium | high | robots.txt, crawl delay, URL/depth/time budgets, one job per site, a user agent with a contact URL, opt-in only |
-| The visit tree grows without bound | high | medium | retention job (age, depth, per-buffer cap), sibling merge with a visit count, long tail lives only in the index |
-| Many live tabs exhaust memory | high | high | unload policy (idle time, per-workspace cap), visible state in the strip, memory budget for 100 unloaded tabs, lazy session restore |
-| The tab tree confuses users | medium | medium | new-tab policy documented and per-variable, horizontal strip flattens the tree, keyboard-first commands, prompt shows the group path |
-| Hidden views keep GPU resources | medium | medium | =view.suspend= releases the surface; only the visible tab of a frame is attached |
-
-* 13. Open questions and spikes
-
-M0 questions must be answered before the architecture is frozen.
-
-1. *CEF on Linux*: is the native child view or OSR composition fast enough
-   (video, scroll, HiDPI) and which is the default per platform?  (ADR-034)
-2. *CEF embedding model*: in-process shim or helper process with a shared
-   texture, for sandboxing, crash isolation and packaging?
-3. *CEF updates*: cadence, CVE handling, helper-binary and resource shipping.
-4. *Input and IME*: does the chosen backend receive CJK preedit/commit
-   correctly, and how does focus move between chrome and the engine view?
-5. *Media*: hardware decode and video overlays in native CEF, CEF OSR and
-   (later) WebKit and Servo; what falls back to software?
-6. *Guile vs SBCL*: same conformance suite and event-throughput benchmark
-   (ADR-003).
-7. *Process model*: one CEF browser per profile with request contexts, or one
-   per view?  Measure memory, startup and crash isolation (ADR-009).
-8. *Chrome backend*: native or page per tier, against input-latency, IME and
-   a11y budgets (ADR-008/ADR-024).
-9. *Downloads*: CEF download handlers vs filesystem watching.
-10. *Packaging*: what CEF, Guile, GTK and WebKit need in one store path, and
-    is the host reproducibly buildable?
-11. *WebKit embedding* (M9): in-process widget or helper process; WKWebView
-    fit on macOS.
-12. *Servo* (M12): which version to pin, how it renders and what it exposes.
-13. *Windows runtime* (M11): Guile on MSYS2/MinGW or an alternate Scheme core.
-14. *Signing and updates* (M10/M11): codesign/notarize and
-    Authenticode/MSIX requirements, update channel.
-15. *Retention defaults* (M4): what age, depth and per-buffer cap keep the
-    visit tree useful without unbounded growth, and what "keep leaves" means
-    for a branch-heavy tree?
-16. *How much tree is hot* (M4): the whole session, the last N nodes, or
-    whatever the cursor can reach, paged from the index?
-17. *Job isolation* (M3/M6): one process per job, or a small pool shared by
-    crawl and link check?  What does a crawl cost in memory at 50k URLs?
-18. *Bookmark metadata* (M4): check results and visit counts live in the
-    index only (proposed) or in the file?  What does an index rebuild cost the
-    user?
-19. *Upstream changes* (M4): which small changes we need from =lenkesamler=
-    and =araneola= (a pluggable probe is already there; progress callbacks and
-    a logger parameter are not) land upstream, and which stay in the wrapper?
-20. *New-tab policy* (M1): is =child= the right default for =target=_blank=
-    in all three engines, and how does a page that opens six tabs at once
-    behave with it?  What does =noopener= change?
-21. *Unload thresholds* (M1/M7): idle time, per-workspace cap, and whether a
-    pinned or audibly playing tab is ever unloaded.
-22. *Group scope* (M2): are groups per workspace or global, and what happens
-    to a group when its last tab closes?
-23. *Tree in a horizontal strip* (M2): indentation, a breadcrumb of ancestry,
-    or a flat strip with the tree only in the prompt?
-
-* 14. Decision log
-
-ADRs live in =docs/adr/= once the repository grows; this is the seed.
-Withdrawn: ADR-002, ADR-012, ADR-022, ADR-031 (nested compositor and the
-surface backend) and ADR-033 (Gecko) are retired, not revisited.
-
-| ID | Decision | Status | Revisit |
-|----+----------+--------+---------|
-| ADR-001 | The engine renders; no HTML/CSS/reader in the browser | accepted | never |
-| ADR-003 | The core is Guile 3 in a separate process | proposed | M0 benchmark vs SBCL; M11 Windows runtime |
-| ADR-004 | Host-compiled keymap and direct input routing | accepted | if modes need per-key Lisp |
-| ADR-005 | Chromium via CEF/WebView2, WebKit via native APIs, Servo via =libservo=; no common protocol below our interface | accepted | if an engine's gaps grow |
-| ADR-006 | Storage: trees (visits, bookmarks, outlines) are s-expressions owned by the core; SQLite is a rebuildable index owned by the host (amended by ADR-035) | accepted | ADR-035 |
-| ADR-007 | Configuration is Scheme; modes declare capabilities | accepted | never |
-| ADR-008 | Chrome is declarative state with native and page renderers; Linux starts native | proposed | M10 page backend |
-| ADR-009 | One CEF browser per profile with request contexts; one view per buffer | proposed | M0 memory spike |
-| ADR-010 | Chrome state is a diff, not a draw list | accepted | never |
-| ADR-011 | Reader mode is a content script plus engine rendering | accepted | never |
-| ADR-013 | WebKit is a native view (WebKitGTK, WKWebView), optionally behind a helper | proposed | M9/M10 spike |
-| ADR-014 | Servo is an experimental =libservo= embedding, not a release dependency | proposed | M12 |
-| ADR-015 | The libguile boundary is audited and small: no =Scm= in Rust structs, roots protected, every call caught | accepted | never |
-| ADR-016 | One key-spec table is the source of defaults, validation names, starter config and docs | accepted | never |
-| ADR-017 | Large prompt sources are ranked in Rust (fuzzy, debounced, top-N); the core owns sources and actions | accepted | if ranking needs Lisp |
-| ADR-018 | The REPL is an opt-in socket server; UI calls from its thread marshal to the main loop | accepted | never |
-| ADR-019 | Config reload re-evaluates source, resets the module, preserves session state | accepted | never |
-| ADR-020 | Chromium, WebKit and Servo behind one interface; engine-specific code only in adapters | accepted | if the interface leaks |
-| ADR-021 | The core is OS-neutral; OS code lives only in =platform/*=, =view/*= and engine adapters | accepted | never; lint-enforced |
-| ADR-023 | Engine availability is per platform and honest: Chromium required, WebKit supported, Servo experimental | accepted | a new engine needs this ADR reopened |
-| ADR-024 | Chrome has native and page backends; page is the cross-platform path | proposed | M10/M11 latency and security spike |
-| ADR-025 | The Scheme core is replaceable behind the IPC; Guile first | proposed | M11 packaging spike |
-| ADR-026 | A platform port includes packaging, signing and CI, not just a build | accepted | never |
-| ADR-027 | Scheme compiles policy into a versioned bundle; the host executes data, not Lisp, per event | accepted | if a mode needs per-event Scheme |
-| ADR-028 | The three paths have separate budgets and no feature may cross them | accepted | never |
-| ADR-029 | Budgets are per tier and per view backend | accepted | never |
-| ADR-030 | Chromium is required; CEF is the portable embedding, WebView2 an optional Windows path | accepted | M11 spike |
-| ADR-032 | Servo is the experimental open engine; never a release gate | accepted | M12 |
-| ADR-034 | Display backends are native and texture only, with frame for tests; the chosen default is per platform and measured | proposed | M0 bake-off |
-| ADR-035 | Visits, bookmarks and site outlines are trees; the canonical form is a versioned s-expression and SQLite is a rebuildable index of it | accepted | if 1M-node indexing needs a different store |
-| ADR-036 | =lenkesamler= and =araneola= are consumed as pinned Guile libraries behind =navigisto/internal/*= wrappers; the bookmark file keeps the =lenkesamler= shape byte-compatible | accepted | if a library stops being maintained; the wrapper is the seam |
-| ADR-037 | Background network work (crawl, link check) runs in supervised job processes with their own HTTP client and budgets, never through an engine, the profile or the core loop | accepted | if a job ever needs profile cookies (it must not) |
-| ADR-038 | Tabs are layout slots: a workspace holds a tab forest, a tab holds one frame, a frame holds windows, so a split lives inside a tab and a tab switch destroys no layout | accepted | if tabs and frames ever need separating |
-| ADR-039 | The tab forest is the tab tree: a tab opened from a tab is its child, groups are interior nodes, and new tabs land as children by default (=open-new-tab-policy=) | proposed | M1/M2 UX spike; revisit if a site's popup storms make it wrong |
-| ADR-040 | The tab strip has four layouts (horizontal, vertical-left, vertical-right, off) drawn from the same declarative chrome state; unloading (=view.suspend=) is the memory policy | accepted | M2 strip spike; M7 memory numbers |
-| ADR-041 | The CEF distribution is a checksum-pinned release artefact, fetched by packaging and named by =NAVIGISTO_CEF= in a source checkout; the adapter is not built without it and the sandbox is never disabled to make it work (=docs/adr/041-cef-distribution.md=) | proposed | M0-06 / M8-01, with ADR-009 and ADR-030 |
-| ADR-042 | The thread that initialises CEF is the host's main thread, and serve mode runs a current-thread runtime on it, so no engine call crosses a thread the adapter did not start on (=docs/adr/042-cef-thread-owns-the-main-loop.md=) | proposed | if a toolkit loop demands the main thread (M1/M8) |
-
-* 15. Prior art, and what to take
-
-| Project | What it is | Take | Do not take |
-|---------+------------+------+-------------|
-| Nyxt | Lisp browser, WebKitGTK/Electron | modes, prompt, commands, hooks, REPL, renderer seam | single in-process engine assumptions |
-| qutebrowser | QtWebEngine, Python config | command/keymap UX, completion, downloads | a config DSL that stops at configuration |
-| luakit | WebKitGTK, Lua | small hackable core, modes | Lua-only extensions, WebKit-only |
-| Vimium / Tridactyl | WebExtension keyboard layers | hint and find UX | being a guest in someone else's browser |
-| Firefox tab groups, Sidebery, Arc | vertical and tree tabs, named groups | indentation, collapse, groups as nodes, tree-follows-opener | tabs as the only layout model; hidden auto-sorting |
-| Emacs EWW | text browser | command model, introspection | rendering text instead of a page |
-| CEF / WebView2 | portable Chromium embeddings | the required engine path | bundling without a security-update plan |
-| WebKitGTK / WKWebView | native WebKit APIs | the supported second engine | making it a build requirement |
-| Servo | Rust engine with an embedding API | the experimental third engine; proves the seam | betting 1.0 on its compatibility |
-| Browsh / Carbonyl | engine rendered to a terminal | proof engines can be reused | frame streaming as the main display path |
-| =lenkesamler= | Scheme bookmark manager: one file, many formats, a dead-link checker | the =dir=/=url= bookmark tree, browser import, the export formats, the check semantics | its CLI as our UI; a second bookmark format |
-| =araneola= | Scheme crawler and sitemap generator | URL canonicalisation, robots.txt, link extraction, the polite crawl loop, the sitemap writer | crawling as a browser feature; ranking pages |
-| =~/Hacking= Rust+Guile projects | vindauga, hittir, lambdock, loka, gagn, skyla, balkr, heill | the libguile boundary, config language, REPL, release ritual (Section 16) | copying their bridge nine times |
-
-The most important thing to take from Nyxt is not its code but the *shape of
-the user-facing system*: a browser whose behaviour is a program you can read,
-change and extend while it runs.  The most important thing to avoid is
-embedding one engine in-process and inheriting its constraints.
-
-* 16. The Rust + Scheme boundary, already paid for
-
-The =~/Hacking= projects (vindauga, hittir, loka, gagn, skyla, balkr, heill,
-gna, kveld, lambdock) each carry a 450-530 line libguile boundary, and the
-differences between those copies are exactly where the bugs live.  navigisto
-extracts one crate, =guile-safe=, and inherits the rules:
-
-1. *Guile is global and thread-affine.*  Initialize once on the main thread,
-   guard with an =AtomicBool=, never call it from a worker; a REPL call that
-   touches the UI marshals to the main loop and returns unspecified.
-2. *Never store an =Scm= in a Rust struct.*  Convert to owned data
-   immediately; protect anything that must outlive the call with
-   =scm_gc_protect_object= and unprotect exactly once on =Drop=.
-3. *Catch every call that can raise.*  =scm_internal_catch= at the boundary;
-   a Scheme exception becomes a =Result= and never unwinds through GTK or
-   Rust.  The message names the offending form.
-4. *Check a public reference before calling it.*  =scm_c_public_ref= can
-   return a false sentinel; verify with =scm_procedure_p= and degrade instead
-   of aborting on the GTK thread.
-5. *Respect the two allocators.*  Guile's =free= and GLib's =g_free= are not
-   interchangeable; convert and free in the same module.
-6. *Bound every walk.*  Config is user input: cap list and alist walks (4096)
-   and reject circular structures.
-7. *Do not confuse =#f= with C's zero.*  Cache the interpreter's true/false
-   values and compare words.
-8. *Accept symbols and strings for names*, and normalise at the boundary.
-9. *Use the UTF-8 API with a length*: =scm_to_utf8_stringn=, not
-   =scm_to_locale_string=.
-10. *Pick one initialization style.*  If the host owns the loop,
-    =scm_init_guile=; if Guile owns it, =scm_boot_guile=.  Never mix.
-11. *One runtime, many modules.*  A runtime belongs to the process; starting
-    a second one to read a second module is a bug.
-12. *Scheme -> Rust* uses =scm_c_define_gsubr= plus =scm_c_resolve_module=
-    and =scm_c_export= (defining without switching modules puts the procedure
-    where nobody finds it), returns the interpreter's unspecified value, and
-    queues any UI work.
-
-Also inherited, not invented: one key-spec table for defaults/validation/
-docs; =--check-config=/=--dump-default-config=/=--print-config=; source-eval
-reload with a file monitor; includes with cycle detection; a Rust fuzzy
-scorer; SXML internal pages; docs from the live module with an
-undocumented-export gate; one =maak.scm= gate and release ritual; real-Guile
-config tests in a single-threaded harness; packaging recipes for
-Guix/Nix/Debian/RPM/Arch/Void/Flatpak.
-
-Do not copy: nine copies of the bridge; defaults in two languages; Guile from
-arbitrary threads; an unprotected =Scm= in a struct; a =longjmp= across FFI;
-allocator roulette; auto-compilation in a packaged app; the working directory
-on the load path; hard-coded Linux paths; Scheme in the frame loop; WebDriver
-as the only engine control plane.
-
-* 17. The two sibling libraries: lenkesamler and araneola
-
-Both are Guile 3, MIT, and already answer questions we would otherwise answer
-twice: what a bookmark tree is and how it round-trips, and how to walk a site
-politely.  navigisto consumes their *modules*, never their command line.
-
-| Module | What we take | Used by | Runs in |
-|--------+--------------+---------+---------|
-| =(lenkesamler prelude)= | =dir=/=url= records, =url-string-with-protocol=, =absolute-url?=, the scheme list | bookmark tree; URL-versus-search in the prompt | core, per command |
-| =(lenkesamler importer)= | =bookmarks-of-import-text= (content sniffing, browser HTML and JSON) | import command, migration from another browser | core, per command |
-| =(lenkesamler renderer scheme)= | writes the bookmarks module back | the canonical bookmark file | core, per command |
-| =(lenkesamler renderer …)= | the export writers (Netscape HTML, XBEL, Org, Markdown, CSV, JSON) | export/share commands | core, per command |
-| =(lenkesamler checker)= | =check-bookmarks= with =#:probe=, and the gone/moved/not-a-page semantics | link-check job, =*Checks*= buffer | job process |
-| =(araneola url)= | =canonical-url=, =normalize-url=, =resolve-uri=, =same-site?= | sibling merge, crawl scope, index keys | core and job |
-| =(araneola robots)= | =parse-robots=, =robots-allowed?=, =robots-crawl-delay=, =robots-sitemaps= | crawl politeness; sitemap discovery | job process |
-| =(araneola html)= | =extract-links-from-sxml=, =page-links=, =noindex-content?= | the crawl frontier | job process |
-| =(araneola http)= | retry, exponential backoff, =Retry-After=, timeouts, size limit | the job's HTTP client | job process |
-| =(araneola sitemap)= | the streaming writer: temporary file, rename, index past 50k | sitemap export | job process |
-| =(araneola araneola)= | =araneola-crawl= | =navigisto crawl= | job process |
-
-Rules:
-
-1. *One wrapper per library.*  =navigisto/internal/lenkesamler.scm= and
-   =navigisto/internal/araneola.scm= are the only modules that import them;
-   the rest of the core talks in navigisto's own records.  Replacing,
-   forking or dropping a library is one file.
-2. *Pinned, not vendored.*  Tags are pinned in =siblings/=, =manifest.scm=,
-   =guix.scm= and the flake; =maak siblings= fails when they disagree, and the
-   upstream tests for the modules we use run in CI.  We do not copy code.
-3. *Their CLIs are not our UI.*  We call modules, never shell out to
-   =lenkesamler= or =araneola= — except the crawl, which is its own process
-   because a crawl is a batch loop by design (ADR-037).
-4. *The bookmark file is theirs.*  We keep the =lenkesamler= shape
-   byte-compatible: =(dir …)= and =(url …)= with =#:name=, =#:added= and
-   =#:tags=, and no navigisto-only keys.  Check results, visit counts and
-   last-seen times are derived state in the index (Section 4.7) and can be
-   rebuilt by re-running the check.  A test runs the real =lenkesamler= over
-   our file.
-5. *The crawl's output is ours.*  =araneola= writes a sitemap; navigisto's
-   outline tree is the richer form and the sitemap is one export of it.
-6. *No silent drift.*  A change we need goes upstream as a PR with a test; if
-   it cannot land, the wrapper adapts and =siblings/README= records why.
-7. *Licences and credit.*  Both are MIT; =siblings/= carries their licence
-   text, =--version= lists them, and the manual credits them.
-
-What we do not take: their option parsing and CLI (ours is the prompt and the
-command registry), their =scriba= logging (we pass the core's logger), their
-thread usage, their assumption that a crawl runs to completion, and their
-single global bookmarks file (ours is per profile and =--bookmarks=
-overrides it).
-
-* 18. Glossary
-
-- *buffer*: a page or browser-owned text; the unit a window shows.
-- *view*: the engine-side object that owns a native view or texture for a
-  buffer.
-- *window* / *frame*: a pane, and the split tree that one tab shows.
-- *tab*: a layout slot holding one frame, with a parent tab or group and a
-  lifecycle state (=live=, =unloaded=, =crashed=).
-- *tab group*: a named, coloured, collapsible interior node of the tab tree;
-  it carries no engine state.
-- *tab tree*: the forest of tabs and groups per workspace, where a tab opened
-  from another is its child.  It is the model behind "tab groups", "vertical
-  tabs" and "tree tabs": one feature, three presentations.
-- *tab strip*: the chrome that renders the tab tree in one of four layouts
-  (horizontal, vertical-left, vertical-right, off).
-- *unloaded tab*: a tab whose view has been destroyed; its buffer, cursor,
-  modes and history are kept and it reloads on activation.
-- *mode*: a composable behaviour attached to a buffer, with keymap, hooks,
-  declared events and capabilities.
-- *command* / *hook* / *prompt*: a named documented operation; a named list of
-  handlers; the incremental completion UI.
-- *core*: the Guile process that owns browser policy.
-- *host*: the Rust process that owns the window, view backends, engines,
-  input, the derived index and IPC.
-- *view backend*: =native=, =texture= or =frame= (Section 3.3).
-- *engine*: Chromium through CEF, WebKit through WebKitGTK/WKWebView, Servo
-  through =libservo=, or the mock test double.
-- *renderer*: the engine-neutral interface; *adapter*: the crate that
-  implements it for one engine.
-- *capability*: a renderer or platform feature that may not exist; the UI
-  negotiates it and tests assert its absence.
-- *policy bundle*: the versioned data compiled from Scheme commands, modes
-  and hooks for the host to execute per event.
-- *key-spec*: one row of the configuration inventory (name, type, default,
-  clamp, docs).
-- *SchemeValue*: the owned Rust enum a Scheme value becomes at the boundary.
-- *tier*: a support level with its own engines, budgets and CI.
-- *visit*: one navigation; a node in the visit tree with a parent, a URL, a
-  canonical URL, a time and a visit count.
-- *visit tree*: the tree of visits (browsing history).  A buffer's back and
-  forward are a cursor over a path in it; a new navigation from an older node
-  adds a branch instead of truncating one.
-- *bookmark tree*: the folder-and-link tree stored as one =lenkesamler=
-  bookmarks file.
-- *outline*: the tree a crawl of one site produces, exportable as a sitemap.
-- *index*: the SQLite database derived from a tree (or from downloads).  It
-  is rebuildable, never the truth, and never queried with SQL from Scheme.
-- *job*: a supervised background child (crawl, link check, import) with its
-  own HTTP client, budget, progress events and cancellation.
-- *sibling library*: =lenkesamler= or =araneola=, consumed through a wrapper
-  in =navigisto/internal/*= and pinned by tag.
+The full tree, and what each directory is allowed to know, is in
+[[file:docs/repository.org][repository.org]].
+
+* Contributing
+
+You are welcome here, and the project is better with your eyes on it.  Small
+questions, half-formed ideas and "this confused me" reports are all useful —
+open an issue, or send a patch.
+
+** Before your first patch
+
+1. Read the [[file:docs/architecture.org][fourteen invariants]].  They are the
+   design's spine, and a patch that violates one is a design conversation rather
+   than a bug.
+2. Get the gate green on a clean checkout:
+   #+begin_src shell
+   guix time-machine --channels=channels.scm -- shell -m manifest.scm
+   maak ci
+   #+end_src
+3. Skim [[file:docs/hacking.org][hacking.org]] — it says how a task is taken,
+   how a command is added, and what the gate will refuse.
+
+** What the gate checks, so you don't have to guess
+
+=maak ci= runs, in order: =cargo fmt --check= and =sift format --check=;
+=clippy -D warnings=, =sift lint= and the portability lint (invariant 12); the
+docs gate (every command documented and reachable, every public export
+described); the build; and both test suites (Rust, and Veritas for Scheme).  A
+failing step names what to fix, and =maak fmt= writes the formatting the gate
+wants.
+
+** Good first tasks
+
+The [[file:docs/milestones.org][milestone list]] is the work queue, and every
+task states its "done when".  A task is one pull request, named after its id
+(=m0-06-cef-adapter=).  If a task is blocked or bigger than a week, the right
+move is written down too: stop and ask, in an ADR or an issue, rather than
+guess.
+
+** Where things are discussed
+
+ADRs live in [[file:docs/adr/][docs/adr]]; the [[file:docs/decisions.org][decision log]]
+lists what is decided, what is proposed and what was retired.  When code and
+these documents disagree, the documents are wrong — fix them in the same pull
+request, and say why.
 
 * License
 
-MIT.  The license text of the previous tree is preserved in the =v0.4.0=
-tag; the next commit that adds source restores a =LICENSE= file with the
-same terms:
+MIT, © 2026 Josep Bigorra.  The full text is in [[file:LICENSE][LICENSE]].
 
-#+begin_example
-Copyright (c) 2026 Josep Bigorra <jjbigorra@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be included
-in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-#+end_example
+navigisto stands on two sibling Guile projects and says so loudly:
+[[https://github.com/jjba23/lenkesamler][=lenkesamler=]] (bookmarks: one file, many
+formats, dead-link checking) and
+[[https://github.com/jjba23/araneola][=araneola=]] (crawl, robots.txt, URL
+canonicalisation, sitemap).  Both are MIT, both are consumed as pinned libraries
+through =navigisto/internal/*= wrappers, and neither is copied into this tree.
+The [[file:docs/background.org][background]] chapter records what was taken from
+whom, and from the wider free-software world — Nyxt, qutebrowser, Emacs, CEF,
+WebKit, Servo — with thanks.

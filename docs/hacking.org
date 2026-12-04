@@ -1,0 +1,145 @@
+#+title: navigisto — hacking
+#+subtitle: the gate, the conventions, and your first patch
+#+author: Josep Bigorra <jjbigorra@gmail.com>
+#+options: toc:3 num:nil
+
+#+begin_quote
+Thank you for looking at the code.  This guide is deliberately short: what you
+need to change something, how to prove you changed it, and what the tree will
+refuse.  The design itself is [[file:../README.org][the README]] and the chapters
+beside this file; install and run instructions are in
+[[file:manual.org][the manual]].
+#+end_quote
+
+* Set up once
+
+#+begin_src shell
+git clone https://github.com/jjba23/navigisto
+cd navigisto
+guix time-machine --channels=channels.scm -- shell -m manifest.scm
+maak ci
+#+end_src
+
+=maak ci= on a clean checkout must be green.  If it is not, stop and report it —
+a red gate on a fresh clone is a bug in the gate, not in you.
+
+For the real engine, also:
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak cef
+#+end_src
+
+* The gate, step by step
+
+=maak ci= runs five things in order, cheapest claim first.  Each is also a task
+of its own, so you can run one while iterating.
+
+| Step | Task | What it refuses |
+|------+------+-----------------|
+| 1 | =maak fmt-check= | files that are not formatted (=cargo fmt=, =sift format=) |
+| 2 | =maak lint= | clippy warnings, sift warnings/errors, an OS conditional outside =platform/=, =view/= or an engine adapter |
+| 3 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one; checkdoc rules on the *live* registry |
+| 4 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
+| 5 | =maak unit= | the Rust suite and the Veritas suite |
+
+=maak fmt= writes the formatting the gate wants; =ci= never rewrites what it
+judges.  =maak bench= is a measurement, not a gate, and =maak cef= / =maak browse=
+are the real-engine tasks; none of them is part of =ci=, so the gate runs on a
+machine with no browser, no display and no network.
+
+* Conventions the gate enforces, and why
+
+- **Every user-visible behaviour is a command**, with a docstring, reachable by
+  name.  The docs gate fails otherwise.  This is why =define-command= refuses a
+  command without documentation at definition time: the error arrives where the
+  author is looking.
+- **A docstring a user can read in one line.**  First line capitalised, one
+  complete sentence, at most 79 columns — Emacs's checkdoc rules, applied to the
+  live registry and to every export of =navigisto/api=.
+- **No OS conditionals outside =platform/=, =view/= and engine adapters.**  The
+  lint reads *conditionals*, not OS APIs, and fails the gate.  If you need an OS
+  fact somewhere else, it belongs behind a trait in one of those crates.
+- **No HTML or CSS parsing in browser code.**  The engine renders; the only
+  exception is a test double replaying scripted events.
+- **No Lisp in the frame loop.**  A view backend never calls the core to draw,
+  route a normal keystroke or scroll.  If a feature needs Scheme per frame, it is
+  redesigned.
+- **One writer per state.**  The core owns browser state, the host owns platform
+  state, and neither writes the other's.
+- **Every test at the right layer.**  Scheme unit tests for the core with
+  Veritas; Rust tests for geometry, routing, codec, storage; conformance tests
+  against the engine contract, never against page pixels.
+
+The full list of fourteen invariants is in
+[[file:architecture.org][architecture and invariants]].  Read it before a design
+change; a patch that violates one is a conversation, not a bug.
+
+* Add a command (the common case)
+
+1. Write it in the core, with its arguments, its docstring and its
+   implementation in one form:
+
+   #+begin_src scheme
+   (define-command registry 'reload '()
+     "Reload the current buffer from the network."
+     (lambda () (buffer-reload (current-buffer))))
+   #+end_src
+
+2. Bind it, if it has a key, with =define-key= in the keymap that owns it.
+3. Test it in =core/tests/veritas/unit/=: a fake host, a scripted event, an
+   assertion on what the core did.  No engine, no display, no network.
+4. Run =maak ci=.  The docs gate will already have an opinion about the
+   docstring; the Veritas suite will have one about the behaviour.
+
+If the command needs something from the host (a new engine call, a new query),
+that is an IPC change: read [[file:host.org][the host chapter]], then add the
+method to =protocol/schema.json='s closed tables, its Rust and Guile mirrors, and
+a fixture to =protocol/fixtures/= in the same commit.
+
+* Add an engine adapter
+
+1. A crate under =host/crates/= implementing =navigisto_view::Engine=; nothing
+   above the view layer may know which engine it is.
+2. A capability table that answers =yes=, =negotiated= or =no= *with a reason*
+   for every capability.  A capability you have not probed is not a yes.
+3. The conformance suite, driven by a =Driver= for your engine, as a
+   =harness = false= binary if the engine owns its thread.
+4. The distribution or library it needs, pinned and checksum-verified, with an
+   ADR if the answer is not obvious.  [[file:adr/041-cef-distribution.md][ADR-041]]
+   and [[file:adr/042-cef-thread-owns-the-main-loop.md][ADR-042]] are the two
+   worked examples.
+
+* Take a task
+
+The [[file:milestones.org][milestone list]] is the queue.  Every task has an id
+(=M0-06=), a module, and a "done when" that is a test or an exit criterion.
+
+- One task, one branch, named after the id: =m0-06-cef-adapter=.
+- The pull request says which id it closes and how it was verified.
+- If a task turns out to be blocked, ambiguous, or bigger than a week: stop and
+  write the question down — an ADR if it is a decision, an issue if it is not —
+  rather than guessing.  Two ADRs in this tree began exactly that way.
+- Some changes need an ADR *before* code: the renderer interface, the
+  tab/frame hierarchy, a breaking IPC schema change, the public Scheme API after
+  M3, a new engine or platform, a performance budget.
+
+* Commit messages
+
+Explain *why*, not *what* — the diff says what.  Name the task id when there is
+one, and say what was verified.  If a commit leaves something deliberately
+undone, say so in it; a half-finished thing that is labelled is useful, and one
+that is not is a trap.
+
+* Tests are the specification, too
+
+A green suite proves only what it asserts.  When you add behaviour, add the
+assertion that would fail without it, at the layer that owns the behaviour:
+Veritas for the core, =cargo test= for Rust, the conformance suite for an engine,
+the golden files for chrome state, the fixture site for a crawl.  When a test
+cannot run on a runner, it skips with a named reason, never silently.
+
+* Asking
+
+No question is too small.  If something in these documents made you stop and
+scroll twice, that is a documentation bug and reporting it is a contribution.

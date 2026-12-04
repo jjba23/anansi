@@ -323,10 +323,10 @@ asserts the same transcript."
 
 The URL is @env{NAVIGISTO_URL}, defaulting to @code{%browse-url}
 (https://news.ycombinator.com/).  Run it from the environment the tree is built
-in -- @code{guix shell -m manifest.scm} or @code{nix develop} -- with
-@env{NAVIGISTO_CEF} naming the cache root the bindings find their pinned CEF
-distribution in (ADR-041; @code{maak cef} runs the probe that proves the
-distribution works on this machine).
+in -- @code{guix time-machine --channels=channels.scm -- shell -m manifest.scm},
+or any shell with the same tools -- with @env{NAVIGISTO_CEF} naming the cache
+root the bindings find their pinned CEF distribution in (ADR-041; @code{maak cef}
+runs the probe that proves the distribution works on this machine).
 
 What happens: the launcher starts the host and the core, the core opens the URL
 through its command registry, the host drives Chromium windowless on the thread

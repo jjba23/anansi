@@ -1,0 +1,315 @@
+#+title: navigisto — The core (Guile 3)
+#+subtitle: Section 4 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 4. The core (Guile 3)
+
+** 4.1 Why Guile, and what would change the decision
+
+- Guile 3 has a JIT, cheap FFI, a real module system, good Unicode, and a
+  Guix packaging story (the primary target).
+- The core is a separate process, so the runtime is reversible.  A
+  conformance suite (commands, modes, prompt, hooks, IPC) must pass on any
+  candidate; SBCL is benchmarked against the same suite in the M0 spike
+  (ADR-003).
+- The public API is Scheme and does not change if the runtime does.  On
+  Windows, Guile (MSYS2/MinGW) or an alternate Scheme core sits behind the
+  same IPC (ADR-025).
+
+** 4.2 Object model
+
+- =buffer=: id, URL, title, load state, engine, view handle, modes, keymaps,
+  a cursor into the visit tree, session data, buffer-local variables.
+- =window=: a pane showing one buffer, plus focus and scroll anchor.
+- =frame=: the split tree (leaf/split) that one tab shows; the host renders it.
+- =tab=: a layout slot holding one frame, with a parent tab or group, a
+  lifecycle state, pinning and muting (Section 4.6).
+- =tab-group=: a named, coloured, collapsible interior node of the tab tree.
+- =workspace=: one tab forest plus its own strip layout.
+- =mode=: a class with slots, =enable=/=disable= generics, a keymap, declared
+  events and declared capabilities.  Modes compose in priority order;
+  =describe-mode= reports conflicts.
+- =command=: name, argument spec, docstring, interactive spec,
+  implementation.  One registry powers =M-x=, completion, =describe-*= and
+  generated docs.
+- =hook=: named, ordered, error-isolated handlers with a policy for aborting.
+- =prompt=: synchronous or asynchronous sources, filter, actions,
+  attributes, multi-selection, preview.
+- =visit=: one navigation node (id, parent, URL, canonical URL, title, time,
+  engine, visit count).  A buffer's back/forward is a cursor over a path in
+  the visit tree (Section 4.5).
+- =bookmark=: a folder or a link node in the =lenkesamler= shape; the
+  bookmarks are one tree, stored as one Scheme file.
+- =outline=: the tree one site's crawl produces, offered to prompts and
+  exportable as a sitemap.
+- =job=: a supervised background child (crawl, link check, history import)
+  with a budget, progress events and a cancellation path.
+
+Sketch only; names will change:
+
+#+begin_scheme
+(define-command open-url (url)
+  "Open URL in the current buffer."
+  (interactive (list (prompt :url "Open URL")))
+  (buffer-load (current-buffer) url))
+
+(define-mode blocklist-mode (base-mode)
+  "Block network requests matching RULES."
+  ((rules '() :accessor blocklist-rules))
+  (enable-hook
+   (lambda (mode)
+     (view-set-blocklist (buffer-view (mode-buffer mode))
+                         (blocklist-rules mode)))))
+#+end_scheme
+
+** 4.3 Event loop
+
+- One event loop over the host socket, the REPL socket and timers.
+- The core never blocks on an engine: each request returns an id and a
+  promise; replies and engine events arrive as messages.
+- Hooks are dispatched from a queue so a slow hook cannot reorder engine
+  events.  A hook that exceeds its budget is reported and, in strict mode,
+  disabled.
+- Long operations (history import, session restore, a crawl) are chunked,
+  cancellable, and run as a job when they would otherwise block the loop.
+
+** 4.4 Configuration
+
+- *One key table is the inventory.*  A key-spec (Scheme name, type, default,
+  clamp, documentation) is the single source of defaults, validation names,
+  the starter config, completion choices and the manual.  Adding a key edits
+  one place.
+- *Scheme validates; Rust fills defaults.*  The config module accepts the
+  keys it knows, keeps unknown keys as diagnostics rather than errors,
+  normalises ='dark= and ="dark"=, and returns what the file *said*.  The
+  Rust decoder owns the defaults, so each default has exactly one home.
+- *=navigisto!= composes.*  Repeated calls overlay, last write wins.
+  =(navigisto-include "fragment.scm")= resolves relative to the including
+  file and refuses cycles; =#:allow-other-keys= keeps a newer file loadable.
+- *Reload is source evaluation, not =load=.*  Guile's =load= caches compiled
+  copies by a one-second timestamp.  The core reads the file, resets the
+  config module, sets the config path for includes, evaluates the source, and
+  swaps settings only on success.  A failed reload keeps the old
+  configuration and names the form that raised.
+- *Reload preserves the session.*  Buffers, windows, scroll positions, the
+  open prompt and history stay; only policy changes.  A file monitor on the
+  file (not its directory) triggers a debounced reload.
+- *Diagnostics are a feature.*  =--check-config= prints findings and exits
+  non-zero; =--dump-default-config= writes a starter file from the key table;
+  =--print-config= prints resolved values; =*Messages*= shows the same.
+- *Paths are a capability.*  Config/data/cache/runtime dirs come from the
+  platform crate's path rules -- the launcher still resolves its own runtime
+  directory by the same three rules until the task that moves it onto the
+  platform crate lands -- and =--config= and =--data-dir= override.  No
+  =/usr/share= literal and no home-directory guess anywhere in the core.
+- *The running image is the documentation.*  =C-h f=, =C-h k=, =C-h m= and
+  =describe-variable= read docstrings from the live module; =docs/api= is
+  generated from the live module, never parsed from source text.
+
+** 4.5 Trees: visits, bookmarks, outlines
+
+One model, three stored instances (plus a fourth, live one: the tab forest of
+Section 4.6): a tree of nodes, each node carrying an id, a parent id (or
+none), a payload and an ordering.  The tree is the truth; the SQLite database
+is an index of it.
+
+- *Visit tree (history).*  A node is one navigation: =(id parent url canonical
+  title visited-at engine visits)=.  Navigating from a page makes the new node
+  a child of the current node; going back and then elsewhere creates a
+  sibling branch, so both remain.  A buffer's back/forward is a cursor over a
+  path in the tree; =C-x h= renders the subtree, and the prompt offers
+  "subtree", "siblings", "path to root" and "visited from here".
+- *Bookmark tree.*  A node is a folder or a link, exactly the =lenkesamler=
+  model: =(dir "Name" (url "https://…" #:name "…" #:added "2026-02-11"
+  #:tags '(lisp web)) …)=.  The file is the truth, and it is a bookmarks file
+  =lenkesamler= itself reads and writes.
+- *Outline tree.*  A node is a page found by crawling one site:
+  =(url title depth discovered-from)=.  It is what a crawl produces, what a
+  sitemap export writes, and what a prompt offers as "pages on this site".
+
+Rules that apply to all three:
+
+1. *The canonical form is an s-expression.*  A tree serialises as a versioned
+   adjacency list: a =navigisto-history= (or =navigisto-outline=) form holding
+   nodes with explicit ids and parents, written atomically (temporary file,
+   then rename).  Bookmarks are the one exception, and deliberately so: their
+   canonical form is the =lenkesamler= bookmarks module itself, a
+   =define-module= whose =lenkesamler-bookmarks= variable holds the
+   =dir=/=url= tree.  Both are diffable, hand-editable, and readable by
+   another program.
+2. *SQLite is a derived index.*  The same nodes live in one table per tree
+   (=visit(id, parent, url, canonical, title, visited_at, engine, visits)=,
+   =bookmark(path, name, url, added, tags, checked_at, status, moved_to)=,
+   =outline_node(store, node, parent, url, title, depth)=) plus an FTS5 table
+   over titles and URLs.  =--rebuild-index= rebuilds it from the
+   s-expression; =--export-history= and =--export-bookmarks= write the
+   s-expression back out.
+3. *One writer per tree.*  The core owns the tree and writes the
+   s-expression.  The host owns the index and applies the node deltas it is
+   sent over IPC.  A rebuild is the only path that writes the index from a
+   file.
+4. *The round trip is a test.*  tree -> s-expression -> SQLite -> s-expression
+   must be identical for a fixture of 10k nodes with branches, duplicate URLs,
+   quotes and non-ASCII titles.
+5. *Sibling merge is keyed by the canonical URL.*  =araneola='s
+   =canonical-url= gives the key used for merging (the same page reached by a
+   redirect or a reordered query is one sibling whose visit count is
+   incremented) and for index lookup.  A merge never moves an existing branch,
+   and the node still records the URL that was actually visited.
+6. *Memory is bounded.*  The core holds the current session's trees in full
+   and pages the long tail in from the index.  Retention (age, depth,
+   per-buffer cap) is a policy applied by a background job, never by the input
+   path.
+
+#+begin_scheme
+;; The canonical serialisation: an adjacency list, not nested s-expressions,
+;; so it reads, diffs and loads into SQLite without a special parser.
+(navigisto-history
+ (version 1)
+ (node (id 12) (parent #f) (url "https://example.org/") (title "Example")
+       (at 1769260323) (engine chromium) (visits 1))
+ (node (id 13) (parent 12) (url "https://example.org/a") (title "A")
+       (at 1769260331) (engine chromium) (visits 3))
+ (node (id 14) (parent 12) (url "https://example.org/b") (title "B")
+       (at 1769260402) (engine chromium) (visits 1)))
+#+end_scheme
+
+** 4.6 Tabs, groups, and the tab tree
+
+Tabs are how many buffers stay alive at once without pretending a split is a
+window manager.  They are not a separate mode of the browser: a tab is a slot
+in the layout, and a frame is what a tab shows.
+
+- *The hierarchy*: a workspace holds a tab forest; a tab holds one frame; a
+  frame holds windows; a window shows a buffer.  Splitting happens *inside* a
+  tab, so switching tabs never destroys a layout.
+- *A tab* has: id, title, favicon, load state, its frame, a parent tab or
+  group, a group, pinned and muted flags, and a lifecycle state: =live= (an
+  engine view is attached), =unloaded= (buffer, cursor and modes kept, view
+  destroyed, reloaded on activation) or =crashed= (crash page; =R= reloads).
+  Unloading is the only real defence against memory, so it is a command, a
+  policy (idle time, per-workspace cap) and a visible state in the strip.
+- *A tab group* is a named, coloured, collapsible interior node that owns
+  tabs.  It carries no engine state, so moving a tab into or out of a group
+  never reloads a page.
+- *The tab tree*: tabs form a forest per workspace.  A tab opened from a link,
+  from =target=_blank=, or by a command is a *child* of the tab it came from.
+  That single rule is what makes tree tabs useful: the tree is the record of
+  where a page came from, and closing a parent can take its subtree with it.
+  Groups and parent tabs are the same kind of node to the strip, the prompt
+  and the keyboard, which is why "tab groups" and "tree tabs" are one feature
+  here, not two.
+- *Presentation* has four layouts: =horizontal= (top; tree flattened, groups
+  drawn as coloured runs), =vertical-left= and =vertical-right= (the tree
+  layout: indentation, collapse triangles, drag to re-parent, resizable
+  width), and =off= (buffers and frames only).  The strip is chrome state and
+  is drawn from the same declarative diff as the mode line.
+- *A buffer may be shown in more than one window*; it lives until its last
+  view closes.  A tab's frame has one focused window, and that window's buffer
+  is what the tab's title and the strip's selection show.
+
+Commands and keys (Emacs =tab-bar=, so muscle memory transfers):
+
+| Key | Command | Notes |
+|-----+---------+-------|
+| =C-x t 2= | =tab-new= | open the prompt's URL in a new tab |
+| =C-x t 0= | =tab-close= | a prefix argument closes the subtree |
+| =C-x t o= / =C-x t O= | =tab-next= / =tab-previous= | tree order, skipping collapsed nodes |
+| =C-x t RET= | =tab-switch= | prompt over the tab tree, showing the group path |
+| =C-x t g= | =tab-group= | group this tab, or the prompt selection |
+| =C-x t r= | =tab-rename=, =tab-group-rename= | names are data, so a mode may set them |
+| =C-x t m= | =tab-move= | reorder or re-parent, keyboard-first |
+| =C-x t u= | =tab-reopen= | the last closed tab *and its subtree* |
+| =C-x t e= | =tab-detach= | move a tab and its subtree to a new workspace |
+| =C-x t TAB= | =tab-toggle-collapse= | groups and parent tabs |
+| =C-x t v= | =tab-strip-position= | cycle horizontal / left / right / off |
+| =C-x t p= | =tab-pin= | pinned tabs stay at the front, outside groups |
+
+Rules:
+
+1. *Tabs are core state.*  The host draws the strip and shows or hides views;
+   it never decides which tab is current.
+2. *A switch destroys nothing.*  A hidden live tab keeps its view, scroll and
+   media state; an unloaded tab keeps buffer, cursor, modes and history, and
+   reloads on activation.
+3. *New-tab routing is policy*, =open-new-tab-policy=: =child= (default),
+   =sibling= or =window=.  It applies to =target=_blank=, to popups and to
+   commands, and it is reported by =describe-variable=.
+4. *The tab forest is session state* (Section 4.7): it is serialised as an
+   s-expression tree with its groups, collapse state, pinning and strip
+   layout, and restored lazily: layout first, pages on activation.
+5. *Closing is undoable.*  The closed subtree goes on the reopen stack, so
+   =tab-reopen= restores the branch, not one tab.  Closing a parent asks once
+   (configurable) and never silently discards children.
+6. *Keyboard first.*  Every strip operation has a command and a key; the strip
+   is never the only way to reach a tab, and =tab-switch= shows the tree path
+   so a collapsed node is still reachable by name.
+7. *No auto-grouping.*  A mode may group by site (=tab-group-by-site=), but
+   the browser never moves a user's tabs on its own.
+
+** 4.7 Persistence
+
+| Data | Canonical form | Index | Why |
+|------+----------------+-------+-----|
+| visit tree (history) | s-expression, core | SQLite =visit= + FTS | branches are Lisp data; 1M-row search is SQL |
+| bookmark tree | s-expression, the =lenkesamler= file | SQLite =bookmark= | the file outlives the browser; the index answers prompts |
+| site outlines | s-expression, one file per site | SQLite =outline_node= | a crawl result is data, not a service |
+| downloads | the files on disk | SQLite rows (host; a rebuild re-scans the directory) | resumable, supervised |
+| sessions/workspaces (tab tree, groups, frames) | s-expression | - | layout, tabs and modes are Lisp data |
+| config | s-expression | - | code, not data |
+| cookies/storage | engine profile | - | never duplicated |
+
+The host owns the schema and migrations of the *index*; the core owns the
+*meaning* of a node behind a typed API.  No SQL leaks into Scheme, and
+deleting the database loses no visit, bookmark or outline.
+
+** 4.8 REPL
+
+- Guile's own =(system repl server)= on a Unix socket (named pipe or loopback
+  on Windows) in the runtime directory, mode =0600=, peer-credential checked,
+  opt-in via config.
+- =navigisto repl= connects; =C-x C-e= evaluates in the current buffer.
+- The REPL never touches the UI thread: calls that would change browser or
+  chrome state marshal to the main loop and return unspecified.  A REPL that
+  can freeze the window is not a feature.
+- Only =navigisto/api= is stable; =navigisto/internal/*= may change.
+
+** 4.9 The hackability contract
+
+Hackability is a promise with tests, not "the source is available".
+
+1. *Configure*: every default is changeable from =config.scm=;
+   =--check-config= and =--print-config= prove it.
+2. *Extend*: a mode is a file with commands, keys, hooks, capabilities,
+   docstrings and tests.
+3. *Operate*: the REPL can inspect and change everything a command can.
+4. *Discover*: every command is in =M-x=, every key in =C-h k=, every mode in
+   =C-h m=.  A command without a docstring fails the docs gate, and so does a
+   docstring a user cannot read in one line: the gate applies Emacs's checkdoc
+   rules to the *live* registry -- first line capitalised, one complete
+   sentence, at most 79 columns -- and to every export of =navigisto/api=.
+5. *Reload*: a save preserves buffers, windows, history, prompt and reading
+   position, inside the 100 ms budget.
+6. *No private APIs*: user code imports =navigisto/api= only.
+7. *No accidental slowness*: a mode declares the events it needs; the host
+   forwards only those, and an over-budget hook is reported.
+8. *Same everywhere*: the same config, commands and modes on every tier, with
+   platform services as capabilities.
+9. *Testable*: a mode loads in a headless core with a fake renderer, no
+   engine and no display.
+10. *Docs are the code*: docstrings generate the manual and the API
+    reference; =dokgen check= fails on an undocumented export.
+11. *Your data is a file*: the visit tree, the bookmark tree and a site
+    outline are s-expressions you can read, edit and re-import.  SQLite is a
+    cache you may delete.
+
+Measured at M3 and M8: a new mode in 30 minutes, reload under 100 ms, REPL
+round-trip under 5 ms, zero hot-path Scheme.

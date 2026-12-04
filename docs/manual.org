@@ -1,0 +1,209 @@
+#+title: navigisto — manual
+#+subtitle: install it, run it, configure it, and read what it prints
+#+author: Josep Bigorra <jjbigorra@gmail.com>
+#+options: toc:3 num:nil
+
+#+begin_quote
+This is the *user* manual.  The design and the plan live in
+[[file:../README.org][README.org]] and the chapters beside this file; the
+contributor guide is [[file:hacking.org][hacking.org]].  Where this manual and the
+code disagree, the manual is wrong — and that is a bug worth reporting.
+#+end_quote
+
+* What you are running
+
+navigisto is two processes and a launcher:
+
+- =navigisto= — the launcher.  It resolves directories, probes the engine, starts
+  the two children, and stops them together;
+- =navigisto-host= — Rust: the window, the engine views, input routing, the IPC
+  server, the derived index;
+- =navigisto-core= — Guile 3: buffers, windows, modes, commands, hooks, prompt,
+  history, bookmarks, sessions, and a REPL.
+
+Today the skeleton walks: a page really loads in Chromium, and the core prints a
+mode line built from what that page reported.  There is no visible window yet, so
+"using" navigisto means running one of the tasks below and reading what it says.
+
+* Install
+
+** With Guix (recommended: it is the gate's own environment)
+
+#+begin_src shell
+git clone https://github.com/jjba23/navigisto
+cd navigisto
+guix time-machine --channels=channels.scm -- shell -m manifest.scm
+#+end_src
+
+That shell pins Guix, =maak=, =sift=, =veritas=, Rust (edition 2024, with
+=cargo=, =rustfmt= and =clippy=), Guile 3 and =guile-json=.  Everything below runs
+inside it.
+
+** With your own toolchain
+
+You need Rust 1.92 or newer, Guile 3 with =(json)= available, and — for the full
+gate, not for building — =maak=, =sift= and =veritas=.  Check the interpreter
+first, because the first =guile= on =PATH= is not always the one with
+=guile-json=:
+
+#+begin_src shell
+guile -c '(use-modules (json))' && echo "this guile is fine"
+#+end_src
+
+If it is not, name the one that is: =export NAVIGISTO_GUILE=/path/to/guile=.
+
+** Chromium (only if you want the real engine)
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+#+end_src
+
+The =cef= crates fetch the pinned distribution into that cache root, verify its
+digest, unpack it, and copy the runtime files beside the build's binaries.  The
+first build with =--features cef-runtime= therefore needs the network and a few
+minutes; every later one does not.  The policy behind this — checksum pins, no
+vendoring, no sandbox escape hatch — is [[file:adr/041-cef-distribution.md][ADR-041]].
+
+* The tasks you will actually run
+
+| Task | What it does | Needs CEF? | Needs a display? |
+|------+--------------+------------+------------------|
+| =maak demo= | the whole pipeline with the scripted engine double | no | no |
+| =maak cef= | the adapter's probe, then the pipeline with real Chromium | yes | no (windowless OSR) |
+| =maak browse= | visits =NAVIGISTO_URL= (default Hacker News) in real Chromium | yes | no |
+| =maak ci= | the gate: format, lint, docs, build, test | no | no |
+| =maak fmt= | writes the formatting the gate checks for | no | no |
+| =maak lint= | clippy, sift, and the portability lint | no | no |
+| =maak docs= | the docs gate: every command, every public export | no | no |
+| =maak build= | =cargo build --workspace --locked= | no | no |
+| =maak unit= | both test suites | no | no |
+| =maak bench= | the walking-skeleton benchmark artifact | no | no |
+
+** =maak demo= — the pipeline, no browser
+
+#+begin_src shell
+maak demo
+#+end_src
+
+What you should see, in order: the host listening on its socket, the core
+connecting, the view being created, the URL being opened through the command
+registry, the load events arriving, and the mode line.  It ends by quitting with
+the same command =C-x C-c= will run.
+
+** =maak cef= — the real engine
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak cef
+#+end_src
+
+It runs two things.  First =cef-probe=, which checks the adapter against a real
+browser: the view attaches, a =data:= URL loads, its title and URL arrive, a
+script is evaluated, a frame of the view's size is painted, pointer/key/text/IME
+input reaches a field (read back to prove it), and a generated one-second video
+plays.  Then the whole pipeline runs with Chromium, and the core prints its mode
+line from the events.
+
+** =maak browse= — a page of your choosing
+
+#+begin_src shell
+maak browse
+NAVIGISTO_URL=https://en.wikipedia.org/wiki/Guile_(programming_language) maak browse
+#+end_src
+
+The visit ends when the page settles (there is no window yet), and what you
+watch is the engine, the IPC and the core doing their jobs.
+
+* Configuration
+
+Everything a user can set today is an environment variable.  The launcher sets
+them for its children; you override them from your shell.
+
+| Variable | Meaning | Default |
+|----------+---------+---------|
+| =NAVIGISTO_ENGINE= | the engine the host drives: =chromium= or =mock= | =chromium= |
+| =NAVIGISTO_OPEN_URL= | the page the core opens once it is connected | unset: no page |
+| =NAVIGISTO_CEF= | cache root for the pinned CEF distribution | unset: no Chromium |
+| =NAVIGISTO_CACHE_DIR= | where the browser profile and cache live | a temp directory |
+| =NAVIGISTO_GUILE= | interpreter that runs the core | =guile= |
+| =NAVIGISTO_CORE_DIR= | the core's load path | =core= |
+| =NAVIGISTO_HOST= | the host binary | the one beside the launcher |
+| =NAVIGISTO_RUNTIME_DIR= | directory for the socket, created 0700 | =$XDG_RUNTIME_DIR/navigisto=, else a temp dir |
+| =NAVIGISTO_IPC_SOCKET=, =NAVIGISTO_IPC_TOKEN= | the socket and the handshake token | set by the launcher |
+| =NAVIGISTO_URL= | the page =maak browse= visits | Hacker News |
+
+A *Scheme* configuration file — one key table that is the inventory of every
+setting, with defaults, validation and documentation in one place — is M3-04, and
+the shape is described in [[file:core.org][the core chapter]].  It is not
+implemented yet, and no file is read at startup beyond the core itself.
+
+* What the messages mean
+
+- =listening on …= — the host bound its socket.  It is mode 0600 in a directory
+  the launcher created.
+- =core connected (navigisto-core …)= — the handshake succeeded: protocol version,
+  peer name and version.  The handshake token itself is never printed.
+- =engine chromium attached= — the host drives a real browser.  =engine mock
+  attached= means the scripted double, which renders nothing and reports
+  everything.
+- =no engine to attach: …= — the sentence says what is missing: the feature, the
+  distribution, or the sandbox.
+- =view.create v1 attached= — a view exists; =v1= is the handle the core uses.
+- =view.load-changed= / =view.url-changed= / =view.title-changed= — what the engine
+  reported, as the protocol carries it.
+- =presented frame N of v1 at WIDTHxHEIGHT= — the display backend accepted a
+  frame.
+- =mode-line b1 [title] url state engine= — what the core makes of all of it.
+
+* Troubleshooting
+
+** "no code for module (json)"
+
+The =guile= on =PATH= is not the one with =guile-json=.  Use the Guix shell, or
+=export NAVIGISTO_GUILE=/usr/bin/guile= (or whichever interpreter answers
+=guile -c '(use-modules (json))'=).
+
+** "the Chromium adapter is not compiled into this build"
+
+You are running a host built without =--features cef-runtime=.  The =maak= tasks
+=cef= and =browse= build it for you; a plain =cargo build= does not, on purpose,
+so that the gate never needs a browser.
+
+** "no CEF distribution is named"
+
+Set =NAVIGISTO_CEF=.  The bindings fetch the pinned distribution there, so the
+first run needs the network.
+
+** The host dies with "Zygote could not fork"
+
+The engine's child processes could not start.  Check =NAVIGISTO_CACHE_DIR= points
+at a real directory with space (a full =tmpfs= is enough to fail this way), and
+that user namespaces are enabled — the sandbox is never disabled to work around
+it.  On a machine where the sandbox cannot run, the adapter reports Chromium
+unavailable rather than weakening it.
+
+** "the sandbox is never disabled"
+
+That is not an error message; it is a rule.  If a build or a run needs
+=--no-sandbox= to start, it is not going to start here, and =--doctor= will say
+so with a reason (M0-09).
+
+** The demo says the old version, or a stale string appears anywhere
+
+Guile keeps compiled =.go= files in =~/.cache/guile/ccache/= and does not track
+dependencies between modules, so a module compiled before an edit can keep an
+inlined copy of a constant from another module.  The symptom is a value the source
+no longer contains (a version, a default).  Clear the checkout's cache entry:
+
+#+begin_src shell
+rm -rf ~/.cache/guile/ccache/*/$(pwd)/core
+#+end_src
+
+The packaged browser ships compiled modules and runs with auto-compilation off
+(Section 7.4 of [[file:core.org][the core]]), so this only affects a checkout read from source.
+
+** Everything else
+
+Run =maak ci= first: it is the same gate the maintainers run, and its first
+failing step names what is wrong.  If the gate is green and something still
+confuses you, that is a documentation bug — please report it.

@@ -117,7 +117,7 @@
             "version": {
               "type": "string",
               "minLength": 1,
-              "description": "The sender's own program version, for example \"0.6.0\". It is reported by --doctor and by *Messages*; it is not the protocol version and is never compared against one."
+              "description": "The sender's own program version, for example \"0.2.0\". It is reported by --doctor and by *Messages*; it is not the protocol version and is never compared against one."
             },
             "token": { "$ref": "#/$defs/handshakeToken" }
           }

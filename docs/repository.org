@@ -1,0 +1,96 @@
+#+title: navigisto — Repository layout and tooling
+#+subtitle: Section 10 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 10. Repository layout
+
+#+begin_example
+README.org                  this document (design + plan)
+LICENSE                     MIT
+docs/
+  adr/                      decision records (Section 14)
+  manual.org                user manual
+  hacking.org               contributor guide
+  api.org                   generated from the live modules
+core/                       Guile 3 (navigisto-core)
+  navigisto/
+    api.scm                 the only stable import
+    buffer.scm window.scm frame.scm mode.scm command.scm keymap.scm hook.scm
+    prompt.scm session.scm download.scm permission.scm ipc.scm config.scm
+    repl.scm
+    tree.scm                the generic node tree: ids, parents, ordering,
+                            s-expression I/O, atomic write
+    history.scm             the visit tree, buffer cursors, back/forward
+    bookmark.scm            the bookmark tree in the lenkesamler shape
+    outline.scm             site outlines produced by a crawl
+    tab.scm                 tabs, tab groups, the tab forest, unload policy
+    job.scm                 supervised background children, progress, cancel
+    crawl.scm linkcheck.scm the job-side commands (navigisto crawl|check)
+    core.scm                the program the launcher starts: connect, handshake,
+                            and hand the loop to the modules above
+    internal/
+      lenkesamler.scm       one wrapper over the lenkesamler modules we consume
+      araneola.scm          one wrapper over the araneola modules we consume
+    pages/                  SXML -> HTML for navigisto: pages
+  tests/                    unit specs, tree fixtures, the local fixture site
+host/                       Rust workspace (navigisto-host)
+  crates/
+    navigisto-host/         binary, supervision, launcher integration, the CLI
+    guile-safe/             audited libguile boundary (shared)
+    platform-linux/ platform-macos/ platform-windows/
+    view/                   the =ViewBackend= contract, geometry, capabilities,
+                            events, a recording surface (the seam of Section 3.3)
+    view-native/ view-texture/ view-frame/
+    engine-mock/            the in-process scripted double (test only)
+    chrome/                 the declarative chrome state, with the native and
+                            headless backends in one crate; chrome-page joins it
+                            when the page backend lands
+    input/ engines/ ipc/ store/ a11y/
+    jobs/                   spawn/supervise navigisto crawl|check children
+    prompt-rank/            fuzzy scorer (hittir port), debounce, top-N
+    engine-chromium-cef/ engine-webview2/ engine-webkit/ engine-servo/
+  cef/                      small C++/Rust shim, pinned CEF version
+  tests/conformance/        engine + platform + view scenarios
+  tests/e2e/
+protocol/                   one schema, generated both ways
+chrome-ui/                  native chrome client (may live in host/)
+webkit-helper/              optional WebKitGTK helper (M9)
+servo-helper/               optional Servo crash boundary (M12)
+cef/                        pinned CEF distribution and license notes
+siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
+                            upstream tests we run, and their MIT licence text;
+                            the record =manifest.scm=, =guix.scm= and the flake use
+config/                     default config, keymaps, modes, key table
+packaging/                  guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
+                            macos/ windows/
+scripts/                    the tree's own tooling, run by =maak=:
+                            portability-lint.scm (invariant 12's gate, wired
+                            into =maak lint=), and the dev/bench/release helpers
+                            as their tasks land
+maak.scm                    one task file for the whole gate
+manifest.scm channels.scm   the Guix environment the tasks run in
+#+end_example
+
+Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
+and tests; =maak cef= runs the real Chromium adapter when =NAVIGISTO_CEF= names
+a distribution, and =maak browse= visits a page in it (=NAVIGISTO_URL=, default
+Hacker News) from the tree's own shell --
+=guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell
+with the same tools; =maak bench= writes artifacts; =maak release= runs the ritual from
+=hittir=: version source, version copies, changelog, gate, tag, push, forge
+release; =maak siblings= prints the pinned =lenkesamler= and =araneola= tags
+and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
+Tests: =veritas= for Scheme, =cargo test= for Rust, Guile config tests in a
+single-threaded harness, the upstream sibling tests where we depend on a
+module.  Docs: this README for design, =docs/manual.org= for users,
+=docs/api.org= from =guile-dokgen=, ADRs for decisions.  Versioning: browser
+and public Scheme API are semver from 1.0; internal modules, the IPC protocol
+and the WebKit helper protocol have their own versions.

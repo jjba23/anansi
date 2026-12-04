@@ -1,0 +1,221 @@
+#+title: navigisto — Performance, security, testing
+#+subtitle: Sections 7-9 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 7. Performance
+
+** 7.1 Budgets
+
+| Metric | Budget | Measured by |
+|--------+--------+-------------|
+| shell window visible, cold / warm | <= 300 ms / <= 120 ms | launcher timestamps |
+| command dispatch (core) | p95 <= 5 ms | core benchmark |
+| chrome update (prompt at 10k items) | p95 <= 16 ms | chrome benchmark |
+| key-to-page (native input path) | p95 <= 16 ms | view backend timestamp pair |
+| native view frame, 1080p, 1 view | p95 <= 4 ms CPU | frame histogram |
+| texture frame, 1080p, 1 view | p95 <= 6 ms CPU | frame histogram |
+| engines' scroll/video | display refresh rate | dropped-frame counter |
+| memory, empty browser | <= 150 MB | cgroup/proc sampling |
+| memory, 20 tabs | documented, not promised | benchmark report |
+| engine crash recovery | <= 1 s to a usable buffer | e2e test |
+| prompt ranking, 100k rows | p95 <= 16 ms | host benchmark |
+| visit append (core, with parent link) | p95 <= 1 ms | core benchmark |
+| tab switch (core + host show/hide) | p95 <= 50 ms | timestamp pair |
+| tab strip redraw, 100 tabs | p95 <= 16 ms | chrome benchmark |
+| session restore, 20 tabs | <= 300 ms to a usable layout | launcher timestamps |
+| memory, 100 unloaded tabs | <= 40 MB over the empty browser | benchmark report |
+| visit subtree, 1k nodes | p95 <= 16 ms | host index benchmark |
+| tree search over 1M nodes | p95 <= 16 ms | host benchmark |
+| tree export/import, 1M nodes | <= 10 s, background | job benchmark |
+| config reload | p95 <= 100 ms | core benchmark |
+| policy bundle diff | p95 <= 10 ms | core/host benchmark |
+| REPL round-trip | p95 <= 5 ms | core benchmark |
+
+Budgets are per tier and per view backend; =native= and =texture= are never
+compared with each other.
+
+** 7.2 The three paths
+
+Every event belongs to exactly one path.  Mixing them is how a browser
+becomes slow.
+
+| Path | Budget | Handled by | Scheme? |
+|------+--------+------------+---------|
+| Input fast path | p95 <= 16 ms to the engine | view backend + engine | never |
+| Command path | p95 <= 5 ms to dispatch | core | once per human action |
+| Background path | seconds; never blocks input | host + engine + core events | subscribed events only |
+
+A feature that needs Scheme on the input path is redesigned.  A feature that
+needs the engine synchronously on the command path is redesigned.  A
+background operation without cancellation is a bug.  Crawls, link checks and
+imports are the background path at its heaviest: they run in their own
+process, report coalesced progress and are cancelled with a signal.
+
+** 7.3 Compiled policy, not interpreted policy
+
+The core compiles =define-command=, =define-mode=, =define-hook=,
+=define-key=, prompt sources, intercept rules, chrome rows and content
+scripts into a versioned, schema-validated *policy bundle* sent to the host
+on load, mode change and reload.
+
+| Bundle section | Compiled from | Host uses it for |
+|----------------+---------------+------------------|
+| =keys= | =define-key=, mode keymaps | per-key lookup, prefix state |
+| =events= | =define-hook=, mode event declarations | which events to forward, coalescing |
+| =prompt= | prompt sources and filters | source descriptors, Rust ranking, top-N |
+| =intercept= | blocklist/header/HTTPS rules | request interception, no per-request Lisp |
+| =chrome= | mode line, prompt and hint producers | rows and spans to draw |
+| =content= | user scripts/styles, reader mode | preload scripts and CSS injection |
+| =capabilities= | mode declarations | what the mode may ask the platform for |
+
+The host never evaluates Scheme.  Only events with a handler in =events=
+cross into the core; everything else is handled in the host or the engine.
+=navigisto --dump-policy= prints the effective bundle, and a test asserts
+that a mode with no host artifacts still works (its commands run in the
+core).
+
+** 7.4 The Scheme playbook
+
+- *Compile ahead of time*: ship =.go= modules on the installed compiled path;
+  user config is read as source with auto-compilation off (a stale cache is
+  worse than a compile).
+- *No =eval= per command*: macros expand at load; a command is a procedure
+  call; a keymap is data.
+- *Right data structure*: records/vectors for hot state, hash tables for
+  indexes, GOOPS only at the user-facing boundary.
+- *Batch IPC*: one request per page of results, vectors for arrays, ranking
+  in Rust.
+- *Keep page data out of Scheme, and the tree small.*  The page lives in the
+  engine; the core holds the live session's visit tree and queries the index
+  for the long tail.  A Scheme list is never the search engine over 1M nodes.
+- *Cache derived state*: mode line, matches, completion metadata, keymap
+  snapshot are computed on change, not on read.
+- *Stream and cancel*: superseded queries are cancelled, not awaited.
+- *Budget hooks*: a deadline, a report, and strict-mode disable.
+- *Profile first*: =statprof=, =time=, the host's tracing spans.
+
+Rule of thumb: if it must be fast it is Rust; if it must be changeable it is
+Scheme; if it must be both, compile Scheme into data and execute the data in
+Rust.
+
+** 7.5 Gates
+
+Benchmarks are scenarios, not microbenchmarks: cold/warm start, first paint,
+navigate, back/forward, reload, command dispatch, prompt at 100k and 1M rows,
+a branch-heavy visit tree, tree export/import/rebuild, config reload, policy
+diff, mode enable, tab switching with 100 tabs, session restore of 20 tabs and
+20 buffers, engine switch, crash recovery, scroll/video pacing, memory after
+1,000 navigations.  Method: 30+
+runs, p50/p95/p99 plus histogram, cold and warm, hardware and governor
+recorded, JSON artifacts committed by CI.  A >10% regression fails the gate
+unless the PR re-approves the budget.
+
+| Gate | What must hold |
+|------+----------------|
+| M0 | startup, input and frame budgets on Linux =native= and =texture= |
+| M1 | command dispatch, chrome update, buffer switch, tab switch, strip redraw at 100 tabs |
+| M2 | prompt ranking at 100k; hint correctness under scroll and zoom; all strip layouts and unload/restore |
+| M3 | config reload, policy diff, hook budget, REPL round-trip |
+| M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
+| M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links |
+| M9 | WebKit budgets on Linux |
+| M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
+| M12 | Servo budgets reported separately, never promised |
+
+* 8. Security and privacy
+
+| Component | Trust | Can do | Cannot do |
+|-----------+-------+--------+-----------|
+| engine | untrusted page content, sandboxed | render, run page JS | touch browser files or core memory |
+| content scripts | privileged bridge code | read/write the page, report to the host | call arbitrary Lisp |
+| core | trusted browser logic | every browser command | bypass the engine sandbox |
+| mode/extension | user-installed code | what its declared capabilities allow | silently gain filesystem or network access |
+| host | trusted platform layer | the OS calls it implements | evaluate untrusted payloads |
+
+Rules:
+
+- Never disable the engine sandbox, site isolation or certificate
+  validation.  A certificate exception is explicit, per origin and expiring.
+- A Chromium CVE is a release blocker; the CEF bump is release work.
+- Servo is unprivileged, not for credentials by default, and makes no sandbox
+  claim until proven.
+- Page chrome lives in a separate engine context and origin with a typed,
+  allowlisted bridge; web content cannot reach it.
+- Modes declare capabilities (=network=, =filesystem=, =clipboard=,
+  =page-write=, =process=); the core prompts on first use, records the grant,
+  and =describe-mode= shows it.
+- IPC is a private socket with peer credentials and a random token; every
+  message is schema-validated and size-bounded.
+- Permissions are prompted per origin in an engine-neutral UI, stored, and
+  revocable.  Downloads are host-written, with safe names; executable content
+  is never auto-opened.
+- Privacy defaults: HTTPS-first, third-party cookie policy from the chosen
+  profile, blocklists available, no telemetry, logs local with URLs redacted.
+- Background jobs are unprivileged children: their own user agent, no cookie
+  jar, no cached credentials, no engine, a rate limit and a URL budget, and
+  they obey robots.txt for crawls.  They fetch only URLs the user named or
+  that a named page links to on the same site.
+- History and bookmark files are user data: created =0600= in the user's data
+  directory, written atomically, and never uploaded.  An outline from a crawl
+  is data in the same directory, not a shared index.
+
+* 9. Testing and CI
+
+| Layer | What is tested | Tooling |
+|-------+----------------+---------|
+| unit (Scheme) | buffers, windows, modes, hooks, prompt, keymaps, config | veritas |
+| unit (Rust) | geometry, key routing, codec, storage, URL handling | cargo test |
+| protocol | schema round-trip, versioning, malformed input | generated corpus + fuzz |
+| fake host | core behaviour under scripted engine events | test double over a socket |
+| policy bundle | Scheme -> bundle -> host: schema, diff, hot swap | golden tests |
+| config language | real Guile eval, diagnostics, includes, round-trip | Guile test binary (harness = false) |
+| guile-safe | pointer ABI, caught exception, bounded walk, escaping | cargo tests |
+| trees | tree -> s-expression -> SQLite -> tree round trip; branches, dupes, unicode; index rebuild | Guile + Rust golden tests |
+| sibling libraries | =navigisto/internal/= wrappers against pinned =lenkesamler=/=araneola= tags | vendored upstream tests |
+| jobs | crawl and link-check fixtures: robots, redirects, HEAD/405, rate limits, cancellation | local fixture site, no network |
+| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted scenarios |
+| platform conformance | paths, clipboard, IME, notifications, menus, URL scheme | per-OS suite |
+| view backends | present, input, resize, scale, damage | backend harness + real engine e2e |
+| chrome backends | native/page/headless on one declarative state | golden tests + screenshot diff |
+| tabs | tab forest shape, new-tab routing, unload/restore, reopen subtree, group moves, strip layouts | core tests + chrome golden images |
+| e2e | real Chromium (CEF), WebKit, Servo | one scenario suite, engine matrix |
+| performance | budgets and regressions | criterion + histogram gates |
+| soak | 1,000 navigations, crashes, restarts, no leaks | nightly |
+
+Principles:
+
+- The fake renderer is a test double with scripted URL/title/events; it never
+  grows an HTML parser.  Never test a reader against pages: test the *browser
+  contract* against engines.
+- Engine tests assert semantics (title, URL, JS result, event order, element
+  click), not pixels.
+- Every capability has a "missing capability" test asserting a clear error,
+  and every adapter has a capability-profile test.
+- Config tests run Guile for real; a mocked settings language tests the mock.
+- Tree tests own a fixture corpus (branches, duplicate URLs, 10k nodes,
+  non-ASCII titles, quotes) and assert the round trip and the rebuild, never
+  the SQL text.
+- The crawl and link-check tests run against a local fixture site (the one
+  =araneola= already ships), so CI needs no network; politeness, robots and
+  cancellation are asserted there.
+- A test that cannot run on a runner is skipped with a named reason, never
+  silently passed.  Every crash path has a recovery test.
+
+CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); unit
+tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
+(=--check-config=, =--dump-default-config=, =--print-config=); the tree round
+trip and index rebuild; the job fixture suite (crawl, robots, link check)
+against a local site; e2e Chromium via CEF on Linux (macOS from M10, Windows
+from M11); e2e WebKit from M9; e2e Servo from M12 as a non-blocking job;
+platform conformance per tier; chrome backends against the same state; policy
+golden files and hot-swap tests; tab golden images for all four strip layouts
+and the tab-forest model tests; packaging (Guix, Nix, Debian, RPM, Arch,
+Void, Flatpak; .app/Homebrew; MSIX/winget); nightly soak and benchmarks.

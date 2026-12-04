@@ -1,0 +1,456 @@
+#+title: navigisto — Milestones and tasks
+#+subtitle: Section 11 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 11. Milestones and tasks
+
+** 11.1 How to take work (read this first)
+
+- A task is one pull request.  Ids are =M<milestone>-<nn>= and are stable;
+  reference them in the branch (=m0-05-view-native=) and the PR title.
+- Do not start a milestone until the previous milestone's exit criteria pass
+  in CI.  Within a milestone, tasks may run in parallel unless a task says
+  what it is blocked by.
+- *Definition of done* for every task: code; a unit test; a conformance or
+  e2e test where the layer has one; a docstring and a manual entry for
+  user-visible behaviour; a budget artifact for anything perf-sensitive;
+  =maak ci= green; a changelog entry for user-visible changes.
+- Orientation for a new agent: Sections 2, 3.1, 4.5-4.6, 5.3, 10, then the
+  milestone.  Nothing else is required to start.
+- *Stop and write an ADR* before: changing the renderer interface, the
+  tab/frame hierarchy, making a breaking IPC schema change, changing the public
+  Scheme API after M3, adding an engine or a platform, or moving a performance
+  budget.
+- *Never*, in any task: put Scheme on the input or frame path; add an OS
+  conditional outside =platform/=, =view/= or an engine adapter; add an
+  engine branch in the core; disable the CEF/WebKit sandbox; edit a budget to
+  make a gate pass; assert on pixels for engine rendering; copy
+  =lenkesamler= or =araneola= code into the core instead of calling the
+  wrapper; write a tree node only to SQLite.
+- Blocked, ambiguous or bigger than a week: stop and write the question in
+  =docs/adr/= or ping the maintainer, do not guess.
+
+M0-M8 lead to 1.0 on Linux.  M9-M12 are post-1.0 and may add only an adapter,
+a platform crate or a view backend.  If a post-1.0 engine or platform forces
+a core change, the interface was wrong and that change is an ADR first.
+
+** M0 -- Walking skeleton (4-6 weeks)
+
+Goal: a real Chromium page in a real window, opened by a Guile command, with
+numbers recorded.
+
+1. *M0-01 Workspace, protocol schema, gate.*  =Cargo.toml= workspace,
+   =core/= skeleton, =protocol/schema.json=, =maak.scm= (=ci=: fmt, lint,
+   build, unit), =manifest.scm=.  Done when =maak ci= passes on a clean
+   checkout and fails when a lint violation is introduced on purpose.
+2. *M0-02 IPC hello.*  =host/crates/ipc=, =core/navigisto/ipc.scm=, launcher
+   spawning both, version handshake, request ids, timeouts, events.  Done
+   when tests prove round-trip, timeout, unknown-method error and malformed
+   message rejection, and a =socat= transcript is in the test output.
+3. *M0-03 =guile-safe= crate.*  Extract the audited boundary from the
+   =~/Hacking= projects (Section 16).  Done when the ABI, caught-exception,
+   bounded-walk, allocator and symbol/string tests pass.
+4. *M0-04 =platform-linux= skeleton + portability lint.*  Paths, clipboard,
+   notifications, and the =Doctor= report that =--doctor= will print (the flag
+   itself is M0-09).  Done when the lint fails on a
+   =#[cfg(target_os)]= planted outside the allowed crates.
+5. *M0-05 View backends.*  =view-native= (CEF child view) and =view-texture=
+   (CEF OSR) behind one =ViewBackend= trait with present/input/resize/scale/
+   capabilities.  Done when a fake engine can be presented by both and the
+   harness reports their capability sets.
+6. *M0-06 CEF adapter.*  Pin CEF, build the shim, create a browser, navigate,
+   load/title/URL events, input, scroll, video, sandbox on.  Done when a real
+   page loads, accepts typed input, plays video and reports a title through
+   =view.*= messages.
+7. *M0-07 Core skeleton.*  Buffer/window records, command registry,
+   =view.create=, =navigate=, =quit=.  Done when a Scheme command opens a URL
+   and quits, and a fake-host test asserts the message sequence.
+8. *M0-08 Native chrome minimum.*  Mode line (URL/title/load), echo line,
+   =C-x C-c=.  Done when it repaints only on state change (counter in the
+   test) and a headless chrome backend replaces it in tests.
+9. *M0-09 CLI.*  =--version=, =--engines=, =--doctor= (tier, view backend,
+   engine, versions).  Done when a JSON report is asserted by a test.
+10. *M0-10 Performance harness.*  Startup timestamps, key-to-page pair, frame
+    histogram, JSON artifact.  Done when =maak bench= writes the artifact and
+    the values appear in the PR.
+11. *M0-11 Backend bake-off.*  =native= vs =texture= on Linux: startup, first
+    interactive paint, input latency, scroll/video pacing, CJK IME, packaging
+    size, host LOC.  Done when the numbers and the chosen default per
+    platform are written into ADR-034.
+
+Exit criteria:
+
+- Open a page in Chromium, type in a field, play a video, scroll at the
+  display rate, split nothing yet, quit: on Wayland and on X11.
+- No Lisp call while typing or scrolling, proven by tracing.
+- The portability lint, the IPC timeout tests and the =guile-safe= tests are
+  in =maak ci=.
+- ADR-003 (Guile vs SBCL), ADR-009 (CEF process model), ADR-030 (CEF vs
+  WebView2) and ADR-034 (view backend default) are decided with evidence.
+
+** M1 -- Browser basics (4-6 weeks)
+
+1. *M1-01 Buffers, windows, frames, splits, focus, mode lines.*  Done when
+   =C-x 2= shows two engine views, focus moves between them, and a resize
+   message reaches both engines.
+2. *M1-02 Command registry.*  =define-command=, interactive specs,
+   docstrings, =M-x=, =describe-command=.  Done when an undocumented command
+   fails the docs gate.
+3. *M1-03 Keymaps and the compiled snapshot.*  Key schemes (emacs, cua),
+   prefixes, mode-aware routing, =describe-key=.  Done when a routing test
+   table (Section 5.4) passes for every row.
+4. *M1-04 Navigation commands.*  =open-url=, =reload=, =stop=, =back=,
+   =forward=, =zoom=, =quit=, plus the start buffer and error/crash pages
+   rendered from SXML.  Back and forward are a cursor over a path in the
+   in-memory visit tree, not a linear list.  Done when each command has a
+   docstring, a fake-host test and a keybinding that =C-h k= reports.
+5. *M1-05 Engine switch per buffer* and the first capability error path.
+   Done when switching engines keeps buffer, modes and history, and an
+   unsupported capability returns a named reason.
+6. *M1-06 Fake renderer and Chromium conformance suite v0.*  Done when the
+   core suite runs with no engine and the Chromium suite runs in CI.
+7. *M1-07 Crash recovery.*  Buffer shows a crash page, =R= restarts the view,
+   history survives.  Done when an e2e test kills a renderer process.
+8. *M1-08 Visit tree v0.*  =core/navigisto/tree.scm= and =history.scm=: node
+   records with parent links, a per-buffer cursor, branch creation on
+   navigation, =C-x h= rendering the subtree through the chrome.  Done when a
+   test walks a branch (A -> B -> back -> C) and both B and C are children of
+   A, and the tree round-trips through =tree->sexp= and =sexp->tree=.
+9. *M1-09 Tabs v0.*  =core/navigisto/tab.scm=: a tab owns a frame, a workspace
+   holds a tab forest, and the horizontal strip is chrome state;
+   =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move=, =tab-pin=,
+   and =open-new-tab-policy= (=child= by default) for =target=_blank= and
+   popups.  Done when a =target=_blank= link opens a child tab, switching tabs
+   keeps each tab's split and scroll position, and the strip redraws only on a
+   state change.
+10. *M1-10 Tab lifecycle.*  =live=/=unloaded=/=crashed= per tab,
+    =view.suspend= and =view.resume= in the host, reload on activation, a
+    per-tab crash page, and =tab-unload= with an idle policy.  Done when an
+    unloaded tab comes back with its URL, cursor and modes, and a 20-tab
+    benchmark shows the memory actually released.
+
+Exit criteria: daily-drive simple sites; every command reachable by name;
+a split shows two engines; two tabs each keep their own split and survive a
+switch; a =target=_blank= link lands as a child tab; a crash recovers in under
+a second; a key lookup never evaluates Scheme.
+
+** M2 -- Prompt, find, hints (3-4 weeks)
+
+1. *M2-01 Prompt buffer.*  =core/navigisto/prompt.scm= plus prompt rows in
+   the chrome.  Sources (sync and async), actions, attributes,
+   multi-selection, preview; the core renders the top-N.  Done when a slow
+   source updates the prompt without blocking, and fake-source tests cover
+   filter, selection and actions.
+2. *M2-02 Host-side ranking.*  =host/crates/prompt-rank/= (the =hittir=
+   =fuzzy.rs= scorer, ported with its tests) and its IPC method.  Debounce,
+   top-N, 100k-row benchmark.  Done when the prompt p95 budget holds at 100k.
+3. *M2-03 Prompt commands.*  Open URL/search, switch buffer, history search,
+   bookmark jump.  URL-versus-search is decided by the scheme list in
+   =navigisto/internal/lenkesamler.scm= (=url-string-with-protocol=,
+   =absolute-url?=), so =codeberg.org/x=, =mailto:…= and =magnet:…= need no
+   special cases.  Done when each command appears in =M-x= with a docstring
+   and has a fake-host test.
+4. *M2-04 Find in page.*  Adapter capability plus a content-script fallback,
+   with match count, next/previous, case and regex options.  Done when the
+   count comes from the engine, survives scroll, and a missing capability is
+   a named error.
+5. *M2-05 Link hints.*  Content script returns element rectangles; chrome
+   draws badges; a label clicks.  Done when labels stay correct under scroll,
+   zoom and fractional scale, and a test asserts the page DOM is not mutated.
+6. *M2-06 =C-h m= mode help and the =*Messages*= buffer.*  Done when every
+   enabled mode is listed with its keys, hooks and capabilities.
+7. *M2-07 Tree prompt sources.*  "Subtree", "siblings", "path to root" and
+   "visited from here" over the visit tree from M1-08, plus bookmark folders.
+   Done when each source has a fake-tree test and answering a 10k-node tree
+   stays inside the prompt budget.
+8. *M2-08 Tab switcher and tab tree commands.*  =tab-switch= shows each tab's
+   group path and tree depth; =tab-toggle-collapse=, =tab-reopen= (restoring a
+   subtree), =tab-detach= and =tab-close= with a prefix argument.  Done when a
+   tab three levels deep is reachable by name with its ancestors collapsed, and
+   =tab-reopen= restores the branch after closing the root.
+9. *M2-09 Vertical and tree tabs.*  =tab-strip-position= (horizontal, left,
+   right, off), indentation, collapse triangles, a resizable strip, and
+   drag-to-re-parent with a keyboard equivalent.  Done when the strip golden
+   images pass for all four layouts and a re-parent changes the tree without
+   reloading a page.
+10. *M2-10 Tab groups.*  Named, coloured, collapsible nodes: =tab-group=,
+    =tab-group-rename=, =tab-move= into and out of a group, and a group node
+    that navigates exactly like a parent tab.  Done when moving a tab between
+    groups keeps its view, its history and its scroll position.
+
+Exit criteria: navigate a site without a mouse; hints correct under
+scroll/zoom; prompt within budget; every tab operation available by key; all
+four strip layouts render from the same state and a re-parent reloads nothing.
+
+** M3 -- Modes, hooks, configuration, REPL (4-6 weeks)
+
+1. *M3-01 =define-mode=.*  =core/navigisto/mode.scm=: lifecycle, keymap
+   composition, priority, =describe-mode=.  Done when two modes claiming one
+   key resolve by priority and the conflict is reported.
+2. *M3-02 =define-hook=.*  =core/navigisto/hook.scm=: ordered handlers, error
+   isolation, per-second budget, strict mode.  Done when a raising handler
+   does not abort the operation, and an over-budget hook is reported (and
+   disabled in strict mode).
+3. *M3-03 Key schemes complete.*  =core/navigisto/keymap.scm= plus host
+   routing: insert/normal/passthrough and the vi scheme.  Done when every row
+   of the Section 5.4 table passes for both schemes and =C-h k= names the
+   command.
+4. *M3-04 Config file, key table, decoder.*  =core/navigisto/config.scm=,
+   =config/key-specs.scm=, the host decoder, =--check-config=,
+   =--dump-default-config=, =--print-config=, includes with cycle detection.
+   The tab keys (=strip-position=, =strip-width=, =open-new-tab-policy=,
+   =tab-unload-idle=) are rows in the same table.  Done when golden tests cover
+   an unknown key, a closed-set typo, an include cycle, and ='dark= vs
+   ="dark"=.
+5. *M3-05 Reload.*  Source evaluation, module reset, file monitor, session
+   preserved.  Done when a failed reload keeps the old config and names the
+   form, and a successful one stays inside 100 ms with the prompt open.
+6. *M3-06 The full policy bundle.*  Keys, events, prompt, intercept, chrome,
+   content, capabilities; =--dump-policy=; diff and hot swap.  Done when
+   golden bundles are asserted and a hot swap changes routing without a
+   restart.
+7. *M3-07 REPL.*  Opt-in socket, =navigisto repl=, =C-x C-e=, =*REPL*=
+   buffer, main-loop marshaling.  Done when the socket is =0600=, a
+   UI-touching call marshals to the main loop, and the round-trip budget
+   holds.
+8. *M3-08 First real modes:* blocklist, dark, force-HTTPS, user CSS, zoom.
+   Done when each is a file that loads in a headless core with its own tests,
+   and the core diff is empty.
+9. *M3-09 Jobs.*  =core/navigisto/job.scm= and =host/crates/jobs/=: spawn a
+   supervised child, stream coalesced progress, enforce a time and URL budget,
+   cancel by signal, surface state in a =*Jobs*= buffer.  Done when a fake job
+   that hangs is cancelled within a second and reports why.
+
+Exit criteria: a third-party mode file adds a keymap, hooks a load event,
+renders a prompt row and adds an intercept rule without touching the core; a
+mode subscribing to every event is visible in =--dump-policy= and over
+budget; reload keeps the session inside 100 ms.
+
+** M4 -- Trees: history, bookmarks, sessions (4-5 weeks)
+
+Goal: the visit tree and the bookmark tree are real, portable s-expressions
+with a SQLite index behind them; the two sibling libraries are wired in.
+
+1. *M4-01 Pinned siblings.*  =siblings/=, =manifest.scm=, =guix.scm=, the
+   flake and =maak siblings=; =navigisto/internal/lenkesamler.scm= and
+   =araneola.scm= wrappers with a smoke test per consumed module.  Done when
+   the pin check fails on a mismatched tag and the upstream tests we depend on
+   run in =maak ci=.
+2. *M4-02 Visit tree persistence.*  Versioned s-expression writer and reader
+   (=--export-history=, =--import-history=), atomic writes, =0600=.  Done when
+   a 10k-node fixture round-trips identically and a torn write is detected and
+   ignored rather than loaded.
+3. *M4-03 The derived index.*  =host/crates/store/=: =visit=, =bookmark=,
+   =outline_node=, FTS5, migrations, =tree.append=, =tree.subtree=,
+   =tree.search=, =tree.rebuild=.  Done when deleting the database and running
+   =--rebuild-index= reproduces the same search results, and no SQL string
+   exists in =core/=.
+4. *M4-04 Visit tree in the browser.*  One node per navigation, branch on
+   back-then-elsewhere, sibling merge by canonical URL with a visit count,
+   =C-x h= tree view, retention job.  Done when a day-long scripted session
+   produces the expected branch shape and the append budget holds.
+5. *M4-05 Bookmark tree.*  =core/navigisto/bookmark.scm= on the
+   =lenkesamler= shape: add/move/rename/delete folders, links with tags and
+   dates, write the file back, and answer prompts from the index.  Done when
+   =lenkesamler --file <our bookmarks file> --mode scheme= returns the same
+   tree.
+6. *M4-06 Bookmark import and export.*  Browser HTML and JSON import through
+   =(lenkesamler importer)=, export to HTML, XBEL, Org, Markdown, CSV and
+   JSON through =(lenkesamler renderer ...)=.  Done when a Firefox export
+   imports with folders and tags, and an export/import round trip is
+   byte-identical.
+7. *M4-07 Link checking.*  =M-x check-bookmarks= as a job over
+   =(lenkesamler checker)= with a probe routed through the job's own HTTP
+   client: gone, moved and not-a-page, stored per link in the index, reported
+   in a =*Checks*= buffer, exit status preserved for scripts.  Done when a
+   fixture site yields exactly one failure of each kind and no false failure
+   for =mailto:=.
+8. *M4-08 Sessions and workspaces.*  Save/restore the tab forest with its
+   groups, collapse state, pinning and strip layout, plus each tab's frame and
+   the visit tree cursor; lazy page load.  Done when a restart restores tabs,
+   splits, groups and positions, and an unselected page is not loaded.
+9. *M4-09 Downloads.*  Events, progress, cancel, open, reveal, safe names.
+   Done when progress and cancel are observed through events and unsafe
+   filenames are rewritten in a test.
+
+Exit criteria: a branched day of browsing survives a restart with its tree
+intact; tabs, splits, groups and collapsed state come back in the same order;
+export, import and index rebuild are lossless; the bookmarks file is readable
+by =lenkesamler= itself; a 1k-link check finishes inside its budget and marks
+the dead ones; history search is instant at 1M nodes.
+
+** M5 -- Permissions, passwords, privacy (4-5 weeks)
+
+1. *M5-01 Permission prompts.*  Per-origin persistence, revoke,
+   engine-neutral UI.  Done when grant, deny and revoke work through the same
+   commands for every engine, with no engine-specific core code.
+2. *M5-02 Certificate exceptions.*  Explicit, per origin, expiring.  Done
+   when an exception expires in a test and no global bypass flag exists.
+3. *M5-03 Password manager.*  An external backend (pass/KeePassXC) plus
+   autofill via a content script.  Done when fill and save go through the
+   backend and a locked store fails with a reason, not a crash.
+4. *M5-04 Proxy/Tor contexts* where the engine supports it, with an honest
+   capability error elsewhere.  Done when a Chromium context is verified
+   against an exit check and another engine reports the gap.
+5. *M5-05 Blocklist UI, storage clearing, download safety.*  Done when rules
+   round-trip through the policy bundle and clearing reports what it cleared.
+
+Exit criteria: camera/mic/geolocation prompts work per origin; passwords fill
+and save through the backend; Tor works in Chromium and engines that cannot
+do it say so.
+
+** M6 -- Chromium parity, headless, site crawl (4-5 weeks)
+
+1. *M6-01 Capability gap closure* in the CEF adapter, each gap with an
+   explicit, tested degradation.  Done when every row of Section 3.6 is
+   either implemented or a tested error.
+2. *M6-02 Chromium conformance suite green* on Linux in CI on every PR.  Done
+   when a deliberately planted adapter regression fails the suite.
+3. *M6-03 Version probe and =--doctor=.*  Pinned CEF, minimum versions,
+   discovered engines.  Done when an engine older than the minimum is reported
+   and refused, with the reason in =--doctor=.
+4. *M6-04 Headless/remote mode* (=view-frame=): screencast for CI and SSH.
+   Done when CI drives a page through it and asserts a screenshot.
+5. *M6-05 Reader and small-web modes* as content scripts, plus the docs that
+   prove a mode needs no core change.  Done when the core diff for both is
+   empty.
+6. *M6-06 Site crawl.*  =core/navigisto/crawl.scm= and the =navigisto crawl=
+   job over =(araneola araneola)=: robots.txt, crawl delay, scope, include and
+   exclude, canonical and noindex handling, capped by URL and depth budgets.
+   Results are an outline tree (s-expression plus =outline_node= rows) and an
+   optional sitemap written with =(araneola sitemap)= (temporary file, then
+   rename).  Done when the 5k-page fixture site crawls inside its rate budget,
+   obeys robots, and cancels cleanly mid-crawl.
+7. *M6-07 Sitemap-first discovery.*  Given a site, read =robots.txt= for its
+   sitemap and offer those URLs as a prompt source without crawling at all;
+   fall back to a bounded crawl when there is none.  Done when a fixture site
+   with a sitemap is never crawled and its pages are still offered.
+
+Exit criteria: every browser command either works on Chromium or fails with
+a tested, documented reason; Servo is capability-probed and honestly labelled
+where it builds; a site's outline is available from a sitemap or a bounded
+crawl, inside its politeness budget, without touching the browser's pages.
+
+** M7 -- Performance, accessibility, hardening (4-6 weeks)
+
+1. *M7-01 Frame and input budgets in CI*, with artifacts and a regression
+   gate.  Done when a seeded 10% slowdown fails the gate.
+2. *M7-02 Memory and leak soak* (1,000 navigations) nightly.  Done when the
+   run reports no growth beyond the agreed threshold.
+3. *M7-03 Accessibility.*  The chrome tree on the platform (including the tab
+   strip as a tab list with selected and expanded state), page tree export, and
+   a screen-reader smoke test.  Done when a screen reader reaches the strip,
+   the mode line, the prompt and the page tree, and can switch and collapse
+   tabs without a mouse.
+4. *M7-04 IME matrix* (CJK), bidi, fractional scaling, multi-monitor.  Done
+   when preedit and commit are verified on Wayland, on X11 and on the second
+   view backend.
+5. *M7-05 Protocol fuzzing, crash-recovery drills, config sandbox, capability
+   prompts* and a threat-model review.  Done when all drills pass and the
+   review has no P0 finding.
+
+Exit criteria: budgets met on a mid-range machine; the a11y smoke test
+passes; no P0 security findings.
+
+** M8 -- Packaging and 1.0 (3-4 weeks)
+
+1. *M8-01 Packaging*: Guix, Nix, Debian, RPM, Arch, Void, Flatpak.  Done when
+   =guix install= and one distribution package pass a smoke test in CI.
+2. *M8-02 Platform abstraction complete*: =platform-linux= behind the trait,
+   compile-checked stubs for macOS/Windows, no OS conditional outside the
+   allowed crates.  Done when the lint and a three-tier host build pass.
+3. *M8-03 Port contract*: the policy bundle and chrome state are versioned
+   and documented well enough to be the M10/M11 contract.
+4. *M8-04 Docs*: manual, hacking guide, generated API, migration note from
+   v0.4.  Done when the docs gate and =dokgen check= pass.
+5. *M8-05 Release automation*: reproducible builds, SBOM, version sync, tag
+   and notes.  Done when =maak release= dry-run produces identical artifacts
+   twice and an SBOM.
+
+Exit criteria: install from Guix and one distribution package and
+daily-drive it; the portability lint, the texture-backend interface and the
+cross-platform core tests pass; the README says macOS/Windows are M10/M11.
+
+** M9 -- WebKit renderer (5-6 weeks, post-1.0)
+
+1. *M9-01* =navigisto-webkit= helper or in-process GTK 4 view; sandbox on;
+   the spike decides which.
+2. *M9-02* Adapter behind the renderer interface: lifecycle, load, history,
+   evaluate, scripts/styles, find, zoom, print, screenshot, inspector,
+   downloads, permissions, cookies, proxy, capabilities.
+3. *M9-03* Content blockers via =WebKitUserContentFilterStore=; ephemeral
+   sessions; ITP.
+4. *M9-04* =webkit-webdriver= fallback for CI; packaging optional (a build
+   without WebKit still builds).
+
+Exit criteria: load, type, scroll, video, find, zoom, print, download and a
+permission prompt work through the same commands as Chromium; IME (CJK),
+fractional scaling and DMA-BUF verified on two distributions; missing
+capabilities are probed and tested; no core change.
+
+** M10 -- macOS port (5-6 weeks, post-1.0)
+
+1. *M10-01* =platform-macos=: Application Support/Preferences paths,
+   NSPasteboard, NSTextInputClient, NSAccessibility, UserNotifications, menu
+   bar, URL scheme, single instance, engine discovery.
+2. *M10-02* =view-native= WKWebView and CEF child view; native input.
+3. *M10-03* =chrome-page= as the default chrome, native mode line as fallback.
+4. *M10-04* Packaging: .app, Homebrew cask, codesign, notarization, hardened
+   runtime, entitlements, CEF helper bundles; macOS CI runner.
+
+Exit criteria: daily-drive Chromium and WebKit with the same config, commands
+and modes as Linux; input, IME, clipboard, notifications, menus, URL scheme
+and downloads work; budgets recorded; no core change.
+
+** M11 -- Windows port (5-6 weeks, post-1.0)
+
+1. *M11-01* =platform-windows=: AppData paths, Win32 clipboard, TSF IME, UIA,
+   toasts, Win32 menus, URL scheme registry, named-mutex single instance.
+2. *M11-02* Chromium view: CEF or WebView2, decided by the spike; GPU
+   composition and native input.
+3. *M11-03* =chrome-page= default, native mode line fallback.
+4. *M11-04* Packaging: MSIX, winget, Authenticode, CEF helper binaries;
+   Windows CI runner.
+
+Exit criteria: daily-drive Chromium with the same config, commands and modes;
+input, IME, clipboard, notifications, menus, URL scheme and downloads work;
+WebKit's absence and Servo's experimental status are visible; budgets
+recorded; no core change.
+
+** M12 -- Servo renderer (4-6 weeks, experimental, post-1.3)
+
+1. *M12-01* =libservo= embedding into a texture or a helper process with a
+   crash boundary; pinned version reported by =--doctor=.
+2. *M12-02* Navigate, evaluate, events, find, zoom where exposed, screenshot,
+   capability probe.
+3. *M12-03* Experimental labelling in =--engines=, on first use and in
+   =--doctor=; non-blocking CI job.
+
+Exit criteria: a page loads, scrolls and evaluates script through the same
+commands as Chromium; every gap is a tested, named limitation; removing the
+adapter leaves the browser intact.
+
+** Release line
+
+| Tag | What it is | Installable |
+|-----+------------+-------------|
+| =0.2.0= | this checkout: experimental snapshot, M0-06 closed | no |
+| =0.x= | further experimental snapshots while the tree still moves | no |
+| =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
+| =1.1.0= | M9: WebKit on Linux | yes |
+| =1.2.0= | M10: macOS | yes |
+| =1.3.0= | M11: Windows | yes |
+| =1.4.0= | M12: Servo, experimental | experimental |
+
+Tags were reset while the tree is still experimenting: =v0.2.0= is the only one,
+and it names a snapshot rather than a promise.  A release is a real release:
+tagged, with notes, saying what it is not.  1.0 does not wait for M9-M12; a slip
+moves the tag, not the release.

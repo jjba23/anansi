@@ -1,0 +1,168 @@
+#+title: navigisto — Design: what we are building
+#+subtitle: Section 1 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+
+* Revisions of this design
+
+Revision =0.5.3= makes history and bookmarks *trees* (canonical
+s-expression, SQLite as a rebuildable index) and consumes the two sibling
+Guile projects =lenkesamler= (bookmarks) and =araneola= (crawl, robots, URL
+canonicalisation) as pinned libraries instead of reimplementing them.
+Revision =0.5.2= dropped Gecko and the nested compositor, reduced Ladybird to
+one sentence, and turned the milestones into task lists.
+
+* 1. What we are building
+
+navigisto is a keyboard-driven browser for people who want to *operate* the
+web.  A real engine renders the page: CSS, JavaScript, media and GPU
+compositing are the engine's job, not ours.  A Guile 3 core owns browser
+policy: buffers, windows, frames, modes, commands, hooks, prompts, history,
+bookmarks, sessions, permissions, and a live REPL.  A Rust host owns the
+platform: one window, embedded engine views, input routing, engine
+supervision, SQLite, and the IPC that keeps the two worlds apart.  Nothing in
+the frame loop waits on Lisp, and nothing in the browser parses HTML.
+
+** 1.1 The engine portfolio (fixed for 1.0)
+
+| Engine | Embedding | Status | Milestone |
+|--------+-----------+--------+-----------|
+| Chromium | CEF (WebView2 optional on Windows) | *required*: a tier is not finished until Chromium works on it | M0 |
+| WebKit | WebKitGTK / WKWebView native APIs | *supported* second engine; absent on Windows | M9 (Linux), M10 (macOS) |
+| Servo | =libservo= | *experimental*: runtime-detected, version-pinned, never a release gate | M12 (post-1.3) |
+| mock | in-process scripted double | test double only | M0 |
+
+Hard constraints:
+
+- *Chromium ships with us.*  A pinned CEF distribution and its helper
+  binaries are a release dependency; Chromium security updates are release
+  work, not an afterthought.  The CEF sandbox is never disabled.
+- *No nested Wayland compositor, ever.*  The display architecture is a
+  single host window holding platform views (a native engine child view, or a
+  GPU texture the host composites).  We do not run stock Chromium as a
+  Wayland client, and we do not reimplement a compositor to place it.  The
+  engine keeps its own internal compositing inside its own process.
+- *Gecko is out of scope.*  It has no supported desktop embedding API and
+  supporting it would force a second architecture.  Servo occupies the
+  experimental open-engine slot; Gecko is not a fallback and not a "later".
+- *Ladybird* is a distant, unplanned possibility (an external window driven
+  over WebDriver) and gates nothing.
+- *Platform order*: Linux is the 1.0 tier (M0-M8), macOS 1.2 (M10), Windows
+  1.3 (M11), BSD source-build only.  Core, commands, modes and config are
+  identical on every tier.
+- *Sibling Guile libraries are consumed, not copied.*  =lenkesamler= (MIT)
+  supplies the bookmark tree, browser import/export and link checking;
+  =araneola= (MIT) supplies URL canonicalisation, robots.txt, link extraction
+  and the crawl.  Both are pinned by tag, reached only through
+  =navigisto/internal/*= wrappers, and never re-exported by =navigisto/api=.
+
+** 1.2 A session, concretely
+
+- You start =navigisto=.  A window appears in well under a second, before any
+  engine has been asked for a page.
+- =C-x C-f= (or =o=, or a search string) opens a prompt at the bottom with
+  fuzzy completion over history, bookmarks, buffers and engines; =RET= opens
+  the selection.
+- The page renders in the buffer's engine view.  Scrolling, typing into
+  fields, video and canvas behave exactly as in that engine.
+- =f= labels every visible link and button; =s= opens find; =M-x= lists every
+  command with its docstring; =C-h k= says what a key runs.
+- =C-x b= lists buffers, =C-x 2= splits, each pane with its own engine view
+  and mode line.  A mode is a file you can read: it attaches to a buffer,
+  adds keys, and hooks the events it declared.
+- =C-x t 2= opens a tab, =C-x t RET= switches through a prompt that shows the
+  tab's place in the tree, and =C-x t v= moves the strip between the top, the
+  left and the right.  A split lives inside a tab, so switching tabs never
+  throws a layout away; a link opened from a tab becomes its child, which is
+  what the vertical (tree) strip draws.
+- =C-x w= switches workspaces; each holds its own tab forest.  Groups are
+  named, coloured and collapsible nodes of that same forest, so a group and a
+  parent tab are navigated the same way.
+- =C-x C-e= evaluates a form in the running core; the REPL is a socket away;
+  config reloads without restarting the browser and without losing buffers,
+  layout, prompt or scroll positions.
+- Switching a buffer's engine is a command: it reloads the page elsewhere and
+  keeps buffers, modes, history and keys.
+- =C-x h= shows the *visit tree*: what you did from this page, its siblings,
+  and the path back to the root.  Going back and then somewhere else adds a
+  branch instead of erasing one.
+- Bookmarks are a tree of folders and links in one Scheme file that
+  =lenkesamler= reads unchanged; importing a browser export and exporting
+  HTML, XBEL, Org, Markdown, CSV or JSON are commands.
+- =M-x check-bookmarks= and =M-x crawl-site= run as supervised background
+  jobs: dead links get marked, a site's outline is collected, and neither
+  touches the browser's pages or the frame loop.
+
+*What runs today.*  The skeleton walks: =maak demo= builds the workspace and
+starts the real launcher, which starts the real host and the real Guile core;
+the core opens its start URL through the command registry, the host attaches a
+view to a display backend, the scripted double reports the load, and the core
+applies the events and prints the mode line before quitting with the same
+=quit= command =C-x C-c= will run.  The engine is the scripted double
+(=NAVIGISTO_ENGINE=mock=) because the Chromium adapter is M0-06: what the demo
+proves is the *pipeline* -- handshake, =view.create=, =view.command navigate=,
+=view.load-changed= / =view.title-changed= / =view.url-changed= -- with no
+browser installed and no display.  Beside it, =maak cef= runs the same pipeline with
+the *real* engine: the Chromium adapter attaches a windowless (OSR) view to a real
+browser, the host drives it on the thread that initialised CEF (ADR-042), and the
+core prints the mode line from the events a real page reported --
+=view.load-changed=, =view.url-changed= and =view.title-changed=.  The adapter's own
+probe goes further than the pipeline does today: it evaluates a script, waits for a
+frame, types into a field and plays a generated video, with the CEF sandbox on.
+Nothing above in this section is implemented yet beyond those two paths: everything
+above is what the milestones add to the same three messages.
+
+** 1.3 Non-goals
+
+- Gecko support, and any design that would need it.
+- A compositor (nested or otherwise), or stock-system-browser-as-primary.
+  Chromium is embedded through CEF; that is what makes it portable.
+- Our own HTML parser, CSS engine, text layout engine or page renderer.
+  Reader and small-web modes are content scripts plus engine rendering.
+- "The same page in every engine."  We normalise browser behaviour, not page
+  pixels.
+- Pixel-identical chrome across platforms.  Same state, different renderers.
+- A terminal renderer, WebExtension compatibility in v1, and any young
+  engine as a 1.0 blocker.
+- Crawling the web, building a search index, or ranking pages.  A crawl is a
+  user-requested walk of one site, for an outline and a sitemap.
+- Scraping page content for display.  The engine renders; background jobs read
+  only what they need (links, robots rules, canonical URLs).
+- A home-grown bookmark or history file format when a sibling project already
+  has one that round-trips.
+- A tab-only UI.  The strip is one presentation of a model that also has
+  buffers, splits and workspaces; no feature may exist *only* in the strip.
+- Automatic tab grouping heuristics.  A mode may group; the browser does not
+  rearrange a user's tabs by itself.
+
+** 1.4 Success criteria for 1.0
+
+- Daily driving on Hacker News, GitHub, YouTube, Google Docs (view),
+  Wikipedia, a bank and a webmail: video plays, forms submit, IME works,
+  downloads work, a crashed tab recovers.
+- URL to interactive page: the engine's own first paint plus < 150 ms of
+  browser overhead.  Scrolling and video at the display refresh rate.
+- Chrome input latency p95 < 16 ms; zero Lisp in the frame loop (tracing
+  proves it).
+- A new mode can be written, loaded and tested in under 30 minutes using only
+  this README and the generated API docs.
+- The core can be killed and restarted without losing buffers or windows; an
+  engine can be killed and restarted without losing the browser.
+- Every user-visible behaviour is a command reachable by =M-x=, documented by
+  a docstring, and covered by a test at the right layer.
+- =maak ci= is green on Linux; the portability lint, the capability tests and
+  the performance gates are part of it.
+- The visit tree answers "where did I go from here?" after a day of browsing,
+  and exporting it and re-importing it yields the same tree.
+- 50 tabs across two workspaces, half of them unloaded, survive a restart with
+  their splits, groups, tree order and scroll positions intact.
+- The bookmarks file is read and written by =lenkesamler= unchanged, and a
+  Firefox/Chromium export imports with its folders and tags intact.

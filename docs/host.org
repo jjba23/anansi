@@ -1,0 +1,272 @@
+#+title: navigisto — The host (Rust) and the engine layer
+#+subtitle: Sections 5-6 of the navigisto spec
+#+author: Josep Bigorra
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+numbers are stable and are what the source tree cites (a comment that says
+"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+documentation map in the README says which file holds which section.
+#+end_quote
+* 5. The host (Rust)
+
+** 5.1 Modules
+
+| Module | Owns | Must never |
+|--------+------+------------|
+| =platform-*= | paths, clipboard, IME, notifications, menus, URL scheme, single instance, signing | leak OS types into the core |
+| =view-native= | CEF child views, WebKitGTK widgets, WKWebView views, native input and focus; show/hide and release a tab's view | contain browser policy |
+| =view-texture= | CEF OSR, Servo texture, WebView2 visual, GPU texture composition, released on unload | know about modes |
+| =view-frame= | CDP screencast / screenshot stream (fallback and CI) | be the normal path |
+| =chrome= (native, page, headless) | the declarative chrome state: mode lines, prompt, echo, hints, and the tab strip in all four layouts, rendered by whichever backend the build carries | draw page content, or decide which tab is current |
+| =engines= | discover, launch, supervise, restart engines; capability probe | parse HTML |
+| =engine-chromium-cef= | CEF lifecycle, OSR/native view, requests, downloads, permissions, devtools | leak CEF types upward |
+| =engine-webkit= | WebKit adapter plus helper protocol, events, capability table | leak WebKit types upward |
+| =engine-servo= | =libservo= embedding and events (M12) | be a 1.0 dependency |
+| =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
+| =ipc= | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
+| =store= | the derived SQLite index: visit, bookmark, outline, download tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
+| =jobs= | spawning and supervising =navigisto crawl/check/import= children, progress, cancellation | fetch or render a page itself |
+| =guile-safe= | audited libguile boundary (config tooling, tests, future embedding) | store =Scm= in a Rust struct |
+
+** 5.2 Concurrency
+
+- =native= and =texture= backends use the platform event loop and GPU
+  surface; they share host state and the command path.
+- Engine control runs on per-engine async tasks; replies are normalised and
+  forwarded to the core, and the view backend never awaits them.
+- Storage runs on a blocking pool behind a channel.
+- The IPC server is async; commands are validated then handled or forwarded.
+- Every engine call has a timeout, a cancellation and a crash path.
+- Only the visible tab of a frame is attached; hidden tabs are hidden by the
+  host and unloaded tabs are suspended, so a view backend never holds a GPU
+  surface for a tab nobody is looking at.
+- The WebKit helper (when used) runs its own GLib/WebKit loop and sandboxed
+  web/network processes; the host only speaks its control socket.  Servo runs
+  behind its own crate boundary or helper process.
+
+** 5.3 IPC
+
+- Transport: private socket in the runtime directory (Unix domain socket, or
+  named pipe/loopback on Windows), mode =0600=, and a handshake token of 32
+  random bytes written as 64 lowercase hex characters.  The socket's mode keeps
+  other users out and the token proves the process that connected is the one the
+  launcher started; they are two independent gates on purpose.  Peer-credential
+  verification is the third gate and is *not* in v0: it is a per-OS syscall, so
+  it lands with the platform crate that owns the socket (M0-04 declares the
+  service and refuses it with a reason until then), and until it exists the mode
+  and the token are what there is.
+- Encoding: newline-delimited JSON for v0, debuggable with =socat=, one message
+  per line and a line bounded to 1 MiB.  One schema file,
+  =protocol/schema.json= (JSON Schema 2020-12), is the single source of truth for
+  every line that crosses the socket: its method table and event table are the
+  closed lists a message may name, and the =navigisto-ipc= crate mirrors them so
+  the host can be written against names it cannot misspell.  Both peers validate
+  the *envelope* as they decode it; the per-method =params= tables are enforced
+  by the conformance corpus and by the handler, because a shipping peer carries
+  no schema validator.  MessagePack or a shared-memory ring only if measurements
+  demand it.
+- Version handshake at connect: =hello= (protocol version, the sender's name and
+  version, and the launcher's token) answered by =hello-ack= (the protocol
+  version agreed to).  The handshake is its own envelope rather than a request,
+  because it happens before any request may be sent, and a refused handshake is
+  not answered at all: there is no id to answer, so the socket is closed and the
+  refusing side reports =unsupported-version= (or a bad token) locally.  Unknown
+  *fields* are ignored, unknown *methods* are errors; every message is
+  size-bounded.
+- Requests carry ids and may time out; a method that takes no parameters still
+  carries =params=, an empty object, so a peer never has to read an absent field
+  as "defaults".  Events carry no id and are either coalescible (title, URL,
+  load progress) or reliable (download, permission, crash), and an event's
+  *direction* is part of its declaration: v0's event table holds the
+  host -> core view events (=view.load-changed=, =view.title-changed=,
+  =view.url-changed=), while the core -> host notifications (=tree.append=,
+  =view.suspend=, =view.show=) join the same table with the task that first
+  sends them.
+- The core can request a state snapshot at any time; after a reconnect the
+  host asks for a state diff.
+- Tree traffic is delta-first: the core sends =tree.append= nodes and the host
+  applies them to the index; queries (=tree.subtree=, =tree.search=,
+  =tree.siblings=) go the other way and are answered with vectors, never with
+  one message per node.  =tree.rebuild= is the only method that writes the
+  index from a file.
+- Jobs are started with =job.start= (kind, arguments, budget) and report
+  coalescible =job.progress= events plus one reliable =job.finished=; =job.cancel=
+  sends a signal and waits for the exit.
+- Tab visibility is host-visible but core-owned: =view.show=, =view.hide=,
+  =view.suspend= and =view.resume= move a tab's view between attached,
+  hidden and released; the engine may ask for a tab with a
+  =view.new-tab-request= event (=target=_blank=, popups), and the core decides
+  where it lands (=open-new-tab-policy=).
+
+#+begin_example
+core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0","token":"9f2a…"}}
+host -> core   {"hello-ack":{"protocol":1}}
+core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
+host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
+host -> core   {"event":"view.load-changed","view":"v7","state":"finished","url":"..."}
+core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
+core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]}
+core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
+core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks","budget_s":600}}
+host -> core   {"event":"job.progress","job":"j2","done":120,"total":480}
+host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
+host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://example.org/x","disposition":"foreground"}
+core -> host   {"event":"view.suspend","view":"v3"}
+core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
+#+end_example
+
+Two shapes in that transcript are worth reading twice.  A command's own
+parameters travel under =arguments= -- =navigate= takes ={"url"}=, =evaluate=
+takes ={"script"}= -- so that each command is validated against its own schema
+instead of against a bag of fields, and a command that grows an argument does
+not grow the envelope.  And =view.load-changed= carries =state= (=started=,
+=finished= or =failed=) plus the URL, with the engine's own reason in an
+optional =error= when it failed: an engine that fails without saying why still
+failed, and inventing a reason would be worse than reporting none.
+
+*The two processes find each other through the environment the launcher sets.*
+=NAVIGISTO_IPC_SOCKET= is the socket the host binds and the core connects to;
+=NAVIGISTO_IPC_TOKEN= is the token both compare.  The launcher itself reads
+=NAVIGISTO_RUNTIME_DIR= (else =$XDG_RUNTIME_DIR/navigisto=, else a per-run
+directory under the temp dir, created =0700=), =NAVIGISTO_GUILE= (the interpreter
+that runs the core, default =guile=), =NAVIGISTO_CORE_DIR= (its load path,
+default =core=) and =NAVIGISTO_HOST= (the host binary, default the one beside the
+launcher).  Three more variables are read by the children, and they are what
+makes a session *start somewhere*: =NAVIGISTO_OPEN_URL= (the URL the core opens
+once it is connected; unset means a session with no page, which is what the
+launcher starts when it was given no argument), =NAVIGISTO_ENGINE= (the engine
+the host is asked for: =chromium= by default, and =mock= for the scripted
+double that makes the whole pipeline runnable with no browser installed) and
+=NAVIGISTO_CEF= (where a source checkout's pinned CEF distribution lives,
+ADR-041).  In v0 it spawns both, waits for the socket to appear without
+consuming it, and on =SIGINT=/=SIGTERM= it stops both children, removes the socket
+and exits 0; if a child leaves on its own first, the other gets a second to go
+and the launcher exits with that child's code.  The restart policy of
+Section 6.5 belongs to a later task, and until it exists a launcher that cannot
+start its children says which one failed and exits non-zero.
+
+The wire format is not only a document: =cargo test -p navigisto-ipc --test
+socat= drives a real =socat= process through a handshake, a =view.create=, an
+unknown method and a =quit=, and the gate prints the transcript it recorded.  A
+machine without =socat= skips exactly that test and says why.
+
+** 5.4 Key routing and the compiled keymap
+
+The core owns keymaps and pushes a compiled snapshot on every change:
+
+#+begin_example
+{"mode":"normal",
+ "bindings":{"C-x C-f":"open-url","f":"hint-links","g":"reload"},
+ "prefixes":["C-x","C-c","M-g"],
+ "passthrough":["C-z"],
+ "leader":"ESC"}
+#+end_example
+
+The five fields are the whole contract.  =mode= names the engine mode the
+bindings apply in, so a host that needs the =insert= rows routes them with an
+=insert= snapshot instead of inventing a branch.  =leader= is the one chord the
+table below sends to the core in every mode, which is what makes a page the user
+is typing into escapable; it is =ESC= unless a scheme says otherwise.
+
+| Focus / mode | Key | Goes to |
+|--------------+-----+---------|
+| chrome/prompt | any | chrome -> core |
+| engine, =insert= | any except the leader | engine directly |
+| engine, =normal= | bound chord or prefix | core (command event) |
+| engine, =normal= | unbound chord | engine directly |
+| engine, =passthrough= | any except the leader | engine directly |
+| pointer/wheel over page | any | engine directly |
+
+This is how an Emacs-like single-key browser stays fast: typing, scrolling
+and video never cross into Lisp, while the command grammar stays in Lisp.
+
+* 6. The engine layer
+
+** 6.1 The renderer interface
+
+One engine-neutral protocol with per-engine capability flags (Section 3.6),
+expressed in host terms and surfaced in Scheme as generics:
+=create-view=, =destroy-view=, =navigate=, =reload=, =stop=, =back=,
+=forward=, =evaluate=, =add-preload-script=, =inject-css=, =find=, =zoom=,
+=viewport=, =blocklist=, =intercept=, =cookies=, =clear-storage=, =proxy=,
+=downloads=, =permissions=, =screenshot=, =print=, =devtools=, =a11y-tree=.
+
+Capability negotiation is mandatory.  The interface is deliberately wider
+than any one engine: an adapter implements a capability natively or reports
+it missing, and the core never asks which engine is underneath.
+
+** 6.2 Chromium (required, M0)
+
+- *Embedding*: CEF on Linux, macOS and Windows; WebView2 is an optional
+  Windows alternative decided in the M11 spike.  CEF bundles Chromium, so the
+  browser ships a pinned CEF and updates it with security releases.
+- *View*: a CEF child view where the platform supports it (default), CEF OSR
+  into a GPU shared texture where the host must composite (fallback), WebView2
+  visual on Windows.  The sandbox is never disabled.
+- *Control*: =CefBrowser=/=CefFrame= for load, history, JavaScript, find,
+  zoom, print, download, permissions, request interception, cookies and
+  DevTools; CDP for automation and tests.
+- *Process model*: CEF's browser, renderer, GPU and utility processes; one
+  browser per profile with request contexts for isolation.
+- *Packaging*: pinned CEF distribution, helper binaries and resources,
+  codesign/notarize on macOS, sandbox on Linux.
+- *Discovery*: =$NAVIGISTO_CEF=, the bundled CEF, or the system WebView2
+  runtime; =--engines= and =--doctor= report versions.
+- *Open risk*: CEF OSR accelerated paint on Linux.  Mitigation: ship the
+  native child view first, measure both in M0, and pick per platform from
+  measurement (Section 13, question 1).
+
+** 6.3 WebKit (M9 Linux, M10 macOS)
+
+- *Embedding*: WebKitGTK as a GTK 4 widget in the host window, WKWebView as
+  an =NSView= on macOS; one process can host several views, and the M9 spike
+  decides whether a helper process is worth the isolation.  No Windows.
+- *Control*: in-process adapter calls (WebKitGTK/WKWebView APIs) for load,
+  history, script, user scripts/styles, find, zoom, print, screenshot,
+  inspector, downloads, permissions, cookies, storage and proxy.  A
+  =webkit-webdriver= adapter exists for CI and headless runs, behind the same
+  capability table.
+- *Not WebDriver alone*: =WebKitWebDriver= exposes a subset (no content
+  blockers, no native permission or download policy, no inspector control)
+  and a second browser stack.
+- *Native strengths*: =WebKitUserContentFilterStore= blocklists,
+  =WebKitWebsiteDataManager= ephemeral sessions, =WebKitNetworkSession=
+  proxy/cookies, =WebKitFindController=, =WebKitDownload=, permission
+  requests, Web Inspector, print/PDF, WebKit's media pipelines.
+- *Sandbox*: bubblewrap and the Web/Network processes stay on;
+  =WEBKIT_DISABLE_SANDBOX= is never set.  A distribution that cannot build
+  the sandbox reports WebKit unavailable.
+- *Fallback*: if WebKit cannot be built or packaged, =--engines= says so and
+  nothing else changes.  WebKit is never a build requirement.
+
+** 6.4 Servo (M12, experimental)
+
+- Embeddable Rust engine (=libservo=: LibWeb, LibJS, WebRender) that proves
+  the renderer seam with something that is neither Chromium nor WebKit.
+- Embedding: the =servo= crate's webview API rendering into a GL texture, or
+  a helper process with a crash boundary.  Pin a version; the API is
+  unstable, and that churn stays inside the adapter.
+- Control: navigate, evaluate, load/URL/title events, find, zoom where
+  exposed, screenshot.  Capabilities are probed and often missing.
+- Limits: web compatibility, media/DRM, accessibility and security maturity.
+  Unprivileged, not for credentials, no sandbox claim until proven.
+- Exit ramp: promote it if the embedding API stabilizes, keep it a lab
+  engine if not, and say which in =--engines=.
+
+** 6.5 Failure model
+
+| Failure | Detection | Recovery |
+|---------+-----------+----------|
+| engine crashes | process exit / target destroyed | buffer shows a crash page; =R= restarts the view; history kept |
+| engine hangs | control timeout | cancel, offer restart, keep the last frame |
+| view lost | view/texture destroyed | recreate at the same URL |
+| core dies | IPC socket closes | host keeps views and chrome alive; launcher restarts the core and restores the session |
+| host dies | launcher wait | restart host; core reconnects; views recreated |
+| chrome UI dies | child exit | relaunch chrome and re-send the state snapshot |
+
+The launcher owns the restart policy (backoff, max attempts, safe mode
+without user config).  Every failure is visible in =*Messages*= and the
+status area.
