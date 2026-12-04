@@ -55,11 +55,17 @@
 
 ;; Where an OS conditional is allowed, as path prefixes relative to the root.
 ;; Spelled out rather than inferred, because the point of the lint is that the
-;; answer is a short list a reviewer can check.
+;; answer is a short list a reviewer can check -- and spelled out *per engine*
+;; rather than as `engine-`, because `engine-mock` is a test double and a prefix
+;; that whitelisted it would whitelist the one crate whose portability nobody
+;; needs.
 (define %allowed-prefixes
   '("host/crates/platform-"
     "host/crates/view-"
-    "host/crates/engine-"
+    "host/crates/engine-chromium-cef/"
+    "host/crates/engine-webview2/"
+    "host/crates/engine-webkit/"
+    "host/crates/engine-servo/"
     "host/cef/"
     "cef/"
     "webkit-helper/"

@@ -38,8 +38,21 @@ name = "navigisto"
 path = "src/bin/navigisto.rs"
 doc = false
 
+[dev-dependencies]
+# The benchmark presents the scripted engine's frames, which is the only engine
+# this build has (M0-06 brings the real one).
+navigisto-engine-mock = { path = "../engine-mock" }
+
 [dependencies]
 navigisto-ipc = { path = "../ipc" }
+# The CLI's report is composed from these rather than restated: the platform
+# crate owns the directories and services, and the view backends answer for
+# their own capabilities.  `serde` is here only for the report's derives.
+navigisto-platform-linux = { path = "../platform-linux" }
+navigisto-view = { path = "../view" }
+navigisto-view-native = { path = "../view-native" }
+navigisto-view-texture = { path = "../view-texture" }
+serde.workspace = true
 serde_json.workspace = true
 
 # The workspace names tokio's features once, in the root `Cargo.toml`, so that

@@ -1,0 +1,36 @@
+# navigisto-view -- the display contract every engine view implements
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The ViewBackend contract: geometry, damage, capability sets, forwarded input and the surface a display backend presents into"
+publish = false
+
+[lib]
+name = "navigisto_view"
+path = "src/lib.rs"
+
+# No dependencies, and that is a design decision rather than an accident: this
+# crate is types and traits that two backends, an engine adapter, the host and the
+# engine's test double all speak.  A contract that pulled in a runtime, a serde
+# mirror of itself or a toolkit would make every one of those crates carry the
+# dependency, and the one thing this crate must never do is decide *how* a frame
+# is drawn.  Everything here is `core` plus `alloc`-shaped `std`.
+[dependencies]
+
+# One dev-dependency, for one test: `tests/protocol.rs` asserts that the event and
+# load-state names declared here are the same strings `protocol/schema.json`
+# declares (through the crate that mirrors the schema).  It is a dev-dependency
+# because a shipping view backend must not carry the IPC crate's runtime to know
+# what it calls an event; the names are strings on the wire either way, and this
+# test is what keeps them from drifting.
+[dev-dependencies]
+navigisto-ipc = { path = "../ipc" }

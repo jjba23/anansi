@@ -8,8 +8,14 @@
 ;; Four properties, of which the last two are gates.  The module publishes the
 ;; version as a procedure; the version has the shape of a release; the version
 ;; equals the one the workspace names in `Cargo.toml'; and the export list is
-;; exactly the one M0-01 promised, so an accidental addition to the public
+;; exactly the one the tasks promised, so an accidental addition to the public
 ;; surface fails here rather than shipping (README.org, invariant 10).
+;;
+;; M0-07 is the task that widened the surface, deliberately and by name: the
+;; buffer and window records, the command registry, and the session with its two
+;; commands.  The expected list below is therefore what M0-07 promises and
+;; nothing more -- the four gates of M0-01 are unchanged, and the fourth one is
+;; what makes "widen it on purpose" a rule instead of a hope.
 ;;
 ;; The expected version is never written in this file.  The drift gate reads
 ;; `Cargo.toml' -- the suite runs with the repository root as the working
@@ -23,6 +29,7 @@
   #:use-module (navigisto api)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 rdelim)
+  #:use-module (srfi srfi-1)
   #:export (spec))
 
 ;; The file the host takes its version from, relative to the repository root.
@@ -44,18 +51,45 @@
 (define %release-regexp
   (make-regexp "^[0-9]+\\.[0-9]+\\.[0-9]+$"))
 
+;; The names in NAMES, sorted by the comparison the interface is sorted with.
+;; Sorting is what lets a test compare an export list as a list: the order an
+;; interface is walked in is not part of any contract, and a failure should name
+;; the set, not the walk.
+(define (sorted-list names)
+  (sort (list-copy names)
+        (lambda (left right)
+          (string<? (symbol->string left)
+                    (symbol->string right)))))
+
 (define (sorted-names module)
   "Return every name the public interface of @var{module} exports, sorted.
 
 Sorting is what lets a test compare the export list as a list: the order an
 interface is walked in is not part of any contract, and a failure should name
 the set, not the walk."
-  (sort (module-map (lambda (name variable)
-                      name)
-                    (module-public-interface module))
-        (lambda (left right)
-          (string<? (symbol->string left)
-                    (symbol->string right)))))
+  (sorted-list (module-map (lambda (name variable)
+                             name)
+                           (module-public-interface module))))
+
+;; What M0-07 says the surface is, grouped the way the module's own commentary
+;; groups it.  The list is written in the order a reader thinks about it and
+;; sorted before it is compared, because the comparison is about the *set* of
+;; names and a test that also pinned the order would fail on a reordering that
+;; promises nothing.
+(define %expected-exports
+  '(
+    ;; M0-01: the version of the checkout.
+    navigisto-version
+    ;; M0-07: what is being shown.
+    make-buffer buffer? buffer-id buffer-url buffer-title buffer-load-state
+    buffer-engine buffer-view buffer-variables buffer-visit-cursor
+    make-window window? window-buffer window-focus? window-scroll
+    ;; M0-07: how a user-visible behaviour is named, described and reached.
+    define-command command? command-name command-arguments command-documentation
+    command-registry? command-registry-ref command-registry-commands
+    ;; M0-07: the state those commands act on, and the two commands M0 has.
+    make-session session? session-buffer session-window session-command
+    session-dispatch open-url quit-session))
 
 (define (core-module)
   "Return the module @code{(navigisto api)}, or @code{#f} when it does not load."
@@ -171,14 +205,14 @@ no such key."
           #:got (reported-version)
           #:name
           "the core reports what the workspace names")))
-    (test "the module exports nothing else at M0-01"
+    (test "the module exports exactly what M0-07 promises"
       (let ((names (published-names)))
-        (assert-length #:expect 1
+        (assert-length #:expect (length %expected-exports)
           #:got names
-          #:name "the module exports exactly one name")
-        (assert-equal #:expect '(navigisto-version)
+          #:name "the module exports the number of names M0-07 promised")
+        (assert-equal #:expect (sorted-list %expected-exports)
           #:got names
-          #:name "that one name is navigisto-version")))))
+          #:name "and they are exactly those names, with nothing added quietly")))))
 
 (define (spec)
   (veritas-run api-suite))

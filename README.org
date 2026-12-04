@@ -249,13 +249,24 @@ table, not a condition in =buffer-load=.
 | =frame= | CI/SSH/fallback | headless engine, CDP screencast or screenshots | functional only |
 
 A =ViewBackend= contract: attach/destroy a view and its engine; present a
-frame at a rectangle, scale and damage; forward native input or, for
-=frame=, send it through the engine's input protocol; resize and report
-capabilities (GPU import, overlays, video, HDR, a11y).  =native= is the
-default; =texture= is the portable fallback; =frame= is for tests and remote
-use.  The core sees a view and a capability set, nothing else.
+frame at a rectangle, scale and damage; resize and focus a view; forward native
+input or, for =frame=, send it through the engine's input protocol; poll the
+events the engine produced; and report what the backend itself can do -- GPU
+import, overlays, video, HDR, a11y, damage rectangles, per-view scale, and
+whether input has to travel through the engine's own input API.  A capability is
+answered `yes`, `negotiated` or `no` with a reason, never left implicit, so a
+caller can see what is absent instead of discovering it at run time.  =native=
+is the default; =texture= is the portable fallback; =frame= is for tests and
+remote use.  The core sees a view and a capability set, nothing else.
 
-** 3.4 Chrome: one state, two renderers
+** 3.4 Chrome: one state, three renderers
+
+In M0 the walking skeleton's mode line is composed in the chrome crate from the
+facts the host already has (the URL, the title and the load state the view
+events carried), because the core sends no chrome rows yet; the authority moves
+to the core, where this section puts it, with the chrome message that arrives
+beside modes and prompts (M1/M3).  The renderer does not change when it does:
+the state is the same shape either way.
 
 Chrome is not a toolkit.  It is a declarative tree from the core: rows of
 text and spans, mode lines, echo area, prompt list, hint badges, and the tab
@@ -641,7 +652,7 @@ round-trip under 5 ms, zero hot-path Scheme.
 | =view-native= | CEF child views, WebKitGTK widgets, WKWebView views, native input and focus; show/hide and release a tab's view | contain browser policy |
 | =view-texture= | CEF OSR, Servo texture, WebView2 visual, GPU texture composition, released on unload | know about modes |
 | =view-frame= | CDP screencast / screenshot stream (fallback and CI) | be the normal path |
-| =chrome-native= / =chrome-page= | the declarative chrome state: mode lines, prompt, echo, hints, and the tab strip in all four layouts, rendered natively or as a page | draw page content, or decide which tab is current |
+| =chrome= (native, page, headless) | the declarative chrome state: mode lines, prompt, echo, hints, and the tab strip in all four layouts, rendered by whichever backend the build carries | draw page content, or decide which tab is current |
 | =engines= | discover, launch, supervise, restart engines; capability probe | parse HTML |
 | =engine-chromium-cef= | CEF lifecycle, OSR/native view, requests, downloads, permissions, devtools | leak CEF types upward |
 | =engine-webkit= | WebKit adapter plus helper protocol, events, capability table | leak WebKit types upward |
@@ -1121,11 +1132,16 @@ core/                       Guile 3 (navigisto-core)
   tests/                    unit specs, tree fixtures, the local fixture site
 host/                       Rust workspace (navigisto-host)
   crates/
-    navigisto-host/         binary, supervision, launcher integration
+    navigisto-host/         binary, supervision, launcher integration, the CLI
     guile-safe/             audited libguile boundary (shared)
     platform-linux/ platform-macos/ platform-windows/
+    view/                   the =ViewBackend= contract, geometry, capabilities,
+                            events, a recording surface (the seam of Section 3.3)
     view-native/ view-texture/ view-frame/
-    chrome-native/ chrome-page/
+    engine-mock/            the in-process scripted double (test only)
+    chrome/                 the declarative chrome state, with the native and
+                            headless backends in one crate; chrome-page joins it
+                            when the page backend lands
     input/ engines/ ipc/ store/ a11y/
     jobs/                   spawn/supervise navigisto crawl|check children
     prompt-rank/            fuzzy scorer (hittir port), debounce, top-N
@@ -1729,6 +1745,7 @@ surface backend) and ADR-033 (Gecko) are retired, not revisited.
 | ADR-038 | Tabs are layout slots: a workspace holds a tab forest, a tab holds one frame, a frame holds windows, so a split lives inside a tab and a tab switch destroys no layout | accepted | if tabs and frames ever need separating |
 | ADR-039 | The tab forest is the tab tree: a tab opened from a tab is its child, groups are interior nodes, and new tabs land as children by default (=open-new-tab-policy=) | proposed | M1/M2 UX spike; revisit if a site's popup storms make it wrong |
 | ADR-040 | The tab strip has four layouts (horizontal, vertical-left, vertical-right, off) drawn from the same declarative chrome state; unloading (=view.suspend=) is the memory policy | accepted | M2 strip spike; M7 memory numbers |
+| ADR-041 | The CEF distribution is a checksum-pinned release artefact, fetched by packaging and named by =NAVIGISTO_CEF= in a source checkout; the adapter is not built without it and the sandbox is never disabled to make it work (=docs/adr/041-cef-distribution.md=) | proposed | M0-06 / M8-01, with ADR-009 and ADR-030 |
 
 * 15. Prior art, and what to take
 

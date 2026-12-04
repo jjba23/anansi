@@ -1,0 +1,36 @@
+# navigisto-view-native -- the child-view display backend
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-view-native"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The child-view display backend: the engine owns its own surface inside the host window (README.org, Section 3.3)"
+publish = false
+
+[lib]
+name = "navigisto_view_native"
+path = "src/lib.rs"
+
+# The contract, and nothing else: a backend that pulled in a toolkit or an engine
+# binding would make every test of the contract need that toolkit, and the whole
+# point of the seam is that the host can be written against it without one.
+[dependencies]
+navigisto-view = { path = "../view" }
+
+# Two dev-dependencies, both for `tests/harness.rs`: the milestone's proof drives
+# *both* backends through one `Box<dyn ViewBackend>`, so the harness has to live in
+# a crate that may name both.  It lives here rather than in a fifth crate because
+# `native` is the default backend (README.org, Section 3.3) and the pair is its
+# subject; the texture backend depends on nothing of this crate's, so there is no
+# cycle.  The mock is the scripted test double of README.org, Section 9 -- it never
+# parses HTML, renders anything or opens a network, it replays a script.
+[dev-dependencies]
+navigisto-view-texture = { path = "../view-texture" }
+navigisto-engine-mock = { path = "../engine-mock" }

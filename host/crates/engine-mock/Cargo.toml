@@ -1,0 +1,27 @@
+# navigisto-engine-mock -- the scripted engine test double
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-engine-mock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The in-process scripted engine double: it replays URL, title and load events and records what it was asked to do"
+publish = false
+
+[lib]
+name = "navigisto_engine_mock"
+path = "src/lib.rs"
+
+# The engine-side trait it implements, and nothing else.  No HTML parser, no renderer,
+# no network client, no clock and no runtime: README.org, Section 9 is explicit that "the
+# fake renderer is a test double with scripted URL/title/events; it never grows an HTML
+# parser", and a dependency that could fetch, parse or draw would make that sentence
+# false the moment it was added.
+[dependencies]
+navigisto-view = { path = "../view" }

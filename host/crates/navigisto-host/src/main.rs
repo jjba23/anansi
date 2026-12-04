@@ -27,11 +27,23 @@
 
 use std::process::ExitCode;
 
+use navigisto_host::cli;
 use navigisto_host::serve::{self, HostError, Start};
 use navigisto_ipc::Served;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // The flags come first: someone asking `--doctor` wants the report, not a
+    // session, even when a launcher's environment happens to be in reach.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match cli::parse(&arguments) {
+        Err(error) => {
+            eprintln!("{}: {error}", navigisto_host::NAME);
+            return ExitCode::FAILURE;
+        }
+        Ok(Some(mode)) => return cli::run(mode),
+        Ok(None) => {}
+    }
     match serve::start_from_env() {
         Start::Skeleton => {
             // The one line a plain run prints: the name and version of the

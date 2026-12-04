@@ -1,0 +1,408 @@
+// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The chrome state: a mode line and an echo area, as values.
+//!
+//! README.org, invariant 10 calls the chrome state *"a diff, not a draw list"*, and this
+//! module is what makes that true: everything a chrome backend draws is reachable from
+//! one [`ChromeState`], the type derives a total [`PartialEq`], and no field of it can
+//! mean two things.  A caller that has a new state and an old one has answered "did
+//! anything change?" without asking a toolkit anything.
+//!
+//! # Why spans and not strings
+//!
+//! A mode line is *"a row of text and spans"* (README.org, Section 3.4) because the parts
+//! of it are styled differently: a URL is shown as a URL, a title as a title, a load
+//! state as a state.  A single formatted string would push that decision into whichever
+//! backend formatted it, and two backends would then disagree about the same state --
+//! which is exactly the "same state, different renderers" that Section 1.3 allows, but
+//! only for *pixels*, not for what the state says.  So the state names the
+//! [`SpanRole`] and the backend decides what a role looks like.
+//!
+//! # What a change is
+//!
+//! Three rules, each of which a test in `tests/state.rs` pins down:
+//!
+//! 1. the mode line built from the same `(url, title, load)` triples is the same mode
+//!    line, so two states from the same facts compare equal;
+//! 2. all three spans are always present, even when the title or the URL is empty, so
+//!    "the title became empty" is a change of the state and not a missing field;
+//! 3. an echo line with no text is [`EchoKind::None`] and no spans, so an empty echo
+//!    area never makes two otherwise identical states differ (see [`Echo::new`]).
+//!
+//! # The constructor from M0's facts
+//!
+//! [`ChromeState::mode_line`] builds the mode line from the three facts M0 has: the URL,
+//! the title and the engine's load state.  It is the one place that decides the mode
+//! line's spans, so a test can assert them and a later task (M1-01, which adds splits
+//! and a per-window mode line) changes one function instead of every caller.  The load
+//! state is [`navigisto_view::LoadState`], the engine layer's own type: it already has
+//! exactly the three states the protocol spells `started`, `finished` and `failed`, so a
+//! mirror here would be a second name for the same three words and a place for them to
+//! drift.
+
+use std::fmt;
+
+use navigisto_view::LoadState;
+
+/// What a [`Span`] is for, which is what a backend styles it by.
+///
+/// The roles are the mode line's (`Mode`, `Url`, `Title`, `Load`) plus the echo area's
+/// (`Echo`).  They are a *drawing* vocabulary and not a second statement of the echo
+/// area's meaning: whether the echo text is a message or an error is
+/// [`EchoKind`]'s answer, and the style a backend applies is the two combined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpanRole {
+    /// The mode line's mode or buffer name.  M0 has no modes (they arrive with M1-01),
+    /// so [`ModeLine::from_facts`] emits none; the role exists because a mode line with
+    /// no place for one would have to be reshaped by the task that adds it.
+    Mode,
+    /// The URL the buffer is showing.
+    Url,
+    /// The page title the engine reported.
+    Title,
+    /// The engine's load state, as `navigisto_view::LoadState` spells it: `started`,
+    /// `finished` or `failed`.
+    Load,
+    /// Text in the echo area.
+    Echo,
+}
+
+impl SpanRole {
+    /// Every role, in the order a report prints them and a backend resets them.
+    pub const ALL: [Self; 5] = [Self::Mode, Self::Url, Self::Title, Self::Load, Self::Echo];
+
+    /// The role's name in a report and as a style token: kebab-case.
+    ///
+    /// One spelling, used by [`fmt::Display`], by the native backend's CSS class and by
+    /// a test's failure message, so the three cannot disagree about what a role is
+    /// called.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mode => "mode",
+            Self::Url => "url",
+            Self::Title => "title",
+            Self::Load => "load",
+            Self::Echo => "echo",
+        }
+    }
+}
+
+impl fmt::Display for SpanRole {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// One run of text in a row, and what it is.
+///
+/// The text is stored exactly as it was given: a span does not trim, elide, wrap or
+/// quote, because those are drawing decisions and a backend makes them once (README.org,
+/// Section 1.3: "same state, different renderers").
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Span {
+    role: SpanRole,
+    text: String,
+}
+
+impl Span {
+    /// A span of `text` in `role`.
+    #[must_use]
+    pub fn new(role: SpanRole, text: impl Into<String>) -> Self {
+        Self {
+            role,
+            text: text.into(),
+        }
+    }
+
+    /// What this span is for.
+    #[must_use]
+    pub fn role(&self) -> SpanRole {
+        self.role
+    }
+
+    /// The text itself, verbatim.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The mode line: one row of spans.
+///
+/// It is a struct and not a bare `Vec<Span>` so that the row keeps its own constructors
+/// (`from_facts`, `push`, `with`), which is what lets [`ChromeState::mode_line`] be the
+/// only place that decides what a mode line contains.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ModeLine {
+    spans: Vec<Span>,
+}
+
+impl ModeLine {
+    /// The mode line of one buffer, from the three facts M0 has.
+    ///
+    /// The order is *load state, title, URL*, left to right, and the reasoning is what a
+    /// reader needs first: the load state is the only part that changes while nothing
+    /// else does (a reload of the same page, a load that fails), so it leads; the title
+    /// is what the page says it is, which is what a person reads; the URL is the
+    /// identifier, which stays put while a load is in flight and is therefore last.
+    ///
+    /// All three spans are emitted even when a string is empty (rule 2 of the module
+    /// documentation): an empty title is a title of length zero, not a mode line with no
+    /// title, so replacing a title with an empty one is a visible change.
+    #[must_use]
+    pub fn from_facts(url: &str, title: &str, load: LoadState) -> Self {
+        Self {
+            spans: vec![
+                Span::new(SpanRole::Load, load.name()),
+                Span::new(SpanRole::Title, title),
+                Span::new(SpanRole::Url, url),
+            ],
+        }
+    }
+
+    /// An empty row.
+    ///
+    /// It is what a host has before any page exists, and it is a legitimate state: a new
+    /// window with no buffer shows a chrome whose mode line is empty.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self { spans: Vec::new() }
+    }
+
+    /// The spans, in drawing order.
+    #[must_use]
+    pub fn spans(&self) -> &[Span] {
+        &self.spans
+    }
+
+    /// Whether the row has no spans.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// Append `span` at the end of the row.
+    ///
+    /// This is how a later task adds a mode name (M1-01) without a new constructor: the
+    /// state is a row, and appending to a row is the operation the model has.
+    pub fn push(&mut self, span: Span) {
+        self.spans.push(span);
+    }
+
+    /// The row with `span` appended.
+    #[must_use]
+    pub fn with(mut self, span: Span) -> Self {
+        self.push(span);
+        self
+    }
+}
+
+/// Whether the echo area is showing nothing, a message, or an error.
+///
+/// It is a separate value from the text for the reason the capability sets of
+/// `navigisto-view` are separate from their reasons: the text says *what* and the kind
+/// says *how to read it*, and a renderer that had to infer "is this red?" from a prefix
+/// character would be parsing its own state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EchoKind {
+    /// Nothing is being echoed.
+    #[default]
+    None,
+    /// An ordinary message from the browser, for example what a command did.
+    Message,
+    /// An error: the sentence says what failed and, where the engine or the core gave
+    /// one, why.
+    Error,
+}
+
+impl EchoKind {
+    /// Every kind, in the order a report prints them.
+    pub const ALL: [Self; 3] = [Self::None, Self::Message, Self::Error];
+
+    /// The kind's name in a report: lowercase, one word.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Message => "message",
+            Self::Error => "error",
+        }
+    }
+
+    /// Whether this kind says the echo area is empty.
+    #[must_use]
+    pub const fn is_none(self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+impl fmt::Display for EchoKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// The echo area: one line of spans, and what kind of line it is.
+///
+/// # Why the constructor normalises emptiness
+///
+/// [`Echo::new`] collapses a `None` kind or an empty text into [`Echo::nothing`], so
+/// there is exactly one way to say "nothing is echoed".  Without that rule, a host that
+/// computed an empty message and a host that echoed nothing would produce two states that
+/// differ by nothing a person can see, and [`ChromeState`]'s total equality would report
+/// a repaint that never happened.  One rule in one constructor is what makes the
+/// comparison mean "the frame differs".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Echo {
+    kind: EchoKind,
+    spans: Vec<Span>,
+}
+
+impl Echo {
+    /// The echo line of `text`, read as `kind`, normalised as the type documentation
+    /// says.
+    #[must_use]
+    pub fn new(kind: EchoKind, text: impl Into<String>) -> Self {
+        let text = text.into();
+        if kind.is_none() || text.is_empty() {
+            return Self::nothing();
+        }
+        Self {
+            kind,
+            spans: vec![Span::new(SpanRole::Echo, text)],
+        }
+    }
+
+    /// Nothing is echoed.
+    #[must_use]
+    pub fn nothing() -> Self {
+        Self {
+            kind: EchoKind::None,
+            spans: Vec::new(),
+        }
+    }
+
+    /// An ordinary message.
+    #[must_use]
+    pub fn message(text: impl Into<String>) -> Self {
+        Self::new(EchoKind::Message, text)
+    }
+
+    /// An error, in the words of whoever knew what failed.
+    #[must_use]
+    pub fn error(text: impl Into<String>) -> Self {
+        Self::new(EchoKind::Error, text)
+    }
+
+    /// Whether this line is how it is meant to be read.
+    #[must_use]
+    pub fn kind(&self) -> EchoKind {
+        self.kind
+    }
+
+    /// The line's spans, in drawing order.  Empty when nothing is echoed.
+    #[must_use]
+    pub fn spans(&self) -> &[Span] {
+        &self.spans
+    }
+
+    /// Whether nothing is echoed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// The line's text: its spans concatenated in order, with nothing inserted between
+    /// them.
+    ///
+    /// A separator would be the state inventing layout; the spans are one line, and a
+    /// backend that draws them as several labels still draws them adjacent.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.spans.iter().map(Span::text).collect()
+    }
+}
+
+/// Everything the chrome draws, as one comparable value.
+///
+/// Compare two of these and you have the answer to M0-08's question.  The type is
+/// `Clone` because [`Chrome`](crate::Chrome) keeps the state it rendered and a caller
+/// keeps the state it built; it has no interior mutability, no handle and no reference,
+/// so "one writer per state" (invariant 4) is a property of the shape: whoever holds the
+/// value is the writer, and the backends are handed a borrow.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ChromeState {
+    mode_line: ModeLine,
+    echo: Echo,
+}
+
+impl ChromeState {
+    /// The state of a buffer showing `url` with `title`, loading as `load`, and nothing
+    /// echoed.
+    ///
+    /// This is M0-08's constructor: the three facts the host has from the engine's
+    /// `view.*` events (README.org, Section 5.3), turned into a mode line in one place.
+    /// The echo area is built empty; a caller that has a message uses
+    /// [`ChromeState::with_message`] or [`ChromeState::with_error`], and a caller with a
+    /// partly built chrome uses [`ChromeState::from_parts`].
+    #[must_use]
+    pub fn mode_line(url: &str, title: &str, load: LoadState) -> Self {
+        Self {
+            mode_line: ModeLine::from_facts(url, title, load),
+            echo: Echo::nothing(),
+        }
+    }
+
+    /// A state from a mode line and an echo area that a caller built itself.
+    #[must_use]
+    pub fn from_parts(mode_line: ModeLine, echo: Echo) -> Self {
+        Self { mode_line, echo }
+    }
+
+    /// The mode line's spans, in drawing order.
+    #[must_use]
+    pub fn mode_line_spans(&self) -> &[Span] {
+        self.mode_line.spans()
+    }
+
+    /// The echo area.
+    #[must_use]
+    pub fn echo(&self) -> &Echo {
+        &self.echo
+    }
+
+    /// The echo area's spans, in drawing order.
+    #[must_use]
+    pub fn echo_spans(&self) -> &[Span] {
+        self.echo.spans()
+    }
+
+    /// How the echo area is to be read.
+    #[must_use]
+    pub fn echo_kind(&self) -> EchoKind {
+        self.echo.kind()
+    }
+
+    /// The state with `echo` as its echo area.
+    #[must_use]
+    pub fn with_echo(mut self, echo: Echo) -> Self {
+        self.echo = echo;
+        self
+    }
+
+    /// The state with `text` echoed as an ordinary message.
+    #[must_use]
+    pub fn with_message(self, text: impl Into<String>) -> Self {
+        self.with_echo(Echo::message(text))
+    }
+
+    /// The state with `text` echoed as an error.
+    #[must_use]
+    pub fn with_error(self, text: impl Into<String>) -> Self {
+        self.with_echo(Echo::error(text))
+    }
+}

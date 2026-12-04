@@ -15,12 +15,14 @@
 ;; stage is a failure of the launcher, the environment or the protocol version
 ;; rather than of any browser feature.
 ;;
-;; What this module deliberately is not: the core.  Buffers, windows, frames,
-;; modes, commands, hooks, the prompt, the visit tree and the event loop of
-;; Section 4.3 are M0-07 and later, and none of them is guessed at here.  There
-;; are no records, no registry and no state beyond one connection, because a
-;; skeleton that invented them would have to be deleted before M0-07 could
-;; begin.  The one thing this file does own is the shape of a *failure*: the
+;; What this module is not.  The records and the commands are their own modules:
+;; `(navigisto buffer)', `(navigisto window)', `(navigisto command)' and
+;; `(navigisto session)' arrived with M0-07, and this file builds one session
+;; after the handshake and holds nothing else.  The event loop of Section 4.3 is
+;; M0-09 and later -- so nothing here dispatches a command, on a timer or
+;; otherwise, and the core still ends when the host closes the socket -- chrome is
+;; M0-08, modes, hooks, the prompt and keymaps are M1 and M2, and the visit tree
+;; is M1-08.  The one thing this file does own is the shape of a *failure*: the
 ;; process reports it in a single sentence and exits non-zero, which is what the
 ;; launcher's restart policy and `*Messages*' are built on (Section 6.5).
 ;;
@@ -50,6 +52,12 @@
 (define-module (navigisto core)
   #:declarative? #t
   #:use-module (navigisto ipc)
+  ;; Only the constructor, not the whole module: what this program needs from a
+  ;; session is to build one.  `#:select' is also how a module says it wants
+  ;; nothing to do with the names it does not use -- `quit-session' is one of
+  ;; them here, because the transport's `ipc-close' is what ends this
+  ;; conversation.
+  #:use-module ((navigisto session) #:select (make-session))
   #:export (main))
 
 ;; The variable that names the socket the host bound.
@@ -96,6 +104,20 @@
       (format #f "~a (~a)" (ipc-error-message error) reason)
       (ipc-error-message error))))
 
+;; The session this core runs while it is connected: the browser state a command
+;; acts on, built from the connection the process owns.
+;;
+;; The two procedures handed over are the whole of the session's host access --
+;; `(navigisto session)' deliberately does not import the transport, because the
+;; transport imports the API for the version string and Guile will not compile a
+;; cycle -- and they are the real ones, not a stub: `ipc-request' mints the id,
+;; waits with its own bounded deadline and re-raises the host's own error kinds,
+;; and `ipc-close' is safe to call twice, which `quit-session' relies on.
+(define (connection-session connection)
+  (make-session
+   #:request (lambda (method params) (ipc-request connection method params))
+   #:close (lambda () (ipc-close connection))))
+
 ;; Stay on the connection until the host is done with the core.
 ;;
 ;; There is no work to do yet, so the only thing to decide is what "done" means,
@@ -104,8 +126,14 @@
 ;; nothing failed -- a host that exits has ended the session, and the launcher
 ;; restarts the core when it wants another one.  Anything else that arrives is
 ;; ignored for now: the events of Section 5.3 are chrome and buffer state, and
-;; nobody is drawing chrome yet.
-(define (serve connection)
+;; M0-08 is the task that starts drawing them.
+;;
+;; SESSION is the state those events will be applied to, and it is a parameter
+;; rather than a local of `main' because it is the loop's state: M0-08 gives this
+;; loop the events to apply to it, and the loop is what a command dispatched from
+;; the REPL would be marshalled onto (Section 4.8).  Nothing here reads it yet,
+;; which is the honest shape of a task that ends where the loop begins.
+(define (serve connection session)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
@@ -123,8 +151,11 @@
 
 The socket path and the handshake token are read from @code{NAVIGISTO_IPC_SOCKET}
 and @code{NAVIGISTO_IPC_TOKEN}, which the launcher sets.  The core connects,
-completes the handshake, and then waits on the connection until the host closes
-it or sends a @code{quit} event; either is a clean end and returns @code{0}.
+completes the handshake, builds the session its commands act on, and then waits
+on the connection until the host closes it or sends a @code{quit} event; either is
+a clean end and returns @code{0}.  Nothing dispatches a command yet -- the event
+loop of Section 4.3 is M0-09 and later -- so a core that is connected is a core
+that is waiting, which is exactly what the skeleton is for.
 
 A failure returns a non-zero code and writes one sentence to
 @code{(current-error-port)} naming what failed:
@@ -160,6 +191,8 @@ it returned; the launcher is what turns the number into a process status."
                                                 #:timeout %handshake-timeout)))
                    (dynamic-wind
                      (lambda () #t)
-                     (lambda () (serve connection))
+                     (lambda ()
+                       (let ((session (connection-session connection)))
+                         (serve connection session)))
                      (lambda () (ipc-close connection)))))
                (lambda (key error) (stop-with (failure-sentence error))))])))

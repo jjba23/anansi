@@ -238,18 +238,19 @@ fn answer(method: Method, _params: Value) -> Result<Value, ErrorBody> {
     }
 }
 
-/// The refusal a view method gets while the host has no view backend and no
-/// engine process.
+/// The refusal a view method gets while the host has no engine to attach.
 ///
 /// The sentence names what is missing in the words a user reads, and `reason`
 /// carries the capability's own name -- the name the core switches on and the
-/// one `--doctor` will report (M0-09) -- in the vocabulary of the capability
-/// table in README.org, Section 3.6.
+/// one `--doctor` reports -- in the vocabulary of the capability table in
+/// README.org, Section 3.6.  The view backends do exist (M0-05); what is absent
+/// is an engine process to put inside one, which is M0-06's adapter, so the
+/// refusal says exactly that rather than blaming a layer that has shipped.
 fn no_engine(action: &str, capability: &'static str) -> ErrorBody {
     ErrorBody::new(
         ErrorKind::CapabilityMissing,
         format!(
-            "there is no engine process and no view backend in this build, so the host cannot {action}: the view backends arrive with M0-05 and the engine adapter with M0-06"
+            "there is no engine process to attach a view to, so the host cannot {action}: the view backends and their capability sets exist, and the Chromium adapter that fills one arrives with M0-06"
         ),
     )
     .with_reason(capability)

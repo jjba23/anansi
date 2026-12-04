@@ -1,0 +1,427 @@
+// navigisto-engine-mock -- the scripted engine test double.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The scripted engine: a test double, and only that (README.org, Section 9; task M0-05).
+//!
+//! navigisto's display contract ([`navigisto_view`]) has an engine half, and a display
+//! backend is untestable without an engine.  This crate is that engine, in process, in
+//! memory, with no browser behind it: it implements [`Engine`] by replaying a [`Script`]
+//! (URL/title/load events keyed by URL, answers keyed by expression), it records every
+//! call it receives ([`Record`]), and it advertises its own [`EngineCapabilities`] so that
+//! a test can compare what a *backend* claims with what an *engine* claims.
+//!
+//! # What it must never become
+//!
+//! README.org, Section 9: *"The fake renderer is a test double with scripted
+//! URL/title/events; it never grows an HTML parser."*  So: no HTML, no CSS, no layout, no
+//! rendering, no network, no DNS, no clock, no thread, no filesystem, no environment, no
+//! `unsafe`.  A URL the script does not know is not fetched -- it fails, with the sentence
+//! that says the script had nothing to say.  Its frames carry no pixels because it draws
+//! nothing (see [`Frame`]): a frame is a size and a serial, which is what a backend's
+//! frame path actually consumes.  Every one of those is also why the protocol calls the
+//! mock an engine rather than a test switch (README.org, Section 1.1): a test drives the
+//! same messages a real engine drives.
+//!
+//! # Two handles, one engine
+//!
+//! A view's engine is moved into a backend and never handed back, while the *host's*
+//! control plane still has to navigate it (README.org, Section 3.1: navigate and evaluate
+//! travel on the control plane, not the render/input plane).  So a [`MockEngine`] is a
+//! handle: cloning it gives a second handle to the same engine, one goes into the backend
+//! and one stays with the test, which navigates and then reads [`MockEngine::record`] to
+//! see what arrived.  The shared state is an `Rc<RefCell<…>>` and not an `Arc<Mutex<…>>`
+//! because nothing in this tree puts a view backend on another thread (README.org,
+//! Section 5.2 puts engine control on tasks, not the backend).
+//!
+//! # Its capability set
+//!
+//! The double navigates, evaluates, accepts forwarded input and produces frames, so those
+//! are `yes`.  It plays no video and exports no accessibility tree, because it renders
+//! nothing and has no page to describe: reporting those as `yes` would let a test believe
+//! a negotiation had happened when it had not.  [`without`] takes one capability away, so
+//! a test can drive the "the engine cannot do X" path a real engine adapter will also have.
+
+#![deny(missing_docs)]
+#![forbid(unsafe_code)]
+
+mod record;
+mod script;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use navigisto_view::{
+    Engine, EngineCapabilities, EngineCapability, EngineError, Frame, FrameSerial, ImeEvent,
+    KeyEvent, LoadState, PointerEvent, Rect, Scale, ScrollEvent, Support, ViewEvent, ViewId,
+    WheelEvent, device_size,
+};
+
+pub use record::{Input, Received, Record};
+pub use script::{LoadOutcome, Page, Script, load_state};
+
+/// The engine's name as [`Engine::name`] and a report spell it, which is also the
+/// protocol's `engine` field value for the double (README.org, Section 1.1).
+pub const NAME: &str = "mock";
+
+/// The mock engine: a handle to one scripted double.
+#[derive(Clone, Debug)]
+pub struct MockEngine {
+    state: Rc<RefCell<State>>,
+}
+
+/// One view the double has attached, and what it was last told about it.
+#[derive(Debug)]
+struct KnownView {
+    id: ViewId,
+    rect: Rect,
+    scale: Scale,
+    focused: bool,
+    serial: FrameSerial,
+}
+
+/// Everything a handle shares.
+#[derive(Debug)]
+struct State {
+    script: Script,
+    capabilities: EngineCapabilities,
+    views: Vec<KnownView>,
+    events: Vec<ViewEvent>,
+    frames: Vec<Frame>,
+    record: Vec<Received>,
+}
+
+impl State {
+    /// Whether `view` is attached, as a refusal rather than a `bool`.
+    fn require(&self, view: ViewId) -> Result<(), EngineError> {
+        if self.views.iter().any(|known| known.id == view) {
+            Ok(())
+        } else {
+            Err(EngineError::NoView { view })
+        }
+    }
+
+    /// The state for `view`, as a refusal rather than a `bool`.
+    fn view_mut(&mut self, view: ViewId) -> Result<&mut KnownView, EngineError> {
+        self.views
+            .iter_mut()
+            .find(|known| known.id == view)
+            .ok_or(EngineError::NoView { view })
+    }
+
+    /// Refuse if the double was built without forwarded input.
+    fn require_input(&self) -> Result<(), EngineError> {
+        match self.capabilities.support(EngineCapability::ForwardedInput) {
+            Support::Yes => Ok(()),
+            Support::Negotiated { reason } | Support::No { reason } => {
+                Err(EngineError::Unsupported {
+                    capability: EngineCapability::ForwardedInput,
+                    reason,
+                })
+            }
+        }
+    }
+
+    /// Queue the next frame for `view`: the view's rectangle, at the view's scale.
+    ///
+    /// A real engine renders at the display's resolution, so the frame's size is the
+    /// rectangle in device pixels; the double has no other notion of a size, and reusing
+    /// [`device_size`] means a test cannot disagree with a backend about rounding.
+    fn queue_frame(&mut self, view: ViewId) -> Result<(), EngineError> {
+        let (serial, size) = {
+            let known = self.view_mut(view)?;
+            known.serial = known.serial.next();
+            (known.serial, device_size(known.rect, known.scale))
+        };
+        self.frames.push(Frame::new(view, serial, size));
+        Ok(())
+    }
+
+    /// Record one input event, after the view and the capability check.
+    fn receive(&mut self, view: ViewId, input: Input) -> Result<(), EngineError> {
+        self.require_input()?;
+        self.require(view)?;
+        self.record.push(Received::Input { view, input });
+        Ok(())
+    }
+}
+
+impl MockEngine {
+    /// A double that replays `script` with the default capability set.
+    #[must_use]
+    pub fn new(script: Script) -> Self {
+        Self::with_capabilities(script, capabilities())
+    }
+
+    /// A double that replays `script` and advertises `capabilities`.
+    ///
+    /// It exists so that a test can drive the degradation path: an engine built with
+    /// [`without`] says it cannot do a thing, and the backend's refusal is then the same
+    /// shape a real engine's would be.
+    #[must_use]
+    pub fn with_capabilities(script: Script, capabilities: EngineCapabilities) -> Self {
+        Self {
+            state: Rc::new(RefCell::new(State {
+                script,
+                capabilities,
+                views: Vec::new(),
+                events: Vec::new(),
+                frames: Vec::new(),
+                record: Vec::new(),
+            })),
+        }
+    }
+
+    /// Everything the double has been asked to do, in order, as a snapshot.
+    #[must_use]
+    pub fn record(&self) -> Record {
+        Record::from_entries(self.state.borrow().record.clone())
+    }
+
+    /// The script the double was built with.
+    #[must_use]
+    pub fn script(&self) -> Script {
+        self.state.borrow().script.clone()
+    }
+}
+
+impl Engine for MockEngine {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        self.state.borrow().capabilities
+    }
+
+    fn attach(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        if state.views.iter().any(|known| known.id == view) {
+            return Err(EngineError::AlreadyAttached { view });
+        }
+        state.views.push(KnownView {
+            id: view,
+            rect,
+            scale,
+            focused: false,
+            serial: FrameSerial::new(0),
+        });
+        state.record.push(Received::Attached { view, rect, scale });
+        // A view that is attached has a surface, so it has a first frame even before
+        // anything is loaded: that is what a host presents while the page is blank.
+        state.queue_frame(view)
+    }
+
+    fn destroy(&mut self, view: ViewId) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require(view)?;
+        state.record.push(Received::Detached { view });
+        state.views.retain(|known| known.id != view);
+        state.frames.retain(|frame| frame.view() != view);
+        Ok(())
+    }
+
+    fn focus(&mut self, view: ViewId, focused: bool) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.view_mut(view)?.focused = focused;
+        state.record.push(Received::Focused { view, focused });
+        Ok(())
+    }
+
+    fn set_view_rect(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        let known = state.view_mut(view)?;
+        known.rect = rect;
+        known.scale = scale;
+        state
+            .record
+            .push(Received::RectChanged { view, rect, scale });
+        Ok(())
+    }
+
+    fn navigate(&mut self, view: ViewId, url: &str) -> Result<(), EngineError> {
+        if let Support::Negotiated { reason } | Support::No { reason } =
+            self.capabilities().support(EngineCapability::Navigate)
+        {
+            return Err(EngineError::Unsupported {
+                capability: EngineCapability::Navigate,
+                reason,
+            });
+        }
+        let mut state = self.state.borrow_mut();
+        state.require(view)?;
+        state.record.push(Received::Navigated {
+            view,
+            url: url.to_owned(),
+        });
+        state.events.push(ViewEvent::LoadChanged {
+            view,
+            state: LoadState::Started,
+            url: url.to_owned(),
+            error: None,
+        });
+        match state.script.page(url) {
+            Some(page) => {
+                let title = page.title().to_owned();
+                let outcome = page.load().clone();
+                state.events.push(ViewEvent::UrlChanged {
+                    view,
+                    url: url.to_owned(),
+                });
+                state.events.push(ViewEvent::TitleChanged { view, title });
+                state.events.push(ViewEvent::LoadChanged {
+                    view,
+                    state: load_state(&outcome),
+                    url: url.to_owned(),
+                    error: match outcome {
+                        LoadOutcome::Finished => None,
+                        LoadOutcome::Failed { reason } => Some(reason),
+                    },
+                });
+            }
+            None => state.events.push(ViewEvent::LoadChanged {
+                view,
+                state: LoadState::Failed,
+                url: url.to_owned(),
+                error: Some(unscripted(url)),
+            }),
+        }
+        state.queue_frame(view)
+    }
+
+    fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require(view)?;
+        state.record.push(Received::Evaluated {
+            view,
+            script: script.to_owned(),
+        });
+        match state.script.answer(script) {
+            Some(answer) => Ok(answer.to_owned()),
+            None => Err(EngineError::Refused {
+                reason: format!(
+                    "the mock's script has no answer for {script:?}: it is a test double and answers only what it was scripted to (README.org, Section 9)"
+                ),
+            }),
+        }
+    }
+
+    fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require(view)?;
+        let next = state.frames.iter().position(|frame| frame.view() == view);
+        Ok(next.map(|index| state.frames.remove(index)))
+    }
+
+    fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError> {
+        self.state
+            .borrow_mut()
+            .receive(view, Input::Pointer(*event))
+    }
+
+    fn wheel(&mut self, view: ViewId, event: &WheelEvent) -> Result<(), EngineError> {
+        self.state.borrow_mut().receive(view, Input::Wheel(*event))
+    }
+
+    fn key(&mut self, view: ViewId, event: &KeyEvent) -> Result<(), EngineError> {
+        self.state
+            .borrow_mut()
+            .receive(view, Input::Key(event.clone()))
+    }
+
+    fn text(&mut self, view: ViewId, text: &str) -> Result<(), EngineError> {
+        self.state
+            .borrow_mut()
+            .receive(view, Input::Text(text.to_owned()))
+    }
+
+    fn ime(&mut self, view: ViewId, event: &ImeEvent) -> Result<(), EngineError> {
+        self.state
+            .borrow_mut()
+            .receive(view, Input::Ime(event.clone()))
+    }
+
+    fn scroll(&mut self, view: ViewId, event: &ScrollEvent) -> Result<(), EngineError> {
+        self.state.borrow_mut().receive(view, Input::Scroll(*event))
+    }
+
+    fn drain_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {
+        let mut state = self.state.borrow_mut();
+        let drained = state.events.len();
+        out.append(&mut state.events);
+        drained
+    }
+}
+
+/// The double's default capability set.
+#[must_use]
+pub fn capabilities() -> EngineCapabilities {
+    EngineCapabilities::declare(capability)
+}
+
+/// One default capability answer.
+///
+/// The `match` has no wildcard arm, exactly as the backends' tables do: a capability added
+/// to [`EngineCapability`] is a compile error here until the double answers it, so a
+/// negotiation test can never be reading a stale default.
+#[must_use]
+pub fn capability(capability: EngineCapability) -> Support {
+    match capability {
+        EngineCapability::Navigate => Support::Yes,
+        EngineCapability::Evaluate => Support::Yes,
+        EngineCapability::ForwardedInput => Support::Yes,
+        EngineCapability::Frames => Support::Yes,
+        EngineCapability::Video => Support::No { reason: VIDEO },
+        EngineCapability::AccessibilityTree => Support::No {
+            reason: ACCESSIBILITY_TREE,
+        },
+    }
+}
+
+/// The default set with `removed` answered `no`.
+///
+/// A test's way to say "an engine that cannot do this": the refusal carries a sentence
+/// that names the double's own construction, so a backend's `EngineCannot` for it reads
+/// like the same refusal a real adapter would give.
+#[must_use]
+pub fn without(removed: EngineCapability) -> EngineCapabilities {
+    EngineCapabilities::declare(move |each| {
+        if each == removed {
+            Support::No { reason: REMOVED }
+        } else {
+            capability(each)
+        }
+    })
+}
+
+/// The sentence a navigation to an unknown URL fails with.
+///
+/// It says *why* the double cannot answer -- no scenario, no network -- because a test
+/// that reads it is testing the failure path and a reader who meets it in a log should
+/// not wonder whether the browser tried to reach the network.
+fn unscripted(url: &str) -> String {
+    format!(
+        "the mock's script has no page for {url}: it replays a scenario and has no network (README.org, Section 9)"
+    )
+}
+
+/// Why the double plays no video.
+const VIDEO: &str = concat!(
+    "the scripted double renders nothing, so it plays no video: it replays URL, title and ",
+    "load events (README.org, Section 9), and claiming video would let a negotiation test ",
+    "believe a video path had been proved"
+);
+
+/// Why the double exports no accessibility tree.
+const ACCESSIBILITY_TREE: &str = concat!(
+    "the scripted double has no page, so it has no tree to describe: an accessibility tree ",
+    "comes from a real renderer (README.org, Section 3.6), and a scripted one would be a ",
+    "test double describing its own script"
+);
+
+/// Why a capability taken away by [`without`] is absent.
+const REMOVED: &str = concat!(
+    "the double was built without this capability on purpose, so that a test can drive the ",
+    "path where an engine cannot do what a view was asked for (README.org, invariant 6)"
+);

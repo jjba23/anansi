@@ -1,0 +1,53 @@
+# navigisto-chrome -- the declarative chrome state and the backends that draw it
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-chrome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The declarative chrome state, the ChromeBackend contract, the GTK 4 and headless backends, and repaint-on-change"
+publish = false
+
+[lib]
+name = "navigisto_chrome"
+path = "src/lib.rs"
+
+# Two dependencies, and each one is a decision.
+#
+# `navigisto-view` is here for one type: `LoadState` (README.org, Section 5.3's
+# `started`/`finished`/`failed`).  The mode line shows the engine's load state, so
+# the chrome must speak the engine's vocabulary rather than keep a mirror of it
+# that a protocol change would leave behind.  The crate is types and traits with
+# no dependencies of its own, so taking it costs nothing.
+#
+# `gtk4` is the native chrome backend (README.org, Sections 3.4 and 5.1: the
+# `native` chrome is GTK 4, "the Linux default").  It is a dependency and not an
+# optional feature because the milestone's deliverable is that the GTK backend
+# *compiles* and is reachable even where no display exists (M0-08), and a feature
+# nobody enables would be a backend that drifts until the machine that needs it
+# finds out.  The feature set is the sibling projects' (`v4_18`), so this crate
+# does not pick a different GTK surface from the rest of the tree.
+#
+# What is deliberately not here: no serde (nothing here is serialised -- the
+# chrome state is built from IPC events by the host, not decoded from a message),
+# no engine or view backend (chrome draws chrome, README.org, Section 5.1), no
+# async runtime (nothing here waits for anything), and no crate that would let
+# this one reach a core, a file or a socket.
+[dependencies]
+navigisto-view = { path = "../view" }
+gtk4 = { version = "0.11", features = ["v4_18"] }
+
+# The native backend is proved in a binary with its own `main` rather than under
+# libtest, because GTK may only be initialised on the process's main thread and
+# libtest runs each test on a thread it spawns -- the same reason
+# `platform-linux`'s path test owns its process.  See `tests/native.rs`.
+[[test]]
+name = "native"
+path = "tests/native.rs"
+harness = false

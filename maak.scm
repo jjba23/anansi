@@ -39,7 +39,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (build ci fmt fmt-check lint unit)
+  #:export (bench build ci fmt fmt-check lint unit)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -222,6 +222,24 @@ disappeared is worse than one that is red."
          #:env (list "GUILE_LOAD_PATH=./core")
          #:verbose? #t))
   (show-socat-transcript))
+
+(define (bench)
+  "Measure the walking skeleton and write the artifact M0-10 asks for.
+
+Not part of `ci': a measurement is a report, not a gate, and a gate that timed
+things would fail on a busy machine.  The binary step comes first because the
+harness starts the real launcher, which starts the real host and the real core,
+so those programs have to exist in the profile it looks in; then the harness
+itself writes `reports/bench/walking-skeleton.json' and prints it.  The
+interpreter is named here because the core cannot start without one that can
+load `(json)'."
+  (run (list "cargo" "build" "--release" "--locked" "--bins" "--examples"
+             "-p" "navigisto-host")
+       #:verbose? #t)
+  (run (list "cargo" "run" "--release" "--locked" "--example" "bench"
+             "-p" "navigisto-host")
+       #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter)))
+       #:verbose? #t))
 
 (define (ci)
   "The gate a change passes: formatted, linted, built, and green.
