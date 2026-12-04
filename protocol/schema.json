@@ -39,6 +39,19 @@
       "type": "string",
       "minLength": 1
     },
+    "viewRect": {
+      "description": "Where a view sits in its window, in logical pixels: [x, y, width, height]. The core decides the layout because frames, windows and splits are core state (README.org, Section 4.2, invariant 4), and the host applies it to whatever display backend it chose; it never invents a rectangle of its own for a view the core has placed. A width or height below one is not a rectangle, so a collapsed pane is a layout bug the schema refuses rather than a zero-sized surface an engine has to survive.",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "type": "integer", "minimum": 0 },
+      "prefixItems": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "integer", "minimum": 0 },
+        { "type": "integer", "minimum": 1 },
+        { "type": "integer", "minimum": 1 }
+      ]
+    },
     "url": {
       "description": "An absolute URL as the engine or the core spells it, kept verbatim. navigisto does not rewrite URLs on the way through IPC: the engine is the authority on what it loaded, and canonicalisation is araneola's job on the core side (README.org, Section 4.5). The pattern requires a scheme and forbids whitespace, which is all the protocol itself can check without owning a URL parser.",
       "type": "string",
@@ -95,9 +108,15 @@
       "enum": ["view.create", "view.command", "view.destroy", "quit"]
     },
     "eventName": {
-      "description": "Every event the host may send. Like the method list, it is closed: an event name outside it is a malformed message, because a core that has to ignore unknown events would never notice that the host forgot to send a known one. All three v0 events are coalescible (README.org, Section 5.3): the host may drop an undelivered one of the same kind for the same view, because only the latest title, URL or load state matters. Reliable events, which may not be dropped, arrive with later milestones. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed and view.url-changed to the core, and the core tells the host where a view is and whether it has focus with view.show and view.focus (README.org, Section 5.3). All five are coalescible for the same reason -- only the newest title, URL, load state, rectangle or focus answer is meaningful -- so a sender may replace an undelivered one for the same view. Reliable events, which may not be dropped, arrive with later milestones. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
       "type": "string",
-      "enum": ["view.load-changed", "view.title-changed", "view.url-changed"]
+      "enum": [
+        "view.load-changed",
+        "view.title-changed",
+        "view.url-changed",
+        "view.show",
+        "view.focus"
+      ]
     },
     "hello": {
       "description": "The first line the core sends after it connects: which protocol version it speaks, who it is, and the random handshake token. The handshake is its own envelope kind rather than a request, because it happens before any request may be sent, it has no id, and it is the one message whose rejection closes the connection instead of producing an error response. The host answers with hello-ack or closes the socket.",
@@ -227,7 +246,7 @@
       }
     },
     "event": {
-      "description": "An event: something happened in the host that the core asked to hear about, such as a view's title changing. An event carries no id and is never answered, which is what makes it an event and not a request; a message that carried both an event and an id would be neither, and is not a valid message. The rest of the line is the payload of the named event, declared once in $defs.events. A newline-delimited line is one of these envelopes, and the handler for a given event is chosen from the closed list in $defs.eventName.",
+      "description": "An event: something happened that the other side asked to hear about, such as a view's title changing or the core placing a view in a frame. An event carries no id and is never answered, which is what makes it an event and not a request; a message that carried both an event and an id would be neither, and is not a valid message. The rest of the line is the payload of the named event, declared once in $defs.events, including which direction it travels. A newline-delimited line is one of these envelopes, and the handler for a given event is chosen from the closed list in $defs.eventName.",
       "type": "object",
       "required": ["event"],
       "properties": {
@@ -236,7 +255,9 @@
       "oneOf": [
         { "$ref": "#/$defs/events/view.load-changed" },
         { "$ref": "#/$defs/events/view.title-changed" },
-        { "$ref": "#/$defs/events/view.url-changed" }
+        { "$ref": "#/$defs/events/view.url-changed" },
+        { "$ref": "#/$defs/events/view.show" },
+        { "$ref": "#/$defs/events/view.focus" }
       ]
     },
     "methods": {
@@ -353,9 +374,10 @@
       }
     },
     "events": {
-      "description": "The event table: every event the host may send, keyed by its name in event.event, with the schema of that event's payload. Each entry also states, machine-readably, whether the event is coalescible: a coalescible event may be dropped in favour of a later one of the same kind for the same view, because only the newest value is meaningful. All three v0 events are coalescible, which is what lets a page that fires a hundred title changes cost the core one message. A test asserts that these keys are exactly navigisto_ipc::EVENTS and that each entry's own \"event\" constant equals its key.",
+      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports, \"core-to-host\" for the layout and focus the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind for the same view, because only the newest value is meaningful. All five v0 events are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle. A test asserts that these keys are exactly navigisto_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
       "view.load-changed": {
         "description": "The load state of a view changed. Coalescible: the host may drop an undelivered one for the same view when a newer one is ready, since only the latest state is meaningful and the walking skeleton's mode line shows exactly one. \"started\" arrives when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when it gave up; the event repeats the URL so that a core applying coalesced states out of order still knows which load it is looking at.",
+        "direction": "host-to-core",
         "coalescible": true,
         "type": "object",
         "required": ["event", "view", "state", "url"],
@@ -372,6 +394,7 @@
       },
       "view.title-changed": {
         "description": "The page in a view reported a new title. Coalescible: a page retitles itself while it loads, and only the last title is worth a cell in the mode line, so the host may replace an undelivered one for the same view. The title is sent as the engine gave it, empty string included, because an empty title is a fact about the page and not a reason to fall back to the URL: that decision belongs to the core's mode line.",
+        "direction": "host-to-core",
         "coalescible": true,
         "type": "object",
         "required": ["event", "view", "title"],
@@ -386,6 +409,7 @@
       },
       "view.url-changed": {
         "description": "The view's current URL changed, which happens on a navigation and again when a page redirects or pushes a history entry. Coalescible: as with the title, only the newest URL matters to a mode line, so the host may drop an undelivered one for the same view. It is a separate event from view.load-changed on purpose: a URL can change without a load starting (a same-document pushState) and a load can start without the URL changing (a reload).",
+        "direction": "host-to-core",
         "coalescible": true,
         "type": "object",
         "required": ["event", "view", "url"],
@@ -393,6 +417,33 @@
           "event": { "const": "view.url-changed" },
           "view": { "$ref": "#/$defs/viewId" },
           "url": { "$ref": "#/$defs/url" }
+        }
+      },
+      "view.show": {
+        "description": "Tell the host where one view sits in its window: the core has laid out a frame and this is one leaf of it (README.org, Section 4.2, M1-01). Sent by the core, applied by the host to whichever display backend it chose; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view", "rect"],
+        "properties": {
+          "event": { "const": "view.show" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "rect": { "$ref": "#/$defs/viewRect" }
+        }
+      },
+      "view.focus": {
+        "description": "Tell the host which view the keyboard belongs to. Focus is core state -- the core owns the frame's focused window -- and the host only applies it to the engine and the platform, which is why this is a core-to-host event and not a host query (README.org, Section 5.4, M1-01). Coalescible: an undelivered answer for a view is superseded by the next one, and a view that never hears otherwise stays unfocused.",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view", "focused"],
+        "properties": {
+          "event": { "const": "view.focus" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "focused": {
+            "type": "boolean",
+            "description": "Whether this view is the focused one. Both the newly focused view and the one that lost focus are told, so a host never has to infer which view gave focus up."
+          }
         }
       }
     }

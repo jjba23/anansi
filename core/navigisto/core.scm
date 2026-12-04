@@ -132,15 +132,18 @@
 ;; The session this core runs while it is connected: the browser state a command
 ;; acts on, built from the connection the process owns.
 ;;
-;; The two procedures handed over are the whole of the session's host access --
+;; The three procedures handed over are the whole of the session's host access --
 ;; `(navigisto session)' deliberately does not import the transport, because the
 ;; transport imports the API for the version string and Guile will not compile a
 ;; cycle -- and they are the real ones, not a stub: `ipc-request' mints the id,
 ;; waits with its own bounded deadline and re-raises the host's own error kinds,
-;; and `ipc-close' is safe to call twice, which `quit-session' relies on.
+;; `ipc-send' writes one event with no answer to wait for (which is what
+;; `view.show' and `view.focus' are), and `ipc-close' is safe to call twice, which
+;; `quit-session' relies on.
 (define (connection-session connection)
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
+   #:send (lambda (message) (ipc-send connection message))
    #:close (lambda () (ipc-close connection))))
 
 ;; ====== The transcript, and what an event does to a buffer ======

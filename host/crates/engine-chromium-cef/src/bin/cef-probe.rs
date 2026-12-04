@@ -216,11 +216,11 @@ fn run() -> i32 {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         engine.drain_events(&mut Vec::new());
-        if let Ok(answer) = engine.evaluate(view, "document.getElementById('field').value") {
-            if answer.contains("hi") {
-                key_to_page = Some(typed_at.elapsed().as_secs_f64() * 1000.0);
-                break;
-            }
+        if let Ok(answer) = engine.evaluate(view, "document.getElementById('field').value")
+            && answer.contains("hi")
+        {
+            key_to_page = Some(typed_at.elapsed().as_secs_f64() * 1000.0);
+            break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -259,9 +259,12 @@ fn run() -> i32 {
             report.check(
                 "the video actually plays",
                 match played {
-                    Some((seconds, wall)) => Ok(println!(
-                        "pass: played {seconds:.2} s of media in {wall:.2} s of wall time"
-                    )),
+                    Some((seconds, wall)) => {
+                        println!(
+                            "pass: played {seconds:.2} s of media in {wall:.2} s of wall time"
+                        );
+                        Ok(())
+                    }
                     None => Err("the video never advanced past 0.2 s".to_owned()),
                 },
             );

@@ -42,23 +42,40 @@
 ;;          `keymap-snapshot' is deliberately *not* here: it is the value the host
 ;;          executes (Section 7.3), not something user code has a use for, and a
 ;;          user who could push one could route a key past the core's own
-;;          discipline.
+;;          discipline;
+;;   M1-01  the layout: the frame record and the procedures around it
+;;          (`make-frame', `frame-record?', `frame-size', `frame-windows', `frame-focus',
+;;          `frame-focus-window!', `frame-other-window!', `frame-split-below!',
+;;          `frame-split-right!', `set-frame-size!', `frame-layout',
+;;          `frame-mode-line'), the pane's own view handle (`window-view',
+;;          `set-window-view!'), the session's frame (`session-frame'), the three
+;;          layout commands (`split-window-below', `split-window-right',
+;;          `other-window') and `resize-frame!', which is what the host's window
+;;          manager will become.  A mode that reads or arranges a layout needs all
+;;          of it: `C-x 2' is a decision about whose pane goes where, and a browser
+;;          whose layout could not be described from Scheme would be one a mode
+;;          could not change.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer, no
-;; keymaps, no frames, no tabs and no visit tree, because each is a later task
-;; (M1-01 to M1-08, M2-01, M3-xx) and a surface that guessed at it would promise
-;; a shape before the task that owns it had chosen one.  The prompt is the
-;; clearest case: this milestone publishes the *kinds* a question can be and a
-;; session that can be handed a way to ask, and M2-01 publishes the buffer that
-;; asks -- so `call-interactively' on a fresh session refuses by name instead of
-;; pretending a question was asked.
+;; tabs and no visit tree, because each is a later task (M1-04 to M1-10, M2-01,
+;; M3-xx) and a surface that guessed at it would promise a shape before the task
+;; that owns it had chosen one.  The prompt is the clearest case: this milestone
+;; publishes the *kinds* a question can be and a session that can be handed a way
+;; to ask, and M2-01 publishes the buffer that asks -- so `call-interactively' on
+;; a fresh session refuses by name instead of pretending a question was asked.
 ;;
-;; Two deliberate omissions.  There are no buffer or window setters in the
-;; surface: the core owns browser state and writes it (invariant 4, "one writer
-;; per state"), so a user reads a buffer or a window through these accessors and
+;; One deliberate omission, and one deliberate exception.  There are no *buffer*
+;; setters in the surface: the core owns browser state and writes it (invariant 4,
+;; "one writer per state"), so a user reads a buffer through these accessors and
 ;; changes what the browser does by running a command -- or by defining one, which
-;; `define-command' is for.  And the quit command's procedure is called
+;; `define-command' is for.  The exception is `set-window-view!', which M1-01
+;; publishes because the view handle is the one piece of pane state that is the
+;; renderer's: a crash recovery (M1-07) hands a window a new handle without
+;; pretending it is a new window, and a window handle that could only be written
+;; inside the core could not be replaced by the command that owns the crash.
+;;
+;; And the quit command's procedure is called
 ;; `quit-session' rather than `quit', because `(guile)' already binds `quit`: a
 ;; module exporting a binding of that name makes every importer shadow the
 ;; interpreter's own exit path, and a browser's public API must not break the
@@ -75,6 +92,7 @@
   #:declarative? #t
   #:use-module (navigisto buffer)
   #:use-module (navigisto window)
+  #:use-module (navigisto frame)
   #:use-module (navigisto command)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
@@ -90,7 +108,6 @@
                buffer-title
                buffer-load-state
                buffer-engine
-               buffer-view
                buffer-variables
                buffer-visit-cursor
                make-window
@@ -98,6 +115,20 @@
                window-buffer
                window-focus?
                window-scroll
+               window-view
+               set-window-view!
+               make-frame
+               frame-record?
+               frame-size
+               frame-windows
+               frame-focus
+               frame-focus-window!
+               frame-other-window!
+               frame-split-below!
+               frame-split-right!
+               set-frame-size!
+               frame-layout
+               frame-mode-line
                define-command
                command?
                command-name
@@ -117,11 +148,16 @@
                session?
                session-buffer
                session-window
+               session-frame
                session-command
                session-dispatch
                call-interactively
                open-url
                quit-session
+               split-window-below
+               split-window-right
+               other-window
+               resize-frame!
                parse-key-sequence
                key-sequence->string
                make-keymap

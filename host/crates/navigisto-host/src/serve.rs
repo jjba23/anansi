@@ -8,10 +8,19 @@
 //!
 //! The host owns the socket.  It binds it at the path the launcher put in
 //! `NAVIGISTO_IPC_SOCKET`, it accepts exactly one core, it answers that core's
-//! requests, and it stops when the core says `quit` or goes away.  v0 has one
-//! connection and no events, because one launcher starts one core and one host
-//! (Section 3.2) and the events of Section 5.3 arrive with the tasks that first
-//! send them.
+//! requests, it applies the events that core sends, and it stops when the core says
+//! `quit` or goes away.  v0 has one connection, because one launcher starts one core
+//! and one host (Section 3.2).
+//!
+//! # Both directions, and which of them is answered
+//!
+//! A request is answered; an event is not.  The core states two things rather than
+//! asking for them -- where a view sits (`view.show`) and which view the keyboard
+//! belongs to (`view.focus`), because a frame's layout and its focused window are
+//! core state (README.org, Section 4.2, M1-01) -- and those arrive as events, carry
+//! no id, and are handed to [`Browser::apply_event`] (see [`crate::browser`]).  The
+//! connection keeps serving after one, so a session that stated a layout still has
+//! its requests answered.
 //!
 //! # What this module answers, and what it refuses
 //!
@@ -19,12 +28,16 @@
 //!   answer is written and flushed *before* the socket closes, because the core
 //!   reads a closed socket as a session that ended and a missing answer as a
 //!   slow host, and only one of those is what happened.
-//! - `view.create`, `view.command` and `view.destroy` are answered
-//!   `capability-missing`, with the capability's name in `reason`.  There is no
-//!   view backend and no engine process in this build: the view backends arrive
-//!   with M0-05, the CEF adapter with M0-06, and until then an honest refusal is
-//!   worth more than a silent no-op or an invented view handle (invariant 6,
-//!   "capabilities, not assumptions").
+//! - `view.create`, `view.command` and `view.destroy` belong to the browser, which
+//!   answers them for the engine this build can really drive: `capability-missing`
+//!   with the reason when there is no engine to attach, and the view's own handle
+//!   when there is (M0-05, M0-06, M1-06).  This module turns the browser's answer
+//!   into the protocol's and decides nothing else about it.
+//! - an event the host cannot apply is not answered -- an event has no id to answer
+//!   -- so it ends the connection with its reason: a host that dropped a layout it
+//!   could not apply would go on drawing a frame nobody asked for.  An event sent in
+//!   the wrong direction ends the connection for a stronger version of the same
+//!   reason, and the ipc crate is what checks the direction and closes.
 //! - an unknown method is answered `unknown-method` by the codec before it ever
 //!   reaches this module's handler, and a line that is not a message is answered
 //!   `malformed` when it still names a request id and closes the connection when
@@ -53,12 +66,14 @@
 //! hands back the connection *and* a [`Peer`](navigisto_ipc::Peer) -- the name and
 //! version the core sent in its `hello` -- which is what makes the second
 //! observation line possible without a second handshake beside the real one; and
-//! `serve` runs the loop, so the only host policy in this module is which answer a
-//! method gets.  The token and version checks, the `unknown-method` and
+//! `serve_with_notifications` runs the loop in both directions, so the only host
+//! policy in this module is which answer a method gets and which browser call an
+//! event becomes.  The token and version checks, the `unknown-method` and
 //! `malformed` answers, the size bound and the "answer `quit` before the socket
 //! closes" rule are therefore the ones the ipc crate's own tests gate, not a copy
 //! of them that could drift.
 
+use std::cell::RefCell;
 use std::io;
 use std::time::Duration;
 
@@ -154,16 +169,25 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
 async fn answer_core(listener: &Listener) -> Result<Served, HostError> {
     let accepted = listener.accept(HANDSHAKE_TIMEOUT).await?;
     announce(&format!("core connected ({})", accepted.peer));
-    let mut browser = Browser::new();
+    // One browser, reached from both halves of the loop: the handler creates,
+    // commands and destroys views, and the event handler places and focuses the ones
+    // that already exist.  A `RefCell` and not two browsers, because two would be two
+    // engines and two sets of views -- the core would be stating a layout to a browser
+    // that does not hold the view it is describing.  Neither borrow outlives its
+    // closure, so the cell is only ever borrowed for the length of one message.
+    let browser = RefCell::new(Browser::new());
     let mut events = Vec::new();
     accepted
-        .serve_with_events(|_peer, method, params, outgoing| {
-            // The queue is the transport's, so a request that fails still sends
-            // whatever it had already queued: an error is not a reason to lose the
-            // events of the call that produced it.
-            events.append(outgoing);
-            answer(&mut browser, method, params, outgoing)
-        })
+        .serve_with_notifications(
+            |_peer, method, params, outgoing| {
+                // The queue is the transport's, so a request that fails still sends
+                // whatever it had already queued: an error is not a reason to lose the
+                // events of the call that produced it.
+                events.append(outgoing);
+                answer(&mut browser.borrow_mut(), method, params, outgoing)
+            },
+            |name, payload| browser.borrow_mut().apply_event(name, &payload),
+        )
         .await
         .map_err(HostError::Serve)
 }

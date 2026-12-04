@@ -115,6 +115,30 @@ NAVIGISTO_URL=https://en.wikipedia.org/wiki/Guile_(programming_language) maak br
 The visit ends when the page settles (there is no window yet), and what you
 watch is the engine, the IPC and the core doing their jobs.
 
+* Windows and splits
+
+A frame is the split tree a tab shows: each pane is a window showing a buffer,
+one pane has the keyboard, and a buffer may be shown in more than one pane (each
+pane has its own engine view).
+
+| Key | Command | What it does |
+|-----+---------+--------------|
+| =C-x 2= | =split-window-below= | split the focused pane, same buffer below |
+| =C-x 3= | =split-window-right= | split it, same buffer to the right |
+| =C-x o= | =other-window= | move focus to the next pane, wrapping |
+
+The core owns the layout, so it decides the rectangles and tells the host with
+=view.show=; focus is core state too, so moving it sends =view.focus= for both
+the pane that lost the keyboard and the one that gained it.  The host applies
+each rectangle to the display backend and the engine, which is what makes a
+split resize both views.  Every command is reachable from =M-x= with its
+docstring, and =C-x 2= and =C-x o= are in the emacs key scheme.
+
+There is still no window on screen: M1-01 places the views and resizes them, and
+the chrome backend of M0-08 is the crate that will draw around them.  Until the
+window lands you can watch the placement in the host's own lines
+(=view.show v1 0,0 1280x400=) and in the tests, not on a display.
+
 * Configuration
 
 Everything a user can set today is an environment variable.  The launcher sets

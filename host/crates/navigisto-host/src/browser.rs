@@ -28,6 +28,23 @@
 //! engine stays `chromium`, an absent one still answers `capability-missing` with the
 //! reason that names M0-06, and the double is reached only by asking for it by name.
 //!
+//! # The two events the core sends (M1-01)
+//!
+//! The other direction of the same conversation is the core's to start: frames,
+//! windows and splits are core state (Section 4.2, invariant 4), so the core lays a
+//! frame out and *tells* this host where each view sits (`view.show`) and which view
+//! the keyboard belongs to (`view.focus`).  [`Browser::apply_event`] applies both to
+//! the display backend and to the control handle, which are the same engine reached
+//! two ways, so that the surface and the plane that commands it cannot disagree about
+//! where a view is or who has focus.
+//!
+//! Neither is a request: they arrive as events, they carry no id, and nothing answers
+//! them (the transport's half is `serve_with_notifications`, the request loop's half is
+//! [`crate::serve`]).  A view is still attached at the whole window when the core first
+//! asks for it, because the core has not placed it at that moment; the first
+//! `view.show` replaces that rectangle with the one the core chose, and nothing here
+//! invents a rectangle for a view the core has already placed.
+//!
 //! # The control handle
 //!
 //! A view's engine is *moved into* the display backend and never handed back
@@ -63,11 +80,14 @@ pub const ENGINE_VARIABLE: &str = "NAVIGISTO_ENGINE";
 /// request means, not the one this build can reach.
 pub const DEFAULT_ENGINE: &str = "chromium";
 
-/// The rectangle every view of this window gets.
+/// The rectangle a view is attached at before the core has placed it.
 ///
-/// The chrome does not exist yet (M0-08 draws the mode line, M1-01 splits a frame), so
-/// a view takes the whole window rather than a frame cell.  One place, so that the
-/// first split has a number to divide instead of a literal to find.
+/// A view's rectangle is the core's to decide (`view.show`, applied by
+/// [`Browser::apply_event`]), because a split is core state.  The core asks for a view
+/// *before* it lays the frame out, though, and a backend has to be told where a view is
+/// when its engine is attached: this is the whole window, which is the one rectangle
+/// the host knows and the one the core divides.  One place, so that the first split has
+/// a number to divide instead of a literal to find.
 fn window_rect() -> Rect {
     Rect::from_size(Size::new(1280, 800))
 }
@@ -331,6 +351,12 @@ struct OpenView {
     /// its events.  It is boxed because the engine is the environment's choice and
     /// not this struct's.
     engine: Box<dyn navigisto_view::Engine>,
+    /// Where the core has placed this view, kept here as well as in the backend so
+    /// that a test and a diagnostic can read it without reaching into a surface.  It
+    /// is [`window_rect`] until the first `view.show` arrives.
+    rect: Rect,
+    /// Whether the core has told this host that this view has the keyboard focus.
+    focused: bool,
 }
 
 /// The views of one window, on one display backend, with the one engine this build
@@ -346,7 +372,16 @@ impl Browser {
     /// A host with no view open and the engine the environment asks for.
     #[must_use]
     pub fn new() -> Self {
-        let engine = Engines::from_environment();
+        Self::with(Engines::from_environment())
+    }
+
+    /// A host with no view open, driving `engine`.
+    ///
+    /// It is the body of [`Browser::new`] and the way a caller that has already decided
+    /// which engine it wants -- the tests, which must not depend on whatever
+    /// `NAVIGISTO_ENGINE` the machine happens to have -- builds one without reading the
+    /// environment.
+    fn with(engine: Engines) -> Self {
         match engine.reason() {
             None => announce(&format!("engine {} attached", engine.name())),
             Some(reason) => announce(&format!("no engine to attach: {reason}")),
@@ -405,6 +440,8 @@ impl Browser {
             handle: handle.clone(),
             id,
             engine: control,
+            rect: window_rect(),
+            focused: false,
         });
         announce(&format!("view.create {handle} attached"));
         Ok(json!({ "view": handle }))
@@ -439,8 +476,8 @@ impl Browser {
     /// Answer `view.command`: `navigate` and `evaluate`, and the events each causes.
     ///
     /// The events are returned rather than sent, because sending is the IPC server's
-    /// job (`serve_with_events`); this module decides *what happened* and the transport
-    /// decides *how it travels*.
+    /// job (`serve_with_notifications`); this module decides *what happened* and the
+    /// transport decides *how it travels*.
     ///
     /// # Errors
     ///
@@ -543,6 +580,177 @@ impl Browser {
         Ok(json!({}))
     }
 
+    /// Apply an event the core sent: where a view sits, and which view has the focus.
+    ///
+    /// These are the two messages the core *states* rather than asks for (README.org,
+    /// Section 5.3; task M1-01).  A frame's layout and its focused window are core state
+    /// (Section 4.2, invariant 4), so the core decides them and this host applies them to
+    /// the display backend it chose -- it never answers with a rectangle of its own.
+    ///
+    /// Each is applied twice and in one order: the display backend first, which is what
+    /// tells the engine the backend presents, and then the control handle, which is the
+    /// same engine reached the other way (see the module documentation).  Holding both
+    /// to one value is what makes "the control plane and the presented engine agree" a
+    /// fact about the process instead of a hope about it.  The rectangle and the focus
+    /// are recorded on the view as well, for [`Browser::view_rect`],
+    /// [`Browser::view_focused`] and a log line.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`], naming the event and the field, for an event the host
+    /// does not apply (the three the host *sends*), a payload with no `view`, no `rect`
+    /// or no `focused`, a view this host does not have, a `rect` that is not
+    /// `[x, y, width, height]` of integers with a non-negative origin and a positive
+    /// size, and a refusal the backend or the engine gave.  A refusal is reported as
+    /// `malformed` because the schema's error kinds are a closed list (Section 5.3): a
+    /// new kind is a protocol change, not a convenience.
+    pub fn apply_event(&mut self, name: EventName, payload: &Value) -> Result<(), ErrorBody> {
+        match name {
+            EventName::ViewShow => self.show(payload),
+            EventName::ViewFocus => self.focus_view(payload),
+            other => Err(refusal(
+                other,
+                "event",
+                format!(
+                    "is not an event the host applies: the core states a view's rectangle with view.show and its focus with view.focus, and {other} is one the host reports"
+                ),
+            )),
+        }
+    }
+
+    /// The rectangle the core has placed the named view at, or [`None`] when this host
+    /// has no view called `handle`.
+    ///
+    /// A view the core has not placed yet answers the rectangle it was attached at,
+    /// which is the whole window.
+    #[must_use]
+    pub fn view_rect(&self, handle: &str) -> Option<Rect> {
+        self.views
+            .iter()
+            .find(|open| open.handle == handle)
+            .map(|open| open.rect)
+    }
+
+    /// Whether the core has told this host that the named view has the keyboard focus,
+    /// or [`None`] when this host has no view called `handle`.
+    ///
+    /// A view the core has not focused yet answers `false`, because a view that never
+    /// hears otherwise stays unfocused (the schema's own rule for `view.focus`).
+    #[must_use]
+    pub fn view_focused(&self, handle: &str) -> Option<bool> {
+        self.views
+            .iter()
+            .find(|open| open.handle == handle)
+            .map(|open| open.focused)
+    }
+
+    /// How many views this host has open, which is what `view.destroy` and the window's
+    /// own bookkeeping take a view from.
+    #[must_use]
+    pub fn view_count(&self) -> usize {
+        self.views.len()
+    }
+
+    /// Apply `view.show`: this view occupies `rect` from now on.
+    ///
+    /// The payload's `rect` is parsed before the view is looked up, because a bad
+    /// rectangle is a bad message whatever it names and the sentence should say which
+    /// field was wrong rather than which view it was about.
+    fn show(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ViewShow;
+        let handle = event_text(event, payload, "view")?;
+        let rect = rectangle(event, payload)?;
+        let index = self.open_index(event, &handle)?;
+        let id = self.views[index].id;
+        self.backend.resize(id, rect).map_err(|error| {
+            refusal(
+                event,
+                "rect",
+                format!("could not move {handle} in this display backend: {error}"),
+            )
+        })?;
+        self.views[index]
+            .engine
+            .set_view_rect(id, rect, window_scale())
+            .map_err(|error| {
+                refusal(
+                    event,
+                    "rect",
+                    format!("could not tell {handle}'s engine its rectangle: {error}"),
+                )
+            })?;
+        self.views[index].rect = rect;
+        announce(&format!(
+            "view.show {handle} {},{} {}x{}",
+            rect.x,
+            rect.y,
+            rect.width(),
+            rect.height()
+        ));
+        Ok(())
+    }
+
+    /// Apply `view.focus`: the keyboard belongs to this view, or no longer does.
+    ///
+    /// Both the view that gained focus and the one that gave it up are told, so nothing
+    /// here has to infer which view lost it.
+    fn focus_view(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ViewFocus;
+        let handle = event_text(event, payload, "view")?;
+        let focused = payload
+            .get("focused")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| {
+                refusal(
+                    event,
+                    "focused",
+                    format!(
+                        "needs a focused that is true or false, and this event's is {}",
+                        payload.get("focused").unwrap_or(&Value::Null)
+                    ),
+                )
+            })?;
+        let index = self.open_index(event, &handle)?;
+        let id = self.views[index].id;
+        self.backend.focus(id, focused).map_err(|error| {
+            refusal(
+                event,
+                "focused",
+                format!("could not focus {handle} in this display backend: {error}"),
+            )
+        })?;
+        self.views[index]
+            .engine
+            .focus(id, focused)
+            .map_err(|error| {
+                refusal(
+                    event,
+                    "focused",
+                    format!("could not tell {handle}'s engine about the focus: {error}"),
+                )
+            })?;
+        self.views[index].focused = focused;
+        announce(&format!("view.focus {handle} {focused}"));
+        Ok(())
+    }
+
+    /// The position of the view `handle` names, or the refusal that names the event.
+    ///
+    /// A position and not a borrow, because the caller writes to the backend as well and
+    /// the two are different fields of this struct.
+    fn open_index(&self, event: EventName, handle: &str) -> Result<usize, ErrorBody> {
+        self.views
+            .iter()
+            .position(|open| open.handle == handle)
+            .ok_or_else(|| {
+                refusal(
+                    event,
+                    "view",
+                    format!("names the view {handle}, and this host has no view called that"),
+                )
+            })
+    }
+
     /// Drain the view's events, present the frames it produced, and queue the events
     /// for the core.
     ///
@@ -550,6 +758,12 @@ impl Browser {
     /// a frame the engine produced into nothing, and the demo's job is to exercise the
     /// path a real engine will take.  A backend refusal is reported and the events still
     /// travel, because an engine's news matters more than a surface's complaint.
+    ///
+    /// The frame is presented into the rectangle the core placed the view at, and not
+    /// into the window: a present tells the engine where it composes, so presenting at
+    /// the window would undo the layout the core stated with `view.show` on the first
+    /// frame after it (M1-01).  A view the core has not placed is the whole window,
+    /// which is where it was attached.
     fn collect(&mut self, handle: &str, events: &mut Vec<Outgoing>) -> Result<(), ErrorBody> {
         let view = self
             .views
@@ -566,7 +780,7 @@ impl Browser {
         while let Ok(Some(frame)) = view.engine.take_frame(view.id) {
             match self
                 .backend
-                .present(frame, window_rect(), window_scale(), Damage::Full)
+                .present(frame, view.rect, window_scale(), Damage::Full)
             {
                 Ok(presented) => announce(&format!(
                     "presented {} of {handle} at {}x{}",
@@ -686,6 +900,102 @@ fn refused(handle: &str, error: &navigisto_view::EngineError) -> ErrorBody {
     .with_reason("view")
 }
 
+/// The refusal an event gets, with the event and the field it is about named.
+///
+/// An event has no id to answer, so its refusal is the reason the connection ends
+/// (`serve_with_notifications`): the sentence has to be readable on its own, which is
+/// why the event's own name is the first word of it and the field it is about is the
+/// reason beside it.
+fn refusal(event: EventName, field: &str, sentence: impl std::fmt::Display) -> ErrorBody {
+    ErrorBody::new(ErrorKind::Malformed, format!("{event} {sentence}")).with_reason(field)
+}
+
+/// A text field of an event's payload, or the refusal naming which event wanted it.
+///
+/// It is [`text`]'s twin for the other direction of the protocol: an event is not a
+/// request, so a message that said "this request has none" would name the wrong
+/// envelope.
+fn event_text(event: EventName, payload: &Value, field: &str) -> Result<String, ErrorBody> {
+    payload
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            refusal(
+                event,
+                field,
+                format!("needs a {field}, and this event has none"),
+            )
+        })
+}
+
+/// The rectangle a `view.show` payload states, as the display layer's own type.
+///
+/// The schema's `viewRect` is `[x, y, width, height]` of integers with an origin of at
+/// least zero and a size of at least one, and this is the same rule written as refusals
+/// that name the field they are about: a peer that sent three numbers, a fractional
+/// width or a zero height has to be able to read which of the four was wrong, instead of
+/// being told that "the rect is invalid".
+fn rectangle(event: EventName, payload: &Value) -> Result<Rect, ErrorBody> {
+    let components = payload
+        .get("rect")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            refusal(
+                event,
+                "rect",
+                "needs a rect of four integers [x, y, width, height], and this event has none",
+            )
+        })?;
+    if components.len() != 4 {
+        return Err(refusal(
+            event,
+            "rect",
+            format!(
+                "needs a rect of exactly four integers [x, y, width, height], and this one has {}",
+                components.len()
+            ),
+        ));
+    }
+    let x: i32 = component(event, "x", &components[0], 0)?;
+    let y: i32 = component(event, "y", &components[1], 0)?;
+    let width: u32 = component(event, "width", &components[2], 1)?;
+    let height: u32 = component(event, "height", &components[3], 1)?;
+    Ok(Rect::new(x, y, Size::new(width, height)))
+}
+
+/// One number of a `view.show` rectangle, as the display layer stores it.
+///
+/// The minimum is the schema's per-component one -- zero for an origin, one for a size,
+/// because a collapsed pane is a layout bug rather than a zero-sized surface an engine
+/// has to survive -- and the conversion is checked rather than truncated, so a number no
+/// display coordinate could hold is refused by name.
+fn component<T>(event: EventName, field: &str, value: &Value, minimum: u64) -> Result<T, ErrorBody>
+where
+    T: TryFrom<u64>,
+{
+    let number = value
+        .as_u64()
+        .filter(|number| *number >= minimum)
+        .ok_or_else(|| {
+            refusal(
+                event,
+                field,
+                format!(
+                    "needs a rect whose {field} is an integer of at least {minimum}, and this one is {value}"
+                ),
+            )
+        })?;
+    T::try_from(number).map_err(|_| {
+        refusal(
+            event,
+            field,
+            format!("has a rect whose {field} is {number}, which is more than a display coordinate holds"),
+        )
+    })
+}
+
 /// Print one observation line, flushed before it is relied on.
 ///
 /// The flush is explicit because the caller is a pipe as often as a terminal -- the
@@ -694,4 +1004,325 @@ fn refused(handle: &str, error: &navigisto_view::EngineError) -> ErrorBody {
 pub(crate) fn announce(message: &str) {
     println!("{NAME}: {message}");
     let _ = io::stdout().flush();
+}
+
+#[cfg(test)]
+mod tests {
+    //! M1-01's host clauses, proved against the display backend and the engine the
+    //! host really attached.
+    //!
+    //! Two views, two rectangles and two focus answers: the point of the task is that a
+    //! split is two views in one window and that neither is the whole window any more.
+    //! The engine is named rather than read from the environment, because a test that
+    //! depended on `NAVIGISTO_ENGINE` would pass or fail depending on who ran it.
+
+    use serde_json::json;
+
+    use navigisto_ipc::{ErrorKind, EventName};
+    use navigisto_view::{Rect, Size, ViewId};
+
+    use super::{Browser, Engines, window_rect};
+
+    /// A host driving the scripted double, with no view open.
+    fn mock() -> Browser {
+        Browser::with(Engines::Mock)
+    }
+
+    /// The rectangle the named view's *attachment* is at, which is what the presented
+    /// engine was told: the backend writes this only after the engine accepted the
+    /// rectangle, so a disagreeing engine would have failed the call instead.
+    fn attached(browser: &Browser, number: u64) -> Rect {
+        browser
+            .backend
+            .views()
+            .get(ViewId::new(number))
+            .expect("this host created the view, so the backend must hold it")
+            .rect()
+    }
+
+    /// The two views M1-01 splits a window into: one above the other, or side by side.
+    fn two_views(browser: &mut Browser) {
+        assert_eq!(
+            browser.create().expect("the double can attach a view"),
+            json!({ "view": "v1" })
+        );
+        assert_eq!(
+            browser.create().expect("the double can attach a view"),
+            json!({ "view": "v2" })
+        );
+        assert_eq!(browser.view_count(), 2, "two views are open");
+    }
+
+    #[test]
+    fn the_layout_the_core_states_moves_the_backend_and_the_engine() {
+        let mut browser = mock();
+        two_views(&mut browser);
+        assert_eq!(
+            browser.view_rect("v1"),
+            Some(window_rect()),
+            "before the core places it, a view is attached at the whole window"
+        );
+
+        let top = Rect::new(0, 0, Size::new(1280, 400));
+        let bottom = Rect::new(0, 400, Size::new(1280, 400));
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 400] }),
+            )
+            .expect("a well-formed view.show is applied");
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v2", "rect": [0, 400, 1280, 400] }),
+            )
+            .expect("a well-formed view.show is applied");
+
+        // The rectangle the core stated, on the view and on the backend's attachment.
+        assert_eq!(browser.view_rect("v1"), Some(top));
+        assert_eq!(browser.view_rect("v2"), Some(bottom));
+        assert_eq!(
+            attached(&browser, 1),
+            top,
+            "the presented engine of v1 was told the top half"
+        );
+        assert_eq!(
+            attached(&browser, 2),
+            bottom,
+            "the presented engine of v2 was told the bottom half"
+        );
+
+        // A second view.show for the same view is a resize, and it moves nothing else:
+        // the schema says a view has one rectangle and the newest one is the one it
+        // occupies.
+        let taller = Rect::new(0, 0, Size::new(1280, 200));
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 200] }),
+            )
+            .expect("a resize is a second view.show");
+        assert_eq!(browser.view_rect("v1"), Some(taller));
+        assert_eq!(attached(&browser, 1), taller);
+        assert_eq!(
+            browser.view_rect("v2"),
+            Some(bottom),
+            "resizing one leaf must leave the other where the core put it"
+        );
+        assert_eq!(attached(&browser, 2), bottom);
+        assert_eq!(browser.view_count(), 2, "placing a view creates nothing");
+    }
+
+    #[test]
+    fn the_focus_the_core_states_reaches_the_backend_and_the_engine() {
+        let mut browser = mock();
+        two_views(&mut browser);
+        assert_eq!(
+            browser.view_focused("v1"),
+            Some(false),
+            "a view that never hears otherwise stays unfocused"
+        );
+        assert_eq!(browser.view_focused("v2"), Some(false));
+        assert!(
+            !browser
+                .backend
+                .views()
+                .get(ViewId::new(1))
+                .expect("v1 is attached")
+                .focused(),
+            "the backend agrees that a fresh view is unfocused"
+        );
+
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+        assert_eq!(browser.view_focused("v1"), Some(true));
+        assert!(
+            browser
+                .backend
+                .views()
+                .get(ViewId::new(1))
+                .expect("v1 is attached")
+                .focused(),
+            "the backend was told which view the keyboard belongs to"
+        );
+
+        // Focus moves: both the view that loses it and the one that gains it are told,
+        // so the host never has to infer which one gave it up.
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": false }),
+            )
+            .expect("losing the focus is a view.focus too");
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v2", "focused": true }),
+            )
+            .expect("gaining the focus is a view.focus");
+        assert_eq!(browser.view_focused("v1"), Some(false));
+        assert_eq!(browser.view_focused("v2"), Some(true));
+        assert!(
+            !browser
+                .backend
+                .views()
+                .get(ViewId::new(1))
+                .expect("v1 is attached")
+                .focused()
+        );
+        assert!(
+            browser
+                .backend
+                .views()
+                .get(ViewId::new(2))
+                .expect("v2 is attached")
+                .focused()
+        );
+    }
+
+    #[test]
+    fn an_event_the_host_cannot_apply_is_malformed_and_names_the_event() {
+        let mut browser = mock();
+        two_views(&mut browser);
+
+        // The three events this host *sends* come back refused, and the sentence says
+        // which one, because a core that sent one has its directions confused.
+        for name in [
+            EventName::ViewLoadChanged,
+            EventName::ViewTitleChanged,
+            EventName::ViewUrlChanged,
+        ] {
+            let refusal = browser
+                .apply_event(name, &json!({ "view": "v1" }))
+                .expect_err("the host does not apply the events it reports");
+            assert_eq!(refusal.kind, ErrorKind::Malformed, "got {refusal:?}");
+            assert!(
+                refusal.message.contains(name.as_str()),
+                "the sentence must name {name}, got {:?}",
+                refusal.message
+            );
+        }
+
+        // A view this host does not have: malformed, naming the event and the handle.
+        let refusal = browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v7", "rect": [0, 0, 1280, 400] }),
+            )
+            .expect_err("v7 was never created");
+        assert_eq!(refusal.kind, ErrorKind::Malformed, "got {refusal:?}");
+        assert!(
+            refusal.message.contains("view.show") && refusal.message.contains("v7"),
+            "the sentence must name the event and the handle, got {:?}",
+            refusal.message
+        );
+
+        // Every way a rect can be wrong: too few, too many, a negative origin, a zero
+        // and a negative size, a fraction, and something that is not an array at all.
+        let bad_rects = [
+            json!([0, 0, 1280]),
+            json!([0, 0, 1280, 400, 1]),
+            json!([-1, 0, 1280, 400]),
+            json!([0, -1, 1280, 400]),
+            json!([0, 0, 0, 400]),
+            json!([0, 0, 1280, 0]),
+            json!([0, 0, 1280, -400]),
+            json!([0, 0, 1280.5, 400]),
+            json!("0,0,1280,400"),
+        ];
+        for rect in bad_rects {
+            let refusal = browser
+                .apply_event(EventName::ViewShow, &json!({ "view": "v1", "rect": rect }))
+                .expect_err("that is not a rectangle the schema declares");
+            assert_eq!(
+                refusal.kind,
+                ErrorKind::Malformed,
+                "{rect} gave {refusal:?}"
+            );
+            assert!(
+                refusal.message.contains("view.show"),
+                "{rect} must be refused by an event-naming sentence, got {:?}",
+                refusal.message
+            );
+        }
+
+        // The refusals changed nothing: v1 is still where the core last put it, and
+        // still unfocused.
+        assert_eq!(browser.view_rect("v1"), Some(window_rect()));
+        assert_eq!(
+            attached(&browser, 1),
+            window_rect(),
+            "a refused view.show must not have moved the backend"
+        );
+
+        // `focused` is a boolean: a string and an absent field are both refusals.
+        for payload in [
+            json!({ "view": "v1", "focused": "yes" }),
+            json!({ "view": "v1" }),
+        ] {
+            let refusal = browser
+                .apply_event(EventName::ViewFocus, &payload)
+                .expect_err("focused must be true or false");
+            assert_eq!(refusal.kind, ErrorKind::Malformed, "got {refusal:?}");
+            assert!(
+                refusal.message.contains("view.focus"),
+                "the sentence must name view.focus, got {:?}",
+                refusal.message
+            );
+        }
+        assert_eq!(
+            browser.view_focused("v1"),
+            Some(false),
+            "a refused view.focus must not have focused anything"
+        );
+
+        // A focus for a view this host does not have is refused the same way.
+        let refusal = browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v7", "focused": true }),
+            )
+            .expect_err("v7 was never created");
+        assert_eq!(refusal.kind, ErrorKind::Malformed, "got {refusal:?}");
+        assert!(
+            refusal.message.contains("view.focus") && refusal.message.contains("v7"),
+            "got {:?}",
+            refusal.message
+        );
+    }
+
+    #[test]
+    fn a_view_that_was_destroyed_is_no_longer_placed_or_focused() {
+        let mut browser = mock();
+        two_views(&mut browser);
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 400] }),
+            )
+            .expect("a well-formed view.show is applied");
+        browser
+            .destroy(&json!({ "view": "v1" }))
+            .expect("destroying a view this host has is answered");
+
+        assert_eq!(browser.view_count(), 1);
+        assert_eq!(browser.view_rect("v1"), None);
+        assert_eq!(browser.view_focused("v1"), None);
+        let refusal = browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 400] }),
+            )
+            .expect_err("the view is gone, so there is nothing to place");
+        assert_eq!(refusal.kind, ErrorKind::Malformed, "got {refusal:?}");
+        assert!(
+            refusal.message.contains("view.show"),
+            "got {:?}",
+            refusal.message
+        );
+    }
 }

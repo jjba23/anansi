@@ -26,10 +26,16 @@ documentation map in the README says which file holds which section.
 
 ** 4.2 Object model
 
-- =buffer=: id, URL, title, load state, engine, view handle, modes, keymaps,
-  a cursor into the visit tree, session data, buffer-local variables.
-- =window=: a pane showing one buffer, plus focus and scroll anchor.
-- =frame=: the split tree (leaf/split) that one tab shows; the host renders it.
+- =buffer=: id, URL, title, load state, engine, modes, keymaps, a cursor into
+  the visit tree, session data, buffer-local variables.  Content, not a pane: a
+  buffer may be shown in more than one window and lives until its last window
+  closes (M1-01).
+- =window=: a pane showing one buffer, plus focus, scroll anchor and the handle
+  of the engine view that pane owns.  The view belongs to the pane, not the
+  buffer, because the same buffer can be shown twice and each pane needs its own
+  engine surface (M1-01).
+- =frame=: the split tree (leaf/split) that one tab shows, one focused window,
+  its size and the rectangles its panes occupy; the host renders it (M1-01).
 - =tab=: a layout slot holding one frame, with a parent tab or group, a
   lifecycle state, pinning and muting (Section 4.6).
 - =tab-group=: a named, coloured, collapsible interior node of the tab tree.

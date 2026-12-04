@@ -1116,3 +1116,118 @@ async fn an_answer_precedes_the_events_it_caused_and_the_events_are_schema_valid
     let _ = server.await;
     clean(&path);
 }
+
+#[tokio::test]
+async fn a_core_event_reaches_the_host_and_the_connection_keeps_serving() {
+    // M1-01's direction: the core states where a view sits and who has focus,
+    // and the host applies it.  An event is not a request -- it has no id and is
+    // never answered -- so the proof is that it arrives, that the handler keeps
+    // being called afterwards, and that a later request is still answered.
+    use std::sync::{Arc, Mutex};
+
+    let path = socket_path("core-events");
+    let endpoint =
+        Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+    let served_endpoint = endpoint.clone();
+    let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&seen);
+    let server = tokio::spawn(async move {
+        Server::bind(&served_endpoint, HANDSHAKE)
+            .expect("the socket must bind")
+            .serve_with_notifications(
+                |_peer, _method, _params, _events| Ok(json!({})),
+                move |name, payload| {
+                    recorded
+                        .lock()
+                        .expect("the test's lock is not poisoned")
+                        .push((name.as_str().to_owned(), payload));
+                    Ok(())
+                },
+            )
+            .await
+    });
+
+    wait_for_socket(&path).await;
+
+    let mut raw = handshaken_client(&endpoint).await;
+    raw.send_line(r#"{"event":"view.show","view":"v7","rect":[0,0,1280,400]}"#)
+        .await
+        .expect("a core event must be writable");
+    raw.send_line(r#"{"event":"view.focus","view":"v7","focused":true}"#)
+        .await
+        .expect("a core event must be writable");
+    raw.send_line(r#"{"id":61,"method":"quit","params":{}}"#)
+        .await
+        .expect("the quit must be writable");
+
+    let answer = raw
+        .recv(Deadline::after(ANSWER))
+        .await
+        .expect("the host must still answer after the events");
+    assert!(
+        matches!(answer, Message::Response { id: 61, .. }),
+        "an event must not consume the request loop, got {}",
+        answer.envelope()
+    );
+
+    let served = server
+        .await
+        .expect("the server task must not panic")
+        .expect("serving must not fail");
+    assert!(matches!(served, Served::Quit), "got {served:?}");
+
+    let seen = seen.lock().expect("the test's lock is not poisoned");
+    assert_eq!(seen.len(), 2, "both events must arrive: {seen:?}");
+    assert_eq!(seen[0].0, "view.show");
+    assert_eq!(seen[0].1["rect"], json!([0, 0, 1280, 400]));
+    assert_eq!(seen[1].0, "view.focus");
+    assert_eq!(seen[1].1["focused"], json!(true));
+
+    clean(&path);
+}
+
+#[tokio::test]
+async fn an_event_in_the_wrong_direction_closes_the_connection() {
+    // A core that sent `view.title-changed` would be reporting something only the
+    // host can know.  Ignoring it would leave the host running on a contract it
+    // cannot trust, so the connection ends with a sentence instead.
+    let path = socket_path("core-event-wrong-way");
+    let endpoint =
+        Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+    let served_endpoint = endpoint.clone();
+    let server = tokio::spawn(async move {
+        Server::bind(&served_endpoint, HANDSHAKE)
+            .expect("the socket must bind")
+            .serve_with_notifications(
+                |_peer, _method, _params, _events| Ok(json!({})),
+                |_name, _payload| Ok(()),
+            )
+            .await
+    });
+
+    wait_for_socket(&path).await;
+
+    let mut raw = handshaken_client(&endpoint).await;
+    raw.send_line(r#"{"event":"view.title-changed","view":"v7","title":"Example Domain"}"#)
+        .await
+        .expect("the event must be writable");
+    let answer = raw.recv(Deadline::after(ANSWER)).await;
+    assert!(
+        matches!(answer, Err(RecvError::Closed)),
+        "a wrong-direction event must close the connection, got {answer:?}"
+    );
+
+    let served = server
+        .await
+        .expect("the server task must not panic")
+        .expect("serving must not fail");
+    match served {
+        Served::Rejected { reason } => assert!(
+            reason.contains("host-to-core"),
+            "the host must name the declared direction, got {reason}"
+        ),
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+
+    clean(&path);
+}

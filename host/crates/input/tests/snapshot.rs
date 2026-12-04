@@ -52,11 +52,18 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_five_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
+    // The emacs scheme's five bindings, as the core compiles them: the two that were
+    // there first, and M1-01's three window commands.  A `BTreeMap` is sorted by the
+    // chord's spelling, which is why `C-x 2` and `C-x 3` come before the `C-x C-…`
+    // ones.
     assert_eq!(
         snapshot.bindings,
         [
+            ("C-x 2".to_owned(), "split-window-below".to_owned()),
+            ("C-x 3".to_owned(), "split-window-right".to_owned()),
             ("C-x C-c".to_owned(), "quit".to_owned()),
             ("C-x C-f".to_owned(), "open-url".to_owned()),
+            ("C-x o".to_owned(), "other-window".to_owned()),
         ]
         .into_iter()
         .collect()
@@ -133,14 +140,20 @@ fn a_snapshot_that_would_leave_the_host_guessing_is_refused() {
     snapshot
         .bindings
         .insert("C-x".to_owned(), "reload".to_owned());
-    assert_eq!(
-        snapshot.check(),
-        Err(SnapshotError::Ambiguous {
-            prefix: "C-x".to_owned(),
-            longer: "C-x C-c".to_owned()
-        }),
-        "a chord that is both bound and a prefix cannot be routed without a timeout the host does not have"
-    );
+    // The longer sequence named in the error is whichever the check saw first,
+    // which depends on the fixture's bindings; the prefix is the property.
+    match snapshot.check() {
+        Err(SnapshotError::Ambiguous { prefix, longer }) => {
+            assert_eq!(prefix, "C-x");
+            assert!(
+                longer.starts_with("C-x "),
+                "the longer sequence is under the ambiguous prefix, got {longer}"
+            );
+        }
+        other => panic!(
+            "a chord that is both bound and a prefix cannot be routed without a timeout the host does not have: {other:?}"
+        ),
+    }
 }
 
 #[test]

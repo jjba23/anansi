@@ -25,6 +25,12 @@
 ;; "compiled snapshot" has to mean if the host is never to evaluate Scheme
 ;; (invariant 2).
 ;;
+;; M1-01 puts three more chords behind `C-x' in the emacs scheme -- `C-x 2',
+;; `C-x 3' and `C-x o' -- because the layout commands are the commands the core now
+;; has, and a command with no key is a command a user has to reach through `M-x'.
+;; None of them is a prefix of another, so the snapshot's `prefixes' list is still
+;; the one decision it was.
+;;
 ;; Nothing here needs a socket, a thread or a display: a keymap is a value and its
 ;; properties are about values.
 
@@ -177,9 +183,13 @@
         (assert-equal #:expect '(emacs cua)
           #:got (key-schemes)
           #:name "the schemes are the two the milestone names")
-        (assert-equal #:expect '(("C-x C-c" . quit) ("C-x C-f" . open-url))
+        (assert-equal #:expect '(("C-x 2" . split-window-below)
+                                 ("C-x 3" . split-window-right)
+                                 ("C-x C-c" . quit)
+                                 ("C-x C-f" . open-url)
+                                 ("C-x o" . other-window))
           #:got (keymap-bindings emacs)
-          #:name "emacs puts the two commands behind C-x")
+          #:name "emacs puts every command the core has behind C-x, as Emacs does")
         (assert-equal #:expect '(("C-o" . open-url) ("C-q" . quit))
           #:got (keymap-bindings cua)
           #:name "cua binds them with no prefix at all")
@@ -205,7 +215,21 @@
                         "Ask the host to shut down."
                         (lambda (session) #t)
                         #:interactive '())
+        (define-command registry 'split-window-below '()
+                        "Split the focused pane, showing its buffer below it."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'split-window-right '()
+                        "Split the focused pane, showing its buffer to its right."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'other-window '()
+                        "Move focus to the next pane of this frame, wrapping."
+                        (lambda (session) #t)
+                        #:interactive '())
         (let ((bound (describe-key registry emacs "C-x C-f"))
+              (split (describe-key registry emacs "C-x 2"))
+              (focus (describe-key registry emacs "C-x o"))
               (prefix (describe-key registry emacs "C-x"))
               (passed (describe-key registry emacs "C-z"))
               (unbound (describe-key registry emacs "C-x z")))
@@ -215,12 +239,24 @@
           (assert-matches #:pattern (make-regexp "Interactively it asks for URL \\(url\\)")
             #:got bound
             #:name "and carries the whole of describe-command, which is what C-h k shows")
+          (assert-matches #:pattern (make-regexp "^C-x 2 runs split-window-below\\.")
+            #:got split
+            #:name "C-x 2 is reported as the split the milestone names")
+          (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
+            #:got split
+            #:name "and says the command asks nothing, which is how M-x reaches it")
+          (assert-matches #:pattern (make-regexp "^C-x o runs other-window\\.")
+            #:got focus
+            #:name "and C-x o is reported as moving focus")
           (assert-matches #:pattern (make-regexp "^C-x is a prefix in the emacs keymap")
             #:got prefix
             #:name "a prefix says so, naming the keymap")
-          (assert-matches #:pattern (make-regexp "C-x C-f runs open-url")
+          (assert-matches #:pattern (make-regexp "C-x 2 runs split-window-below")
             #:got prefix
             #:name "and lists what is under it, so the user can see the grammar")
+          (assert-matches #:pattern (make-regexp "C-x C-f runs open-url")
+            #:got prefix
+            #:name "including the chords that were already there")
           (assert-matches #:pattern (make-regexp "^C-z goes to the page")
             #:got passed
             #:name "a passthrough says the page gets the key")
@@ -241,7 +277,11 @@
         (assert-equal #:expect "normal"
           #:got (assoc-ref snapshot "mode")
           #:name "the mode names the grammar the bindings apply in")
-        (assert-equal #:expect '(("C-x C-c" . "quit") ("C-x C-f" . "open-url"))
+        (assert-equal #:expect '(("C-x 2" . "split-window-below")
+                                 ("C-x 3" . "split-window-right")
+                                 ("C-x C-c" . "quit")
+                                 ("C-x C-f" . "open-url")
+                                 ("C-x o" . "other-window"))
           #:got (assoc-ref snapshot "bindings")
           #:name "the bindings carry command names as strings, which is what the wire holds")
         (assert-equal #:expect '#("C-x")

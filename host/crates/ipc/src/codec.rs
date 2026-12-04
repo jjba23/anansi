@@ -136,11 +136,13 @@ impl fmt::Display for Method {
     }
 }
 
-/// An event the host reports to the core.
+/// An event in the protocol, in either direction.
 ///
-/// All three v0 events are coalescible, which is a property of the event, not of
-/// this enum: the schema states it per event so that whoever drops an undelivered
-/// one can justify it.  The codec itself never coalesces anything.
+/// Every event is coalescible, which is a property of the event, not of this
+/// enum: the schema states it per event so that whoever drops an undelivered one
+/// can justify it.  The codec itself never coalesces anything, and it does not
+/// enforce the direction on decode -- that belongs to the side that received the
+/// line, which knows which direction it is (`EventName::direction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EventName {
     /// `view.load-changed`: a view started, finished or failed a load.
@@ -149,14 +151,62 @@ pub enum EventName {
     ViewTitleChanged,
     /// `view.url-changed`: the view's current URL moved, without a load.
     ViewUrlChanged,
+    /// `view.show`: the core placed or resized a view in its window.
+    ViewShow,
+    /// `view.focus`: the core moved focus to or away from a view.
+    ViewFocus,
+}
+
+/// Which way an event travels.
+///
+/// The direction is declared per event in the schema and mirrored here because a
+/// receiver has to reject an event sent the wrong way: a core that received a
+/// `view.show` would have nothing to apply it to, and a host that received a
+/// `view.title-changed` would be hearing its own report read back.  It is one
+/// enum rather than two lists so that a new event cannot be added without
+/// answering the question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventDirection {
+    /// The host reports something the engine did; the core applies it.
+    HostToCore,
+    /// The core states something it owns; the host applies it.
+    CoreToHost,
+}
+
+impl EventDirection {
+    /// The direction's name in the schema and in a diagnostic.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HostToCore => "host-to-core",
+            Self::CoreToHost => "core-to-host",
+        }
+    }
+
+    /// The direction a schema name means, or [`None`] for a name this version
+    /// does not have.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::HostToCore, Self::CoreToHost]
+            .into_iter()
+            .find(|direction| direction.as_str() == name)
+    }
+}
+
+impl fmt::Display for EventDirection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
 }
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
+        Self::ViewShow,
+        Self::ViewFocus,
     ];
 
     /// The event's name on the wire, exactly as the schema spells it.
@@ -166,7 +216,27 @@ impl EventName {
             Self::ViewLoadChanged => "view.load-changed",
             Self::ViewTitleChanged => "view.title-changed",
             Self::ViewUrlChanged => "view.url-changed",
+            Self::ViewShow => "view.show",
+            Self::ViewFocus => "view.focus",
         }
+    }
+
+    /// Which way this event travels, as the schema declares it.
+    #[must_use]
+    pub const fn direction(self) -> EventDirection {
+        match self {
+            Self::ViewLoadChanged | Self::ViewTitleChanged | Self::ViewUrlChanged => {
+                EventDirection::HostToCore
+            }
+            Self::ViewShow | Self::ViewFocus => EventDirection::CoreToHost,
+        }
+    }
+
+    /// Every event that travels in `direction`, in [`EventName::ALL`]'s order.
+    pub fn in_direction(direction: EventDirection) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(move |event| event.direction() == direction)
     }
 
     /// The event a name on the wire means, or [`None`] if this version does not

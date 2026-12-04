@@ -4,16 +4,23 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The spec of the value M0-07 asks for: a buffer as an id, a URL, a title, a
-;; load state, an engine, a view handle, its own variables and a reserved visit
-;; cursor (README.org, Section 4.2).
+;; load state, an engine, its own variables and a reserved visit cursor
+;; (README.org, Section 4.2).
 ;;
 ;; Every property here is about a value, so this file needs no socket, no thread
 ;; and no fixture: a buffer that cannot be built and looked at in three lines is
-;; a buffer that has borrowed somebody else's job.  Two of the properties are
+;; a buffer that has borrowed somebody else's job.  Some of the properties are
 ;; about what the module *refuses* -- a buffer with no id, a fifth load state, a
-;; view handle that is the empty string -- because a record that accepts
-;; anything is a record whose bugs are found by the host, one process away, in a
-;; message that looked fine.
+;; title that is not text -- because a record that accepts anything is a record
+;; whose bugs are found by the host, one process away, in a message that looked
+;; fine.
+;;
+;; M1-01 moved the engine view handle out of the buffer and onto the window: a
+;; buffer may be shown in more than one window and each pane needs a view of its
+;; own (Section 4.6), so a buffer is content and nothing else.  The properties at
+;; the end say so in the only way a record can: the export list has no
+;; `buffer-view' and no `set-buffer-view!' any more, and the spec of
+;; `(navigisto window)' is where the handle is proved.
 ;;
 ;; The last property is about what the module does not have: no setter for the
 ;; visit cursor.  The slot is reserved for M1-08 and the absence of a writer is
@@ -57,7 +64,7 @@
 
 (define buffer-suite
   (suite "a buffer is the core's record of one page"
-    (test "a new buffer is unloaded, unnamed and has no view"
+    (test "a new buffer is unloaded and unnamed"
       (let ((buffer (make-buffer #:id (mint-buffer-id 1))))
         (assert-true (buffer? buffer)
           #:name "make-buffer returns a buffer")
@@ -76,9 +83,6 @@
         (assert-equal #:expect "chromium"
           #:got (buffer-engine buffer)
           #:name "the one engine M0 has is named, not branched on")
-        (assert-equal #:expect #f
-          #:got (buffer-view buffer)
-          #:name "view.create has not answered yet")
         (assert-equal #:expect '()
           #:got (buffer-variables buffer)
           #:name "the buffer starts with no buffer-local variables")
@@ -108,9 +112,9 @@
       (assert-matches #:pattern (make-regexp "engine")
         #:got (refusal-message (lambda () (make-buffer #:id "b1" #:engine #f)))
         #:name "an engine name is a string, never #f")
-      (assert-matches #:pattern (make-regexp "non-empty handle")
-        #:got (refusal-message (lambda () (make-buffer #:id "b1" #:view "")))
-        #:name "an empty view handle is refused: an absent view is #f")
+      (assert-matches #:pattern (make-regexp "url")
+        #:got (refusal-message (lambda () (make-buffer #:id "b1" #:url 8080)))
+        #:name "a URL is text or #f, not a port number")
       (assert-matches #:pattern (make-regexp "alist")
         #:got (refusal-message
                (lambda () (make-buffer #:id "b1" #:variables '(url))))
@@ -120,7 +124,6 @@
                                  #:url "https://example.org/"
                                  #:title "Example Domain"
                                  #:load-state 'finished
-                                 #:view "v7"
                                  #:variables '((zoom . 1.0)))))
         (assert-equal #:expect "https://example.org/"
           #:got (buffer-url buffer)
@@ -131,9 +134,6 @@
         (assert-equal #:expect 'finished
           #:got (buffer-load-state buffer)
           #:name "the load state is kept")
-        (assert-equal #:expect "v7"
-          #:got (buffer-view buffer)
-          #:name "the view handle is kept")
         (assert-equal #:expect '((zoom . 1.0))
           #:got (buffer-variables buffer)
           #:name "the variables are kept")))
@@ -149,10 +149,6 @@
         (assert-equal #:expect "Example"
           #:got (buffer-title buffer)
           #:name "set-buffer-title! writes the title")
-        (set-buffer-view! buffer "v7")
-        (assert-equal #:expect "v7"
-          #:got (buffer-view buffer)
-          #:name "set-buffer-view! stores the handle the host answered with")
         (set-buffer-load-state! buffer 'started)
         (assert-equal #:expect 'started
           #:got (buffer-load-state buffer)
@@ -169,6 +165,13 @@
           #:got (refusal-message
                  (lambda () (set-buffer-variables! buffer 'zoom)))
           #:name "a setter refuses variables that are not an alist")))
+    (test "the engine view is the pane's, so the buffer has none of it"
+      (assert-equal #:expect #f
+        #:got (memq 'buffer-view (exported-names))
+        #:name "M1-01 removed the accessor: one buffer may have several views")
+      (assert-equal #:expect #f
+        #:got (memq 'set-buffer-view! (exported-names))
+        #:name "and the writer went with it, to `(navigisto window)'"))
     (test "the visit cursor has no setter, because the visit tree is M1-08"
       (assert-equal #:expect #f
         #:got (memq 'set-buffer-visit-cursor! (exported-names))

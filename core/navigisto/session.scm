@@ -3,26 +3,46 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The session: the state one core owns while it is running, and the two commands
-;; M0-07 has to have (README.org, Section 4.2; task M0-07).
+;; The session: the state one core owns while it is running, and the commands the
+;; core has to have (README.org, Section 4.2; tasks M0-07 and M1-01).
 ;;
-;; A session is the current buffer, the current window, the command registry and
-;; the counter that mints buffer ids.  It exists as a module of its own -- and not
-;; inside `(navigisto buffer)' -- because the commands need the connection *and*
-;; the browser state, and a buffer module that owned the transport would be a
-;; value type that cannot be tested without a socket.  Buffers, windows and
-;; commands therefore stay pure, and everything that has to *ask the host* is in
-;; one file a reader can find.
+;; A session is the current buffer, the frame of windows it is shown in, the
+;; command registry and the counter that mints buffer ids.  It exists as a module
+;; of its own -- and not inside `(navigisto buffer)' -- because the commands need
+;; the connection *and* the browser state, and a buffer module that owned the
+;; transport would be a value type that cannot be tested without a socket.
+;; Buffers, windows, frames and commands therefore stay pure, and everything that
+;; has to *ask the host* is in one file a reader can find.
 ;;
-;; *Why the transport is injected.*  `make-session' takes the two things a
-;; command needs from the host -- a way to request and a way to close -- as
-;; procedures, and `main' hands it `ipc-request' and `ipc-close' over the
-;; connection it owns.  The reason is the module graph: `(navigisto ipc)' imports
-;; `(navigisto api)' for the version string in the handshake, so a session that
-;; imported the transport could not be imported by the API a user reads -- Guile
-;; will not compile a cycle.  Injecting the two capabilities is not a test seam
-;; invented for this task; it is what keeps the stable surface loadable without a
-;; socket, and it happens to make the command path testable without one too.
+;; *Why the transport is injected.*  `make-session' takes the things a command
+;; needs from the host -- a way to request, a way to close, a way to send an event
+;; and a way to ask a user -- as procedures, and `main' hands it `ipc-request',
+;; `ipc-close' and `ipc-send' over the connection it owns.  The reason is the
+;; module graph: `(navigisto ipc)' imports `(navigisto api)' for the version string
+;; in the handshake, so a session that imported the transport could not be imported
+;; by the API a user reads -- Guile will not compile a cycle.  Injecting the
+;; capabilities is not a test seam invented for a task; it is what keeps the stable
+;; surface loadable without a socket, and it happens to make the command path
+;; testable without one too.
+;;
+;; *`#:send` is the fourth capability, and it is what M1-01 needs.*  A
+;; request has an answer the core must not lose; a `view.show` or a `view.focus`
+;; has none -- it is the core telling the host where a view sits and whether the
+;; keyboard belongs to it, and the newest one wins (Section 5.3).  So the session
+;; takes a `#:send' procedure called with one association list message, exactly as
+;; `ipc-send' takes one, and a core built without it refuses a command that has to
+;; tell the host the layout or the focus *by name* -- the same way a core without a
+;; prompt refuses a command that has to ask a question.  The refusal names the
+;; event it could not send, because "this core cannot do that" is not an answer a
+;; reader can act on.
+;;
+;; *`#:prompt` is the third, and it is what M1-02 needed.*  A command reached from
+;; `M-x` is one whose arguments have to be *asked for*, and asking is the prompt's
+;; job (M2-01) -- so the session takes a `#:prompt` procedure exactly as it takes
+;; `#:request` and `#:close`, and `call-interactively` is the one procedure that
+;; uses it: it looks the command up by name, asks for one answer per entry of the
+;; command's interactive spec, checks each answer against its kind, and dispatches
+;; with the answers as arguments.
 ;;
 ;; *`quit-session', not `quit'.*  The command is named `quit' -- that is what
 ;; `M-x' lists and what a key binding stores -- but the procedure is called
@@ -32,24 +52,14 @@
 ;; fact about Guile.  The API publishes it under the same name for the same
 ;; reason.
 ;;
-;; *What M0-07 deliberately does not build.*  There is no event loop (M0-09+ owns
-;; the loop over the socket, the REPL socket and timers), no chrome (M0-08 draws
-;; the mode line from the buffer's URL, title and load state), no prompts
-;; (M2-01), no frames or splits (M1-01), no keymaps (M1-03) and no visit tree
-;; (M1-08).  Nothing here is on a timer and nothing here reads input: a command
-;; runs when somebody calls it, and `open-url' is the one that produces the
-;; message sequence the milestone asks for.
-;;
-;; *M1-02 adds the `M-x` path, and the prompt it needs as a capability.*  A
-;; command reached from `M-x` is one whose arguments have to be *asked for*, and
-;; asking is the prompt's job (M2-01) -- so the session takes a `#:prompt`
-;; procedure exactly as it takes `#:request` and `#:close`, and `call-interactively`
-;; is the one procedure that uses it: it looks the command up by name, asks for
-;; one answer per entry of the command's interactive spec, checks each answer
-;; against its kind, and dispatches with the answers as arguments.  A core with
-;; no prompt refuses by name rather than calling something that is not there,
-;; which is why a session built by `main' today can still describe and complete
-;; every command, and cannot yet run one that asks a question.
+;; *What the session deliberately does not build.*  There is no event loop (M0-09+
+;; owns the loop over the socket, the REPL socket and timers), no chrome (M0-08
+;; draws the mode line, from the line `(navigisto frame)' composes), no prompt
+;; buffer (M2-01 owns it; M1-02 added the capability), no tabs (M1-09 owns the
+;; forest a frame is one of) and no visit tree (M1-08).  Nothing here is on a timer
+;; and nothing here reads input: a command runs when somebody calls it, and
+;; `open-url' and the three layout commands are the ones that produce the message
+;; sequences the milestones ask for.
 ;;
 ;; Nothing here names an OS, a path or an environment variable, and nothing here
 ;; opens a socket: the session is browser policy, and the transport is somebody
@@ -58,19 +68,26 @@
 (define-module (navigisto session)
   #:declarative? #t
   #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-1)
   #:use-module (navigisto buffer)
   #:use-module (navigisto window)
+  #:use-module (navigisto frame)
   #:use-module (navigisto command)
   #:export (make-session
             session?
             session-buffer
             session-window
+            session-frame
             session-registry
             session-command
             session-dispatch
             call-interactively
             open-url
-            quit-session))
+            quit-session
+            split-window-below
+            split-window-right
+            other-window
+            resize-frame!))
 
 ;; The engine every buffer of M0-07 asks for.  It is the schema's enum member
 ;; (`$defs.engine') and it is one constant on purpose: the core has no engine
@@ -88,6 +105,17 @@
 
 (define %view-command
   "view.command")
+
+;; The two events the core *sends* (Section 5.3).  They are here, next to the
+;; methods, for the same reason: one spelling each, in the closed vocabulary of
+;; `$defs.event`.  `view.show` replaces a view's rectangle and a second one is a
+;; resize; `view.focus` says which view the keyboard belongs to, and both the view
+;; gaining focus and the one losing it are told.
+(define %view-show
+  "view.show")
+
+(define %view-focus
+  "view.focus")
 
 (define %quit
   "quit")
@@ -109,33 +137,35 @@
 
 ;; ====== The record ======
 
-;; One session: the three host (and prompt) capabilities it asks through, the
-;; registry it dispatches against, the current buffer and window (either may be
-;; `#f: a core that has not navigated yet has neither), and the number the next
-;; buffer id is minted from.
+;; One session: the four capabilities it asks through and tells through, the
+;; registry it dispatches against, the current buffer (`#f' until something is
+;; opened), the one frame this session shows (never `#f': a core with no layout
+;; has nowhere to put a page), and the number the next buffer id is minted from.
 ;;
 ;; The counter lives here because it is state, and state belongs to whoever owns
 ;; the session. A `(navigisto buffer)' that counted ids in a module-level variable
 ;; would make every test's ids depend on the tests that ran before it.
 (define-record-type <session>
-  (%make-session request close prompt registry buffer window next-id)
+  (%make-session request close prompt send registry buffer frame next-id)
   %session?
   (request %session-request)
   (close %session-close)
   (prompt %session-prompt)
+  (send %session-send)
   (registry %session-registry)
   (buffer %session-buffer %set-session-buffer!)
-  (window %session-window %set-session-window!)
+  (frame %session-frame)
   (next-id %session-next-id %set-session-next-id!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
-;; rather than an `if' chain because the third capability of M1-02 would have
-;; made the chain a guess.
+;; rather than an `if' chain, because every capability a later task adds would
+;; otherwise have to guess where in the chain it belongs.
 (define %capability-shapes
   '((request . "a method and its parameters")
     (close . "nothing")
-    (prompt . "an argument name, an argument kind and the text to ask with")))
+    (prompt . "an argument name, an argument kind and the text to ask with")
+    (send . "one association list message")))
 
 (define (check-procedure procedure name value)
   (unless (procedure? value)
@@ -148,7 +178,7 @@
 
 ;; ====== Building one ======
 
-(define* (make-session #:key (request #f) (close #f) (prompt #f))
+(define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f))
   "Return a session, with the commands of the core registered in it.
 
 @var{request} is the procedure the session asks the host through: it is called
@@ -158,6 +188,15 @@ closes the connection, exactly as `ipc-close' does.  They are arguments rather
 than a connection so that this module does not depend on the transport, and so
 that a caller can hand it the real ones (`main' does) or a pair that answers
 from a script.
+
+@var{send} is the procedure the session *tells* the host through: it is called
+with one association list message -- @code{((\"event\" . \"view.show\") ...)} --
+exactly as `ipc-send' takes one, and it answers nothing.  It is what the layout
+and focus commands use, because their messages have no answer to lose.  @code{#f}
+-- the default -- means this core cannot tell the host where a view sits or which
+one has the keyboard, so `open-url', the two splits and `other-window' refuse by
+name, naming the event they could not send, instead of silently laying out panes
+the user cannot see.
 
 @var{prompt} is the procedure the session asks a *user* through: it is called as
 @code{(@var{prompt} NAME KIND TEXT)}, where @var{NAME} is the argument's name,
@@ -169,21 +208,26 @@ over a procedure that answers from a list.  @code{#f} -- the default -- means
 this core has no prompt, so a command that asks for an argument cannot run
 here yet, and `call-interactively' says so by name instead of guessing.
 
-The session starts with no buffer and no window -- a core that has not navigated
-yet has nothing to show -- an empty command registry it then fills with
-@code{open-url} and @code{quit}, and the next buffer id at 1.  The start buffer,
-with its own URL and title, is M1-04's.
+The session starts with no buffer -- a core that has not navigated yet has
+nothing to show -- and with one frame holding one empty window, which is the pane
+the first URL opens in.  It is filled with @code{open-url}, @code{quit} and the
+three layout commands, and the next buffer id is at 1.  The start buffer, with its
+own URL and title, is M1-04's.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
+              #:send (lambda (message) (ipc-send connection message))
               #:close (lambda () (ipc-close connection))
               #:prompt (lambda (name kind text) (read-a-URL-from-the-prompt text)))
 @end example"
   (check-procedure 'make-session 'request request)
   (check-procedure 'make-session 'close close)
   (when prompt (check-procedure 'make-session 'prompt prompt))
-  (let ((session (%make-session request close prompt
-                                (make-command-registry) #f #f 1)))
+  (when send (check-procedure 'make-session 'send send))
+  (let ((session (%make-session request close prompt send
+                                (make-command-registry) #f
+                                (make-frame #:window (make-window))
+                                1)))
     (register-built-in-commands! session)
     session))
 
@@ -193,18 +237,31 @@ with its own URL and title, is M1-04's.
 ;; `define-command' a mode will use, so neither the docs rule nor the
 ;; interactive rule has an exception for the core's own commands.
 ;;
-;; `open-url' asks for a URL and `quit' asks for nothing, which is exactly what
-;; their interactive specs say; `quit' still carries `#:interactive '()` and not
-;; the default, because the difference is whether `M-x' can reach it at all.
+;; `open-url' asks for a URL and the three layout commands ask for nothing, which
+;; is exactly what their interactive specs say; they still carry `#:interactive
+;; '()` and not the default, because the difference is whether `M-x' can reach
+;; them at all (Section 4.9, item 4).
 (define (register-built-in-commands! session)
   (let ((registry (session-registry session)))
     (define-command registry 'open-url '(url)
-                    "Open URL in the current buffer, creating its buffer and view."
+                    "Open URL in the focused window, creating its buffer and view."
                     open-url
                     #:interactive '(url))
     (define-command registry 'quit '()
                     "Ask the host to shut down and close the connection."
                     quit-session
+                    #:interactive '())
+    (define-command registry 'split-window-below '()
+                    "Split the focused pane, showing its buffer below it."
+                    split-window-below
+                    #:interactive '())
+    (define-command registry 'split-window-right '()
+                    "Split the focused pane, showing its buffer to its right."
+                    split-window-right
+                    #:interactive '())
+    (define-command registry 'other-window '()
+                    "Move focus to the next pane of this frame, wrapping."
+                    other-window
                     #:interactive '())
     session))
 
@@ -224,12 +281,29 @@ commands apply to and the one M0-08's mode line will describe."
   (%session-buffer session))
 
 (define (session-window session)
-  "Return the window @var{session} is currently showing a buffer in, or @code{#f}.
+  "Return the focused window of @var{session}'s frame.
 
-With no frames and no splits (M1-01) a session has exactly one window, created
-with the first buffer.  The window is what remembers focus and the scroll anchor;
-the frame that will arrange several of them is M1-01's."
-  (%session-window session))
+A session always has a window: it starts with one frame holding one empty window,
+and a split adds panes to that frame rather than replacing it.  So the answer is
+never @code{#f} for a session `make-session' built -- the window shows @code{#f}
+until the first URL is opened -- and this is the pane `open-url' points at and the
+pane a command applies to, because it is the focused one.
+
+@example
+(window-buffer (session-window session))
+@result{} #<buffer b1>
+@end example"
+  (frame-focus (%session-frame session)))
+
+(define (session-frame session)
+  "Return the frame @var{session} shows, the split tree of its windows.
+
+A session holds one frame: the tab that holds several frames is M1-09, and the
+workspace above it comes later.  The frame is where a caller reads the layout
+(`frame-layout'), the windows in reading order (`frame-windows') and the mode line
+of one pane (`frame-mode-line'); writing it is what the split commands and
+`resize-frame!' do."
+  (%session-frame session))
 
 (define (session-registry session)
   "Return the command registry @var{session} dispatches against.
@@ -237,8 +311,9 @@ the frame that will arrange several of them is M1-01's."
 The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
-`define-command'.  It holds the core's own commands -- @code{open-url} and
-@code{quit} -- and nothing else."
+`define-command'.  It holds the core's own commands -- @code{open-url},
+@code{quit}, @code{split-window-below}, @code{split-window-right} and
+@code{other-window} -- and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -355,50 +430,111 @@ both \"no spec\".
                 (cons (ask-argument session command (car kinds) (car names))
                       answers)))))))
 
-;; ====== The two commands ======
+;; ====== Asking and telling ======
 
-;; Ask the host one question and return its answer's value.  A method that
-;; expects no answer is not a request, so nothing here uses `ipc-send': every
-;; message the commands of M0-07 send has a reply they must not lose.
+;; Ask the host one question and return its answer's value: a request, with a
+;; reply the core must not lose.
 (define (ask session method params)
   ((%session-request session) method params))
 
-;; Mint the next buffer id, remember the buffer as the current one, and give the
-;; session a window showing it if it has none.  A buffer nobody shows is a buffer
-;; with no mode line and no pane to draw it in, so the first buffer brings the
-;; window with it; a second buffer points the existing window at itself, because
-;; with no splits (M1-01) there is one pane and it shows the current buffer.
+;; The session's way of telling the host something, or a refusal naming the
+;; procedure that needed it and the event it could not send.
+;;
+;; A core built without `#:send` cannot show a layout or move focus, so it says
+;; so by name -- the same shape as the no-prompt refusal of M1-02 -- instead of
+;; laying out panes nobody will ever see.  The kind is the caller's: a command
+;; refuses with `command-error' and a session procedure with `session-error'.
+(define (require-send session kind procedure event)
+  (or (%session-send session)
+    (refuse kind procedure
+            (string-append "~a has to tell the host where the views go with ~a, "
+                           "and this core has no way to send events: pass "
+                           "#:send to make-session")
+            procedure
+            event)))
+
+;; Send one core-to-host event, having first checked that this core has a way to.
+(define (send-event! session kind procedure event message)
+  ((require-send session kind procedure event) message))
+
+;; The rectangle WINDOW occupies in the session's frame, as the list
+;; `frame-layout' answered with, without the window in front of it.
+;;
+;; The frame answers where every pane goes and this is the lookup of one of those
+;; answers: the session sends one `view.show' per window it is asked about, and
+;; the frame is the only thing that knows the numbers.
+(define (window-rect session window)
+  (let ((entry (find (lambda (leaf) (eq? (car leaf) window))
+                     (frame-layout (%session-frame session)))))
+    (unless entry
+      (refuse-session 'window-rect
+                      "~s is not a window of this session's frame"
+                      window))
+    (cdr entry)))
+
+;; Tell the host where WINDOW's view sits, as the protocol's `view.show`: the
+;; view handle and its rectangle as a JSON array of four whole pixels.  A second
+;; one for the same view is a resize, which is exactly what it is after a split or
+;; a `resize-frame!'.
+(define (show-window! session kind procedure window)
+  (send-event! session kind procedure %view-show
+               (list (cons "event" %view-show)
+                     (cons "view" (window-view window))
+                     (cons "rect" (list->vector (window-rect session window))))))
+
+;; Tell the host whether WINDOW's view has the keyboard.  A pane with no view has
+;; nothing to focus: the host has never heard of it, and inventing a handle here
+;; would be a message about a view nobody created.
+(define (focus-window! session kind procedure window focused)
+  (unless (window-view window)
+    (refuse kind procedure
+            "the window ~s has no view, so there is nothing to focus on the host"
+            window))
+  (send-event! session kind procedure %view-focus
+               (list (cons "event" %view-focus)
+                     (cons "view" (window-view window))
+                     (cons "focused" focused))))
+
+;; ====== The buffer and its view ======
+
+;; Mint the next buffer id and remember the buffer as the current one.
+;;
+;; The pane is already there -- the session starts with one -- so a new buffer no
+;; longer brings a window with it: `open-url' points the focused pane at this
+;; buffer, and a buffer nobody shows has no mode line and no view until that
+;; happens.
 (define (new-buffer! session)
   (let ((buffer (make-buffer #:id (mint-buffer-id (%session-next-id session))
                              #:engine %engine)))
     (%set-session-next-id! session (+ 1 (%session-next-id session)))
     (%set-session-buffer! session buffer)
-    (let ((window (%session-window session)))
-      (if window
-        (set-window-buffer! window buffer)
-        (%set-session-window! session (make-window #:buffer buffer))))
     buffer))
 
-;; The buffer's view handle, asking the host for one when the buffer has none.
-;; The schema says a buffer that already has a view asks for nothing -- "one
-;; buffer, one view" -- so a second navigation reuses the handle instead of
-;; creating a second view.
-(define (ensure-view! session buffer)
-  (or (buffer-view buffer)
+;; The view handle of WINDOW, asking the host for one when it has none.
+;;
+;; The handle belongs to the pane and not to the buffer (M1-01): a second window
+;; on the same buffer asks for a second view, because one view cannot be drawn in
+;; two rectangles.  A window that already has a handle reuses it -- the same page
+;; in the same pane keeps the view it was given -- and a view the host lost in an
+;; engine crash is replaced when the window is told to forget it (Section 6.5).
+(define (ensure-window-view! session procedure window buffer)
+  (or (window-view window)
     (let* ((value (ask session
                        %view-create
                        (list (cons "buffer" (buffer-id buffer))
                              (cons "engine" (buffer-engine buffer)))))
            (view (and (list? value) (assoc-ref value "view"))))
       (unless (and (string? view) (> (string-length view) 0))
-        (refuse-session 'open-url
+        (refuse-session procedure
                         "view.create answered ~s, which is not a view handle"
                         value))
-      (set-buffer-view! buffer view)
+      (set-window-view! window view)
       view)))
 
+;; ====== Opening a URL ======
+
 (define (open-url session url)
-  "Open URL in the current buffer, creating its buffer and view.
+  "Open URL in the focused window, creating its buffer and view.
 
 This is the @code{open-url} command.  It takes one argument, the URL, and it is
 what M0-07's exit criteria name: a Scheme command that opens a URL on a real
@@ -406,28 +542,45 @@ engine.  The URL is sent verbatim -- canonicalisation is araneola's job
 (Section 4.5), and a core that rewrote URLs would be an authority the engine
 already is.
 
-What it sends, in this order, is the message sequence the milestone asks for.
+What it sends, in this order, is the message sequence the milestones ask for.
 First @code{view.create}, with the buffer's id and the engine's name, once per
-buffer: its answer is the view handle, which is stored in the buffer before
-anything else is said to that view.  Then @code{view.command} with the command
-@code{navigate} and the argument @code{\"url\"} -- a command's own
-arguments travel under @code{arguments} so that each one is validated against its
-own schema (Section 5.3).  A buffer that already has a view reuses it and sends
-only the navigation, because one buffer is one view.
+*window*: its answer is the view handle, which is stored in the pane before
+anything else is said to that view.  Then @code{view.show}, with that handle and
+the rectangle the pane occupies in the frame -- a view the host has created but
+been told nothing about is a view nobody can see.  Then @code{view.focus}, so the
+host knows this pane is the one the keyboard belongs to.  Then
+@code{view.command} with the command @code{navigate} and the argument
+@code{\"url\"} -- a command's own arguments travel under @code{arguments} so that
+each one is validated against its own schema (Section 5.3).  A window that
+already has a view reuses it: the same page in the same pane keeps the view it
+was given.
 
-The buffer is created if the session has none, and its load state becomes
-@code{started}: the core has asked for a load, and what the engine makes of it
-arrives as a @code{view.load-changed} event that M0-08 applies.  Nothing is drawn
-here -- the mode line is chrome and chrome is M0-08.
+The buffer is created if the session has none, and the focused window is pointed
+at it: that is the one pane a command applies to, and a second window on the same
+page is what a split is for.  The load state becomes @code{started}: the core has
+asked for a load, and what the engine makes of it arrives as a
+@code{view.load-changed} event that M0-08 applies.  Nothing is drawn here -- the
+mode line is chrome, and `(navigisto frame)' composes its text.
 
 The buffer is returned.  A failure to talk to the host propagates as the
 transport's `ipc-error', because a command that swallowed an engine's refusal
-would leave the mode line saying a page was loading forever."
+would leave the mode line saying a page was loading forever.  A core with no
+@code{#:send} refuses before it creates anything, because a view it cannot place
+is a request that bought nothing."
   (unless (and (string? url) (> (string-length url) 0))
     (refuse-command 'open-url "open-url needs a URL to open, not ~s" url))
-  (let ((buffer (or (session-buffer session) (new-buffer! session))))
+  (require-send session 'command-error 'open-url %view-show)
+  (let ((buffer (or (session-buffer session) (new-buffer! session)))
+        (window (session-window session)))
     (set-buffer-url! buffer url)
-    (let ((view (ensure-view! session buffer)))
+    (set-window-buffer! window buffer)
+    (let ((view (ensure-window-view! session 'open-url window buffer)))
+      (show-window! session 'command-error 'open-url window)
+      (focus-window! session
+                     'command-error
+                     'open-url
+                     window
+                     (window-focus? window))
       (ask session
            %view-command
            (list (cons "view" view)
@@ -435,6 +588,117 @@ would leave the mode line saying a page was loading forever."
                  (cons "arguments" (list (cons "url" url))))))
     (set-buffer-load-state! buffer 'started)
     buffer))
+
+;; ====== Splitting a frame (M1-01) ======
+
+;; The two split commands differ in one word, so they share one body: check that
+;; this core can say where views go, that the focused pane has something to show,
+;; split it, give the new pane a view of the same buffer, and then tell the host
+;; about *both* panes -- their new rectangles and who has the keyboard.
+;;
+;; The order is the point, and a test asserts it.  The capability is asked for
+;; first, so a core that cannot show a split says that rather than talking about
+;; buffers.  The `view.create' for the new pane comes before any rectangle,
+;; because a rectangle names a view.  Both `view.show' events come before both
+;; `view.focus' events, because the host places the panes it has and then decides
+;; which one the keyboard is in.  A pane that shows a buffer *shows the page the
+;; buffer is on*, so a new view of a buffer that already has a URL is navigated to
+;; it: a view that was created and placed but never told the URL would be an empty
+;; rectangle pretending to be a split.  And focus stays on the original pane:
+;; `C-x 2' is "look at this page twice", not "move me to the new one".
+(define (split-window! session command split!)
+  (require-send session 'command-error command %view-show)
+  (let* ((frame (session-frame session))
+         (window (frame-focus frame))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       command
+       (string-append "the command ~s has nothing to split yet: the focused "
+                      "window is not showing a buffer")
+       command))
+    (let ((new (split! frame)))
+      (ensure-window-view! session command new buffer)
+      (for-each (lambda (leaf) (show-window! session 'command-error command leaf))
+                (frame-windows frame))
+      (when (buffer-url buffer)
+        (ask session
+             %view-command
+             (list (cons "view" (window-view new))
+                   (cons "command" "navigate")
+                   (cons "arguments" (list (cons "url" (buffer-url buffer))))))
+        (set-buffer-load-state! buffer 'started))
+      (for-each (lambda (leaf)
+                  (focus-window! session
+                                 'command-error
+                                 command
+                                 leaf
+                                 (eq? leaf window)))
+                (frame-windows frame))
+      new)))
+
+(define (split-window-below session)
+  "Split the focused pane, showing its buffer below it.
+
+This is `C-x 2' (Section 4.2, M1-01).  The focused window keeps its place at the
+top and stays focused; the new pane below it shows the same buffer, and the two
+`view.show' events are what makes both engines resize.  The new window is
+returned."
+  (split-window! session 'split-window-below frame-split-below!))
+
+(define (split-window-right session)
+  "Split the focused pane, showing its buffer to its right.
+
+This is `C-x 3`, the horizontal twin of `split-window-below': the focused window
+keeps the left half and stays focused, and the new pane shows the same buffer
+beside it.  The new window is returned."
+  (split-window! session 'split-window-right frame-split-right!))
+
+;; ====== Moving between the panes (M1-01) ======
+
+(define (other-window session)
+  "Move focus to the next pane of this frame, wrapping.
+
+This is `C-x o' (Section 5.4, M1-01).  Focus is core state, so the core moves it
+first and then tells the host twice: @code{view.focus} with @code{#f} for the
+pane that lost the keyboard and @code{view.focus} with @code{#t} for the one that
+gained it.  Both are told on purpose -- a host that hears only about the gaining
+view would have to infer which one gave focus up (Section 5.3).
+
+The order is `frame-windows' order -- the pane below, or to the right -- and the
+last wraps to the first.  A frame with one pane has nowhere to move, so nothing is
+sent and that window is returned."
+  (require-send session 'command-error 'other-window %view-focus)
+  (let* ((frame (session-frame session))
+         (old (frame-focus frame))
+         (new (frame-other-window! frame)))
+    (unless (eq? old new)
+      (focus-window! session 'command-error 'other-window old #f)
+      (focus-window! session 'command-error 'other-window new #t))
+    new))
+
+;; ====== Resizing the frame (M1-01) ======
+
+(define (resize-frame! session width height)
+  "Make @var{session}'s frame @var{width} by @var{height} pixels and tell the host.
+
+The size is core state -- the core laid the frame out, so the core is what knows
+the new rectangles -- and every window that has a view is told with one
+`view.show'.  That is the message that reaches both engines when the window the
+user dragged belongs to two panes: a second `view.show' for a view *is* a resize
+(Section 5.3), so there is nothing else to send.
+
+This is a procedure and not a command: the size arrives from the host's window
+manager, not from a keystroke, and the event loop that will carry it is M0-09's.
+The frame is returned, so a caller can read the new layout at once."
+  (require-send session 'session-error 'resize-frame! %view-show)
+  (let ((frame (session-frame session)))
+    (set-frame-size! frame width height)
+    (for-each (lambda (window)
+                (when (window-view window)
+                  (show-window! session 'session-error 'resize-frame! window)))
+              (frame-windows frame))
+    frame))
 
 (define (quit-session session)
   "Ask the host to shut down and close the connection.

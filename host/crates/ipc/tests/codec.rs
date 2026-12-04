@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use navigisto_ipc::codec::candidate_id;
 use navigisto_ipc::{
-    DecodeError, ErrorBody, ErrorKind, EventName, MAX_LINE_BYTES, Message, Method,
+    DecodeError, ErrorBody, ErrorKind, EventDirection, EventName, MAX_LINE_BYTES, Message, Method,
     PROTOCOL_VERSION, decode_line, encode,
 };
 
@@ -185,8 +185,29 @@ fn the_codec_names_are_the_crates_constants() {
     for kind in ErrorKind::ALL {
         assert_eq!(ErrorKind::from_name(kind.as_str()), Some(kind));
     }
+    for direction in [EventDirection::HostToCore, EventDirection::CoreToHost] {
+        assert_eq!(
+            EventDirection::from_name(direction.as_str()),
+            Some(direction)
+        );
+    }
+    // The direction split is the contract M1-01 turns on: the three engine
+    // reports travel one way, the two layout statements the other.
+    assert_eq!(
+        EventName::in_direction(EventDirection::HostToCore).collect::<Vec<_>>(),
+        vec![
+            EventName::ViewLoadChanged,
+            EventName::ViewTitleChanged,
+            EventName::ViewUrlChanged
+        ]
+    );
+    assert_eq!(
+        EventName::in_direction(EventDirection::CoreToHost).collect::<Vec<_>>(),
+        vec![EventName::ViewShow, EventName::ViewFocus]
+    );
     assert_eq!(Method::from_name("view.show"), None);
     assert_eq!(EventName::from_name("view.zoom-changed"), None);
+    assert_eq!(EventDirection::from_name("sideways"), None);
     assert_eq!(ErrorKind::from_name("engine-exploded"), None);
 }
 

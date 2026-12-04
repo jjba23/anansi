@@ -45,9 +45,9 @@
 ;; keymaps built by `define-key', not special cases: a scheme is what a user's
 ;; `key-scheme` setting picks, and a mode adds to it with the same `define-key` a
 ;; user would (Section 4.2: "modes compose in priority order").  The bindings are
-;; the commands the core actually has -- `open-url` and `quit` -- because a
-;; keymap that bound a command nobody had defined would be a snapshot the host
-;; could route to a name the core would refuse.
+;; the commands the core actually has -- `open-url`, `quit`, the two splits and
+;; `other-window` -- because a keymap that bound a command nobody had defined would
+;; be a snapshot the host could route to a name the core would refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).
@@ -427,16 +427,22 @@ snapshot's `passthrough' list something the host can test before its own lookup.
 (define (emacs-scheme)
   "Return the emacs key scheme, as a fresh keymap.
 
-`C-x' is the prefix and the two commands the core has are behind it: `C-x C-f'
-opens a URL and `C-x C-c' quits, which is also the chord M0-08's chrome
-recogniser already knows by name.  `C-z' is passed through to the page, so a site
-that binds it keeps it -- Section 5.4's `passthrough' row.
+`C-x' is the prefix and the commands the core has are behind it: `C-x C-f' opens a
+URL and `C-x C-c' quits, which is also the chord M0-08's chrome recogniser already
+knows by name.  M1-01 adds the three chords a split browser needs, spelled as
+Emacs spells them so the muscle memory transfers: `C-x 2' splits the focused pane
+below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
+`C-z' is passed through to the page, so a site that binds it keeps it --
+Section 5.4's `passthrough' row.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
   (let ((keymap (make-keymap 'emacs)))
     (define-key keymap "C-x C-f" 'open-url)
     (define-key keymap "C-x C-c" 'quit)
+    (define-key keymap "C-x 2" 'split-window-below)
+    (define-key keymap "C-x 3" 'split-window-right)
+    (define-key keymap "C-x o" 'other-window)
     (define-passthrough keymap "C-z")
     keymap))
 

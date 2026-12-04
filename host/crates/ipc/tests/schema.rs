@@ -228,6 +228,13 @@ fn the_event_names_agree() {
             entry["coalescible"].is_boolean(),
             "$defs.events.{event} does not say whether it is coalescible"
         );
+        let name = navigisto_ipc::EventName::from_name(event)
+            .unwrap_or_else(|| panic!("{event} is in EVENTS but the codec does not know it"));
+        assert_eq!(
+            entry["direction"].as_str(),
+            Some(name.direction().as_str()),
+            "$defs.events.{event} disagrees with EventName::direction"
+        );
         assert!(
             entry["description"]
                 .as_str()

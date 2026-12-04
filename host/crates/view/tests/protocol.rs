@@ -57,11 +57,18 @@ fn schema_enum(pointer: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_event_name_constants_are_the_protocols_event_table() {
+fn the_event_name_constants_are_the_protocols_host_to_core_events() {
+    // The protocol also carries two core-to-host events (view.show, view.focus);
+    // this crate produces engine reports, so its mirror is the host-to-core half
+    // of the table, not the whole of it.
+    let host_to_core: Vec<&str> =
+        navigisto_ipc::EventName::in_direction(navigisto_ipc::EventDirection::HostToCore)
+            .map(navigisto_ipc::EventName::as_str)
+            .collect();
     assert_eq!(
         EVENT_NAMES.as_slice(),
-        navigisto_ipc::EVENTS,
-        "the names this crate produces must be the names the protocol allows"
+        host_to_core.as_slice(),
+        "the names this crate produces must be the protocol's host-to-core events"
     );
 }
 

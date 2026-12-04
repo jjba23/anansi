@@ -61,7 +61,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::codec::{ErrorBody, ErrorKind, MAX_LINE_BYTES, Message, Method, candidate_id};
+use crate::codec::{
+    ErrorBody, ErrorKind, EventDirection, EventName, MAX_LINE_BYTES, Message, Method, candidate_id,
+};
 use crate::transport::{
     Accepted, BindError, Deadline, Endpoint, HandshakeError, Listener, Peer, RecvError,
 };
@@ -125,6 +127,24 @@ impl Server {
         let accepted = self.listener.accept(self.handshake_timeout).await?;
         accepted.serve_with_events(handler).await
     }
+
+    /// [`Server::serve_with_events`], for a host that also acts on core events.
+    ///
+    /// This is the accepting half of the loop that applies `view.show` and
+    /// `view.focus` (README.org, Section 5.3, M1-01): the core states the layout
+    /// and the focus it owns, and the host is told rather than asked.
+    pub async fn serve_with_notifications<H, N>(
+        self,
+        handler: H,
+        on_event: N,
+    ) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+        N: FnMut(EventName, Value) -> Result<(), ErrorBody>,
+    {
+        let accepted = self.listener.accept(self.handshake_timeout).await?;
+        accepted.serve_with_notifications(handler, on_event).await
+    }
 }
 
 impl fmt::Debug for Server {
@@ -171,9 +191,50 @@ impl Accepted {
     /// validates one beyond that: the vocabulary belongs to the codec, and a host that
     /// sent an event the schema does not have would be a host whose `EventName` did not
     /// compile.
-    pub async fn serve_with_events<H>(self, mut handler: H) -> Result<Served, ServeError>
+    ///
+    /// A core event is refused here: a host that wants to apply `view.show` and
+    /// `view.focus` uses [`Accepted::serve_with_notifications`], which is this loop
+    /// plus the other direction.
+    pub async fn serve_with_events<H>(self, handler: H) -> Result<Served, ServeError>
     where
         H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+    {
+        self.serve_with_notifications(handler, |name, _payload| {
+            Err(ErrorBody::new(
+                ErrorKind::Malformed,
+                format!("the core sent {name} where a request belongs"),
+            ))
+        })
+        .await
+    }
+    /// Answer this connection's requests, and act on the events the core sends.
+    ///
+    /// The handler is the same one [`Accepted::serve_with_events`] takes; the
+    /// second closure is the other direction of the same contract.  An event line
+    /// from the core is not a request: it has no id, it is not answered, and the
+    /// connection stays open after it.  The receiver checks the direction, because
+    /// a core that sent `view.title-changed` would be reporting something only a
+    /// host can know, and a host that applied it would be reading its own report
+    /// back; a wrong-direction event closes the connection with the reason rather
+    /// than being ignored.
+    ///
+    /// A refusal from `on_event` carries no id to answer, so it closes the
+    /// connection too: the alternative is a host that dropped a message it could
+    /// not apply and kept running with a layout it never made.
+    ///
+    /// # Errors
+    ///
+    /// [`ServeError::Io`] when the socket breaks; every protocol-level failure is
+    /// returned as a [`Served`] outcome, because "the core sent something wrong"
+    /// is a fact the caller reports, not an I/O error.
+    pub async fn serve_with_notifications<H, N>(
+        self,
+        mut handler: H,
+        mut on_event: N,
+    ) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+        N: FnMut(EventName, Value) -> Result<(), ErrorBody>,
     {
         let Self {
             mut connection,
@@ -200,6 +261,24 @@ impl Accepted {
                     }
                     if method == Method::Quit {
                         return Ok(Served::Quit);
+                    }
+                }
+                Ok(Message::Event { name, payload }) => {
+                    if name.direction() != EventDirection::CoreToHost {
+                        return Ok(Served::Rejected {
+                            reason: format!(
+                                "the core sent {name}, which the protocol declares {}",
+                                name.direction()
+                            ),
+                        });
+                    }
+                    if let Err(refusal) = on_event(name, payload) {
+                        return Ok(Served::Rejected {
+                            reason: format!(
+                                "the host could not apply the core's {name}: {}",
+                                refusal.message
+                            ),
+                        });
                     }
                 }
                 Ok(other) => {

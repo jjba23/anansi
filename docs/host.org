@@ -79,12 +79,13 @@ documentation map in the README says which file holds which section.
 - Requests carry ids and may time out; a method that takes no parameters still
   carries =params=, an empty object, so a peer never has to read an absent field
   as "defaults".  Events carry no id and are either coalescible (title, URL,
-  load progress) or reliable (download, permission, crash), and an event's
-  *direction* is part of its declaration: v0's event table holds the
-  host -> core view events (=view.load-changed=, =view.title-changed=,
-  =view.url-changed=), while the core -> host notifications (=tree.append=,
-  =view.suspend=, =view.show=) join the same table with the task that first
-  sends them.
+  load progress, a view's rectangle or focus) or reliable (download,
+  permission, crash), and an event's *direction* is part of its declaration:
+  v0's event table holds the host -> core view events (=view.load-changed=,
+  =view.title-changed=, =view.url-changed=), while the core -> host
+  notifications (=tree.append=, =view.suspend=, =view.show=, =view.focus=) join
+  the same table with the task that first sends them.  A receiver refuses an
+  event sent the wrong way instead of applying it backwards.
 - The core can request a state snapshot at any time; after a reconnect the
   host asks for a state diff.
 - Tree traffic is delta-first: the core sends =tree.append= nodes and the host
@@ -116,6 +117,7 @@ host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
 host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://example.org/x","disposition":"foreground"}
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
+core -> host   {"event":"view.focus","view":"v9","focused":true}
 #+end_example
 
 Two shapes in that transcript are worth reading twice.  A command's own

@@ -72,8 +72,8 @@ pub mod transport;
 
 pub use client::{Client, ClientError};
 pub use codec::{
-    DecodeError, ErrorBody, ErrorKind, EventName, MAX_LINE_BYTES, Message, Method, candidate_id,
-    decode_line, encode,
+    DecodeError, ErrorBody, ErrorKind, EventDirection, EventName, MAX_LINE_BYTES, Message, Method,
+    candidate_id, decode_line, encode,
 };
 pub use server::{Outgoing, ServeError, Served, Server};
 pub use transport::{
@@ -110,18 +110,20 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// one commit; a test fails until the first two agree.
 pub const METHODS: &[&str] = &["view.create", "view.command", "view.destroy", "quit"];
 
-/// Every event the host may send, in the order the schema lists them.
+/// Every event in the protocol, in the order the schema lists them.
 ///
-/// All three are coalescible, as the schema records per event: the host may drop
+/// All five are coalescible, as the schema records per event: the sender may drop
 /// an undelivered one in favour of a newer one of the same kind for the same
-/// view, since only the latest title, URL or load state is meaningful.  Reliable
-/// events, which may never be dropped, arrive with the milestones that need them;
-/// an event name outside this list is a malformed message, not something a
-/// receiver is expected to skip.
+/// view, since only the latest title, URL, load state, rectangle or focus answer
+/// is meaningful.  Three travel host to core and two core to host
+/// ([`EventDirection`](crate::EventDirection)); an event name outside this list is
+/// a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
     "view.title-changed",
     "view.url-changed",
+    "view.show",
+    "view.focus",
 ];
 
 /// Why a request can fail, as the small closed vocabulary the core switches on.

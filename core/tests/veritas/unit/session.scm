@@ -32,6 +32,15 @@
 ;; is what makes the two fixtures worth having: one proves the protocol, the
 ;; other proves the asking.
 ;;
+;; M1-01 is the *done when* of its own milestone: "C-x 2 shows two engine views,
+;; focus moves between them, and a resize message reaches both engines".  Those
+;; three claims are proved at the end of this file against a *scripted* host -- a
+;; request procedure that mints a fresh view handle per `view.create` and a send
+;; recorder -- with no socket, no display and no engine.  The key is pressed the
+;; way the browser presses it (`keymap-ref' on the emacs scheme, then
+;; `session-dispatch' on the name it answers), so a binding that named nothing
+;; would fail here rather than in the host's routing table.
+;;
 ;; Two rules of the fixture are inherited from the IPC spec and are not optional.
 ;; Every wait is bounded by a number, because a test that can hang is worse than
 ;; one that fails.  And every bracket around a thread or a socket is
@@ -47,7 +56,9 @@
   #:use-module (navigisto ipc)
   #:use-module (navigisto buffer)
   #:use-module (navigisto window)
+  #:use-module (navigisto frame)
   #:use-module (navigisto command)
+  #:use-module (navigisto keys)
   #:use-module (navigisto session)
   #:use-module (json)
   #:use-module (ice-9 rdelim)
@@ -178,6 +189,12 @@
   (filter (lambda (message) (and (list? message) (assoc "method" message)))
           (reverse (vector-ref log 0))))
 
+;; The events in LOG, oldest first: the messages the core *sent*, which carry an
+;; event name and no id.  M1-01's `view.show' and `view.focus' are these.
+(define (logged-events log)
+  (filter (lambda (message) (and (list? message) (assoc "event" message)))
+          (reverse (vector-ref log 0))))
+
 ;; The method, id and parameters of each request, oldest first, as three lists.
 (define (methods requests)
   (map (lambda (request) (assoc-ref request "method")) requests))
@@ -202,16 +219,22 @@
                           (list (cons "view" %view))
                           '())))))
 
-;; Read a request, record it, answer it, and keep doing that until the core goes
-;; away.  The recording happens before the answer, so the log is complete by the
-;; time the core's request returns -- which is what lets a test read the log
-;; without waiting for anything.
+;; Read a message, record it, answer it *when it is a request*, and keep doing that
+;; until the core goes away.  The recording happens before the answer, so the log
+;; is complete by the time the core's request returns -- which is what lets a test
+;; read the log without waiting for anything.
+;;
+;; An event the core sends (`view.show', `view.focus') is recorded and *not*
+;; answered: it has no id and no reply, and a fake host that answered one would be
+;; a host the protocol does not describe (the core would read the reply as an
+;; answer to a request nobody made).
 (define (serve-browser port log)
   (let loop ()
-    (let ((request (read-message port)))
-      (when request
-        (log! log request)
-        (write-message port (answer-for request))
+    (let ((message (read-message port)))
+      (when message
+        (log! log message)
+        (when (assoc "method" message)
+          (write-message port (answer-for message)))
         (loop)))))
 
 ;; Answer hello with hello-ack, then hand the connection to SERVE.  The token
@@ -275,7 +298,7 @@
      (lambda () (ipc-close connection)))))
 
 ;; The session `main' builds: the real commands, asking the host through the real
-;; transport over CONNECTION.  The two procedures are the whole of the session's
+;; transport over CONNECTION.  The three procedures are the whole of the session's
 ;; host access -- `(navigisto session)' does not import the transport, so that the
 ;; stable API can be loaded without a socket -- and handing over the real ones is
 ;; what makes the transcript below a transcript.
@@ -283,11 +306,13 @@
   (make-session
    #:request (lambda (method parameters)
                (ipc-request connection method parameters #:timeout %generous))
+   #:send (lambda (message) (ipc-send connection message))
    #:close (lambda () (ipc-close connection))))
 
 ;; A session whose host never answers and never closes: for the properties that
-;; are about dispatch and refusal and never send anything.  A request through it
-;; is an error, so a property that accidentally sends one says so.
+;; are about dispatch and refusal and never send anything.  It has no `#:send'
+;; either, which is why it is also the fixture the no-send refusals use.  A request
+;; through it is an error, so a property that accidentally sends one says so.
 (define (quiet-session)
   (make-session #:request (lambda (method parameters)
                             (error "the quiet session was asked to talk: ~a" method))
@@ -338,14 +363,103 @@
       (vector-set! script 1 (cdr answers))
       (car answers))))
 
-;; A session over the recording host, with a scripted prompt.  This is the
-;; in-process counterpart of the socket fixture above: enough to prove the `M-x'
-;; path -- name, question, dispatch -- without a transport, while the transcript
-;; proves the same commands against the real one.
+;; A session over the recording host, with a scripted prompt and a recorder for the
+;; events it sends.  This is the in-process counterpart of the socket fixture
+;; above: enough to prove the `M-x' path -- name, question, dispatch -- without a
+;; transport, while the transcript proves the same commands against the real one.
 (define (scripted-session recorded script)
   (make-session #:request (recording-request recorded)
                 #:close (lambda () #t)
-                #:prompt (scripted-prompt script)))
+                #:prompt (scripted-prompt script)
+                #:send (lambda (message) #t)))
+
+;; ====== The M1-01 conversation, with no socket either ======
+
+;; One scripted core-to-host conversation: the requests it made (oldest first in
+;; `conversation-requests'), the events it sent (`conversation-sent'), and how many
+;; views the fake host has minted.  One vector, so the closures can extend it
+;; without either of them rebinding a variable.
+(define (make-conversation)
+  (vector '() '() 0))
+
+(define (conversation-requests conversation)
+  (reverse (vector-ref conversation 0)))
+
+(define (conversation-sent conversation)
+  (reverse (vector-ref conversation 1)))
+
+;; The requests made, as @code(@var{method} . @var{params})} pairs.
+(define (conversation-methods conversation)
+  (map car (conversation-requests conversation)))
+
+;; The @code{view.command} requests, as @code(@var{view} @var{command})} pairs,
+;; so a property can say which view was told to do what without reading a nested
+;; association list.
+(define (conversation-commands conversation)
+  (map (lambda (request)
+         (let ((params (cdr request)))
+           (list (assoc-ref params "view") (assoc-ref params "command"))))
+       (filter (lambda (request) (equal? "view.command" (car request)))
+               (conversation-requests conversation))))
+
+;; The events sent, by name: `view.show' and `view.focus' for M1-01.
+(define (conversation-events conversation name)
+  (filter (lambda (message) (equal? name (assoc-ref message "event")))
+          (conversation-sent conversation)))
+
+;; Forget what was sent, so that a property can assert on one command's messages
+;; without subtracting the ones the scenario needed to get there.
+(define (forget-sent! conversation)
+  (vector-set! conversation 1 '()))
+
+;; The `view.show' events as @code(@var{view} @var{rect})} pairs, in the order the
+;; host read them, with the rectangle as a plain list so a property can spell it.
+(define (shows conversation)
+  (map (lambda (message)
+         (list (assoc-ref message "view")
+               (vector->list (assoc-ref message "rect"))))
+       (conversation-events conversation "view.show")))
+
+;; The `view.focus' events as @code(@var{view} @var{focused})} pairs.
+(define (focuses conversation)
+  (map (lambda (message)
+         (list (assoc-ref message "view") (assoc-ref message "focused")))
+       (conversation-events conversation "view.focus")))
+
+;; The host side of an M1-01 session: it writes the request down and answers
+;; `view.create' with a *fresh* handle per call -- v1, v2, ... -- because the whole
+;; point of two panes on one buffer is that each gets its own view.
+(define (conversation-request conversation)
+  (lambda (method parameters)
+    (vector-set! conversation 0
+                 (cons (cons method parameters) (vector-ref conversation 0)))
+    (if (equal? "view.create" method)
+      (let ((number (+ 1 (vector-ref conversation 2))))
+        (vector-set! conversation 2 number)
+        (list (cons "view" (format #f "v~a" number))))
+      '())))
+
+;; The `#:send' capability of the same session: it records the message and answers
+;; nothing, exactly as `ipc-send' does.
+(define (conversation-send conversation)
+  (lambda (message)
+    (vector-set! conversation 1 (cons message (vector-ref conversation 1)))))
+
+;; A session over that scripted host.
+(define (conversation-session conversation)
+  (make-session #:request (conversation-request conversation)
+                #:close (lambda () #t)
+                #:send (conversation-send conversation)))
+
+;; Press a key the way the browser does: the emacs keymap says which command a
+;; sequence runs and the session dispatches it by name.  A binding that named a
+;; command nobody registered fails here, and calling the command procedure directly
+;; would prove nothing about the binding.
+(define (press session keymap sequence)
+  (let ((name (keymap-ref keymap sequence)))
+    (unless name
+      (error "the emacs keymap binds no command to" sequence))
+    (session-dispatch session name '())))
 
 ;; A command's implementation for the properties that register one and never run
 ;; it.  It answers what it was given, so a property that accidentally dispatches
@@ -359,6 +473,10 @@
 ;; every message the host received and every fact the buffer ended up with.
 ;; The order of the calls is the order of the transcript, and the log is read
 ;; after both because both have returned by then.
+;;
+;; "Every message" means the events too: M1-01 has the core telling the host where
+;; the view sits, so the log is split into the requests (`logged-requests') and the
+;; events (`logged-events') and both are returned.
 (define (open-and-quit-run)
   (call-with-host
    serve-browser
@@ -371,11 +489,13 @@
                (window (session-window session)))
           (session-dispatch session 'quit '())
           (let* ((requests (logged-requests log))
+                 (events (logged-events log))
                  (after (caught
                          (lambda ()
                            (ipc-request connection "quit" '() #:timeout %deadline)))))
             (list (cons "requests" requests)
-                  (cons "buffer-view" (buffer-view opened))
+                  (cons "events" events)
+                  (cons "window-view" (window-view window))
                   (cons "buffer-id" (buffer-id opened))
                   (cons "buffer-url" (buffer-url opened))
                   (cons "buffer-load-state" (buffer-load-state opened))
@@ -438,11 +558,32 @@
         (assert-equal #:expect '()
           #:got (params requests 2)
           #:name "quit takes an empty params object, not an absent one")))
-    (test "the handle the host answered with lands in the buffer, and the buffer is current"
+    (test "open-url tells the host where the view sits, and that it has focus"
+      (let* ((run (open-and-quit-run))
+             (events (assoc-ref run "events")))
+        (assert-length #:expect 2
+          #:got events
+          #:name "one navigation of one pane sends one view.show and one view.focus")
+        (assert-equal #:expect "view.show"
+          #:got (assoc-ref (car events) "event")
+          #:name "the message is the event the core sends, not a request")
+        (assert-equal #:expect %view
+          #:got (assoc-ref (car events) "view")
+          #:name "it names the handle the host answered with")
+        (assert-equal #:expect '#(0 0 1280 800)
+          #:got (assoc-ref (car events) "rect")
+          #:name "and the rectangle of the one pane, which is the whole frame")
+        (assert-equal #:expect "view.focus"
+          #:got (assoc-ref (cadr events) "event")
+          #:name "the pane is then told it has the keyboard, before the page is asked for")
+        (assert-equal #:expect #t
+          #:got (assoc-ref (cadr events) "focused")
+          #:name "the first view is the focused one, because its window is")))
+    (test "the handle the host answered with is the window's, and the buffer is current"
       (let ((run (open-and-quit-run)))
         (assert-equal #:expect %view
-          #:got (assoc-ref run "buffer-view")
-          #:name "the buffer holds the view handle the host answered with")
+          #:got (assoc-ref run "window-view")
+          #:name "the pane holds the view handle the host answered with")
         (assert-equal #:expect "b1"
           #:got (assoc-ref run "buffer-id")
           #:name "the buffer's id is the one view.create named")
@@ -489,33 +630,46 @@
         (assert-equal #:expect "https://example.org/second"
           #:got (assoc-ref run "url")
           #:name "and the buffer's URL is the one it was last asked for")))
-    (test "the registry the session owns enumerates both commands, documented"
+    (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url quit)
+        (assert-equal #:expect '(open-url quit split-window-below split-window-right
+                                          other-window)
           #:got (map command-name commands)
-          #:name "both commands are enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) ())
+          #:name "every command is enumerated, which is what M-x will read")
+        (assert-equal #:expect '((url) () () () ())
           #:got (map command-arguments commands)
-          #:name "one takes a URL and the other takes nothing")
+          #:name "one takes a URL and the four layout commands take nothing")
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))
                             commands)
           #:name "every command of the core has a docstring")
+        (assert-true (every (lambda (command)
+                              (list? (command-interactive-spec command)))
+                            commands)
+          #:name "and every one of them is reachable from M-x, none asks nothing")
         (assert-true (eq? (session-command session 'quit)
                           (command-registry-ref (session-registry session) 'quit))
           #:name "the session's lookup is the registry's lookup")))
-    (test "a session starts with no buffer and no window"
+    (test "a session starts with one frame holding one empty window"
       (let ((session (quiet-session)))
         (assert-true (session? session)
           #:name "make-session returns a session")
         (assert-equal #:expect #f
           #:got (session-buffer session)
           #:name "nothing has been opened yet")
+        (assert-true (frame-record? (session-frame session))
+          #:name "and a frame is what a session lays a page out in")
+        (assert-length #:expect 1
+          #:got (frame-windows (session-frame session))
+          #:name "the frame starts with the one pane the first URL opens in")
         (assert-equal #:expect #f
-          #:got (session-window session)
-          #:name "and so there is no window either")))
+          #:got (window-buffer (session-window session))
+          #:name "which is showing nothing yet")
+        (assert-true (eq? (frame-focus (session-frame session))
+                          (session-window session))
+          #:name "session-window is the frame's focused window, not a second copy")))
     (test "a command is reached by name, and the name and the arity are checked"
       (let ((session (quiet-session)))
         (assert-matches #:pattern (make-regexp "no command named")
@@ -602,7 +756,149 @@
                (lambda () (make-session #:request (lambda (method parameters) '())
                                         #:close (lambda () #t)
                                         #:prompt "read a URL")))
-        #:name "a prompt capability that is not a procedure is refused by make-session"))))
+        #:name "a prompt capability that is not a procedure is refused by make-session"))
+    (test "a send capability that is not a procedure is refused by make-session"
+      (assert-matches #:pattern (make-regexp "send is a procedure")
+        #:got (session-refusal-message
+               (lambda () (make-session #:request (lambda (method parameters) '())
+                                        #:close (lambda () #t)
+                                        #:send "view.show")))
+        #:name "the session says what #:send is called with instead of failing later"))
+    (test "C-x 2 shows two engine views, one pane each, on the same buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-sent! conversation)
+        (press session keymap "C-x 2")
+        (let* ((requests (conversation-requests conversation))
+               (creates (filter (lambda (request)
+                                  (equal? "view.create" (car request)))
+                                requests))
+               (windows (frame-windows (session-frame session))))
+          (assert-length #:expect 2
+            #:got windows
+            #:name "C-x 2 leaves two panes in the frame")
+          (assert-length #:expect 2
+            #:got creates
+            #:name "and one view.create per pane, because a view belongs to a pane")
+          (assert-equal #:expect (list "b1" "b1")
+            #:got (map (lambda (request) (assoc-ref (cdr request) "buffer"))
+                       creates)
+            #:name "both panes ask for a view of the same buffer")
+          (assert-equal #:expect (list "v1" "v2")
+            #:got (map window-view windows)
+            #:name "each pane ended up with its own handle, one per view.create")
+          (assert-equal #:expect (list "v2" "navigate")
+            #:got (car (reverse (conversation-commands conversation)))
+            #:name "the new pane is navigated to the page its buffer is on")
+          (assert-equal #:expect (list (list "v1" (list 0 0 1280 400))
+                                       (list "v2" (list 0 400 1280 400)))
+            #:got (shows conversation)
+            #:name "both views are shown, with the rectangle the split gave them")
+          (assert-equal #:expect (list (list "v1" #t) (list "v2" #f))
+            #:got (focuses conversation)
+            #:name "and both are told who has the keyboard: the original, not the new")
+          (assert-true (eq? (car windows) (session-window session))
+            #:name "C-x 2 keeps focus where it was, as Emacs does"))))
+    (test "C-x 3 shows two panes side by side"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-sent! conversation)
+        (press session keymap "C-x 3")
+        (assert-equal #:expect (list (list "v1" (list 0 0 640 800))
+                                     (list "v2" (list 640 0 640 800)))
+          #:got (shows conversation)
+          #:name "the two views are placed left and right of each other")
+        (assert-equal #:expect '("v1" "v2")
+          #:got (map window-view (frame-windows (session-frame session)))
+          #:name "and each pane has its own view")))
+    (test "C-x o moves focus and tells the host both ways"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let ((original (session-window session))
+              (new (second (frame-windows (session-frame session)))))
+          (forget-sent! conversation)
+          (press session keymap "C-x o")
+          (assert-equal #:expect (list (list "v1" #f) (list "v2" #t))
+            #:got (focuses conversation)
+            #:name "the pane that lost focus is told #f, and the new one #t")
+          (assert-length #:expect 0
+            #:got (shows conversation)
+            #:name "moving focus moves no pane, so no view.show is sent")
+          (assert-true (eq? new (session-window session))
+            #:name "and the session's window is the one focus moved to")
+          (assert-equal #:expect #f
+            #:got (window-focus? original)
+            #:name "with the window it left unfocused"))))
+    (test "a resize reaches both engines"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (forget-sent! conversation)
+        (resize-frame! session 1280 1000)
+        (assert-equal #:expect (cons 1280 1000)
+          #:got (frame-size (session-frame session))
+          #:name "the frame remembers the size the host's window manager gave it")
+        (assert-equal #:expect (list (list "v1" (list 0 0 1280 500))
+                                     (list "v2" (list 0 500 1280 500)))
+          #:got (shows conversation)
+          #:name "one view.show per view, with the new rectangle of each pane")
+        (assert-length #:expect 0
+          #:got (focuses conversation)
+          #:name "a resize is not a focus change, so no view.focus is sent")))
+    (test "a core with no #:send refuses a split by name, before anything else"
+      (let* ((recorded (make-requests))
+             (session (make-session #:request (recording-request recorded)
+                                    #:close (lambda () #t))))
+        (assert-matches #:pattern (make-regexp "split-window-below")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'split-window-below '())))
+          #:name "the refusal names the command that could not be run")
+        (assert-matches #:pattern (make-regexp "view.show")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'split-window-below '())))
+          #:name "and the event the core has no way to send")
+        (assert-matches #:pattern (make-regexp "no way to send")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'split-window-right '())))
+          #:name "the same refusal for the other split")
+        (assert-matches #:pattern (make-regexp "no way to send")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'other-window '())))
+          #:name "and for moving focus, which is also something the host is told")
+        (assert-matches #:pattern (make-regexp "open-url")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'open-url (list %url))))
+          #:name (string-append "opening a URL needs the same capability: a view "
+                                "nobody was told about cannot be seen"))
+        (assert-length #:expect 0
+          #:got (recorded-requests recorded)
+          #:name "nothing was asked of the host, because the refusal comes first")))
+    (test "a split with nothing to split is refused by name"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (assert-matches #:pattern (make-regexp "split-window-right")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'split-window-right '())))
+          #:name "the refusal names the command")
+        (assert-matches #:pattern (make-regexp "nothing to split yet")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'split-window-right '())))
+          #:name "and says why: the focused pane shows no buffer")
+        (assert-length #:expect 1
+          #:got (frame-windows (session-frame session))
+          #:name "so the frame is left with the one pane it had")
+        (assert-length #:expect 0
+          #:got (conversation-requests conversation)
+          #:name "and the host was asked nothing")))))
 
 (define (spec)
   (veritas-run session-suite))

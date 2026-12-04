@@ -15,8 +15,10 @@
 ;; the command registry, and the session with its two commands; M1-02 widened it
 ;; again, deliberately and by name, with the interactive spec, completion,
 ;; `describe-command', the docs gate's findings and `call-interactively'; M1-03
-;; added the chord grammar, the keymaps, the two schemes and `describe-key'.  The
-;; expected list below is therefore what those tasks promise and nothing more --
+;; added the chord grammar, the keymaps, the two schemes and `describe-key'; M1-01
+;; moved the engine view handle from the buffer to the window and added the frame,
+;; its layout procedures and the three commands that split a pane and move focus.
+;; The expected list below is therefore what those tasks promise and nothing more --
 ;; the four gates of M0-01 are unchanged, and the fourth one is what makes
 ;; "widen it on purpose" a rule instead of a hope.
 ;;
@@ -74,19 +76,26 @@ the set, not the walk."
                              name)
                            (module-public-interface module))))
 
-;; What M0-07 and M1-02 say the surface is, grouped the way the module's own
-;; commentary groups it.  The list is written in the order a reader thinks about
-;; it and sorted before it is compared, because the comparison is about the *set*
-;; of names and a test that also pinned the order would fail on a reordering that
-;; promises nothing.
+;; What M0-07, M1-01, M1-02 and M1-03 say the surface is, grouped the way the
+;; module's own commentary groups it.  The list is written in the order a reader
+;; thinks about it and sorted before it is compared, because the comparison is
+;; about the *set* of names and a test that also pinned the order would fail on a
+;; reordering that promises nothing.
 (define %expected-exports
   '(
     ;; M0-01: the version of the checkout.
     navigisto-version
-    ;; M0-07: what is being shown.
+    ;; M0-07: what is being shown; M1-01 moved the engine view out of the buffer
+    ;; and onto the window, because one buffer may be shown in several panes.
     make-buffer buffer? buffer-id buffer-url buffer-title buffer-load-state
-    buffer-engine buffer-view buffer-variables buffer-visit-cursor
+    buffer-engine buffer-variables buffer-visit-cursor
     make-window window? window-buffer window-focus? window-scroll
+    window-view set-window-view!
+    ;; M1-01: the layout -- the frame, the windows it arranges, its focus, its
+    ;; two splits, its rectangles and the mode line of one pane.
+    make-frame frame-record? frame-size frame-windows frame-focus frame-focus-window!
+    frame-other-window! frame-split-below! frame-split-right! set-frame-size!
+    frame-layout frame-mode-line
     ;; M0-07: how a user-visible behaviour is named, described and reached.
     define-command command? command-name command-arguments command-documentation
     command-registry? command-registry-ref command-registry-commands
@@ -96,9 +105,11 @@ the set, not the walk."
     command-documentation-findings describe-command
     argument-kinds argument-kind-prompt argument-value-valid?
     ;; M0-07: the state those commands act on, and the two commands M0 has;
-    ;; M1-02: the M-x verb that asks for their arguments first.
-    make-session session? session-buffer session-window session-command
-    session-dispatch call-interactively open-url quit-session
+    ;; M1-02: the M-x verb that asks for their arguments first; M1-01: the frame
+    ;; the session lays out, the three layout commands and the resize.
+    make-session session? session-buffer session-window session-frame
+    session-command session-dispatch call-interactively open-url quit-session
+    split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.
     parse-key-sequence key-sequence->string make-keymap keymap? keymap-name
