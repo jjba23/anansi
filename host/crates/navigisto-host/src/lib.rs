@@ -53,6 +53,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![forbid(unsafe_code)]
 
+pub mod bakeoff;
 pub mod browser;
 pub mod cli;
 pub mod launcher;

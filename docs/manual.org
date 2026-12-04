@@ -78,6 +78,7 @@ vendoring, no sandbox escape hatch — is [[file:adr/041-cef-distribution.md][AD
 | =maak build= | =cargo build --workspace --locked= | no | no |
 | =maak unit= | both test suites | no | no |
 | =maak bench= | the walking-skeleton benchmark artifact | no | no |
+| =maak bakeoff= | both display backends measured; writes ADR-034's artifact | no | no |
 
 ** =maak demo= — the pipeline, no browser
 

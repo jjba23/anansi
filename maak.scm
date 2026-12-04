@@ -13,6 +13,7 @@
 ;;   maak build     the gate's fourth step on its own
 ;;   maak unit      the gate's fifth step on its own
 ;;   maak demo      the pipeline, run once end to end with the scripted double
+;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -44,7 +45,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bench browse build cef ci demo docs fmt fmt-check lint unit)
+  #:export (bakeoff bench browse build cef ci demo docs fmt fmt-check lint unit)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -431,6 +432,24 @@ a passing test."
                      (string-append "NAVIGISTO_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
                      (string-append "NAVIGISTO_OPEN_URL=" %cef-demo-url))
          #:verbose? #t)))
+
+(define (bakeoff)
+  "Measure `native' against `texture' and write M0-11's artifact.
+
+Both display backends are driven through the same workload -- attach, 300
+presents, 300 forwarded keys, 300 wheel events -- by the scripted double, and the
+artifact carries each seam's cost, the two capability sets side by side, and the
+tree's own size.  ADR-034 is where the numbers and the chosen default are read
+together; this task is how they are produced, reproducibly and without an engine.
+
+Not part of `ci': a measurement is a report, not a gate, and a gate that timed
+things would fail on a busy machine.  The binary step comes first because the
+example is what writes the artifact, and `maak ci' still proves the module's own
+unit tests."
+  (run (list "cargo" "build" "--locked" "--examples" "-p" "navigisto-host")
+       #:verbose? #t)
+  (run (list "cargo" "run" "--locked" "--example" "bakeoff" "-p" "navigisto-host")
+       #:verbose? #t))
 
 (define (ci)
   "The gate a change passes: formatted, linted, documented, built, and green.

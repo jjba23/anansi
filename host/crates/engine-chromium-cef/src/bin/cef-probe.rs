@@ -55,6 +55,9 @@ fn run() -> i32 {
     let mut report = Report {
         failures: Vec::new(),
     };
+    // M0-11's engine-side numbers, gathered here so ADR-034 can quote a
+    // measurement instead of an impression.
+    let mut video: Option<(f64, f64)> = None;
 
     let mut engine = match ChromiumEngine::new() {
         Ok(engine) => engine,
@@ -105,6 +108,7 @@ fn run() -> i32 {
         "the view takes focus",
         engine.focus(view, true).map_err(|error| error.to_string()),
     );
+    let navigation_started = Instant::now();
     report.check(
         "a real page is asked for",
         engine
@@ -113,6 +117,7 @@ fn run() -> i32 {
     );
 
     let events = wait_for_load(&mut engine);
+    let load_ms = navigation_started.elapsed().as_secs_f64() * 1000.0;
     report.check(
         "the load reports it started",
         has_load_state(&events, LoadState::Started),
@@ -150,9 +155,12 @@ fn run() -> i32 {
             }),
     );
 
+    let frame_started = Instant::now();
+    let first_frame = wait_for_frame(&mut engine, view, rect, scale);
+    let first_frame_ms = frame_started.elapsed().as_secs_f64() * 1000.0;
     report.check(
         "a frame of the view's size arrives",
-        match wait_for_frame(&mut engine, view, rect, scale) {
+        match first_frame {
             Some(frame) if frame.size() == Size::new(800, 600) => Ok(()),
             Some(frame) => Err(format!("the frame is {}", frame.size())),
             None => Err("no frame within the deadline".to_owned()),
@@ -200,23 +208,27 @@ fn run() -> i32 {
             .ime(view, &ImeEvent::commit("\u{3053}\u{3093}"))
             .map_err(|error| error.to_string()),
     );
-    // Let the message loop deliver the input before asking the page about it.
-    let mut late = Vec::new();
-    for _ in 0..20 {
-        engine.drain_events(&mut late);
-        std::thread::sleep(Duration::from_millis(5));
+    let typed_at = Instant::now();
+    // The key-to-page pair: how long the page takes to show the text that was
+    // forwarded, measured by asking the page itself rather than by trusting the
+    // call that delivered it.
+    let mut key_to_page = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        engine.drain_events(&mut Vec::new());
+        if let Ok(answer) = engine.evaluate(view, "document.getElementById('field').value") {
+            if answer.contains("hi") {
+                key_to_page = Some(typed_at.elapsed().as_secs_f64() * 1000.0);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
     report.check(
         "the page shows what was typed into it",
-        engine
-            .evaluate(view, "document.getElementById('field').value")
-            .map_err(|error| error.to_string())
-            .and_then(|answer| {
-                answer
-                    .contains("hi")
-                    .then_some(())
-                    .ok_or_else(|| format!("the field holds {answer:?}"))
-            }),
+        key_to_page
+            .map(|_| ())
+            .ok_or_else(|| "the field never showed the typed text".to_owned()),
     );
     // Video: the page's own decoder, driven through the same engine.
     match video_page() {
@@ -240,20 +252,35 @@ fn run() -> i32 {
                     "(function(){var v=document.getElementById('v');v.muted=true;v.play();return v.readyState})()",
                 )
                 .map_err(|error| error.to_string());
+            let playback_started = Instant::now();
             report.check("the page starts its video", played.map(|_| ()));
+            let played = wait_for_playback(&mut engine, view)
+                .map(|seconds| (seconds, playback_started.elapsed().as_secs_f64()));
             report.check(
                 "the video actually plays",
-                match wait_for_playback(&mut engine, view) {
-                    Some(seconds) => Ok(println!("pass: played {seconds:.2} s")),
+                match played {
+                    Some((seconds, wall)) => Ok(println!(
+                        "pass: played {seconds:.2} s of media in {wall:.2} s of wall time"
+                    )),
                     None => Err("the video never advanced past 0.2 s".to_owned()),
                 },
             );
+            video = played;
         }
     }
 
     report.check(
         "the view is destroyed",
         engine.destroy(view).map_err(|error| error.to_string()),
+    );
+
+    let timing =
+        |value: Option<f64>| value.map_or_else(|| "null".to_owned(), |value| format!("{value:.3}"));
+    println!(
+        "timings: {{\"load_ms\":{load_ms:.3},\"first_frame_ms\":{first_frame_ms:.3},\"key_to_page_ms\":{},\"video_media_s\":{},\"video_wall_s\":{}}}",
+        timing(key_to_page),
+        timing(video.map(|(media, _)| media)),
+        timing(video.map(|(_, wall)| wall))
     );
 
     if report.failures.is_empty() {

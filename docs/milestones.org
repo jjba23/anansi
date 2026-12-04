@@ -81,10 +81,14 @@ numbers recorded.
 10. *M0-10 Performance harness.*  Startup timestamps, key-to-page pair, frame
     histogram, JSON artifact.  Done when =maak bench= writes the artifact and
     the values appear in the PR.
-11. *M0-11 Backend bake-off.*  =native= vs =texture= on Linux: startup, first
-    interactive paint, input latency, scroll/video pacing, CJK IME, packaging
-    size, host LOC.  Done when the numbers and the chosen default per
-    platform are written into ADR-034.
+11. *M0-11 Backend bake-off.*  =native= vs =texture= on Linux under one
+    workload: startup, first paint, input latency, scroll/video pacing, CJK IME,
+    packaging size, host LOC.  The seam harness is =maak bakeoff=
+    (=reports/bakeoff/bakeoff.json=) and the engine numbers come from =maak cef=;
+    the child-view and texture *bodies* are not built, so what is compared is the
+    contract, the capability sets and the platform constraint, and the record
+    says so.  Done when the numbers and the chosen default per platform are
+    written into ADR-034 (=docs/adr/034-view-backend-default.md=).
 
 Exit criteria:
 

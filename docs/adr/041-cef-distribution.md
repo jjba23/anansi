@@ -174,7 +174,8 @@ of it and `maak ci` still needs neither a browser nor a distribution.
 What M0-06 does not settle, and what M0 still needs: the conformance suite has no
 `ChromiumDriver` (it cannot run inside libtest for the thread reason above), the
 serve loop has no event tick — a navigate waits for its load, bounded, and carries
-the events back with the answer, which is a v0 shape and not the final one — there
-is no `view.command` that forwards input end to end, and M0-11's bake-off with
-ADR-034's numbers is untouched.  Those are tasks, and the first two are the next
-ones.
+the events back with the answer, which is a v0 shape and not the final one — and
+there is no `view.command` that forwards input end to end.  The view-backend
+bake-off that was the other open item is decided in ADR-034: OSR (`texture`) is
+the Linux default, measured, and a windowed body is the follow-up that has to
+beat it with numbers.

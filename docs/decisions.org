@@ -40,8 +40,12 @@ documentation map in the README says which file holds which section.
 
 M0 questions must be answered before the architecture is frozen.
 
-1. *CEF on Linux*: is the native child view or OSR composition fast enough
-   (video, scroll, HiDPI) and which is the default per platform?  (ADR-034)
+1. *CEF on Linux*: decided in ADR-034 — the OSR (`texture`) path is the Linux
+   default for 1.0, because it is the only arm that runs unchanged under Wayland
+   and X11, and it owns the damage rectangles and per-view scale the chrome and
+   M1's splits need; a windowed child view can only replace it on numbers.
+   Still open: the windowed body itself, which changes the engine/view seam and
+   needs its own ADR.
 2. *CEF embedding model*: in-process shim or helper process with a shared
    texture, for sandboxing, crash isolation and packaging?
 3. *CEF updates*: cadence, CVE handling, helper-binary and resource shipping.
@@ -123,7 +127,7 @@ surface backend) and ADR-033 (Gecko) are retired, not revisited.
 | ADR-029 | Budgets are per tier and per view backend | accepted | never |
 | ADR-030 | Chromium is required; CEF is the portable embedding, WebView2 an optional Windows path | accepted | M11 spike |
 | ADR-032 | Servo is the experimental open engine; never a release gate | accepted | M12 |
-| ADR-034 | Display backends are native and texture only, with frame for tests; the chosen default is per platform and measured | proposed | M0 bake-off |
+| ADR-034 | Display backends are native and texture only, with frame for tests; the Linux default is `texture` (OSR), measured in =docs/adr/034-view-backend-default.md=, until a windowed CEF body beats it with numbers | accepted | if windowed CEF is built or M7-04 finds an IME gap |
 | ADR-035 | Visits, bookmarks and site outlines are trees; the canonical form is a versioned s-expression and SQLite is a rebuildable index of it | accepted | if 1M-node indexing needs a different store |
 | ADR-036 | =lenkesamler= and =araneola= are consumed as pinned Guile libraries behind =navigisto/internal/*= wrappers; the bookmark file keeps the =lenkesamler= shape byte-compatible | accepted | if a library stops being maintained; the wrapper is the seam |
 | ADR-037 | Background network work (crawl, link check) runs in supervised job processes with their own HTTP client and budgets, never through an engine, the profile or the core loop | accepted | if a job ever needs profile cookies (it must not) |
