@@ -202,7 +202,7 @@ async fn the_handshake_tells_the_handler_who_connected() {
     // own name: the name and version below appear nowhere else in the crate, and
     // the handler echoes them back so the client can check what the host was told.
     const PROBE_NAME: &str = "navigisto-core-probe";
-    const PROBE_VERSION: &str = "0.6.0+peer-probe";
+    const PROBE_VERSION: &str = "0.2.0+peer-probe";
 
     let path = socket_path("peer-identity");
     let endpoint =
@@ -271,7 +271,7 @@ async fn an_accepted_connection_carries_the_peer_and_serves_itself() {
     // The path a host takes when it has something to do at the moment of the
     // handshake -- print who connected -- rather than at the first request.
     const PROBE_NAME: &str = "navigisto-core-accepted";
-    const PROBE_VERSION: &str = "0.6.0+accepted";
+    const PROBE_VERSION: &str = "0.2.0+accepted";
 
     let path = socket_path("peer-accepted");
     let endpoint =
@@ -448,7 +448,7 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
     raw.send(&Message::Hello {
         protocol: 2,
         name: "navigisto-core".to_owned(),
-        version: "0.6.0".to_owned(),
+        version: "0.2.0".to_owned(),
         token: endpoint.token().to_owned(),
     })
     .await
@@ -985,7 +985,7 @@ async fn handshaken_client(endpoint: &Endpoint) -> Connection {
         .send(&Message::Hello {
             protocol: navigisto_ipc::PROTOCOL_VERSION,
             name: "navigisto-ipc-tests".to_owned(),
-            version: "0.6.0".to_owned(),
+            version: "0.2.0".to_owned(),
             token: endpoint.token().to_owned(),
         })
         .await

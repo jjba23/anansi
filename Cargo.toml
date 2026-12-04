@@ -18,10 +18,12 @@ resolver = "3"
 members = ["host/crates/*"]
 
 [workspace.package]
-# The design revision this checkout implements.  README.org is the spec and
-# names its own revision (0.5.x); the first tagged release is 0.6.0 at the end of
-# M0, so the tree says where it is going and `maak release' (M8-05) moves it.
-version = "0.6.0"
+# The version of this checkout, and the only one: the git tag says it too, and a
+# test compares the two rather than keeping a second copy.  The tree is still
+# experimenting, so its tags were reset and this is an experimental snapshot of the
+# walking skeleton -- not the 0.6.0 the release line below once planned for the end
+# of M0.  `maak release' (M8-05) is what will move it.
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

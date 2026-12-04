@@ -35,7 +35,7 @@
 //!
 //! ```text
 //! navigisto-host: listening on /run/user/1000/navigisto/navigisto.sock
-//! navigisto-host: core connected (navigisto-core 0.6.0)
+//! navigisto-host: core connected (navigisto-core 0.2.0)
 //! ```
 //!
 //! They exist because the launcher and the integration tests observe the

@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-chrome"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "gtk4",
  "navigisto-view",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-conformance"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "navigisto-engine-mock",
  "navigisto-view",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-engine-chromium-cef"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "cef",
  "navigisto-view",
@@ -1250,21 +1250,21 @@ dependencies = [
 
 [[package]]
 name = "navigisto-engine-mock"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "navigisto-view",
 ]
 
 [[package]]
 name = "navigisto-guile-safe"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "pkg-config",
 ]
 
 [[package]]
 name = "navigisto-host"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "navigisto-engine-chromium-cef",
  "navigisto-engine-mock",
@@ -1280,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-input"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1288,7 +1288,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-ipc"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "jsonschema",
@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-platform-linux"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1306,14 +1306,14 @@ dependencies = [
 
 [[package]]
 name = "navigisto-view"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "navigisto-ipc",
 ]
 
 [[package]]
 name = "navigisto-view-native"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "navigisto-engine-mock",
  "navigisto-view",
@@ -1322,7 +1322,7 @@ dependencies = [
 
 [[package]]
 name = "navigisto-view-texture"
-version = "0.6.0"
+version = "0.2.0"
 dependencies = [
  "navigisto-engine-mock",
  "navigisto-view",
