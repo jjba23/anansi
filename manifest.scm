@@ -60,6 +60,13 @@
        maak
        sift
 
+       ;; `socat' is not a build dependency: it is what M0-02's done-when asks
+       ;; for, a transcript of a real conversation over the IPC socket, written
+       ;; by a test that runs `socat' against the host.  A machine without it
+       ;; skips that one test with a named reason, so this entry is what makes
+       ;; the pinned environment able to produce the transcript.
+       socat
+
        ;; What the tasks shell out to.
        coreutils
        git

@@ -665,23 +665,30 @@ round-trip under 5 ms, zero hot-path Scheme.
 ** 5.3 IPC
 
 - Transport: private socket in the runtime directory (Unix domain socket, or
-  named pipe/loopback on Windows), mode =0600=, peer-credential check, random
-  handshake token.
-- Encoding: newline-delimited JSON for v0, debuggable with =socat=.  One
-  schema file, =protocol/schema.json= (JSON Schema 2020-12), is the single
-  source of truth for every line that crosses the socket: its method table and
-  event table are the closed lists a message may name, and the =navigisto-ipc=
-  crate mirrors them so the host can be written against names it cannot
-  misspell.  Generating the Rust types and the Scheme readers from the schema is
-  M0-02's work; until it lands, that mirror is kept honest by a test that fails
-  when the schema and the crate disagree in either direction.
-  MessagePack or a shared-memory ring only if measurements demand it.
+  named pipe/loopback on Windows), mode =0600=, and a handshake token of 32
+  random bytes written as 64 lowercase hex characters.  The socket's mode keeps
+  other users out and the token proves the process that connected is the one the
+  launcher started; they are two independent gates on purpose.  Peer-credential
+  verification is the third gate and is *not* in v0: it is a per-OS syscall, so
+  it lands with =platform-linux= (M0-04) beside the runtime-directory path, and
+  until then the mode and the token are what there is.
+- Encoding: newline-delimited JSON for v0, debuggable with =socat=, one message
+  per line and a line bounded to 1 MiB.  One schema file,
+  =protocol/schema.json= (JSON Schema 2020-12), is the single source of truth for
+  every line that crosses the socket: its method table and event table are the
+  closed lists a message may name, and the =navigisto-ipc= crate mirrors them so
+  the host can be written against names it cannot misspell.  Both peers validate
+  the *envelope* as they decode it; the per-method =params= tables are enforced
+  by the conformance corpus and by the handler, because a shipping peer carries
+  no schema validator.  MessagePack or a shared-memory ring only if measurements
+  demand it.
 - Version handshake at connect: =hello= (protocol version, the sender's name and
-  version, and the launcher's random token) answered by =hello-ack= (the
-  protocol version agreed to).  The handshake is its own envelope rather than a
-  request, because it happens before any request may be sent, and rejecting it
-  closes the socket instead of answering an id.  Unknown *fields* are ignored,
-  unknown *methods* are errors; every message is schema-validated and
+  version, and the launcher's token) answered by =hello-ack= (the protocol
+  version agreed to).  The handshake is its own envelope rather than a request,
+  because it happens before any request may be sent, and a refused handshake is
+  not answered at all: there is no id to answer, so the socket is closed and the
+  refusing side reports =unsupported-version= (or a bad token) locally.  Unknown
+  *fields* are ignored, unknown *methods* are errors; every message is
   size-bounded.
 - Requests carry ids and may time out; a method that takes no parameters still
   carries =params=, an empty object, so a peer never has to read an absent field
@@ -733,6 +740,25 @@ not grow the envelope.  And =view.load-changed= carries =state= (=started=,
 =finished= or =failed=) plus the URL, with the engine's own reason in an
 optional =error= when it failed: an engine that fails without saying why still
 failed, and inventing a reason would be worse than reporting none.
+
+*The two processes find each other through the environment the launcher sets.*
+=NAVIGISTO_IPC_SOCKET= is the socket the host binds and the core connects to;
+=NAVIGISTO_IPC_TOKEN= is the token both compare.  The launcher itself reads
+=NAVIGISTO_RUNTIME_DIR= (else =$XDG_RUNTIME_DIR/navigisto=, else a per-run
+directory under the temp dir, created =0700=), =NAVIGISTO_GUILE= (the interpreter
+that runs the core, default =guile=), =NAVIGISTO_CORE_DIR= (its load path,
+default =core=) and =NAVIGISTO_HOST= (the host binary, default the one beside the
+launcher).  In v0 it spawns both, waits for the socket to appear without
+consuming it, and on =SIGINT=/=SIGTERM= it stops both children, removes the socket
+and exits 0; if a child leaves on its own first, the other gets a second to go
+and the launcher exits with that child's code.  The restart policy of
+Section 6.5 belongs to a later task, and until it exists a launcher that cannot
+start its children says which one failed and exits non-zero.
+
+The wire format is not only a document: =cargo test -p navigisto-ipc --test
+socat= drives a real =socat= process through a handshake, a =view.create=, an
+unknown method and a =quit=, and the gate prints the transcript it recorded.  A
+machine without =socat= skips exactly that test and says why.
 
 ** 5.4 Key routing and the compiled keymap
 
@@ -1079,6 +1105,8 @@ core/                       Guile 3 (navigisto-core)
     tab.scm                 tabs, tab groups, the tab forest, unload policy
     job.scm                 supervised background children, progress, cancel
     crawl.scm linkcheck.scm the job-side commands (navigisto crawl|check)
+    core.scm                the program the launcher starts: connect, handshake,
+                            and hand the loop to the modules above
     internal/
       lenkesamler.scm       one wrapper over the lenkesamler modules we consume
       araneola.scm          one wrapper over the araneola modules we consume

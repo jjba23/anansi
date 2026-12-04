@@ -29,14 +29,32 @@
 //! (invariant 2).  That is the whole reason the core is allowed to be
 //! interpreted: a command is human-scale, a frame is not.
 //!
-//! At M0-01 this crate is a skeleton.  It builds, it knows the name it answers
-//! to and the version it was built as, and it deliberately has no module for
-//! IPC, input, engines, views, chrome or store: each of those arrives with its
-//! own milestone task (README.org, Section 11) and brings the interface the
-//! design settled on.  An empty module written now would be an API invented
-//! before the thing that needs it.
+//! # What is here at M0-02, and what is not
+//!
+//! Two modules, one per process the milestone starts:
+//!
+//! - [`serve`] is the `navigisto-host` program's IPC server: bind the socket the
+//!   launcher named, take one core connection, answer `quit` and refuse the view
+//!   methods with the capability they are missing, and print the two lines the
+//!   launcher and the integration tests observe the session through.
+//! - [`launcher`] is the `navigisto` program: a runtime directory, a fresh
+//!   token, the host started with it, the core started after it, and a
+//!   supervision loop that stops both children on SIGINT or SIGTERM and removes
+//!   the socket on the way out.
+//!
+//! Everything else is still absent on purpose.  There is no window, no view
+//! backend, no engine adapter, no input router, no chrome and no store: each
+//! arrives with its own milestone task (README.org, Section 11) and brings the
+//! interface the design settled on.  A module written now would be an API
+//! invented before the thing that needs it, and the refusal this host answers
+//! the view methods with is the honest shape of that absence.
 
+#![deny(missing_docs)]
 #![deny(unsafe_op_in_unsafe_fn)]
+#![forbid(unsafe_code)]
+
+pub mod launcher;
+pub mod serve;
 
 /// The name this side of the browser answers to.
 ///

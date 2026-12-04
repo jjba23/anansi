@@ -1,0 +1,286 @@
+;; navigisto -- the program the launcher starts, spec for `(navigisto core)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The spec of the core's own process: it starts, shakes hands, ends cleanly and
+;; says nothing; and when it cannot start it says why in one sentence and returns
+;; a non-zero code (README.org, Section 6.5).
+;;
+;; `main' is run in this process rather than started as a child, because what the
+;; test has to read is not only the exit code but the sentence: a process that
+;; failed silently and one that failed with a reason return the same kind of
+;; number, and the whole point of the sentence is that they are not the same
+;; *failure*.  The two variables are set and restored in a `dynamic-wind', and
+;; stderr is captured by rebinding `current-error-port', so nothing in this file
+;; can leak into another test.
+;;
+;; Two tests need a host on a socket, and the fixture for it is miniature here:
+;; this file proves that the handshake happens and that the two ways of ending
+;; are clean, while the conversation itself is the spec of `(navigisto ipc)'.
+;; What the *operating system* says about a refused socket is never asserted on:
+;; `strerror' is localised, and a test that pinned an English message would fail
+;; on a Dutch machine for no reason worth fixing.
+
+(define-module (veritas unit core)
+  #:use-module (veritas veritas)
+  #:use-module (navigisto core)
+  #:use-module (json)
+  #:use-module (ice-9 rdelim)
+  #:use-module (ice-9 regex)
+  #:use-module (ice-9 threads)
+  #:export (spec))
+
+;; The name the launcher sets the socket path in.  It is a literal here because
+;; the name *is* the contract, and a test that reached into the module for a
+;; variable would agree with the module even about a misspelling.
+(define %socket-variable
+  "NAVIGISTO_IPC_SOCKET")
+
+;; The name the launcher sets the handshake token in.
+(define %token-variable
+  "NAVIGISTO_IPC_TOKEN")
+
+;; A token of the shape the launcher mints: 64 lowercase hex characters.
+(define %token
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+
+;; One sentence, in the shape every report here has: it names the program that
+;; stopped and ends with a full stop.  A `.` does not match a newline, so a
+;; two-line report cannot match this pattern either.
+(define %sentence-regexp
+  (make-regexp "^navigisto-core stopped: .+[.]$"))
+
+;; ====== The environment ======
+
+;; Set NAME to VALUE in the environment, or remove it when VALUE is `#f'.
+(define (set-unless-false name value)
+  (if value (setenv name value) (unsetenv name)))
+
+;; Call THUNK with the two variables set as given -- `#f' means "not set" -- and
+;; put the environment back afterwards, whatever THUNK did.  The suite runs in
+;; one process, so a leaked variable would change the meaning of the next test.
+(define (with-environment socket-path token thunk)
+  (let ((socket-before (getenv %socket-variable))
+        (token-before (getenv %token-variable)))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (set-unless-false %socket-variable socket-path)
+        (set-unless-false %token-variable token)
+        (thunk))
+      (lambda ()
+        (set-unless-false %socket-variable socket-before)
+        (set-unless-false %token-variable token-before)))))
+
+;; Run the core once and report what it returned and what it said: the exit code
+;; under `code', and the whole of stderr under `stderr'.
+(define (run-main)
+  (let ((port (open-output-string)))
+    (let ((code (parameterize ((current-error-port port)) (main))))
+      (list (cons "code" code) (cons "stderr" (get-output-string port))))))
+
+;; The one line a run wrote, with its trailing newline removed.  A report is one
+;; sentence, so a second line would arrive here as a newline inside the text.
+(define (report-of run)
+  (let* ((text (assoc-ref run "stderr"))
+         (length (string-length text)))
+    (if (and (> length 0) (char=? #\newline (string-ref text (- length 1))))
+      (substring text 0 (- length 1))
+      text)))
+
+;; RUN with PATH recorded beside it, so that a test can look for the path in the
+;; sentence it is checking.
+(define (run-on path run)
+  (append (list (cons "path" path)) run))
+
+;; ====== The socket fixture ======
+
+;; The directory the fixture sockets live in: the environment's temporary
+;; directory when it names one, and @code{/tmp} otherwise.
+(define (temporary-directory)
+  (let ((from-environment (getenv "TMPDIR")))
+    (if (and from-environment (> (string-length from-environment) 0))
+      from-environment
+      "/tmp")))
+
+;; How many sockets this process has asked for, so that two tests never share a
+;; path even when the previous one has not been cleaned up yet.
+(define %sockets
+  0)
+
+;; A socket path nobody else is using, named so that a report can be searched for
+;; it: the pid keeps two suites apart, the nanosecond clock keeps two runs apart,
+;; and the counter keeps two tests in one process apart -- see the same helper in
+;; the IPC spec for why all three are needed rather than a counter alone.
+(define (fresh-socket-path)
+  (set! %sockets (+ %sockets 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now))))
+    (format #f "~a/navigisto-core-~a-~a-~a.sock"
+            (temporary-directory)
+            (getpid)
+            nanoseconds
+            %sockets)))
+
+;; Bind a listening Unix domain socket at PATH, removing a stale file first: a
+;; path left behind by a run that was killed would make `bind' fail with an
+;; address that is already in use.
+(define (listen-at path)
+  (when (file-exists? path) (delete-file path))
+  (let ((listener (socket AF_UNIX SOCK_STREAM 0)))
+    (bind listener AF_UNIX path)
+    (listen listener 8)
+    listener))
+
+;; Read one line from PORT as a message, or @code{#f} at end of file.
+(define (read-message port)
+  (let ((line (read-line port)))
+    (and (not (eof-object? line)) (json->scm (open-input-string line)))))
+
+;; Write MESSAGE to PORT as one line, and make sure it has left.
+(define (write-message port message)
+  (display (scm->json-string message) port)
+  (newline port)
+  (force-output port))
+
+;; Answer the handshake on PORT and then behave as AFTER-ACK says: the two clean
+;; ends differ only in what a host does once the protocol has been agreed.
+(define (greet port after-ack)
+  (let ((hello (read-message port)))
+    (if (and (list? hello) (assoc "hello" hello))
+      (begin
+        (write-message port (list (cons "hello-ack" (list (cons "protocol" 1)))))
+        (after-ack port))
+      (close-port port))))
+
+;; A host that asks the core to quit, then waits for it to go away.
+(define (host-says-quit port)
+  (write-message port (list (cons "event" "quit")))
+  (read-message port))
+
+;; A host that closes the socket as soon as the handshake is done, which is what
+;; a host that is shutting down looks like.
+(define (host-hangs-up port)
+  (close-port port))
+
+;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
+;; the path, and clean up whatever THUNK did.  The thread is not joined: every
+;; host here ends when the core closes the connection, and a join would be a
+;; second way for the suite to hang.
+(define (call-with-host host thunk)
+  (let* ((path (fresh-socket-path))
+         (listener (listen-at path)))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (call-with-new-thread
+         (lambda ()
+           (catch #t
+                  (lambda ()
+                    (let ((port (car (accept listener))))
+                      (greet port host)
+                      (close-port port)))
+                  (lambda (key . arguments) #f))))
+        (thunk path))
+      (lambda ()
+        (catch #t
+               (lambda () (close-port listener))
+               (lambda (key . arguments) #f))
+        (when (file-exists? path) (delete-file path))))))
+
+;; ====== The scenarios ======
+
+;; The core with neither variable set: what a launcher that forgot both looks
+;; like.
+(define (missing-socket-run)
+  (with-environment #f #f run-main))
+
+;; The core with a socket named and no token.
+(define (missing-token-run)
+  (with-environment (fresh-socket-path) #f run-main))
+
+;; The core pointed at a path nobody is listening on.
+(define (refused-socket-run)
+  (let ((path (fresh-socket-path)))
+    (run-on path (with-environment path %token run-main))))
+
+;; The core started against a host that handshakes and then asks it to quit.
+(define (quit-run)
+  (call-with-host host-says-quit
+                  (lambda (path)
+                    (run-on path (with-environment path %token run-main)))))
+
+;; The core started against a host that handshakes and then goes away.
+(define (hang-up-run)
+  (call-with-host host-hangs-up
+                  (lambda (path)
+                    (run-on path (with-environment path %token run-main)))))
+
+;; ====== The suite ======
+
+(define core-suite
+  (suite "the core's own process"
+    (test "without a socket variable the core stops with a sentence naming it"
+      (let* ((run (missing-socket-run))
+             (code (assoc-ref run "code"))
+             (report (report-of run)))
+        (assert-in-range #:min 1
+          #:max 255
+          #:got code
+          #:name "the exit code is a failure code")
+        (assert-matches #:pattern %sentence-regexp
+          #:got report
+          #:name "the report is one sentence that names the program and ends")
+        (assert-matches #:pattern (make-regexp %socket-variable)
+          #:got report
+          #:name "the sentence names the variable that was not set")))
+    (test "without a token variable the core stops with a sentence naming it"
+      (let* ((run (missing-token-run))
+             (report (report-of run)))
+        (assert-in-range #:min 1
+          #:max 255
+          #:got (assoc-ref run "code")
+          #:name "the exit code is a failure code")
+        (assert-matches #:pattern %sentence-regexp
+          #:got report
+          #:name "the report is one sentence that names the program and ends")
+        (assert-matches #:pattern (make-regexp %token-variable)
+          #:got report
+          #:name "the sentence names the variable that was not set")))
+    (test "a socket nobody is listening on is reported, not waited on"
+      (let* ((run (refused-socket-run))
+             (report (report-of run)))
+        (assert-in-range #:min 1
+          #:max 255
+          #:got (assoc-ref run "code")
+          #:name "the exit code is a failure code")
+        (assert-matches #:pattern %sentence-regexp
+          #:got report
+          #:name "the report is one sentence that names the program and ends")
+        (assert-matches #:pattern (make-regexp "not listening")
+          #:got report
+          #:name "the sentence says the host was not listening")
+        (assert-true (and (string-contains report (assoc-ref run "path")) #t)
+          #:name "the sentence names the socket the launcher gave it")))
+    (test "a host that asks the core to quit ends it cleanly and silently"
+      (let* ((run (quit-run))
+             (code (assoc-ref run "code")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the exit code is zero")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a clean end says nothing on stderr")))
+    (test "a host that closes the socket ends the core cleanly"
+      (let* ((run (hang-up-run))
+             (code (assoc-ref run "code")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the exit code is zero")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a host that went away is not a failure to report")))))
+
+(define (spec)
+  (veritas-run core-suite))

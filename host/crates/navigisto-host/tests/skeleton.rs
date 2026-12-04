@@ -99,6 +99,13 @@ fn name_names_a_process() {
 #[test]
 fn the_binary_prints_the_name_and_version_of_the_library() {
     let output = Command::new(env!("CARGO_BIN_EXE_navigisto-host"))
+        // The two IPC variables decide which mode the host runs in, so they are
+        // cleared rather than inherited: a developer whose shell happens to be a
+        // launcher's environment would otherwise make this test try to serve, and
+        // a test whose meaning depends on someone else's environment is not a
+        // test of anything.
+        .env_remove(navigisto_ipc::transport::SOCKET_VARIABLE)
+        .env_remove(navigisto_ipc::transport::TOKEN_VARIABLE)
         .output()
         .expect("cargo builds the binary before it runs its tests");
 

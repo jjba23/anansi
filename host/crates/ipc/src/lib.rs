@@ -19,13 +19,76 @@
 //! than a comment: a method added to one and not the other fails `cargo test`
 //! and therefore `maak ci`.
 //!
+//! # What this crate is (M0-02)
+//!
+//! Four layers, in the order a message meets them:
+//!
+//! - [`codec`]: the pure half.  A [`Message`] to one line and back, with the
+//!   refusals the protocol promises -- an unknown method, an unknown event name,
+//!   an unknown error kind, a missing id, an answer that is neither yes nor no,
+//!   a line over the size bound, a handshake for another protocol.  No I/O, no
+//!   clock, no OS call, so every rule is provable by a function call.
+//! - [`transport`]: the half that touches the operating system, and the only
+//!   one that does.  The socket in the runtime directory, mode 0600, the token
+//!   handshake that closes the connection instead of answering it, and the
+//!   framing that turns a byte stream into lines with a deadline on every wait.
+//!   A completed handshake yields an [`Accepted`]: the connection and the
+//!   [`Peer`] that said hello.
+//! - [`Client`]: request ids, a deadline per request, answers matched by id, and
+//!   the events that arrive while an answer is owed queued rather than lost.
+//! - [`Server`]: one connection, one handler, one answer per request, `malformed`
+//!   for a line that can still be answered and a closed socket for one that
+//!   cannot.  The handler is told the [`Peer`] on every request, and
+//!   [`Accepted::serve`] is the same loop for a connection a caller has already
+//!   accepted itself.
+//!
+//! The host wires the last two together; nothing else in the workspace needs to
+//! know that a socket exists.
+//!
 //! # What this crate deliberately does not do
 //!
-//! There is no codec here -- no reader, no writer, no request ids in flight, no
-//! timeouts, no socket and no handshake.  Those are M0-02, they belong in this
-//! crate, and they are not M0-01's to guess at: what a milestone owes first is a
-//! contract both sides can be built against, and a contract that is only prose
-//! drifts the moment the second process exists.
+//! - *Peer-credential verification.*  Reading the peer's uid is a per-OS syscall
+//!   and belongs to `platform-linux` (M0-04) behind a portable capability, not to
+//!   a transport that has to stay free of OS conditionals.  The socket's mode and
+//!   the handshake token are what v0 has.
+//! - *Events from the host.*  v0's event table is host to core, and the server's
+//!   handler answers requests; the events `tree.append` and `view.show` arrive
+//!   with the task that first sends them (README.org, Section 5.3).
+//! - *Coalescing.*  The schema says which events may be coalesced; deciding to do
+//!   it belongs to the sender, which is the side that knows an event is stale.
+//! - *Restart policy.*  Serving one connection and returning is the whole
+//!   policy-relevant fact here; the launcher decides what happens next
+//!   (README.org, Section 6.5).
+//! - *The Guile side.*  `core/navigisto/ipc.scm` is the core's own reader and
+//!   writer of this same contract, and it is that task's file, not this one's.
+
+#![deny(missing_docs)]
+#![forbid(unsafe_code)]
+
+pub mod client;
+pub mod codec;
+pub mod server;
+pub mod transport;
+
+pub use client::{Client, ClientError};
+pub use codec::{
+    DecodeError, ErrorBody, ErrorKind, EventName, MAX_LINE_BYTES, Message, Method, candidate_id,
+    decode_line, encode,
+};
+pub use server::{ServeError, Served, Server};
+pub use transport::{
+    Accepted, BindError, Connection, Deadline, Endpoint, EndpointError, HandshakeError, Listener,
+    Peer, RecvError, connect, connect_as,
+};
+
+/// The JSON value every message payload is, re-exported at the crate root.
+///
+/// A handler receives its `params` as a [`Value`] and answers with one, so every
+/// caller needs the type in scope.  Re-exporting it means a caller can write
+/// `navigisto_ipc::Value` instead of reaching for `serde_json` just to name a
+/// parameter it already receives -- and it is the same type, so a caller that
+/// does depend on `serde_json` is unaffected.
+pub use serde_json::Value;
 
 /// The version of the IPC protocol this tree speaks.
 ///

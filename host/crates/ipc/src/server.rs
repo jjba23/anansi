@@ -1,0 +1,280 @@
+// navigisto-ipc -- the server side: one connection, one handler, one answer each.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The server: the end of the connection the host owns.
+//!
+//! It is deliberately small, because the host's job is to *dispatch* an IPC
+//! request to whatever in the host answers it, not to grow a second protocol
+//! engine beside the codec.  There are two ways in and they share one loop:
+//!
+//! - [`Server::serve`] accepts the core, handshakes with it and answers it until
+//!   the session ends.  This is the whole host in a few lines.
+//! - [`Accepted::serve`] does the same for a connection that has *already* been
+//!   handshaken through [`Listener::accept`], which is what a host needs when it
+//!   has something to do the moment the core connects -- announcing it, printing
+//!   the peer, sizing a buffer -- rather than at its first request.  Both paths
+//!   run this file's one loop, so there is exactly one implementation of the
+//!   request vocabulary.
+//!
+//! Either way the handler is told *who* connected: every request is handed a
+//! [`Peer`] by reference, so a host can log the peer, branch on it, or refuse a
+//! peer it did not launch, without a handshake of its own and without cloning a
+//! string per request.
+//!
+//! # The three answers a request can get
+//!
+//! 1. The handler answers: `Ok(value)` becomes `{"id":..,"ok":true,"value":..}`,
+//!    `Err(body)` becomes the error envelope.  A method this version does not
+//!    know never reaches the handler; the codec refused it, and the server turns
+//!    that refusal into the protocol's `unknown-method` error, because "I do not
+//!    have that method" is a fact about the *request*, not a failure of the host.
+//! 2. A line the server can frame but not read is answered `malformed` with the
+//!    request's own id, when the line still names one.  Silence would make the
+//!    core wait for its timeout and call a broken message a slow host.
+//! 3. A line the server cannot answer at all -- not JSON, too large, no id --
+//!    closes the connection.  There is nobody to address an answer to, and a
+//!    reply with an invented id would be a lie the core has to defend against.
+//!
+//! # Quit
+//!
+//! `quit` is the one method whose answer is also its shutdown: the host's
+//! handler still runs (the host owns what quitting means), its answer is written
+//! and flushed, and only then does serving return.  The order matters: a socket
+//! closed before the answer would turn the core's last request into a timeout,
+//! which is the one message the core has no way to interpret.
+//!
+//! # One connection
+//!
+//! v0 has exactly one core connection per host, so serving accepts one, serves it
+//! until it ends, and returns.  A host that serves again after a core restart
+//! calls `serve` again with a fresh [`Listener`] or the same one: the listener
+//! already removes a stale socket on bind, so the launcher's restart policy
+//! (README.org, Section 6.5) is a policy decision the host makes, not something
+//! this crate decides for it.
+
+use std::fmt;
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::codec::{ErrorBody, ErrorKind, MAX_LINE_BYTES, Message, Method, candidate_id};
+use crate::transport::{
+    Accepted, BindError, Deadline, Endpoint, HandshakeError, Listener, Peer, RecvError,
+};
+
+/// A listener plus the handshake timeout it will use.
+///
+/// The timeout is a field rather than an argument to [`Server::serve`] because it
+/// belongs to the listener's lifetime, not to one connection: a host configures
+/// it once and the value is the same for every peer that arrives.
+pub struct Server {
+    listener: Listener,
+    handshake_timeout: Duration,
+}
+
+impl Server {
+    /// Serve `listener`, allowing `handshake_timeout` for the handshake.
+    #[must_use]
+    pub fn new(listener: Listener, handshake_timeout: Duration) -> Self {
+        Self {
+            listener,
+            handshake_timeout,
+        }
+    }
+
+    /// Bind the endpoint and serve it, for a host that has nothing to do between
+    /// the two.
+    pub fn bind(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<Self, BindError> {
+        Ok(Self::new(Listener::bind(endpoint)?, handshake_timeout))
+    }
+
+    /// The path the socket is bound to, for a log line or a diagnostic.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        self.listener.path()
+    }
+
+    /// Accept the core, answer its requests, and return when the connection ends.
+    ///
+    /// This is [`Listener::accept`] followed by [`Accepted::serve`].  A host that
+    /// wants to act on the peer at the moment of the handshake rather than at the
+    /// first request calls those two itself; the answers are the same, because it
+    /// is the same loop.
+    pub async fn serve<H>(self, handler: H) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value) -> Result<Value, ErrorBody>,
+    {
+        let accepted = self.listener.accept(self.handshake_timeout).await?;
+        accepted.serve(handler).await
+    }
+}
+
+impl fmt::Debug for Server {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Server")
+            .field("path", &self.listener.path())
+            .field("handshake_timeout", &self.handshake_timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Accepted {
+    /// Answer this connection's requests until it ends.
+    ///
+    /// The handler runs for every request, is called in arrival order, and is the
+    /// only place host policy lives.  It receives the peer for two reasons: the
+    /// host's log line is about who connected, and a host that has more than one
+    /// possible core (a restart, a test double) can tell them apart without
+    /// re-reading the hello.  The reference is the same value for every request,
+    /// so a handler that ignores it pays nothing.
+    ///
+    /// The handler cannot send events: request and answer are the whole of the v0
+    /// server, and the events the host will send (README.org, Section 5.3) arrive
+    /// with the task that first needs them, which will widen this signature
+    /// rather than invent a second one beside it.
+    pub async fn serve<H>(self, mut handler: H) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value) -> Result<Value, ErrorBody>,
+    {
+        let Self {
+            mut connection,
+            peer,
+        } = self;
+
+        loop {
+            match connection.recv(Deadline::never()).await {
+                Ok(Message::Request { id, method, params }) => {
+                    let answer = handler(&peer, method, params);
+                    connection
+                        .send(&Message::Response { id, result: answer })
+                        .await
+                        .map_err(ServeError::Io)?;
+                    if method == Method::Quit {
+                        return Ok(Served::Quit);
+                    }
+                }
+                Ok(other) => {
+                    return Ok(Served::Rejected {
+                        reason: format!(
+                            "the core sent a {} where a request belongs",
+                            other.envelope()
+                        ),
+                    });
+                }
+                Err(RecvError::Decode { error, line }) => {
+                    let Some(id) = candidate_id(&line) else {
+                        return Ok(Served::Rejected {
+                            reason: format!(
+                                "the core sent a line that cannot be answered, because it names no request: {error}"
+                            ),
+                        });
+                    };
+                    connection
+                        .send(&Message::Response {
+                            id,
+                            result: Err(refusal(&error)),
+                        })
+                        .await
+                        .map_err(ServeError::Io)?;
+                }
+                Err(RecvError::Closed) => return Ok(Served::Disconnected),
+                Err(RecvError::TooLarge { len }) => {
+                    return Ok(Served::Rejected {
+                        reason: format!(
+                            "the core sent more than {MAX_LINE_BYTES} bytes ({len} so far) without a newline"
+                        ),
+                    });
+                }
+                Err(RecvError::Io(error)) => return Err(ServeError::Io(error)),
+                Err(RecvError::Timeout) => {
+                    unreachable!("a deadline of never() cannot expire")
+                }
+            }
+        }
+    }
+}
+
+/// How serving ended.
+///
+/// Every variant is a normal outcome the host has to survive, which is why none
+/// of them is an error: the core quitting, the core dying and a core that broke
+/// the protocol badly enough to be disconnected all leave the host with its
+/// window and its views, and the launcher's restart policy decides what happens
+/// next (README.org, Section 6.5).
+#[derive(Debug)]
+pub enum Served {
+    /// The core asked to quit and its answer was written before the socket closed.
+    Quit,
+    /// The core closed the connection without quitting.
+    Disconnected,
+    /// The connection was closed because the core sent something unusable, with
+    /// the sentence a log line wants.
+    Rejected {
+        /// Why the core was disconnected, in plain English.
+        reason: String,
+    },
+}
+
+/// Why serving failed.
+#[derive(Debug)]
+pub enum ServeError {
+    /// The peer never became the core: a bad token, no hello, or a version this
+    /// host does not speak.
+    Handshake(HandshakeError),
+    /// The socket failed while serving.
+    Io(io::Error),
+}
+
+impl fmt::Display for ServeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Handshake(error) => {
+                write!(
+                    formatter,
+                    "the core did not complete the handshake: {error}"
+                )
+            }
+            Self::Io(error) => write!(formatter, "serving failed on the socket: {error}"),
+        }
+    }
+}
+
+impl From<HandshakeError> for ServeError {
+    /// A failed handshake is a failed serving, wrapped.
+    ///
+    /// The conversion exists so that a caller that accepts a connection itself --
+    /// because it wants the peer at the moment of the handshake -- can use `?` in
+    /// a function that returns [`ServeError`] instead of writing the two-step wrap
+    /// by hand, which is the same expression written once here.
+    fn from(error: HandshakeError) -> Self {
+        Self::Handshake(error)
+    }
+}
+
+impl std::error::Error for ServeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Handshake(error) => Some(error),
+            Self::Io(error) => Some(error),
+        }
+    }
+}
+
+/// The error body the host answers a line it could not read with.
+///
+/// The kind comes from the decoder, so an unknown method is answered as
+/// `unknown-method` and everything else as `malformed`; the sentence says what
+/// the host could not do, and the decoder's own words go in the reason, where a
+/// log and a bug report can quote them.
+fn refusal(error: &crate::codec::DecodeError) -> ErrorBody {
+    let message = match error.kind() {
+        ErrorKind::UnknownMethod => "the host does not know that method",
+        _ => "the host could not read the line as a navigisto message",
+    };
+    ErrorBody::new(error.kind(), message).with_reason(error.to_string())
+}

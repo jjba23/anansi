@@ -66,6 +66,65 @@
 (define %scheme-test-type
   "unit")
 
+;; ====== The interpreter that runs the core ======
+
+;; The core's wire protocol is JSON, so the Guile that runs it has to be able to
+;; load `(json)'.  Which Guile that is depends on the machine: a distribution's
+;; interpreter and a Guix profile's interpreter see different module trees, and
+;; the first one on PATH is not always the one with guile-json.  So the
+;; interpreter is chosen by asking it rather than by assuming it, and the choice
+;; travels to the test suites in `NAVIGISTO_GUILE' -- the same variable the
+;; launcher reads when it starts the core (README.org, Section 3.2).
+(define %interpreter-candidates
+  '("guile" "/usr/bin/guile"))
+
+(define (interpreter-can-load-json? program)
+  "Return #t when PROGRAM can load the @code{(json)} library the core needs."
+  (catch #t
+         (lambda ()
+           (let ((null (%make-void-port "w")))
+             (parameterize ((current-output-port null)
+                            (current-error-port null))
+               (zero? (status:exit-val
+                       (system* program "-c" "(use-modules (json))"))))))
+         (lambda arguments #f)))
+
+(define (core-interpreter)
+  "Return the interpreter the core and its tests are run with.
+
+@code{NAVIGISTO_GUILE} wins when it is set, so a machine can name its own
+interpreter; otherwise the candidates are tried in order and the first one that
+can load guile-json is the answer.  A checkout where none of them can is a
+checkout whose core cannot speak the protocol, and saying so here is better than
+letting every suite fail with the same missing-module backtrace."
+  (let loop ((candidates
+              (if (getenv "NAVIGISTO_GUILE")
+                (cons (getenv "NAVIGISTO_GUILE") %interpreter-candidates)
+                %interpreter-candidates)))
+    (cond
+      [(null? candidates)
+       (task-error "no Guile on this machine can load (json)"
+                   #:hint "Install guile-json, or name the interpreter with NAVIGISTO_GUILE.")]
+      [(interpreter-can-load-json? (car candidates)) (car candidates)]
+      [else (loop (cdr candidates))])))
+
+;; Where the IPC suite leaves the `socat' transcript it produced.  M0-02 asks for
+;; that transcript in the test's output, and a passing test's own output is
+;; swallowed by the harness, so the gate prints the file the suite wrote.
+(define %socat-transcript
+  "reports/ipc-socat-transcript.txt")
+
+(define (show-socat-transcript)
+  "Print the transcript the IPC suite wrote, when it wrote one.
+
+The file is removed before the suites run, so what is printed is what *this* run
+recorded: a transcript left over from an earlier run would say the gate had
+proved something it had not.  A suite without `socat' on PATH skips that test
+with a named reason and writes nothing, which is why a missing file is not a
+failure here."
+  (when (file-exists? %socat-transcript)
+    (log-info "~a~%~a" %socat-transcript (read-file %socat-transcript))))
+
 ;; ====== The steps ======
 
 (define (fmt)
@@ -116,23 +175,36 @@ dependency graph nobody reviewed."
   "Run both suites: the Rust tests and the core's Veritas specs.
 
 The Rust suite is `cargo test --workspace --locked', which is every crate's
-unit tests, every integration test and the documentation tests.  The Scheme
-suite is the Veritas runner over `core/tests', run through the `veritas' CLI so
-that the test tree's load path is derived from the scan directory rather than
-spelled out here, with `GUILE_LOAD_PATH' naming the core's own sources.
+unit tests, every integration test and the documentation tests.  It includes the
+tests that start real processes -- the host's serve mode, the launcher with a
+real core beside it, and the `socat' transcript -- so the interpreter those tests
+spawn is named here, as `NAVIGISTO_GUILE', and the checkout's core is on their
+load path.
+
+The Scheme suite is the Veritas runner over `core/tests', run through the
+`veritas' CLI so that the test tree's load path is derived from the scan
+directory rather than spelled out here, with `GUILE_LOAD_PATH' naming the core's
+own sources.
 
 The runner shuffles the files it found and prints the seed, so a red run is
 replayable with `VERITAS_SEED'.  A suite that found no file is not a pass: the
 runner says so, and this task fails on it, because a gate whose tests silently
 disappeared is worse than one that is red."
-  (run (list "cargo" "test" "--workspace" "--locked") #:verbose? #t)
-  (run (list "veritas"
-             "--scan-dir" %scheme-test-scan-dir
-             "--test-top-dir" %scheme-test-top-dir
-             "--test-module" %scheme-test-module
-             "--test-type" %scheme-test-type)
-       #:env (list "GUILE_LOAD_PATH=./core")
-       #:verbose? #t))
+  (let ((guile (core-interpreter)))
+    ;; A transcript from an earlier run is not evidence for this one.
+    (when (file-exists? %socat-transcript) (delete-file %socat-transcript))
+    (run (list "cargo" "test" "--workspace" "--locked")
+         #:env (list (string-append "NAVIGISTO_GUILE=" guile)
+                     "GUILE_LOAD_PATH=./core")
+         #:verbose? #t)
+    (run (list "veritas"
+               "--scan-dir" %scheme-test-scan-dir
+               "--test-top-dir" %scheme-test-top-dir
+               "--test-module" %scheme-test-module
+               "--test-type" %scheme-test-type)
+         #:env (list "GUILE_LOAD_PATH=./core")
+         #:verbose? #t))
+  (show-socat-transcript))
 
 (define (ci)
   "The gate a change passes: formatted, linted, built, and green.

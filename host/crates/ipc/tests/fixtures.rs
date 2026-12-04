@@ -192,3 +192,98 @@ fn unknown_fields_are_ignored() {
         "no valid fixture carries {UNKNOWN_FIELD}, so forward compatibility is unproven"
     );
 }
+
+/// What a line of the invalid corpus must be rejected *for*.
+///
+/// The point of naming the reason is that "rejected" is not enough: a line that
+/// started failing for a different reason -- a decoder that stopped parsing JSON
+/// at all, say -- would still fail the schema test while proving nothing about the
+/// rule it is in the corpus for.  A `Named` reason is checked for the offending
+/// name, so the fixture cannot drift to a different rejection silently.
+#[derive(Clone, Copy, Debug)]
+enum Reason {
+    /// The line is not JSON, and the decoder says so.
+    NotJson,
+    /// The line is JSON but not a message, and the decoder's sentence mentions
+    /// what was wrong.
+    Malformed(&'static str),
+    /// The line names a method this version does not know.
+    UnknownMethod(&'static str),
+}
+
+#[test]
+fn every_invalid_line_is_rejected_for_its_documented_reason() {
+    // The list is in file order and is deliberately explicit: `protocol/fixtures/
+    // README.org` documents one rejection per line, so the two are read side by
+    // side, and a line added to the file without a reason here fails the length
+    // check instead of being skipped.
+    let expected = [
+        ("the truncated request", Reason::NotJson),
+        ("the request with no id", Reason::Malformed("id")),
+        ("the unknown method", Reason::UnknownMethod("view.show")),
+        (
+            "the unknown error kind",
+            Reason::Malformed("engine-exploded"),
+        ),
+        (
+            "the unknown event name",
+            Reason::Malformed("view.zoom-changed"),
+        ),
+        (
+            "the answer whose ok is neither true nor false",
+            Reason::Malformed("ok"),
+        ),
+    ];
+
+    let file = fixtures_dir().join("invalid-m0.jsonl");
+    let lines = fixture_lines(&file);
+    assert_eq!(
+        lines.len(),
+        expected.len(),
+        "{} and its documented reasons disagree: {} lines, {} reasons",
+        file.display(),
+        lines.len(),
+        expected.len()
+    );
+
+    for ((line_number, line), (what, reason)) in lines.iter().zip(expected) {
+        let error = match navigisto_ipc::decode_line(line) {
+            Ok(message) => panic!(
+                "{}:{line_number}: {what} was accepted as a {}: {line}",
+                file.display(),
+                message.envelope()
+            ),
+            Err(error) => error,
+        };
+        let sentence = error.to_string();
+        match reason {
+            Reason::NotJson => assert!(
+                matches!(error, navigisto_ipc::DecodeError::NotJson { .. }),
+                "{}:{line_number}: {what} should be rejected as not JSON, got {sentence}",
+                file.display()
+            ),
+            Reason::Malformed(needle) => {
+                assert!(
+                    matches!(error, navigisto_ipc::DecodeError::Malformed { .. }),
+                    "{}:{line_number}: {what} should be rejected as malformed, got {sentence}",
+                    file.display()
+                );
+                assert!(
+                    sentence.contains(needle),
+                    "{}:{line_number}: {what} was rejected for a different reason than the one the corpus documents ({needle}): {sentence}",
+                    file.display()
+                );
+            }
+            Reason::UnknownMethod(name) => {
+                assert_eq!(
+                    error,
+                    navigisto_ipc::DecodeError::UnknownMethod {
+                        name: name.to_owned()
+                    },
+                    "{}:{line_number}: {what} should be refused by name",
+                    file.display()
+                );
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# navigisto-host -- a skeleton so the workspace has a member to build
+# navigisto-host -- the platform side of navigisto, and the launcher beside it
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -18,8 +18,42 @@ publish = false
 name = "navigisto_host"
 path = "src/lib.rs"
 
+# Two programs, one crate: `navigisto-host` is the peer the core is pointed at,
+# and `navigisto` is the launcher that starts it beside the core (README.org,
+# Section 3.2).  They share the same manifest because the launcher's whole job
+# in v0 is to set up the host's environment and supervise the two children, and
+# a second crate for that would only separate two halves of one contract.
+#
+# `doc = false` on both binaries: a program's documentation is its library's, and
+# rustdoc on a binary that is four lines of `main` produces a page that repeats
+# the library's own docs under a second output name -- the collision cargo warns
+# about.
 [[bin]]
 name = "navigisto-host"
 path = "src/main.rs"
+doc = false
+
+[[bin]]
+name = "navigisto"
+path = "src/bin/navigisto.rs"
+doc = false
 
 [dependencies]
+navigisto-ipc = { path = "../ipc" }
+serde_json.workspace = true
+
+# The workspace names tokio's features once, in the root `Cargo.toml`, so that
+# two crates cannot disagree about what they speak.  The launcher needs exactly
+# two of them on top of the IPC client it shares with the host: `process`,
+# because it starts and supervises two child processes
+# (`std::process::Child::wait` blocks, and blocking the runtime that is also
+# watching for signals is a deadlock with a slower name), and `signal`, because
+# "SIGINT or SIGTERM means stop both children and exit 0" is a promise a launcher
+# cannot keep without one (README.org, Section 6.5).  Both are named by the
+# workspace dependency, so this crate picks no features of its own.
+tokio.workspace = true
+
+# The launcher's 32 random bytes come from `getrandom` through
+# `navigisto_ipc::Endpoint::with_generated_token`, so this crate does not name
+# it: one mint, in the crate that already owns the token's shape and its
+# comparison, is one place to get right instead of two.

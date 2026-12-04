@@ -35,3 +35,22 @@ description = "A keyboard-driven browser whose policy is Guile Scheme and whose 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The IPC transport is async because the host's IPC server is (README.org,
+# Section 5.2): a request waits with a deadline instead of blocking a thread, and
+# a view backend's events can be handed in from another task.  The features are
+# named here rather than per crate so that two crates cannot compile two
+# different tokio configurations: `net` for the socket, `io-util` for the framing,
+# `time` for deadlines, `sync` for channels between the server and the rest of
+# the host, `process` for the launcher's two children, `signal` for the launcher's
+# promise that SIGINT/SIGTERM stops them, and `macros` and `rt-multi-thread` for
+# the runtime and the tests.  A crate that needs tokio writes
+# `tokio.workspace = true` and picks no features of its own.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "process", "signal", "macros"] }
+
+# The launcher mints the handshake token; `getrandom` is the operating system's
+# own random source behind a few hundred audited lines, with no generator state
+# and no user-space personality to get wrong.  It is used by the transport and
+# never by the codec, because a codec that needed entropy could not be tested
+# deterministically.
+getrandom = "0.3"

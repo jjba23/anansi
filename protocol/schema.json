@@ -3,7 +3,7 @@
   "$comment": "SPDX-License-Identifier: MIT -- Copyright © Josep Bigorra <jjbigorra@gmail.com>.  JSON has no comment syntax, so the header every source file in this tree carries is a $comment here; validators ignore it.",
   "$id": "https://navigisto.org/protocol/v0/schema.json",
   "title": "navigisto IPC v0 message",
-  "description": "One navigisto IPC message as it appears on the wire (README.org, Section 5.3): UTF-8, newline-delimited JSON, exactly one message per line, and no line break inside a message. Every line the core sends the host and every line the host sends the core is validated against this schema before it is looked at, so this file, and not a struct in either process, is the single source of truth for what may cross the socket. Two rules decide every case here: an unknown FIELD is ignored (no object in this schema is closed with \"additionalProperties\": false, so a newer peer can add to a message and an older peer still loads it), and an unknown METHOD or EVENT NAME is an error (a closed enum in $defs.methodName and $defs.eventName, answered with error kind \"unknown-method\"), because a peer that silently accepts a call it cannot answer is harder to debug than one that says so. The fields \"id\", \"method\", \"params\", \"ok\", \"error\", \"value\", \"event\", \"hello\" and \"hello-ack\" are reserved: they are what this schema discriminates envelopes on.",
+  "description": "One navigisto IPC message as it appears on the wire (README.org, Section 5.3): UTF-8, newline-delimited JSON, exactly one message per line, and no line break inside a message. A line is bounded to 1 MiB, because a peer that can make the other side allocate without a limit is a peer that can stop it. Every line the core sends the host and every line the host sends the core is validated against this schema before it is looked at, so this file, and not a struct in either process, is the single source of truth for what may cross the socket. Two rules decide every case here: an unknown FIELD is ignored (no object in this schema is closed with \"additionalProperties\": false, so a newer peer can add to a message and an older peer still loads it), and an unknown METHOD or EVENT NAME is an error (a closed enum in $defs.methodName and $defs.eventName, answered with error kind \"unknown-method\"), because a peer that silently accepts a call it cannot answer is harder to debug than one that says so. The fields \"id\", \"method\", \"params\", \"ok\", \"error\", \"value\", \"event\", \"hello\" and \"hello-ack\" are reserved: they are what this schema discriminates envelopes on.",
   "type": "object",
   "oneOf": [
     { "$ref": "#/$defs/hello" },
@@ -15,7 +15,7 @@
   ],
   "$defs": {
     "protocolVersion": {
-      "description": "The IPC protocol version this schema describes, and the only number a peer speaking it may declare or agree to. The version is an integer rather than a version string so that a comparison is a comparison and not a parse; a hello that declares another number is answered with error kind \"unsupported-version\" and the connection is closed, which is why this is a const and not a range.",
+      "description": "The IPC protocol version this schema describes, and the only number a peer speaking it may declare or agree to. The version is an integer rather than a version string so that a comparison is a comparison and not a parse; a hello that declares another number is refused, which is why this is a const and not a range. A refused handshake is not answered with an error message: there is no request id at that point to answer, so the socket is closed and the side that refused reports unsupported-version locally (README.org, Section 5.3).",
       "type": "integer",
       "const": 1
     },
@@ -25,10 +25,9 @@
       "minimum": 1
     },
     "handshakeToken": {
-      "description": "The random token the launcher prints and the core echoes in its hello, alongside the socket in the runtime directory that is mode 0600 and peer-credential checked (README.org, Section 5.3). It is the protocol's own proof that the process on the other end is the one the launcher started, so it is compared byte for byte and never interpreted; the length bounds are wide enough for hex, base64 or a UUID and narrow enough to reject an empty or absurd value.",
+      "description": "The random token the launcher mints and both sides compare, alongside the socket in the runtime directory that is mode 0600 (README.org, Section 5.3). It is the protocol's own proof that the process on the other end is the one the launcher started, so it is compared byte for byte and never interpreted. The shape is fixed rather than bounded: 32 random bytes written as 64 lowercase hex characters, which is what the launcher mints and what the transport accepts, and stating it here is what keeps one rule instead of two.",
       "type": "string",
-      "minLength": 16,
-      "maxLength": 256
+      "pattern": "^[0-9a-f]{64}$"
     },
     "bufferId": {
       "description": "An opaque handle for one core buffer, minted by the core. The host records it with the view it created, so that a view can be reported against the buffer that owns it, but it never decides which buffer is current: buffers are core state (README.org, Section 4.2). It is a string, not an integer, because the core owns the numbering space and neither side should be able to do arithmetic on a handle.",
