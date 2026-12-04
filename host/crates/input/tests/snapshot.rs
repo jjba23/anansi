@@ -1,0 +1,227 @@
+// navigisto-input -- the snapshot the core compiles, decoded and agreed with.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The cross-language gate for the compiled keymap.
+//!
+//! `protocol/fixtures/keys-emacs.json` is written by the *core*:
+//! `scripts/policy-snapshot.scm` prints it, and
+//! `core/tests/veritas/unit/keys.scm` fails if the emacs scheme stops compiling to
+//! that exact text.  This file is the other reader.  It proves three things the
+//! language boundary would otherwise leave to hope:
+//!
+//! 1. the fixture decodes into a [`Snapshot`] and passes every structural check;
+//! 2. the chord grammar on this side spells every sequence in the fixture exactly as
+//!    the core spelled it -- so a lookup here cannot miss a binding there;
+//! 3. the router, driven by the fixture, answers `C-x C-f` with the command the core
+//!    bound it to.
+//!
+//! The path is taken from `CARGO_MANIFEST_DIR` because a workspace test's working
+//! directory is the workspace root, not the crate's, and a fixture is one checkout
+//! away however the tree is built.
+//!
+//! The refusals below are the other half: a snapshot is compiled on the far side of a
+//! language boundary, so the host has to reject the disagreements it can see instead
+//! of routing a chord nobody meant.
+
+use std::path::PathBuf;
+
+use navigisto_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot, SnapshotError};
+
+/// The fixture the core writes, as text.
+fn fixture() -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../protocol/fixtures/keys-emacs.json");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} is not readable: {error}", path.display()))
+}
+
+/// The fixture, decoded and checked.
+fn checked_fixture() -> Snapshot {
+    Snapshot::from_json(&fixture())
+        .unwrap_or_else(|error| panic!("the core's own fixture was refused: {error}"))
+}
+
+/// A chord the toolkit would report for `C-x`.
+fn control_x() -> Chord {
+    Chord::new(Key::Char('x')).with_control()
+}
+
+#[test]
+fn the_cores_fixture_decodes_into_the_five_fields() {
+    let snapshot = checked_fixture();
+    assert_eq!(snapshot.mode, "normal");
+    assert_eq!(
+        snapshot.bindings,
+        [
+            ("C-x C-c".to_owned(), "quit".to_owned()),
+            ("C-x C-f".to_owned(), "open-url".to_owned()),
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(snapshot.prefixes, vec!["C-x".to_owned()]);
+    assert_eq!(snapshot.passthrough, vec!["C-z".to_owned()]);
+    assert_eq!(snapshot.leader, "ESC");
+    assert_eq!(snapshot.engine_mode(), EngineMode::Normal);
+}
+
+#[test]
+fn every_sequence_the_core_spelled_is_spelled_the_same_here() {
+    // The whole point: the snapshot is a map keyed by strings, so this side has to be
+    // able to write the key.  If the two grammars ever drifted, every binding would
+    // still *decode* and none of them would ever be found.
+    let snapshot = checked_fixture();
+    let mut sequences: Vec<&String> = snapshot.bindings.keys().collect();
+    sequences.extend(snapshot.prefixes.iter());
+    sequences.extend(snapshot.passthrough.iter());
+    for sequence in sequences {
+        for spelling in sequence.split(' ') {
+            let chord = Chord::parse(spelling)
+                .unwrap_or_else(|error| panic!("{spelling:?} is not a chord here: {error}"));
+            assert_eq!(
+                chord.canonical(),
+                spelling,
+                "{spelling:?} is how the core spells it and {chord:?} is how this side does"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_router_runs_the_command_the_core_bound() {
+    let mut router = Router::new(checked_fixture()).expect("the fixture is a snapshot");
+    assert_eq!(router.mode(), EngineMode::Normal);
+    assert_eq!(
+        router.route(Focus::Engine, &control_x()),
+        Route::Prefix {
+            sequence: "C-x".to_owned()
+        }
+    );
+    assert_eq!(
+        router.route(Focus::Engine, &Chord::new(Key::Char('f')).with_control()),
+        Route::Command {
+            sequence: "C-x C-f".to_owned(),
+            command: "open-url".to_owned()
+        },
+        "the fixture's C-x C-f is open-url, and the router found it"
+    );
+}
+
+#[test]
+fn a_snapshot_whose_prefix_list_lies_is_refused() {
+    let mut snapshot = checked_fixture();
+    snapshot.prefixes.clear();
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::MissingPrefix("C-x".to_owned())),
+        "the host would route the first half of C-x C-f to the page"
+    );
+    let mut snapshot = checked_fixture();
+    snapshot.prefixes.push("M-g".to_owned());
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::UnexpectedPrefix("M-g".to_owned())),
+        "the host would wait for a sequence no binding can finish"
+    );
+}
+
+#[test]
+fn a_snapshot_that_would_leave_the_host_guessing_is_refused() {
+    let mut snapshot = checked_fixture();
+    snapshot
+        .bindings
+        .insert("C-x".to_owned(), "reload".to_owned());
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::Ambiguous {
+            prefix: "C-x".to_owned(),
+            longer: "C-x C-c".to_owned()
+        }),
+        "a chord that is both bound and a prefix cannot be routed without a timeout the host does not have"
+    );
+}
+
+#[test]
+fn a_snapshot_with_one_key_and_two_owners_is_refused() {
+    let mut snapshot = checked_fixture();
+    snapshot.passthrough.push("C-x C-c".to_owned());
+    assert!(
+        matches!(snapshot.check(), Err(SnapshotError::BadPassthrough { .. })),
+        "a passthrough is one chord, and a sequence is refused by the grammar before the binding is even looked at"
+    );
+    let mut snapshot = checked_fixture();
+    snapshot
+        .bindings
+        .insert("C-z".to_owned(), "reload".to_owned());
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::BoundPassthrough("C-z".to_owned())),
+        "a chord cannot be both the browser's and the page's"
+    );
+}
+
+#[test]
+fn a_snapshot_naming_a_mode_nobody_routes_is_refused() {
+    let mut snapshot = checked_fixture();
+    snapshot.mode = "visual".to_owned();
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::UnknownMode("visual".to_owned())),
+        "the routing table has three engine modes and no fourth"
+    );
+    let mut snapshot = checked_fixture();
+    snapshot.leader = "C-x ESC".to_owned();
+    assert!(matches!(
+        snapshot.check(),
+        Err(SnapshotError::BadLeader { .. })
+    ));
+}
+
+#[test]
+fn an_unknown_field_is_ignored_so_a_newer_core_stays_loadable() {
+    // Section 5.3's envelope rule, applied to the same kind of value: unknown fields
+    // are ignored and unknown *values* are errors.
+    let text = fixture().replace(
+        "\"leader\":\"ESC\"",
+        "\"leader\":\"ESC\",\"visual-mode\":{\"hints\":true}",
+    );
+    let snapshot = Snapshot::from_json(&text).expect("an extra field is not a disagreement");
+    assert_eq!(snapshot.leader, "ESC");
+}
+
+#[test]
+fn a_chord_is_parsed_the_way_the_core_spells_one() {
+    assert_eq!(
+        Chord::parse("C-x").map(|chord| chord.canonical()),
+        Ok("C-x".to_owned())
+    );
+    assert_eq!(
+        Chord::parse("m-c-x").map(|chord| chord.canonical()),
+        Ok("C-M-x".to_owned()),
+        "modifiers are written in the order C, M, S whatever order they were parsed in"
+    );
+    assert_eq!(
+        Chord::parse("C-return").map(|chord| chord.canonical()),
+        Ok("C-RET".to_owned()),
+        "a named key is upper case"
+    );
+    assert_eq!(
+        Chord::parse("f12").map(|chord| chord.canonical()),
+        Ok("F12".to_owned()),
+        "a function key is a named key too"
+    );
+    assert!(
+        Chord::parse("C-").is_err(),
+        "modifiers and no key is not a chord"
+    );
+    assert!(
+        Chord::parse("C-C-x").is_err(),
+        "one modifier named twice cannot have two meanings"
+    );
+    assert!(
+        Chord::parse("C-bogus").is_err(),
+        "a key nobody can press is refused by name"
+    );
+}

@@ -38,12 +38,14 @@ name = "navigisto"
 path = "src/bin/navigisto.rs"
 doc = false
 
-[dev-dependencies]
-# The benchmark presents the scripted engine's frames, which is the only engine
-# this build has (M0-06 brings the real one).
-navigisto-engine-mock = { path = "../engine-mock" }
-
 [dependencies]
+# The scripted double.  It is a *runtime* dependency since `maak demo`: the host is
+# the process that can drive an engine, and `NAVIGISTO_ENGINE`'s `mock` value is
+# what makes the whole pipeline -- launcher, host, core, engine -- runnable before
+# an adapter exists (M0-06 brings Chromium, ADR-041).  It is never the default: a
+# host that opened a page nothing renders without being asked would be the silent
+# approximation this project refuses (README.org, Section 3.6).
+navigisto-engine-mock = { path = "../engine-mock" }
 navigisto-ipc = { path = "../ipc" }
 # The CLI's report is composed from these rather than restated: the platform
 # crate owns the directories and services, and the view backends answer for

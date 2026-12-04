@@ -59,17 +59,18 @@
 //! closes" rule are therefore the ones the ipc crate's own tests gate, not a copy
 //! of them that could drift.
 
-use std::io::{self, Write as _};
+use std::io;
 use std::time::Duration;
 
 use navigisto_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use navigisto_ipc::{
-    BindError, Endpoint, EndpointError, ErrorBody, ErrorKind, HandshakeError, Listener, Method,
+    BindError, Endpoint, EndpointError, ErrorBody, HandshakeError, Listener, Method, Outgoing,
     ServeError, Served, Value,
 };
 use serde_json::json;
 
 use crate::NAME;
+use crate::browser::Browser;
 
 /// How long the core has to complete the handshake.
 ///
@@ -153,8 +154,16 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
 async fn answer_core(listener: &Listener) -> Result<Served, HostError> {
     let accepted = listener.accept(HANDSHAKE_TIMEOUT).await?;
     announce(&format!("core connected ({})", accepted.peer));
+    let mut browser = Browser::new();
+    let mut events = Vec::new();
     accepted
-        .serve(|_peer, method, params| answer(method, params))
+        .serve_with_events(|_peer, method, params, outgoing| {
+            // The queue is the transport's, so a request that fails still sends
+            // whatever it had already queued: an error is not a reason to lose the
+            // events of the call that produced it.
+            events.append(outgoing);
+            answer(&mut browser, method, params, outgoing)
+        })
         .await
         .map_err(HostError::Serve)
 }
@@ -222,47 +231,27 @@ impl std::error::Error for HostError {
     }
 }
 
-/// The host's policy for v0: quit is real, everything about views is not there
-/// yet.
+/// The host's policy: `quit` is a quit, and the three view methods belong to the
+/// browser.
 ///
-/// The parameters are not read.  A `quit` that carried parameters would still be
-/// a quit, and the view methods are refused before anything they carry could
-/// matter; reading them now would be inventing an interface the milestone that
-/// implements them has not settled on.
-fn answer(method: Method, _params: Value) -> Result<Value, ErrorBody> {
+/// This module still owns the *answer* and not the work: `Browser` ([`crate::browser`])
+/// owns the views and the engine, and this function is what turns its answer into the
+/// protocol's.  `quit` reads no parameters: a quit that carried them would still be a
+/// quit, and inventing an interface for them now is the guess this project refuses.
+fn answer(
+    browser: &mut Browser,
+    method: Method,
+    params: Value,
+    events: &mut Vec<Outgoing>,
+) -> Result<Value, ErrorBody> {
     match method {
         Method::Quit => Ok(json!({})),
-        Method::ViewCreate => Err(no_engine("create a view", "create-view")),
-        Method::ViewCommand => Err(no_engine("command a view", "view-command")),
-        Method::ViewDestroy => Err(no_engine("destroy a view", "destroy-view")),
+        Method::ViewCreate => browser.create(),
+        Method::ViewCommand => browser.command(&params, events),
+        Method::ViewDestroy => browser.destroy(&params),
     }
 }
 
-/// The refusal a view method gets while the host has no engine to attach.
-///
-/// The sentence names what is missing in the words a user reads, and `reason`
-/// carries the capability's own name -- the name the core switches on and the
-/// one `--doctor` reports -- in the vocabulary of the capability table in
-/// README.org, Section 3.6.  The view backends do exist (M0-05); what is absent
-/// is an engine process to put inside one, which is M0-06's adapter, so the
-/// refusal says exactly that rather than blaming a layer that has shipped.
-fn no_engine(action: &str, capability: &'static str) -> ErrorBody {
-    ErrorBody::new(
-        ErrorKind::CapabilityMissing,
-        format!(
-            "there is no engine process to attach a view to, so the host cannot {action}: the view backends and their capability sets exist, and the Chromium adapter that fills one arrives with M0-06"
-        ),
-    )
-    .with_reason(capability)
-}
-
-/// Print one observation line, flushed before it is relied on.
-///
-/// The flush is explicit because the caller is a pipe as often as a terminal --
-/// the launcher inherits this stdout, and the integration test reads it -- and a
-/// line that is waiting in a buffer when a child is killed is a line nobody
-/// observes.
-fn announce(message: &str) {
-    println!("{NAME}: {message}");
-    let _ = io::stdout().flush();
-}
+/// One observation line, from the browser's printer: the module has one, so a line
+/// from the host and a line from the browser cannot be spelled two ways.
+use crate::browser::announce;

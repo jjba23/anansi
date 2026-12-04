@@ -233,10 +233,16 @@ async fn the_three_view_methods_name_the_capability_they_are_missing() {
     let mut client = Client::new(connection);
     host.expect_line("core connected").await;
 
-    // One row per view method: the method a core would send, realistic
-    // parameters, and the capability the refusal must name.  The parameters are
-    // realistic because a refusal that only held for an empty object would break
+    // One row per view method that *needs* an engine: the method a core would send,
+    // realistic parameters, and the capability the refusal must name.  The parameters
+    // are realistic because a refusal that only held for an empty object would break
     // the moment the core sends anything.
+    //
+    // `view.destroy` is deliberately not in this table.  The schema says a destroy of
+    // a view that is not there answers ok -- "the view being absent is what was asked
+    // for" -- and a build with no engine holds no view, so refusing would be inventing
+    // an error for a request that got exactly what it asked for.  It is asserted just
+    // below instead.
     let cases = [
         (
             Method::ViewCreate,
@@ -248,7 +254,6 @@ async fn the_three_view_methods_name_the_capability_they_are_missing() {
             json!({"view": "v7", "command": "evaluate", "arguments": {"script": "1"}}),
             "view-command",
         ),
-        (Method::ViewDestroy, json!({"view": "v7"}), "destroy-view"),
     ];
     for (method, params, capability) in cases {
         match client.request(method, params, PATIENCE).await {
@@ -277,6 +282,18 @@ async fn the_three_view_methods_name_the_capability_they_are_missing() {
             other => panic!("{method} must be refused, got {other:?}"),
         }
     }
+
+    // A destroy of a view this host does not have is ok, not an error (the schema's
+    // own words, and the reason the row above is not a third case).
+    let destroyed = client
+        .request(Method::ViewDestroy, json!({"view": "v7"}), PATIENCE)
+        .await
+        .expect("destroying a view that is not there must be answered");
+    assert_eq!(
+        destroyed,
+        json!({}),
+        "the view being absent is what the request asked for"
+    );
 
     // The refusals did not break the connection: quit still works, and the host
     // still ends cleanly.

@@ -30,6 +30,7 @@
              (gnu)
              (gnu packages commencement)
              (gnu packages guile)
+             (gnu packages networking)
              (gnu packages pkg-config)
              (gnu packages rust)
              (gnu packages version-control)

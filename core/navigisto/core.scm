@@ -7,13 +7,20 @@
 ;; 3.2).
 ;;
 ;; `navigisto-core' is a Guile 3 process that the launcher starts beside the host
-;; and restarts when it dies.  Its whole job here is to be *there*: find the
-;; socket the launcher bound, prove who it is with the handshake token, and then
-;; stay on the connection until the host goes away and say nothing.  A core that
-;; starts, shakes hands and waits is the skeleton every later milestone hangs
-;; something on, and it is worth having on its own because a failure at this
-;; stage is a failure of the launcher, the environment or the protocol version
-;; rather than of any browser feature.
+;; and restarts when it dies.  It finds the socket the launcher bound, proves who
+;; it is with the handshake token, and then *is the browser*: with
+;; =NAVIGISTO_OPEN_URL= set it opens that URL through the real command registry,
+;; and it applies every =view.*= event the engine reports to the buffer those
+;; commands act on.
+;;
+;; That is the smallest end-to-end path the project has: =maak demo= starts this
+;; process beside a host driving the scripted double, and the transcript is the
+;; real protocol -- handshake, =view.create=, =view.command= =navigate=,
+;; =view.load-changed=, =view.title-changed=, the mode line -- with no browser
+;; installed and no display.  Nothing in the file knows which engine answered,
+;; which is invariant 2 as a property of the code: the core sees a view handle and
+;; three events, exactly as it will when M0-06 puts Chromium behind the same
+;; three messages.
 ;;
 ;; What this module is not.  The records and the commands are their own modules:
 ;; `(navigisto buffer)', `(navigisto window)', `(navigisto command)' and
@@ -57,7 +64,16 @@
   ;; nothing to do with the names it does not use -- `quit-session' is one of
   ;; them here, because the transport's `ipc-close' is what ends this
   ;; conversation.
-  #:use-module ((navigisto session) #:select (make-session))
+  #:use-module ((navigisto session) #:select (make-session session-dispatch session-buffer))
+  #:use-module ((navigisto buffer)
+                #:select (buffer-id
+                          buffer-url
+                          buffer-title
+                          buffer-load-state
+                          buffer-engine
+                          set-buffer-url!
+                          set-buffer-title!
+                          set-buffer-load-state!))
   #:export (main))
 
 ;; The variable that names the socket the host bound.
@@ -67,6 +83,15 @@
 ;; The variable that carries the handshake token.
 (define %token-variable
   "NAVIGISTO_IPC_TOKEN")
+
+;; The variable that names the URL this session opens once it is connected.
+;;
+;; It is the one thing a browser needs that the IPC variables do not carry, and the
+;; launcher passes whatever the user started the browser with.  Unset means a core
+;; that connects and waits, which is what a window with no page yet is: the start
+;; buffer is M1-04's, and until it exists "no URL" is honestly nothing to show.
+(define %open-url-variable
+  "NAVIGISTO_OPEN_URL")
 
 ;; How long the host has to answer hello, in milliseconds.  A host that cannot
 ;; agree on a protocol version in five seconds is not going to agree later, and a
@@ -118,29 +143,108 @@
    #:request (lambda (method params) (ipc-request connection method params))
    #:close (lambda () (ipc-close connection))))
 
-;; Stay on the connection until the host is done with the core.
+;; ====== The transcript, and what an event does to a buffer ======
+
+;; Print one line of the demo's transcript, and make sure it has left.
 ;;
-;; There is no work to do yet, so the only thing to decide is what "done" means,
-;; and there are two ways: the host sends the quit event, or the host closes the
-;; socket.  Both are a clean end and both return zero, because in both cases
-;; nothing failed -- a host that exits has ended the session, and the launcher
-;; restarts the core when it wants another one.  Anything else that arrives is
-;; ignored for now: the events of Section 5.3 are chrome and buffer state, and
-;; M0-08 is the task that starts drawing them.
+;; The transcript exists because `maak demo` is how a person sees the walking
+;; skeleton walk: every line is one message that crossed the socket, named the way
+;; the protocol names it.  It goes to stdout, which the launcher lets children
+;; inherit, so the host's own lines and these read as one record of one session.
+(define (trace format-string . arguments)
+  (apply format #t (string-append "navigisto: " format-string "~%") arguments)
+  (force-output))
+
+;; The mode line, as one line of text.
 ;;
-;; SESSION is the state those events will be applied to, and it is a parameter
-;; rather than a local of `main' because it is the loop's state: M0-08 gives this
-;; loop the events to apply to it, and the loop is what a command dispatched from
-;; the REPL would be marshalled onto (Section 4.8).  Nothing here reads it yet,
-;; which is the honest shape of a task that ends where the loop begins.
-(define (serve connection session)
+;; M0-08 draws the real one in the chrome, from the same three facts -- the URL, the
+;; title and the load state -- and this is the same sentence without a font.  It is
+;; printed when the load settles rather than on every event, which is the repaint
+;; rule M0-08's test asserts: a mode line is drawn on a change of what it *shows*,
+;; not on every message.
+(define (print-mode-line session)
+  (let ((buffer (session-buffer session)))
+    (when buffer
+      (trace "mode-line ~a  [~a]  ~a  ~a  ~a"
+             (buffer-id buffer)
+             (buffer-title buffer)
+             (buffer-url buffer)
+             (buffer-load-state buffer)
+             (buffer-engine buffer)))))
+
+;; Apply one event to the buffer the session is showing, and answer whether the load
+;; it is about has settled.
+;;
+;; The three events are the protocol's three (README.org, Section 5.3) and each one
+;; writes exactly the slot it is about: a URL change is the URL, a title change is the
+;; title, and a load change is the load state -- and, because the event repeats it,
+;; the URL the load is for.  Writing one slot is what keeps a coalesced event harmless:
+;; the host may drop an older title but never invents one.
+;;
+;; An event about a known view but no buffer, or an event this version does not know,
+;; is ignored rather than refused: the host may send something a newer milestone added,
+;; and a core that died on an unknown event would be a browser an upgrade could brick.
+(define (apply-event! session event)
+  (let ((name (assoc-ref event "event"))
+        (buffer (session-buffer session)))
+    (and buffer
+      (cond
+        [(equal? name "view.url-changed")
+         (let ((url (assoc-ref event "url")))
+           (set-buffer-url! buffer url)
+           (trace "view.url-changed ~a ~a" (assoc-ref event "view") url)
+           #f)]
+        [(equal? name "view.title-changed")
+         (let ((title (assoc-ref event "title")))
+           (set-buffer-title! buffer (or title ""))
+           (trace "view.title-changed ~a ~s" (assoc-ref event "view") title)
+           #f)]
+        [(equal? name "view.load-changed")
+         (let* ((state (assoc-ref event "state"))
+                (url (assoc-ref event "url"))
+                (error (assoc-ref event "error")))
+           (set-buffer-url! buffer url)
+           (set-buffer-load-state! buffer (string->symbol state))
+           (trace "view.load-changed ~a ~a ~a~a"
+                  (assoc-ref event "view")
+                  state
+                  url
+                  (if error (format #f " (~a)" error) ""))
+           (or (equal? state "finished") (equal? state "failed")))]
+        [else #f]))))
+
+;; ====== Staying on the connection ======
+
+;; Stay on the connection until the host is done with the core, applying every event
+;; to the session as it arrives.
+;;
+;; "Done" has two shapes, and both are a clean end: the host sends the quit event, or
+;; the host closes the socket.  Neither is a failure -- a host that exits has ended the
+;; session -- so both return zero, and the launcher decides whether to start another.
+;;
+;; OPEN? says this session was given a URL to open, and it changes one thing: when the
+;; page settles (finished, or failed with a reason) the session *quits* instead of
+;; waiting.  It quits through the same `quit` command `M-x` runs -- so the last two
+;; messages of `maak demo` are the ones a user's own `C-x C-c` will send -- and that is
+;; the demo's shape and not a browser's: a browser waits for its user, and the user
+;; arrives with the chrome and the event loop (M0-08, M2-01).  Saying so here keeps the
+;; shortcut out of the code that has no shortcut to make.
+(define (serve connection session open?)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
              (let ((event (ipc-next-event connection #:timeout #f)))
-               (if (equal? %quit-event (assoc-ref event "event"))
-                 0
-                 (loop)))))
+               (cond
+                 [(equal? %quit-event (assoc-ref event "event")) 0]
+                 [else
+                   (let ((settled (apply-event! session event)))
+                     (when settled (print-mode-line session))
+                     (if (and open? settled)
+                       (begin
+                         (trace "the page settled, so the demo quits")
+                         (session-dispatch session 'quit '())
+                         0)
+                       (loop)))]))))
          (lambda (key error)
            (if (eq? (ipc-error-kind error) 'closed)
              0
@@ -150,12 +254,17 @@
   "Run the core and return the process's exit code.
 
 The socket path and the handshake token are read from @code{NAVIGISTO_IPC_SOCKET}
-and @code{NAVIGISTO_IPC_TOKEN}, which the launcher sets.  The core connects,
-completes the handshake, builds the session its commands act on, and then waits
-on the connection until the host closes it or sends a @code{quit} event; either is
-a clean end and returns @code{0}.  Nothing dispatches a command yet -- the event
-loop of Section 4.3 is M0-09 and later -- so a core that is connected is a core
-that is waiting, which is exactly what the skeleton is for.
+and @code{NAVIGISTO_IPC_TOKEN}, which the launcher sets; the URL to open, when
+there is one, comes from @code{NAVIGISTO_OPEN_URL}.  The core connects, completes
+the handshake, builds the session its commands act on, opens that URL through the
+real command registry -- @code{session-dispatch} on @code{open-url}, which is the
+same path a key binding will take -- and then applies every @code{view.*} event to
+the buffer until the page settles or the host goes away.
+
+With no URL it is a core that connects and waits, which is what a window with no
+page is until the start buffer of M1-04 exists.  With one it is the demo: the page
+settles, the mode line is printed, and the process ends with @code{0}, so that
+@code{maak demo} is a run and not a session to interrupt.
 
 A failure returns a non-zero code and writes one sentence to
 @code{(current-error-port)} naming what failed:
@@ -172,8 +281,10 @@ unexpected token looks like from this side;
 The exit code is returned rather than passed to @code{exit} from here, so that a
 test can run the core inside its own process and read both what it said and what
 it returned; the launcher is what turns the number into a process status."
-  (let ((socket-path (getenv %socket-variable))
-        (token (getenv %token-variable)))
+  (let* ((socket-path (getenv %socket-variable))
+         (token (getenv %token-variable))
+         (open-url (let ((given (getenv %open-url-variable)))
+                     (and given (> (string-length given) 0) given))))
     (cond
       [(not socket-path)
        (stop-with
@@ -193,6 +304,9 @@ it returned; the launcher is what turns the number into a process status."
                      (lambda () #t)
                      (lambda ()
                        (let ((session (connection-session connection)))
-                         (serve connection session)))
+                         (when open-url
+                           (trace "opening ~a" open-url)
+                           (session-dispatch session 'open-url (list open-url)))
+                         (serve connection session (and open-url #t))))
                      (lambda () (ipc-close connection)))))
                (lambda (key error) (stop-with (failure-sentence error))))])))

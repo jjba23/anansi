@@ -104,7 +104,7 @@ pub enum LoadOutcome {
 ///     .with_page(Page::failing("https://example.org/gone", "the network is down"))
 ///     .with_answer("document.title", "Example Domain");
 ///
-/// assert_eq!(script.page("https://example.org/").map(Page::title), Some("Example Domain"));
+/// assert_eq!(script.page("https://example.org/").map(|page| page.title().to_owned()), Some("Example Domain".to_owned()));
 /// assert!(script.page("https://elsewhere.example/").is_none());
 /// assert_eq!(script.answer("document.title"), Some("Example Domain"));
 /// ```
@@ -112,6 +112,7 @@ pub enum LoadOutcome {
 pub struct Script {
     pages: Vec<Page>,
     answers: Vec<(String, String)>,
+    any_page: bool,
 }
 
 impl Script {
@@ -122,6 +123,7 @@ impl Script {
         Self {
             pages: Vec::new(),
             answers: Vec::new(),
+            any_page: false,
         }
     }
 
@@ -145,10 +147,41 @@ impl Script {
         self
     }
 
-    /// What a navigation to `url` does, if the script says.
+    /// The same script, answering *any* URL with a page whose title is the URL.
+    ///
+    /// It is what makes the whole pipeline runnable before an engine adapter exists:
+    /// `navigisto --demo URL` starts the real launcher, the real host, the real core
+    /// and this double, and the transcript is the protocol rather than a stub of it
+    /// (`maak demo`).  It is still not a parser and still not a network: a page titled
+    /// after its own URL is the least a double can say and still say something, and a
+    /// URL the script does know still wins, so a test's scripted page is never
+    /// shadowed by this one.
     #[must_use]
-    pub fn page(&self, url: &str) -> Option<&Page> {
-        self.pages.iter().find(|page| page.url == url)
+    pub const fn answering_any_url(mut self) -> Self {
+        self.any_page = true;
+        self
+    }
+
+    /// What a navigation to `url` does, if the script says.
+    ///
+    /// The answer is owned rather than borrowed because a script that answers any URL
+    /// has to *make* the page it answers with, and handing back a reference to
+    /// something made at the moment of asking is not possible in this shape.  Cloning
+    /// a page is two strings, and the alternative -- two lookups, one borrowed and one
+    /// owned -- would be two call paths for one question.
+    #[must_use]
+    pub fn page(&self, url: &str) -> Option<Page> {
+        self.pages
+            .iter()
+            .find(|page| page.url == url)
+            .cloned()
+            .or_else(|| self.any_page.then(|| Page::new(url, url)))
+    }
+
+    /// Whether the script answers any URL.
+    #[must_use]
+    pub const fn answers_any_url(&self) -> bool {
+        self.any_page
     }
 
     /// What evaluating `expression` answers, if the script says.

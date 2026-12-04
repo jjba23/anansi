@@ -11,11 +11,14 @@
 ;; exactly the one the tasks promised, so an accidental addition to the public
 ;; surface fails here rather than shipping (README.org, invariant 10).
 ;;
-;; M0-07 is the task that widened the surface, deliberately and by name: the
-;; buffer and window records, the command registry, and the session with its two
-;; commands.  The expected list below is therefore what M0-07 promises and
-;; nothing more -- the four gates of M0-01 are unchanged, and the fourth one is
-;; what makes "widen it on purpose" a rule instead of a hope.
+;; M0-07 is the task that widened the surface to the buffer and window records,
+;; the command registry, and the session with its two commands; M1-02 widened it
+;; again, deliberately and by name, with the interactive spec, completion,
+;; `describe-command', the docs gate's findings and `call-interactively'; M1-03
+;; added the chord grammar, the keymaps, the two schemes and `describe-key'.  The
+;; expected list below is therefore what those tasks promise and nothing more --
+;; the four gates of M0-01 are unchanged, and the fourth one is what makes
+;; "widen it on purpose" a rule instead of a hope.
 ;;
 ;; The expected version is never written in this file.  The drift gate reads
 ;; `Cargo.toml' -- the suite runs with the repository root as the working
@@ -71,10 +74,10 @@ the set, not the walk."
                              name)
                            (module-public-interface module))))
 
-;; What M0-07 says the surface is, grouped the way the module's own commentary
-;; groups it.  The list is written in the order a reader thinks about it and
-;; sorted before it is compared, because the comparison is about the *set* of
-;; names and a test that also pinned the order would fail on a reordering that
+;; What M0-07 and M1-02 say the surface is, grouped the way the module's own
+;; commentary groups it.  The list is written in the order a reader thinks about
+;; it and sorted before it is compared, because the comparison is about the *set*
+;; of names and a test that also pinned the order would fail on a reordering that
 ;; promises nothing.
 (define %expected-exports
   '(
@@ -87,9 +90,20 @@ the set, not the walk."
     ;; M0-07: how a user-visible behaviour is named, described and reached.
     define-command command? command-name command-arguments command-documentation
     command-registry? command-registry-ref command-registry-commands
-    ;; M0-07: the state those commands act on, and the two commands M0 has.
+    ;; M1-02: what a command asks a user for, how M-x completes and describes it,
+    ;; the docs gate's findings, and the kinds a question can be.
+    command-interactive-spec command-registry-completions
+    command-documentation-findings describe-command
+    argument-kinds argument-kind-prompt argument-value-valid?
+    ;; M0-07: the state those commands act on, and the two commands M0 has;
+    ;; M1-02: the M-x verb that asks for their arguments first.
     make-session session? session-buffer session-window session-command
-    session-dispatch open-url quit-session))
+    session-dispatch call-interactively open-url quit-session
+    ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
+    ;; the read side a report needs, and C-h k.
+    parse-key-sequence key-sequence->string make-keymap keymap? keymap-name
+    define-key define-passthrough keymap-ref keymap-bindings keymap-prefixes
+    keymap-passthrough key-schemes key-scheme describe-key))
 
 (define (core-module)
   "Return the module @code{(navigisto api)}, or @code{#f} when it does not load."
@@ -205,11 +219,11 @@ no such key."
           #:got (reported-version)
           #:name
           "the core reports what the workspace names")))
-    (test "the module exports exactly what M0-07 promises"
+    (test "the module exports exactly what the tasks promise"
       (let ((names (published-names)))
         (assert-length #:expect (length %expected-exports)
           #:got names
-          #:name "the module exports the number of names M0-07 promised")
+          #:name "the module exports the number of names M0-07 and M1-02 promised")
         (assert-equal #:expect (sorted-list %expected-exports)
           #:got names
           #:name "and they are exactly those names, with nothing added quietly")))))

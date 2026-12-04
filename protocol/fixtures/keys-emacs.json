@@ -1,0 +1,1 @@
+{"mode":"normal","bindings":{"C-x C-c":"quit","C-x C-f":"open-url"},"prefixes":["C-x"],"passthrough":["C-z"],"leader":"ESC"}

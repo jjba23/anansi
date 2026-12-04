@@ -122,7 +122,11 @@ pub fn usage() -> String {
     text.push_str(&format!(
         "\nWith no option, {} starts: it serves the core over the IPC socket when\n\
          NAVIGISTO_IPC_SOCKET and NAVIGISTO_IPC_TOKEN are set, and otherwise prints\n\
-         its name and version.\n",
+         its name and version.\n\n\
+         The engines above are the ones a user can browse with.  NAVIGISTO_ENGINE=mock\n\
+         drives the scripted double instead -- a page nothing renders, which reports\n\
+         everything -- so that `maak demo` can run the whole pipeline before an engine\n\
+         adapter exists (M0-06).  It is never chosen for you.\n",
         crate::NAME
     ));
     text
@@ -237,9 +241,11 @@ fn engine_present(variable: &str) -> bool {
 
 /// The engines this build can drive, with the reason for each it cannot.
 ///
-/// The mock engine is a test double and is deliberately not offered here: it would
-/// open a page nothing renders, which is worse than an honest absence
-/// (README Section 1.1).
+/// The mock engine is a test double and is deliberately not in this table: it would
+/// open a page nothing renders, which is worse than an honest absence (README
+/// Section 1.1).  It is reachable, by name and never by default, through
+/// `NAVIGISTO_ENGINE=mock`, which is what `maak demo` sets; `usage` says so, because a
+/// capability a user cannot discover is one this project treats as absent.
 #[must_use]
 pub fn engines() -> Vec<Availability> {
     ENGINES

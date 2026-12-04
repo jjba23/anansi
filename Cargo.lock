@@ -677,6 +677,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "navigisto-conformance"
+version = "0.6.0"
+dependencies = [
+ "navigisto-engine-mock",
+ "navigisto-view",
+]
+
+[[package]]
 name = "navigisto-engine-mock"
 version = "0.6.0"
 dependencies = [
@@ -703,6 +711,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "navigisto-input"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

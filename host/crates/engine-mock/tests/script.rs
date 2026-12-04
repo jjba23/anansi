@@ -160,7 +160,10 @@ fn a_failing_page_carries_the_scripts_reason_in_the_load_event() {
             error: Some("the fixture says this host does not resolve".to_owned()),
         })
     );
-    match scripted().page("https://example.org/gone").map(Page::load) {
+    match scripted()
+        .page("https://example.org/gone")
+        .map(|page| page.load().clone())
+    {
         Some(LoadOutcome::Failed { reason }) => {
             assert_eq!(reason, "the fixture says this host does not resolve")
         }
@@ -389,4 +392,41 @@ fn draining_events_twice_yields_nothing_the_second_time() {
         .expect("a scripted URL loads");
     assert_eq!(drain(&mut engine).len(), 4);
     assert!(drain(&mut engine).is_empty(), "an event is delivered once");
+}
+
+#[test]
+fn a_script_can_answer_any_url_which_is_what_makes_the_demo_run() {
+    // `maak demo` starts the real launcher, host and core with this double, so that
+    // the whole pipeline is runnable before an engine adapter exists.  Two rules make
+    // it a double and not a browser: a page the script *does* know still wins, and a
+    // synthesised page is titled after its own URL -- the least a page can say.
+    let script = Script::new()
+        .with_page(Page::new("https://example.org/", "Example Domain"))
+        .answering_any_url();
+    assert!(script.answers_any_url());
+    assert_eq!(
+        script
+            .page("https://example.org/")
+            .map(|page| page.title().to_owned()),
+        Some("Example Domain".to_owned()),
+        "a scripted page is not shadowed by the fallback"
+    );
+    assert_eq!(
+        script
+            .page("https://elsewhere.example/path")
+            .map(|page| page.title().to_owned()),
+        Some("https://elsewhere.example/path".to_owned()),
+        "an unscripted URL is answered with a page titled after it"
+    );
+    assert_eq!(
+        script
+            .page("https://elsewhere.example/path")
+            .map(|page| page.load().clone()),
+        Some(LoadOutcome::Finished),
+        "and it loads, so the demo's transcript ends in a finished state"
+    );
+    assert!(
+        Script::new().page("https://example.org/").is_none(),
+        "a script that was not asked to answer any URL still answers nothing"
+    );
 }

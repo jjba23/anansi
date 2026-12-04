@@ -111,6 +111,20 @@ impl Server {
         let accepted = self.listener.accept(self.handshake_timeout).await?;
         accepted.serve(handler).await
     }
+
+    /// [`Server::serve`], for a host whose answers carry events.
+    ///
+    /// This is [`Listener::accept`] followed by
+    /// [`Accepted::serve_with_events`], and it is here for the same reason `serve`
+    /// is: a host that has nothing to do between binding and accepting should not
+    /// spell out the two steps.
+    pub async fn serve_with_events<H>(self, handler: H) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+    {
+        let accepted = self.listener.accept(self.handshake_timeout).await?;
+        accepted.serve_with_events(handler).await
+    }
 }
 
 impl fmt::Debug for Server {
@@ -141,6 +155,26 @@ impl Accepted {
     where
         H: FnMut(&Peer, Method, Value) -> Result<Value, ErrorBody>,
     {
+        self.serve_with_events(|peer, method, params, _events| handler(peer, method, params))
+            .await
+    }
+
+    /// Answer this connection's requests, and send the events each one caused.
+    ///
+    /// The handler is told which request arrived and is given the queue its events go
+    /// on; it answers as [`Accepted::serve`] does.  The events are written after the
+    /// answer, in the order they were queued, because a core that has not yet been told
+    /// its `navigate` was accepted should not be reading its consequences.
+    ///
+    /// An event is a [`Message::Event`](crate::Message) -- a name from the protocol's
+    /// closed vocabulary and a payload object -- and this method neither interprets nor
+    /// validates one beyond that: the vocabulary belongs to the codec, and a host that
+    /// sent an event the schema does not have would be a host whose `EventName` did not
+    /// compile.
+    pub async fn serve_with_events<H>(self, mut handler: H) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+    {
         let Self {
             mut connection,
             peer,
@@ -149,11 +183,21 @@ impl Accepted {
         loop {
             match connection.recv(Deadline::never()).await {
                 Ok(Message::Request { id, method, params }) => {
-                    let answer = handler(&peer, method, params);
+                    let mut events = Vec::new();
+                    let answer = handler(&peer, method, params, &mut events);
                     connection
                         .send(&Message::Response { id, result: answer })
                         .await
                         .map_err(ServeError::Io)?;
+                    for event in events {
+                        connection
+                            .send(&Message::Event {
+                                name: event.name,
+                                payload: event.payload,
+                            })
+                            .await
+                            .map_err(ServeError::Io)?;
+                    }
                     if method == Method::Quit {
                         return Ok(Served::Quit);
                     }
@@ -196,6 +240,27 @@ impl Accepted {
                 }
             }
         }
+    }
+}
+
+/// One event a handler queues while it answers a request.
+///
+/// The name is an [`EventName`](crate::EventName) and not a string, so a host cannot
+/// queue an event the protocol does not have; the payload is the event's own fields,
+/// which sit at the top level of the line beside `event` (README.org, Section 5.3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outgoing {
+    /// Which event this is.
+    pub name: crate::EventName,
+    /// The event's fields, as a JSON object without the `event` field.
+    pub payload: Value,
+}
+
+impl Outgoing {
+    /// One event, named and with its fields.
+    #[must_use]
+    pub fn new(name: crate::EventName, payload: Value) -> Self {
+        Self { name, payload }
     }
 }
 

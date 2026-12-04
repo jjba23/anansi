@@ -1,0 +1,273 @@
+;; navigisto -- the keymaps and the compiled snapshot, spec for `(navigisto keys)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The spec of M1-03's core half (README.org, Sections 5.4 and 7.3).
+;;
+;; Three claims are proved here, and each one is a thing a later reader would
+;; otherwise have to trust.
+;;
+;; First, *a chord has one spelling.*  The host's routing table is a map keyed by
+;; the canonical string, so `"C-x"` and `"c-x"` being the same key has to be
+;; decided in the core, once.  The canonicalisation properties below are what makes
+;; `keymap-ref' and the snapshot agree with a user's typing.
+;;
+;; Second, *a prefix and a command are two different states.*  `C-x` may not be
+;; bound while `C-x C-f` is, in either order, because the host would then have to
+;; guess whether the user is waiting -- and the `prefixes` list in the snapshot
+;; would stop being a decision.  The refusals are asserted from both directions.
+;;
+;; Third, *the two halves of the keymap cannot drift.*  The gate compares the JSON
+;; this module compiles with `protocol/fixtures/keys-emacs.json`, the same file the
+;; host crate `navigisto-input` decodes in its own tests.  A change here that the
+;; host does not know about turns the suite red instead of shipping, which is what
+;; "compiled snapshot" has to mean if the host is never to evaluate Scheme
+;; (invariant 2).
+;;
+;; Nothing here needs a socket, a thread or a display: a keymap is a value and its
+;; properties are about values.
+
+(define-module (veritas unit keys)
+  #:use-module (veritas veritas)
+  #:use-module (navigisto keys)
+  #:use-module (navigisto command)
+  #:use-module (json)
+  #:use-module (ice-9 rdelim)
+  #:export (spec))
+
+;; The sentence of the `key-error' THUNK raised, or `#f' when it raised none.
+(define (refusal-message thunk)
+  (catch 'key-error
+         (lambda () (thunk) #f)
+         (lambda (key procedure message arguments data)
+           (apply format #f message arguments))))
+
+;; The file the host crate decodes, relative to the repository root: the suite runs
+;; with the checkout as its working directory, as the version-drift gate in
+;; `api.scm' relies on.
+(define %fixture
+  "protocol/fixtures/keys-emacs.json")
+
+;; The fixture's text, without its trailing newline: the snapshot is printed with
+;; one and compared without.
+(define (fixture-text)
+  (call-with-input-file %fixture
+                        (lambda (port)
+                          (let ((line (read-line port)))
+                            (if (eof-object? line) "" line)))))
+
+(define keys-suite
+  (suite "a keymap is data, and the snapshot is the data the host executes"
+    (test "a chord has one canonical spelling"
+      (assert-equal #:expect '("C-x" "C-f")
+        #:got (parse-key-sequence "C-x C-f")
+        #:name "a sequence is a list of chords, in the order typed")
+      (assert-equal #:expect '("C-M-x")
+        #:got (parse-key-sequence "M-C-x")
+        #:name "modifiers are written in the order C, M, S")
+      (assert-equal #:expect '("C-x")
+        #:got (parse-key-sequence "c-x")
+        #:name "the modifier is case-insensitive")
+      (assert-equal #:expect '("C-x" "C-RET")
+        #:got (parse-key-sequence "C-x C-return")
+        #:name "a named key is upper case whatever the user typed")
+      (assert-equal #:expect '("C-x" "F12")
+        #:got (parse-key-sequence '("C-x" "f12"))
+        #:name "a function key is a named key too")
+      (assert-equal #:expect '("C--")
+        #:got (parse-key-sequence "C--")
+        #:name "a key that is a dash survives the modifier scan")
+      (assert-matches #:pattern (make-regexp "is not a key")
+        #:got (refusal-message (lambda () (parse-key-sequence "C-x bogus")))
+        #:name "a chord nobody could press is refused by name")
+      (assert-matches #:pattern (make-regexp "names the modifier C twice")
+        #:got (refusal-message (lambda () (parse-key-sequence "C-C-x")))
+        #:name "one modifier named twice is refused")
+      (assert-matches #:pattern (make-regexp "names no key at all")
+        #:got (refusal-message (lambda () (parse-key-sequence "")))
+        #:name "the empty sequence is refused")
+      (assert-matches #:pattern (make-regexp "more than one chord")
+        #:got (refusal-message (lambda () (parse-key-sequence '("C-x C-f"))))
+        #:name "a list entry holding two chords is refused, not silently spliced"))
+    (test "a sequence prints as the canonical string the snapshot carries"
+      (assert-equal #:expect "C-x C-f"
+        #:got (key-sequence->string '("C-x" "C-f"))
+        #:name "a list of chords joins with one space")
+      (assert-equal #:expect "C-M-x"
+        #:got (key-sequence->string "m-c-x")
+        #:name "and a string is canonicalised on the way out"))
+    (test "a keymap binds a sequence to the name of a command"
+      (let ((keymap (make-keymap 'test-keys)))
+        (assert-true (keymap? keymap)
+          #:name "make-keymap returns a keymap")
+        (assert-equal #:expect 'test-keys
+          #:got (keymap-name keymap)
+          #:name "the name is what a report prints and a snapshot carries")
+        (define-key keymap "C-x C-f" 'open-url)
+        (assert-equal #:expect 'open-url
+          #:got (keymap-ref keymap "C-x C-f")
+          #:name "the lookup answers the command the binding names")
+        (assert-equal #:expect 'open-url
+          #:got (keymap-ref keymap "c-x c-f")
+          #:name "and it answers for the canonical spelling of what was typed")
+        (assert-equal #:expect #f
+          #:got (keymap-ref keymap "C-x C-g")
+          #:name "an unbound sequence answers #f, which is what a report wants")
+        (define-key keymap "C-x C-f" 'quit)
+        (assert-equal #:expect 'quit
+          #:got (keymap-ref keymap "C-x C-f")
+          #:name "binding a sequence twice replaces the earlier binding")
+        (assert-equal #:expect '((("C-x C-f") . quit))
+          #:got (map (lambda (entry) (cons (list (car entry)) (cdr entry)))
+                     (keymap-bindings keymap))
+          #:name "the map holds one binding, not two")
+        (assert-matches #:pattern (make-regexp "names a command")
+          #:got (refusal-message (lambda () (define-key keymap "C-x C-g" "quit")))
+          #:name "a binding names a command with a symbol, not a string")))
+    (test "a prefix may not also be a command, in either order"
+      (let ((keymap (make-keymap 'test-keys)))
+        (define-key keymap "C-x C-f" 'open-url)
+        (assert-matches #:pattern (make-regexp "prefix of the other")
+          #:got (refusal-message (lambda () (define-key keymap "C-x" 'quit)))
+          #:name "binding the prefix of a binding already there is refused")
+        (assert-matches #:pattern (make-regexp "prefix of the other")
+          #:got (refusal-message
+                 (lambda () (define-key keymap "C-x C-f C-g" 'quit)))
+          #:name "binding a longer sequence under a binding is refused too")
+        (define-key keymap "C-x C-g" 'quit)
+        (assert-equal #:expect '(open-url quit)
+          #:got (map (lambda (entry) (keymap-ref keymap (car entry)))
+                     (keymap-bindings keymap))
+          #:name "two bindings that do not stand in a prefix relation both land")))
+    (test "prefixes are computed from the bindings, sorted"
+      (let ((keymap (make-keymap 'test-keys)))
+        (define-key keymap "C-x C-x C-f" 'open-url)
+        (define-key keymap "M-g" 'quit)
+        (assert-equal #:expect '("C-x" "C-x C-x")
+          #:got (keymap-prefixes keymap)
+          #:name "every strict prefix of every binding, and nothing else"))
+      (assert-equal #:expect '("C-x")
+        #:got (keymap-prefixes (key-scheme 'emacs))
+        #:name "the emacs scheme's one prefix is C-x"))
+    (test "a passthrough is one chord, and it cannot also be bound"
+      (let ((keymap (make-keymap 'test-keys)))
+        (define-key keymap "C-x C-f" 'open-url)
+        (define-passthrough keymap "C-z")
+        (assert-equal #:expect '("C-z")
+          #:got (keymap-passthrough keymap)
+          #:name "the chord the page keeps is remembered")
+        (define-passthrough keymap "C-z")
+        (assert-equal #:expect '("C-z")
+          #:got (keymap-passthrough keymap)
+          #:name "adding it twice leaves one entry")
+        (assert-matches #:pattern (make-regexp "is not a key")
+          #:got (refusal-message (lambda () (parse-key-sequence "C-like")))
+          #:name "a chord that is not a key at all is refused before the map")
+        (assert-matches #:pattern (make-regexp "one chord")
+          #:got (refusal-message (lambda () (define-passthrough keymap "C-x C-f")))
+          #:name "a passthrough is one chord, not a sequence")
+        (define-key keymap "C-y" 'quit)
+        (assert-matches #:pattern (make-regexp "cannot also belong to the page")
+          #:got (refusal-message (lambda () (define-passthrough keymap "C-y")))
+          #:name "a chord a command already runs is refused: one key, one owner")))
+    (test "the two schemes bind the commands the core has"
+      (let ((emacs (key-scheme 'emacs))
+            (cua (key-scheme 'cua)))
+        (assert-equal #:expect '(emacs cua)
+          #:got (key-schemes)
+          #:name "the schemes are the two the milestone names")
+        (assert-equal #:expect '(("C-x C-c" . quit) ("C-x C-f" . open-url))
+          #:got (keymap-bindings emacs)
+          #:name "emacs puts the two commands behind C-x")
+        (assert-equal #:expect '(("C-o" . open-url) ("C-q" . quit))
+          #:got (keymap-bindings cua)
+          #:name "cua binds them with no prefix at all")
+        (assert-equal #:expect '("C-z")
+          #:got (let ((first (keymap-passthrough emacs)))
+                  (define-passthrough emacs "C-w")
+                  first)
+          #:name "the passthrough list is a copy, so a caller cannot reach the map")
+        (assert-equal #:expect #f
+          #:got (member "C-w" (keymap-passthrough (key-scheme 'emacs)))
+          #:name "and a scheme is fresh on every call")
+        (assert-matches #:pattern (make-regexp "not a key scheme")
+          #:got (refusal-message (lambda () (key-scheme 'vim)))
+          #:name "a scheme nobody defines is refused by name, listing the two")))
+    (test "describe-key says what a key does, in its four ways"
+      (let* ((registry (make-command-registry))
+             (emacs (key-scheme 'emacs)))
+        (define-command registry 'open-url '(url)
+                        "Open URL in the current buffer."
+                        (lambda (session url) url)
+                        #:interactive '(url))
+        (define-command registry 'quit '()
+                        "Ask the host to shut down."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (let ((bound (describe-key registry emacs "C-x C-f"))
+              (prefix (describe-key registry emacs "C-x"))
+              (passed (describe-key registry emacs "C-z"))
+              (unbound (describe-key registry emacs "C-x z")))
+          (assert-matches #:pattern (make-regexp "^C-x C-f runs open-url\\.")
+            #:got bound
+            #:name "a bound key names the command it runs")
+          (assert-matches #:pattern (make-regexp "Interactively it asks for URL \\(url\\)")
+            #:got bound
+            #:name "and carries the whole of describe-command, which is what C-h k shows")
+          (assert-matches #:pattern (make-regexp "^C-x is a prefix in the emacs keymap")
+            #:got prefix
+            #:name "a prefix says so, naming the keymap")
+          (assert-matches #:pattern (make-regexp "C-x C-f runs open-url")
+            #:got prefix
+            #:name "and lists what is under it, so the user can see the grammar")
+          (assert-matches #:pattern (make-regexp "^C-z goes to the page")
+            #:got passed
+            #:name "a passthrough says the page gets the key")
+          (assert-matches #:pattern (make-regexp "not bound in the emacs keymap")
+            #:got unbound
+            #:name "an unbound key says so, and says where it goes")))
+      (let ((registry (make-command-registry))
+            (keymap (make-keymap 'stale-keys)))
+        (define-key keymap "C-r" 'reload)
+        (assert-matches #:pattern (make-regexp "Nothing defines reload")
+          #:got (describe-key registry keymap "C-r")
+          #:name "a binding naming a command no registry holds is reported, not faked")))
+    (test "the snapshot has the five fields the host executes"
+      (let ((snapshot (keymap-snapshot (key-scheme 'emacs))))
+        (assert-equal #:expect '("mode" "bindings" "prefixes" "passthrough" "leader")
+          #:got (map car snapshot)
+          #:name "the fields, in the order a reader and the golden file see them")
+        (assert-equal #:expect "normal"
+          #:got (assoc-ref snapshot "mode")
+          #:name "the mode names the grammar the bindings apply in")
+        (assert-equal #:expect '(("C-x C-c" . "quit") ("C-x C-f" . "open-url"))
+          #:got (assoc-ref snapshot "bindings")
+          #:name "the bindings carry command names as strings, which is what the wire holds")
+        (assert-equal #:expect '#("C-x")
+          #:got (assoc-ref snapshot "prefixes")
+          #:name "the prefixes are a vector, because a JSON array is what the host decodes")
+        (assert-equal #:expect '#("C-z")
+          #:got (assoc-ref snapshot "passthrough")
+          #:name "and so is the passthrough list")
+        (assert-equal #:expect "ESC"
+          #:got (assoc-ref snapshot "leader")
+          #:name "the leader is the chord the core keeps in every mode"))
+      (assert-equal #:expect "insert"
+        #:got (assoc-ref (keymap-snapshot (key-scheme 'cua) #:mode 'insert) "mode")
+        #:name "a caller can name the mode the map belongs to")
+      (assert-matches #:pattern (make-regexp "not an engine mode")
+        #:got (refusal-message
+               (lambda () (keymap-snapshot (key-scheme 'emacs) #:mode 'visual)))
+        #:name "a mode the routing table does not know is refused"))
+    (test "the snapshot the core compiles is the fixture the host decodes"
+      (assert-equal #:expect (fixture-text)
+        #:got (scm->json-string (keymap-snapshot (key-scheme 'emacs)))
+        #:name
+        (string-append
+         %fixture
+         " is what the emacs scheme compiles to; regenerate it with"
+         " `guile scripts/policy-snapshot.scm`")))))
+
+(define (spec)
+  (veritas-run keys-suite))

@@ -23,6 +23,15 @@
 ;; counted messages would pass on a core that sent them in the wrong order or
 ;; forgot what it asked; this one cannot.
 ;;
+;; M1-02 adds the other half of the command path: `call-interactively', which is
+;; `M-x'.  It needs a *prompt*, and the prompt buffer is M2-01's, so the session
+;; takes the prompt as a capability exactly as it takes the transport, and these
+;; properties hand it a script that records the question and answers from a list.
+;; The scenario is then the same as the transcript's -- a name, a question, the
+;; command, `view.create' and `view.command' -- with no socket in the way, which
+;; is what makes the two fixtures worth having: one proves the protocol, the
+;; other proves the asking.
+;;
 ;; Two rules of the fixture are inherited from the IPC spec and are not optional.
 ;; Every wait is bounded by a number, because a test that can hang is worse than
 ;; one that fails.  And every bracket around a thread or a socket is
@@ -85,6 +94,16 @@
   (catch 'ipc-error
          (lambda () (thunk) #f)
          (lambda (key error) error)))
+
+;; The sentence of the `session-error' THUNK raised, or `#f' when it raised
+;; none.  The session's own refusals -- a capability that is not a procedure --
+;; are `session-error' and not `command-error' (see the module's `refuse'), so a
+;; property about one of those catches that key.
+(define (session-refusal-message thunk)
+  (catch 'session-error
+         (lambda () (thunk) #f)
+         (lambda (key subr message arguments data)
+           (apply format #f message arguments))))
 
 ;; The sentence of the `command-error' THUNK raised, or `#f' when it raised none.
 ;; `scm-error' throws a format string and its arguments, so the sentence a user
@@ -274,6 +293,66 @@
                             (error "the quiet session was asked to talk: ~a" method))
                 #:close (lambda () #t)))
 
+;; ====== The M-x fixtures, with no socket ======
+
+;; The requests a recording session sent, newest first, in a vector so the
+;; session's own procedures can extend it without rebinding a variable.
+(define (make-requests)
+  (vector '()))
+
+;; Every request RECORDED has seen, oldest first, as @code{(@var{method}
+;; . @var{params})} pairs.
+(define (recorded-requests recorded)
+  (reverse (vector-ref recorded 0)))
+
+;; The host side of a recording session: it writes down what it was asked and
+;; answers the one result the core keeps, a view handle for `view.create'.
+;; Everything else is the empty object, which is what the real host answers.
+(define (recording-request recorded)
+  (lambda (method parameters)
+    (vector-set! recorded 0 (cons (cons method parameters) (vector-ref recorded 0)))
+    (if (equal? "view.create" method)
+      (list (cons "view" %view))
+      '())))
+
+;; A prompt script: the questions it was asked (newest first) and the answers it
+;; has left, both in one vector for the same reason as `make-requests'.
+(define (make-prompt-script answers)
+  (vector '() (list-copy answers)))
+
+;; The questions the script was asked, oldest first, as @code{(@var{name}
+;; @var{kind} @var{text})} lists.
+(define (prompt-questions script)
+  (reverse (vector-ref script 0)))
+
+;; The prompt capability of a script: it records the question and answers with
+;; the next answer the test wrote down.  A question nobody scripted is an error,
+;; because a prompt that invented an answer would make the property prove
+;; nothing about the command.
+(define (scripted-prompt script)
+  (lambda (name kind text)
+    (vector-set! script 0 (cons (list name kind text) (vector-ref script 0)))
+    (let ((answers (vector-ref script 1)))
+      (when (null? answers)
+        (error "the prompt was asked a question the test did not script"))
+      (vector-set! script 1 (cdr answers))
+      (car answers))))
+
+;; A session over the recording host, with a scripted prompt.  This is the
+;; in-process counterpart of the socket fixture above: enough to prove the `M-x'
+;; path -- name, question, dispatch -- without a transport, while the transcript
+;; proves the same commands against the real one.
+(define (scripted-session recorded script)
+  (make-session #:request (recording-request recorded)
+                #:close (lambda () #t)
+                #:prompt (scripted-prompt script)))
+
+;; A command's implementation for the properties that register one and never run
+;; it.  It answers what it was given, so a property that accidentally dispatches
+;; it reads a value instead of a backtrace.
+(define (echo-url session url)
+  url)
+
 ;; ====== The scenarios ======
 
 ;; The milestone's scenario: `open-url' then `quit', against a real host, with
@@ -457,7 +536,73 @@
           #:name "an empty URL is refused before a buffer is created")
         (assert-equal #:expect #f
           #:got (session-buffer session)
-          #:name "and the refusals left the session untouched")))))
+          #:name "and the refusals left the session untouched")))
+    (test "M-x asks for the URL and the command that runs is open-url"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script (list %url)))
+             (session (scripted-session recorded script))
+             (opened (call-interactively session 'open-url)))
+        (assert-equal #:expect '((url url "URL"))
+          #:got (prompt-questions script)
+          #:name "one question, named after the argument, of the url kind, worded once")
+        (assert-equal #:expect '("view.create" "view.command")
+          #:got (map car (recorded-requests recorded))
+          #:name "the command that ran is the one session-dispatch runs")
+        (assert-equal #:expect (list (cons "url" %url))
+          #:got (assoc-ref (cdr (second (recorded-requests recorded))) "arguments")
+          #:name "the answer to the question is the URL the host is asked to load")
+        (assert-equal #:expect %url
+          #:got (buffer-url opened)
+          #:name "and it is the URL the buffer ended up with")
+        (assert-true (eq? opened (session-buffer session))
+          #:name "the buffer M-x opened is the session's current one")))
+    (test "M-x on a command that asks nothing asks nothing, and runs it"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script '()))
+             (session (scripted-session recorded script)))
+        (call-interactively session 'quit)
+        (assert-length #:expect 0
+          #:got (prompt-questions script)
+          #:name "quit has an empty interactive spec, so the prompt was not asked")
+        (assert-equal #:expect '("quit")
+          #:got (map car (recorded-requests recorded))
+          #:name "and the command ran: the same request quit sends when dispatched")))
+    (test "M-x refuses what it cannot ask for, by name"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script '()))
+             (session (scripted-session recorded script)))
+        (define-command (session-registry session) 'helper '(url)
+                        "Open URL, from the REPL only."
+                        echo-url)
+        (assert-matches #:pattern (make-regexp "no command named")
+          #:got (refusal-message (lambda () (call-interactively session 'reload)))
+          #:name "an unknown name is refused by name")
+        (assert-matches #:pattern (make-regexp "is not interactive")
+          #:got (refusal-message (lambda () (call-interactively session 'helper)))
+          #:name "a command with no interactive spec cannot be reached from M-x")
+        (assert-length #:expect 0
+          #:got (recorded-requests recorded)
+          #:name "and neither refusal sent the host anything"))
+      (let ((session (quiet-session)))
+        (assert-matches #:pattern (make-regexp "no prompt to ask with")
+          #:got (refusal-message (lambda () (call-interactively session 'open-url)))
+          #:name "a core with no prompt says so instead of guessing an argument")))
+    (test "M-x checks the answer against the kind of the question"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script (list "")))
+             (session (scripted-session recorded script)))
+        (assert-matches #:pattern (make-regexp "URL read for the command open-url")
+          #:got (refusal-message (lambda () (call-interactively session 'open-url)))
+          #:name "an empty URL is refused before the command runs")
+        (assert-length #:expect 0
+          #:got (recorded-requests recorded)
+          #:name "so the host is never asked to load an empty URL"))
+      (assert-matches #:pattern (make-regexp "prompt is a procedure")
+        #:got (session-refusal-message
+               (lambda () (make-session #:request (lambda (method parameters) '())
+                                        #:close (lambda () #t)
+                                        #:prompt "read a URL")))
+        #:name "a prompt capability that is not a procedure is refused by make-session"))))
 
 (define (spec)
   (veritas-run session-suite))

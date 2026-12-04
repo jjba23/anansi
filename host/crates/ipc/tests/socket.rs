@@ -1024,3 +1024,95 @@ async fn wait_for_socket(path: &Path) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
+
+#[tokio::test]
+async fn an_answer_precedes_the_events_it_caused_and_the_events_are_schema_valid() {
+    // The order is the property: a core that has not yet been told its `navigate`
+    // was accepted must not be reading the load it caused (README.org, Section
+    // 5.3).  A handler that queued its events before answering would still pass a
+    // test that only looked at the set of messages.
+    use navigisto_ipc::server::Outgoing;
+
+    let path = socket_path("events");
+    let endpoint =
+        Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+    let served_endpoint = endpoint.clone();
+    let server = tokio::spawn(async move {
+        Server::bind(&served_endpoint, HANDSHAKE)
+            .expect("the socket must bind")
+            .serve_with_events(|_peer, method, _params, events| {
+                if method == Method::ViewCommand {
+                    events.push(Outgoing::new(
+                        EventName::ViewLoadChanged,
+                        json!({"view": "v7", "state": "finished", "url": "https://example.org/"}),
+                    ));
+                    events.push(Outgoing::new(
+                        EventName::ViewTitleChanged,
+                        json!({"view": "v7", "title": "Example Domain"}),
+                    ));
+                }
+                Ok(json!({}))
+            })
+            .await
+    });
+
+    wait_for_socket(&path).await;
+
+    let mut raw = handshaken_client(&endpoint).await;
+    raw.send_line(
+        r#"{"id":51,"method":"view.command","params":{"view":"v7","command":"navigate","arguments":{"url":"https://example.org/"}}}"#,
+    )
+    .await
+    .expect("the request must be writable");
+
+    let answer = raw
+        .recv(Deadline::after(ANSWER))
+        .await
+        .expect("the host must answer the command");
+    assert!(
+        matches!(answer, Message::Response { id: 51, .. }),
+        "the answer comes first, got a {}",
+        answer.envelope()
+    );
+
+    let mut events = Vec::new();
+    for _ in 0..2 {
+        let message = raw
+            .recv(Deadline::after(ANSWER))
+            .await
+            .expect("the host must send the events it queued");
+        assert!(matches!(message, Message::Event { .. }));
+        events.push(message);
+    }
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| match event {
+                Message::Event { name, .. } => name.as_str(),
+                other => panic!(
+                    "an answer arrived where an event belongs: {}",
+                    other.envelope()
+                ),
+            })
+            .collect::<Vec<_>>(),
+        vec!["view.load-changed", "view.title-changed"],
+        "the events arrive in the order the handler queued them"
+    );
+
+    let validator = jsonschema::validator_for(&navigisto_ipc::schema())
+        .expect("the embedded schema does not compile");
+    for event in &events {
+        let line: Value =
+            serde_json::from_str(&navigisto_ipc::encode(event)).expect("an encoded event is JSON");
+        assert!(
+            validator.is_valid(&line),
+            "the schema must accept the event the host sent: {line}"
+        );
+    }
+
+    let _ = raw
+        .send_line(r#"{"id":52,"method":"quit","params":{}}"#)
+        .await;
+    let _ = server.await;
+    clean(&path);
+}

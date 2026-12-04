@@ -23,12 +23,36 @@
 ;;          `open-url' and `quit-session'.  This is what a user needs to open a
 ;;          URL from Scheme and to quit: buffers and windows describe what is
 ;;          being shown, commands are how everything user-visible is reached
-;;          (Section 4.9), and the session is the state those commands act on.
+;;          (Section 4.9), and the session is the state those commands act on;
+;;   M1-02  the interactive spec and the `M-x' path: `command-interactive-spec'
+;;          (what a command asks a user for), `argument-kinds',
+;;          `argument-kind-prompt' and `argument-value-valid?' (the vocabulary a
+;;          mode author writes a spec in), `command-registry-completions' (the
+;;          names `M-x' completes), `describe-command' (what `C-h f' shows),
+;;          `command-documentation-findings' (the docs gate, so a mode author can
+;;          run over their own registry what `maak docs' runs over the core's),
+;;          and `call-interactively' (the `M-x' verb itself: a name in,
+;;          arguments asked for, the command run);
+;;   M1-03  the keyboard: the chord grammar (`parse-key-sequence',
+;;          `key-sequence->string'), keymaps and the two schemes
+;;          (`make-keymap', `keymap?', `keymap-name', `define-key',
+;;          `define-passthrough', `key-scheme', `key-schemes'), the read side a
+;;          report needs (`keymap-ref', `keymap-bindings', `keymap-prefixes',
+;;          `keymap-passthrough') and `describe-key', which is `C-h k'.
+;;          `keymap-snapshot' is deliberately *not* here: it is the value the host
+;;          executes (Section 7.3), not something user code has a use for, and a
+;;          user who could push one could route a key past the core's own
+;;          discipline.
 ;;
-;; M0-07 stops there on purpose.  There are no faces, no modes, no hooks, no
-;; prompt, no keymaps, no frames, no tabs and no visit tree yet, because each is
-;; a later task (M1-01 to M1-08, M2-01, M3-xx) and a surface that guessed at them
-;; would promise a shape before the task that owns it had chosen one.
+;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
+;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer, no
+;; keymaps, no frames, no tabs and no visit tree, because each is a later task
+;; (M1-01 to M1-08, M2-01, M3-xx) and a surface that guessed at it would promise
+;; a shape before the task that owns it had chosen one.  The prompt is the
+;; clearest case: this milestone publishes the *kinds* a question can be and a
+;; session that can be handed a way to ask, and M2-01 publishes the buffer that
+;; asks -- so `call-interactively' on a fresh session refuses by name instead of
+;; pretending a question was asked.
 ;;
 ;; Two deliberate omissions.  There are no buffer or window setters in the
 ;; surface: the core owns browser state and writes it (invariant 4, "one writer
@@ -53,6 +77,7 @@
   #:use-module (navigisto window)
   #:use-module (navigisto command)
   #:use-module (navigisto session)
+  #:use-module (navigisto keys)
   #:export (navigisto-version)
   ;; The records, in the order the module commentary names them: what is being
   ;; shown, how it is reached, and the state the reaching acts on.  A re-export
@@ -78,17 +103,39 @@
                command-name
                command-arguments
                command-documentation
+               command-interactive-spec
                command-registry?
                command-registry-ref
                command-registry-commands
+               command-registry-completions
+               command-documentation-findings
+               describe-command
+               argument-kinds
+               argument-kind-prompt
+               argument-value-valid?
                make-session
                session?
                session-buffer
                session-window
                session-command
                session-dispatch
+               call-interactively
                open-url
-               quit-session))
+               quit-session
+               parse-key-sequence
+               key-sequence->string
+               make-keymap
+               keymap?
+               keymap-name
+               define-key
+               define-passthrough
+               keymap-ref
+               keymap-bindings
+               keymap-prefixes
+               keymap-passthrough
+               key-schemes
+               key-scheme
+               describe-key))
 
 ;; The version of the checkout, written once for the core.
 ;;

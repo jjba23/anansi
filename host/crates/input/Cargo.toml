@@ -1,0 +1,28 @@
+# navigisto-input -- the host's key routing
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Pointer, key, wheel and IME routing against the core's compiled keymap snapshot, with no Scheme on the path (README.org, Sections 5.1 and 5.4)"
+publish = false
+
+[lib]
+name = "navigisto_input"
+path = "src/lib.rs"
+
+# The snapshot is JSON and is decoded with serde, which is also what the ipc crate
+# decodes messages with: one decoder for the data that crosses the seam, so a
+# shape cannot be read two ways.  There is no engine, no toolkit and no runtime
+# here -- this crate answers one question, "where does this key go", and anything
+# that could draw, fetch or spawn would make that question harder to answer.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

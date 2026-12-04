@@ -55,3 +55,32 @@ Add to =valid-<milestone>.jsonl= or =invalid-<milestone>.jsonl= rather than
 editing these, unless the change *is* the M0 minimum.  The test globs
 =protocol/fixtures/valid-*.jsonl= and =invalid-*.jsonl=, so a new file with one
 of those names is picked up with no test change.
+
+* keys-emacs.json
+
+Not a transcript: one line of JSON, and the compiled keymap snapshot the core
+hands the host (README.org, Sections 5.4 and 7.3; task M1-03).  It is here because
+it is the same kind of artefact as the corpus above -- a value that crosses the
+seam between the two processes -- and because it has two readers that must agree:
+
+- the *core* writes it.  =scripts/policy-snapshot.scm= prints the emacs scheme's
+  snapshot, and =core/tests/veritas/unit/keys.scm= fails when the module stops
+  compiling to exactly this text.  Regenerate it with
+
+  #+begin_example
+  guile scripts/policy-snapshot.scm > protocol/fixtures/keys-emacs.json
+  #+end_example
+
+  and a change to a binding, a prefix, a passthrough or the leader lands as a diff
+  in this file rather than as a surprise in the host.
+- the *host* decodes it.  =host/crates/input/tests/snapshot.rs= decodes it into
+  `navigisto_input::Snapshot`, re-spells every sequence in the chord grammar to
+  prove the two languages agree on what a key is called, and routes `C-x C-f` to
+  the command the core bound it to.
+
+The five fields are Section 5.4's: =mode= (which engine mode the bindings apply
+in), =bindings= (canonical sequence to command name), =prefixes= (the sequences
+that are half-typed grammar), =passthrough= (the chords the page keeps) and
+=leader= (the one chord the core receives in every engine mode).  Unknown fields
+are ignored by the decoder, which is Section 5.3's envelope rule applied to the
+same kind of value: a newer core stays loadable in an older host.

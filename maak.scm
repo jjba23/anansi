@@ -5,18 +5,23 @@
 
 ;; The one task file: the gate, and the pieces the gate is made of.
 ;;
-;;   maak ci        the gate: formatted, linted, built, and green
+;;   maak ci        the gate: formatted, linted, documented, built, and green
 ;;   maak fmt       write the formatting the gate checks for
 ;;   maak fmt-check the gate's first step on its own
 ;;   maak lint      the gate's second step on its own
-;;   maak build     the gate's third step on its own
-;;   maak unit      the gate's fourth step on its own
+;;   maak docs      the gate's third step on its own
+;;   maak build     the gate's fourth step on its own
+;;   maak unit      the gate's fifth step on its own
+;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
-;; asks for.  Its four steps run in a fixed order -- formatting, linting,
+;; asks for.  Its steps run in a fixed order -- formatting, linting, documenting,
 ;; building, testing -- because each is a weaker claim than the next, and a
-;; failure should be reported by the cheapest step that can see it.
+;; failure should be reported by the cheapest step that can see it.  Documenting
+;; comes before building because it needs the core and not the host: a docstring
+;; that cannot be read from a Scheme source is a failure a Rust build would take a
+;; minute to reach.
 ;;
 ;; Two careful decisions live here, and both are about what a gate is.
 ;;
@@ -39,15 +44,16 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bench build ci fmt fmt-check lint unit)
+  #:export (bench build ci demo docs fmt fmt-check lint unit)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
 
 ;; The directories that hold navigisto's own Scheme: `core/navigisto' is the
 ;; user-facing and internal modules, `core/tests' the Veritas specs, and
-;; `scripts/' the tree's own tooling -- of which the portability lint is the
-;; first.  Naming the roots leaves the generated `reports/' directory out.
+;; `scripts/' the tree's own tooling -- of which the portability lint and the docs
+;; gate are the first two.  Naming the roots leaves the generated `reports/'
+;; directory out.
 (define %scheme-roots
   '("core" "scripts"))
 
@@ -56,6 +62,14 @@
 ;; (README.org, invariant 12).  Its own commentary lists what it accepts and why.
 (define %portability-lint
   "scripts/portability-lint.scm")
+
+;; The docs gate: the program that fails the gate when a command cannot be
+;; discovered or an export of the stable surface cannot be described (README.org,
+;; Section 4.9, items 4 and 10).  It reads the *live* core -- the registry the
+;; session owns and the docstrings the running image holds -- rather than the
+;; source text, which is why it is a step of the gate and not a linter.
+(define %docs-gate
+  "scripts/docs-gate.scm")
 
 ;; How a Veritas suite in this tree is found.  The runner walks
 ;; `SCAN_DIR/TEST_TOP_DIR/TEST_MODULE/TEST_TYPE' and loads each file it finds as
@@ -114,6 +128,20 @@ letting every suite fail with the same missing-module backtrace."
                    #:hint "Install guile-json, or name the interpreter with NAVIGISTO_GUILE.")]
       [(interpreter-can-load-json? (car candidates)) (car candidates)]
       [else (loop (cdr candidates))])))
+
+;; The URL `maak demo' opens.  It is a constant rather than an argument because
+;; maak's tasks take none, and because the point of the demo is that it runs with
+;; nothing to configure: change this line to open another page.
+(define %demo-url
+  "https://example.org/")
+
+;; Where the demo's session keeps its socket: under `reports/', which git ignores, so
+;; a demo leaves nothing behind in the tree.  It is absolutised because the endpoint
+;; refuses a relative path -- two processes with one relative path would mean two
+;; files -- and the launcher creates the directory mode 0700 and removes the socket on
+;; the way out.
+(define (demo-runtime-dir)
+  (string-append (getcwd) "/reports/demo/runtime"))
 
 ;; Where the IPC suite leaves the `socat' transcript it produced.  M0-02 asks for
 ;; that transcript in the test's output, and a passing test's own output is
@@ -180,6 +208,28 @@ rather than aspirational (README.org, Section 2)."
   ;; uses nothing but the standard library.
   (run (list "guile" %portability-lint) #:verbose? #t))
 
+(define (docs)
+  "Fail when a command cannot be discovered or a public export cannot be described.
+
+README.org Section 4.9 asks for two promises with tests: every command is in
+`M-x`, and a command without a docstring fails the docs gate (item 4); docstrings
+generate the manual and the API reference (item 10).  `scripts/docs-gate.scm` is
+what turns both into a status: it loads the *live* core, takes the registry out of
+a session built the way `main' builds one, and asks the running image the two
+questions -- is every command documented and reachable, and does every name
+`(navigisto api)' exports say what it does.
+
+The step is separate from `lint' because it is not a linter: it reads no source
+text, judges no style, and would pass a tree whose files were formatted
+differently.  It is separate from `unit' because a spec proves what it asserts,
+and this asserts a property of *every* command and *every* export -- including the
+ones a later task adds without reading this file.  The interpreter is the one the
+suites use, for the same reason: the core's protocol needs `(json)', and the first
+`guile' on PATH is not always the one that has it."
+  (run (list (core-interpreter) %docs-gate)
+       #:env (list "GUILE_LOAD_PATH=./core")
+       #:verbose? #t))
+
 (define (build)
   "Build every crate of the workspace.
 
@@ -223,6 +273,34 @@ disappeared is worse than one that is red."
          #:verbose? #t))
   (show-socat-transcript))
 
+(define (demo)
+  "Run the whole pipeline once, with the scripted double, and print the session.
+
+This is the minimal running example: the real launcher starts the real host and the
+real Guile core, the core opens @code{%demo-url} through its command registry, the
+host attaches a view to a display backend, the scripted double reports the load, and
+the core applies the four @code{view.*} events, prints the mode line and quits with
+the same @code{quit} command @code{C-x C-c} will run.
+
+@code{NAVIGISTO_ENGINE=mock} is what makes it runnable today: the Chromium adapter is
+M0-06, so what the demo proves is the pipeline and not the engine -- handshake,
+@code{view.create}, @code{view.command navigate}, the three events, and a clean end.
+The interpreter is named for the same reason the suites name it: the core cannot start
+without one that can load @code{(json)}.
+
+Not part of @code{ci}: a demo is a thing to look at, not a claim to assert.  The claim
+is @code{host/crates/navigisto-host/tests/demo.rs}, which starts the same binary and
+asserts the same transcript."
+  (run (list "cargo" "build" "--locked" "--bins" "-p" "navigisto-host")
+       #:verbose? #t)
+  (run (list "target/debug/navigisto")
+       #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
+                   "NAVIGISTO_CORE_DIR=core"
+                   "NAVIGISTO_ENGINE=mock"
+                   (string-append "NAVIGISTO_OPEN_URL=" %demo-url)
+                   (string-append "NAVIGISTO_RUNTIME_DIR=" (demo-runtime-dir)))
+       #:verbose? #t))
+
 (define (bench)
   "Measure the walking skeleton and write the artifact M0-10 asks for.
 
@@ -242,16 +320,17 @@ load `(json)'."
        #:verbose? #t))
 
 (define (ci)
-  "The gate a change passes: formatted, linted, built, and green.
+  "The gate a change passes: formatted, linted, documented, built, and green.
 
 This is README.org, Section 11's @emph{done when}: `maak ci' passes on a clean
 checkout, and fails when a lint violation is introduced on purpose.  The list of
-steps is Section 10's: `maak ci' formats, lints, builds and tests.  It is also
-the task every later milestone adds its own gate to -- the portability lint
-(M0-04), the capability tests (M1-05) and the performance budgets (M0-10) -- so
-it stays a sequence of named tasks rather than a list of commands repeated
-here."
+steps is Section 10's: `maak ci' formats, lints, checks the docs, builds and
+tests.  It is also the task every later milestone adds its own gate to -- the
+portability lint (M0-04), the docs gate (M1-02), the routing table (M1-03), the
+capability tests (M1-05) and the performance budgets (M0-10) -- so it stays a
+sequence of named tasks rather than a list of commands repeated here."
   (fmt-check)
   (lint)
+  (docs)
   (build)
   (unit))

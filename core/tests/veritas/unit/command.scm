@@ -3,18 +3,26 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The spec of the registry M0-07 asks for, and of the one rule it enforces that
-;; nothing else can: *a command without a docstring is refused at definition
-;; time*.  README.org Section 4.9, item 4 says a command without one fails the
-;; docs gate; the gate is M1-02's, but a gate over a registry that accepts silent
-;; commands is a gate that reports what it cannot see.  So the refusal is a
-;; property of the registry and it is proved here, with the absent, the empty and
-;; the whitespace-only docstring, because those are three ways of writing nothing.
+;; The spec of the registry M0-07 asks for and M1-02 completes, and of the one
+;; rule nothing else can enforce: *a command without a docstring is refused at
+;; definition time*.  README.org Section 4.9, item 4 says a command without one
+;; fails the docs gate; a gate over a registry that accepts silent commands is a
+;; gate that reports what it cannot see.  So the refusal is a property of the
+;; registry and it is proved here, with the absent, the empty and the
+;; whitespace-only docstring, because those are three ways of writing nothing.
 ;;
-;; The rest is what `M-x' (M1-02) and completion will read: a lookup by name, an
-;; enumeration in the order a human wrote the commands, and the four slots of
-;; Section 4.2.  Nothing here needs a socket or a thread: a registry is a value
-;; and its properties are about values.
+;; M1-02 adds three things this file proves: the interactive spec (a list of
+;; kinds, one per argument, refused when it is malformed), completion by name,
+;; and the docs gate -- the findings a live registry produces, which is what
+;; turns "every command is documented" from a promise into a check.  The gate's
+;; rules are checkdoc's: a docstring a user meets in `C-h f' is one sentence on
+;; one line, beginning with a capital letter and ending with a full stop, and a
+;; command that takes arguments has to say where they come from.
+;;
+;; The rest is what `M-x' and completion will read: a lookup by name, an
+;; enumeration in the order a human wrote the commands, and the slots of Section
+;; 4.2.  Nothing here needs a socket or a thread: a registry is a value and its
+;; properties are about values.
 
 (define-module (veritas unit command)
   #:use-module (veritas veritas)
@@ -132,7 +140,181 @@
           #:name "and it is stable across two calls")
         (assert-length #:expect 2
           #:got (command-registry-commands registry)
-          #:name "both commands are enumerated, which is what M-x will read")))))
+          #:name "both commands are enumerated, which is what M-x will read")))
+    (test "the interactive spec is #f, empty, or one kind per argument"
+      (let ((registry (make-command-registry)))
+        (define-command registry 'helper '(url) "Open URL." unrun)
+        (define-command registry 'quiet '() "Ask the host to shut down." unrun
+                        #:interactive '())
+        (define-command registry 'open-url '(url) "Open URL." unrun
+                        #:interactive '(url))
+        (assert-equal #:expect #f
+          #:got (command-interactive-spec (command-registry-ref registry 'helper))
+          #:name "the default is no interactive spec, which M-x cannot reach")
+        (assert-equal #:expect '()
+          #:got (command-interactive-spec (command-registry-ref registry 'quiet))
+          #:name "the empty spec says M-x can run it and ask nothing")
+        (assert-equal #:expect '(url)
+          #:got (command-interactive-spec (command-registry-ref registry 'open-url))
+          #:name "a spec names one kind per declared argument")))
+    (test "a malformed interactive spec is refused at definition time"
+      (let ((registry (make-command-registry)))
+        (assert-matches #:pattern (make-regexp "not one of the kinds")
+          #:got (refusal-message
+                 (lambda ()
+                   (define-command registry 'bad-kind '(url) "Open URL." unrun
+                                   #:interactive '(text))))
+          #:name "a kind nobody defined is refused by name")
+        (assert-matches #:pattern (make-regexp "asks 2 questions for 1 argument")
+          #:got (refusal-message
+                 (lambda ()
+                   (define-command registry 'too-many '(url) "Open URL." unrun
+                                   #:interactive '(url url))))
+          #:name "more questions than arguments is refused")
+        (assert-matches #:pattern (make-regexp "asks 0 questions for 1 argument")
+          #:got (refusal-message
+                 (lambda ()
+                   (define-command registry 'too-few '(url) "Open URL." unrun
+                                   #:interactive '())))
+          #:name
+          "fewer questions than arguments is refused: the argument would never be asked for")
+        (assert-matches #:pattern (make-regexp "list of argument kinds")
+          #:got (refusal-message
+                 (lambda ()
+                   (define-command registry 'bare '(url) "Open URL." unrun
+                                   #:interactive 'url)))
+          #:name "a spec that is not a list is refused")
+        (assert-length #:expect 0
+          #:got (command-registry-commands registry)
+          #:name "and none of the four was half-registered")))
+    (test "the kinds name a question and check its answer"
+      (assert-equal #:expect '(url)
+        #:got (argument-kinds)
+        #:name "url is the kind the core's own command needs, and the only one")
+      (assert-equal #:expect "URL"
+        #:got (argument-kind-prompt 'url)
+        #:name "the prompt's words for a url are spelled once, here")
+      (assert-true (argument-value-valid? 'url "https://example.org/")
+        #:name "a url answer is a non-empty string")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'url "")
+        #:name "an empty string is not a url answer")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'url 42)
+        #:name "and neither is a number")
+      (assert-matches #:pattern (make-regexp "not an argument kind")
+        #:got (refusal-message (lambda () (argument-kind-prompt 'text)))
+        #:name "a kind nobody knows is refused, not guessed at")
+      (assert-matches #:pattern (make-regexp "not an argument kind")
+        #:got (refusal-message (lambda () (argument-value-valid? 'text "x")))
+        #:name "and so is checking an answer to a question nobody asks"))
+    (test "completion answers the commands whose name starts with the prefix"
+      (let ((registry (make-command-registry)))
+        (define-command registry 'open-url '(url) "Open URL." unrun
+                        #:interactive '(url))
+        (define-command registry 'open-in-new-buffer '(url) "Open URL elsewhere." unrun
+                        #:interactive '(url))
+        (define-command registry 'quit '() "Ask the host to shut down." unrun
+                        #:interactive '())
+        (assert-equal #:expect '(open-url open-in-new-buffer)
+          #:got (map command-name (command-registry-completions registry "open-"))
+          #:name "the prefix matches two names, in definition order")
+        (assert-equal #:expect '(quit)
+          #:got (map command-name (command-registry-completions registry "q"))
+          #:name "and one name for a one-letter prefix")
+        (assert-equal #:expect '()
+          #:got (command-registry-completions registry "reload")
+          #:name "a prefix nobody's name starts with is an empty completion")
+        (assert-true (command? (car (command-registry-completions registry "open")))
+          #:name "the answer is commands, so a caller can show their docstrings")
+        (assert-matches #:pattern (make-regexp "prefix is a string")
+          #:got (refusal-message
+                 (lambda () (command-registry-completions registry 'open)))
+          #:name "a prefix that is not a string is refused")))
+    (test "describe-command renders the name, the arguments, the docstring and the way in"
+      (let ((registry (make-command-registry)))
+        (define-command registry 'open-url '(url)
+                        "Open URL in the current buffer, creating its buffer and view."
+                        unrun #:interactive '(url))
+        (define-command registry 'quit '()
+                        "Ask the host to shut down."
+                        unrun #:interactive '())
+        (define-command registry 'helper '(url) "Open URL." unrun)
+        (assert-equal #:expect (string-append
+                                "open-url (url)\n\n"
+                                "Open URL in the current buffer, creating its buffer"
+                                " and view.\n\n"
+                                "Interactively it asks for URL (url).\n")
+          #:got (describe-command registry 'open-url)
+          #:name "a command with an argument shows its signature and its question")
+        (assert-equal #:expect (string-append
+                                "quit\n\n"
+                                "Ask the host to shut down.\n\n"
+                                "Interactively it takes no arguments.\n")
+          #:got (describe-command registry 'quit)
+          #:name "a command with no arguments shows no signature and no question")
+        (assert-equal #:expect (string-append
+                                "helper (url)\n\n"
+                                "Open URL.\n\n"
+                                "It cannot be called from M-x: it has no interactive spec.\n")
+          #:got (describe-command registry 'helper)
+          #:name "a command M-x cannot reach says so, instead of pretending")
+        (assert-matches #:pattern (make-regexp "no command named")
+          #:got (refusal-message (lambda () (describe-command registry 'reload)))
+          #:name "an unknown name is refused rather than described as nothing")))
+    (test "the docs gate names a command a user cannot discover"
+      (let ((registry (make-command-registry)))
+        (define-command registry 'open-url '(url)
+                        "Open URL in the current buffer."
+                        unrun #:interactive '(url))
+        (define-command registry 'unreachable '(url)
+                        "Open URL from the REPL only."
+                        unrun)
+        (let ((findings (command-documentation-findings registry)))
+          (assert-length #:expect 1
+            #:got findings
+            #:name "a documented, reachable command produces no finding")
+          (assert-equal #:expect 'unreachable
+            #:got (car (car findings))
+            #:name "and the one finding names the command that has one")
+          (assert-matches #:pattern (make-regexp "no interactive spec")
+            #:got (cdr (car findings))
+            #:name "with a sentence that says what M-x cannot do"))))
+    (test "the docs gate holds a docstring to one sentence on one line"
+      (let ((registry (make-command-registry)))
+        (define-command registry 'lower '() "opens nothing." unrun #:interactive '())
+        (define-command registry 'unfinished '() "Open nothing," unrun #:interactive '())
+        (define-command registry 'dot '() "." unrun #:interactive '())
+        (define-command registry 'wrapping '()
+                        (string-append
+                         "Open a page and then keep going for long enough that the"
+                         " first line is certainly wider than the seventy-nine columns"
+                         " C-h f shows.")
+                        unrun #:interactive '())
+        (define-command registry 'fine '() "Open nothing at all." unrun
+                        #:interactive '())
+        (let ((findings (command-documentation-findings registry)))
+          (assert-equal #:expect '(lower unfinished dot wrapping)
+            #:got (map car findings)
+            #:name "the four bad docstrings are reported and the good one is not")
+          (assert-matches #:pattern (make-regexp "capital letter")
+            #:got (cdr (assoc 'lower findings))
+            #:name "a first line that is not a sentence is reported as one")
+          (assert-matches #:pattern (make-regexp "not a complete sentence")
+            #:got (cdr (assoc 'unfinished findings))
+            #:name "a first line with no full stop is reported")
+          (assert-matches #:pattern (make-regexp "capital letter")
+            #:got (cdr (assoc 'dot findings))
+            #:name "a docstring that is one full stop says nothing, and is reported")
+          (assert-matches #:pattern (make-regexp "79")
+            #:got (cdr (assoc 'wrapping findings))
+            #:name "a first line over the limit is reported with the number")))
+      (let ((registry (make-command-registry)))
+        (define-command registry 'documented '() "Open nothing." unrun
+                        #:interactive '())
+        (assert-equal #:expect '()
+          #:got (command-documentation-findings registry)
+          #:name "a registry of good commands passes the gate with no findings")))))
 
 (define (spec)
   (veritas-run command-suite))

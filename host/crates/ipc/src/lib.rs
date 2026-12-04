@@ -75,7 +75,7 @@ pub use codec::{
     DecodeError, ErrorBody, ErrorKind, EventName, MAX_LINE_BYTES, Message, Method, candidate_id,
     decode_line, encode,
 };
-pub use server::{ServeError, Served, Server};
+pub use server::{Outgoing, ServeError, Served, Server};
 pub use transport::{
     Accepted, BindError, Connection, Deadline, Endpoint, EndpointError, HandshakeError, Listener,
     Peer, RecvError, connect, connect_as,
