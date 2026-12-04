@@ -1,0 +1,35 @@
+# navigisto-engine-chromium-cef -- the Chromium adapter (M0-06)
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "navigisto-engine-chromium-cef"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description.workspace = true
+publish = false
+
+[features]
+# CEF is a pinned 340 MB runtime, not something every machine has, so the
+# bindings are optional and the adapter is compiled only with this feature
+# (ADR-041).  Without it `maak ci` neither downloads a browser nor needs one.
+default = []
+cef-runtime = ["dep:cef"]
+
+[dependencies]
+navigisto-view = { path = "../view" }
+cef = { version = "158", optional = true }
+
+[[bin]]
+# The real-browser probe.  It is a binary and not a `#[test]`, because CEF must
+# own the thread that initialised it and libtest runs tests on worker threads;
+# it is also the shape the spike in ADR-041 ran in.  `maak cef` runs it.
+name = "cef-probe"
+path = "src/bin/cef-probe.rs"
+required-features = ["cef-runtime"]
+doc = false

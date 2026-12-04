@@ -44,7 +44,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bench build ci demo docs fmt fmt-check lint unit)
+  #:export (bench build cef ci demo docs fmt fmt-check lint unit)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -318,6 +318,36 @@ load `(json)'."
              "-p" "navigisto-host")
        #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter)))
        #:verbose? #t))
+
+(define (cef)
+  "Run the real Chromium adapter against a real browser, through the engine contract.
+
+This is M0-06's probe: it builds @code{navigisto-engine-chromium-cef} with its
+@code{cef-runtime} feature and runs @code{cef-probe}, which attaches a windowless
+view, loads a @code{data:} URL, checks the three @code{view.*} facts it reports,
+evaluates a script, waits for a frame and types into a field.
+
+Not part of @code{ci}: CEF is a pinned 340 MB runtime and a checkout without one
+must still be able to run the gate (ADR-041).  What makes it runnable is
+@code{NAVIGISTO_CEF}, the cache root the bindings find their distribution under;
+without it this task says so and fails, because a browser that is not there is not
+a passing test."
+  (let ((root (getenv "NAVIGISTO_CEF")))
+    (unless root
+      (task-error "NAVIGISTO_CEF is not set, so there is no pinned CEF distribution to drive"
+                  #:hint "Set NAVIGISTO_CEF to a cache root; the bindings fetch and verify the distribution they pin there (ADR-041)."))
+    (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
+               "--bins" "-p" "navigisto-engine-chromium-cef")
+         #:env (list (string-append "CEF_PATH=" root))
+         #:verbose? #t)
+    ;; CEF finds its runtime files beside the binary, and `cef-dll-sys` puts them
+    ;; in the target directory; the profile goes under `reports/', which git
+    ;; ignores, so a run leaves nothing behind in the tree.
+    (run (list "target/debug/cef-probe")
+         #:env (list (string-append "CEF_PATH=" root)
+                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef"))
+         #:verbose? #t)))
 
 (define (ci)
   "The gate a change passes: formatted, linted, documented, built, and green.

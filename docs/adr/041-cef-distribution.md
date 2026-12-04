@@ -128,3 +128,41 @@ distribution's codecs, and the end-to-end path that turns the events above into
 `NAVIGISTO_CEF` directory (`host/crates/navigisto-host/tests/cli.rs`) stays as it
 is until the adapter it is standing in for exists, because changing it without the
 adapter would replace one guess with another.
+
+## Update 2026-12-04 (second): the adapter exists, and what it cost to get right
+
+`host/crates/engine-chromium-cef` now implements `navigisto_view::Engine` against
+CEF 158 behind a `cef-runtime` feature, and `maak cef` runs `cef-probe`, which
+attaches a windowless view to a real browser and checks what the contract promises:
+the load reports started and finished, the page's title and URL arrive as the
+`view.*` events, a script answer comes back, a frame of the view's size is painted,
+and pointer, key, text and IME input reach the page — the last one verified by
+reading the field the text was typed into.  The CEF sandbox is on, and `maak ci`
+neither downloads a browser nor needs one.
+
+Four things had to be got right, and each looked like something else:
+
+1. *The view's rectangle exists before the view does.*  CEF asks for it
+   synchronously inside `browser_host_create_browser_sync`; a handler that looked
+   the view up in state answered nothing, CEF got a zero-sized surface, and the
+   zygote died with `Zygote could not fork: process_type renderer … child_pid -1`.
+   Each handler now carries its own view identity and its own geometry cells.
+2. *The client and the command line must outlive the browser.*  CEF holds pointers
+   into both; a client dropped at the end of `attach` and an `Args` dropped at the
+   end of a bootstrap function are use-after-free.
+3. *Nothing happens unless the loop is pumped.*  The adapter uses CEF's external
+   message pump, so `drain_events` and `take_frame` each turn the loop: a host that
+   polls for events is a host that keeps the browser alive.  Without it the browser
+   process looked healthy while its network service was killed for never answering.
+4. *The profile is the browser's.*  `NAVIGISTO_CACHE_DIR` decides where the
+   Chromium profile lives; CEF's default `$HOME/.config/cef_user_data` is neither
+   this browser's data directory nor its to fill (Section 4.7).
+
+What is still open, and why this record does not report M0-06 finished: the host
+does not drive the adapter yet (`NAVIGISTO_ENGINE=chromium` still answers
+`capability-missing`), so the events above have not travelled to the core as
+`view.load-changed` / `view.title-changed` / `view.url-changed`; video playback is
+reported `negotiated` and is not proven; and the conformance suite has no
+`ChromiumDriver`.  Those are the next three tasks, and the host's threading
+decision — CEF must own the thread that initialised it, which the async serve loop
+does not give it — is the one that deserves an ADR of its own before code.
