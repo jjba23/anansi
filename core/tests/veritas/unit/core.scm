@@ -29,6 +29,12 @@
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 threads)
+  ;; `dynamic-wind*', for the two bracketing helpers below: a plain
+  ;; `dynamic-wind' runs its guards again whenever the fiber inside it is
+  ;; suspended, which for a guard that sets a variable or unlinks a socket is a
+  ;; side effect in the middle of the work it is bracketing.  The note on
+  ;; `call-with-host' has the whole of it.
+  #:use-module (fibers scheduler)
   #:export (spec))
 
 ;; The name the launcher sets the socket path in.  It is a literal here because
@@ -60,18 +66,28 @@
 ;; Call THUNK with the two variables set as given -- `#f' means "not set" -- and
 ;; put the environment back afterwards, whatever THUNK did.  The suite runs in
 ;; one process, so a leaked variable would change the meaning of the next test.
+;;
+;; `dynamic-wind*' rather than `dynamic-wind': veritas runs a suite's tests as
+;; fibers, and a fiber suspends by unwinding to the scheduler and resumes by
+;; winding back in, so a plain `dynamic-wind' runs these guards again on every
+;; suspension -- which would unset the variables in the middle of a `run-main'
+;; that was suspended waiting for the host, and set them again on resume.  With
+;; the fiber-safe wind the environment is written once, read by the core, and put
+;; back when the test is really over.  (Writing the environment while other
+;; threads exist still draws Guile's warning; that is what the fake hosts are,
+;; and the write is now made once per test instead of once per suspension.)
 (define (with-environment socket-path token thunk)
   (let ((socket-before (getenv %socket-variable))
         (token-before (getenv %token-variable)))
-    (dynamic-wind
-      (lambda () #t)
-      (lambda ()
-        (set-unless-false %socket-variable socket-path)
-        (set-unless-false %token-variable token)
-        (thunk))
-      (lambda ()
-        (set-unless-false %socket-variable socket-before)
-        (set-unless-false %token-variable token-before)))))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (set-unless-false %socket-variable socket-path)
+       (set-unless-false %token-variable token)
+       (thunk))
+     (lambda ()
+       (set-unless-false %socket-variable socket-before)
+       (set-unless-false %token-variable token-before)))))
 
 ;; Run the core once and report what it returned and what it said: the exit code
 ;; under `code', and the whole of stderr under `stderr'.
@@ -168,26 +184,32 @@
 ;; the path, and clean up whatever THUNK did.  The thread is not joined: every
 ;; host here ends when the core closes the connection, and a join would be a
 ;; second way for the suite to hang.
+;;
+;; `dynamic-wind*' rather than `dynamic-wind', because the guard here unlinks the
+;; path and closes the listener: under a plain `dynamic-wind' it would run every
+;; time the fiber carrying the test was suspended, and starting the host's thread
+;; suspends it, so the socket file would be removed between the `bind' and the
+;; core's `connect'.  See the same helper in the IPC spec for the full story.
 (define (call-with-host host thunk)
   (let* ((path (fresh-socket-path))
          (listener (listen-at path)))
-    (dynamic-wind
-      (lambda () #t)
-      (lambda ()
-        (call-with-new-thread
-         (lambda ()
-           (catch #t
-                  (lambda ()
-                    (let ((port (car (accept listener))))
-                      (greet port host)
-                      (close-port port)))
-                  (lambda (key . arguments) #f))))
-        (thunk path))
-      (lambda ()
-        (catch #t
-               (lambda () (close-port listener))
-               (lambda (key . arguments) #f))
-        (when (file-exists? path) (delete-file path))))))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (call-with-new-thread
+        (lambda ()
+          (catch #t
+                 (lambda ()
+                   (let ((port (car (accept listener))))
+                     (greet port host)
+                     (close-port port)))
+                 (lambda (key . arguments) #f))))
+       (thunk path))
+     (lambda ()
+       (catch #t
+              (lambda () (close-port listener))
+              (lambda (key . arguments) #f))
+       (when (file-exists? path) (delete-file path))))))
 
 ;; ====== The scenarios ======
 

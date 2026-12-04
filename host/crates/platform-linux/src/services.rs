@@ -388,8 +388,9 @@ const IME_REASON: &str = concat!(
 
 /// Why there is no menu bar.
 const MENUS_REASON: &str = concat!(
-    "there is no menu: menus are part of the native chrome, which arrives with ",
-    "M0-08, so this build has no window, no menu bar and nothing to attach a menu to"
+    "there is no menu: menus hang off the native chrome, which arrives with ",
+    "M0-08, and the menu service itself follows it, so this build has no ",
+    "window, no menu bar and nothing to attach a menu to"
 );
 
 /// Why no file dialog can be opened.

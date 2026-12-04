@@ -172,7 +172,11 @@ Violating one of these is a design bug, not a style issue.
 11. *Policy is compiled, not interpreted per event.*  Scheme produces the
     policy bundle; the host executes the data.
 12. *Portability is structural.*  No OS conditional outside =platform/=,
-    =view/= and engine adapters.  A lint enforces it.
+    =view/= and engine adapters.  The lint of M0-04 enforces it over the whole
+    tree, and it reads *conditionals*, not OS *APIs*: two =std::os::unix= uses
+    still live outside those crates -- the socket's mode in =ipc='s transport,
+    and the launcher's own runtime directory -- and each moves out with the task
+    that relocates it rather than being hidden behind an allow-list.
 13. *Trees are the model; indexes are derived.*  Visits, bookmarks and site
     outlines are trees whose canonical form is an s-expression.  SQLite is a
     rebuildable index of them: deleting the database must not lose a node.
@@ -422,8 +426,10 @@ Sketch only; names will change:
   non-zero; =--dump-default-config= writes a starter file from the key table;
   =--print-config= prints resolved values; =*Messages*= shows the same.
 - *Paths are a capability.*  Config/data/cache/runtime dirs come from the
-  platform crate; =--config= and =--data-dir= override.  No =/usr/share=
-  literal and no home-directory guess anywhere in the core.
+  platform crate's path rules -- the launcher still resolves its own runtime
+  directory by the same three rules until the task that moves it onto the
+  platform crate lands -- and =--config= and =--data-dir= override.  No
+  =/usr/share= literal and no home-directory guess anywhere in the core.
 - *The running image is the documentation.*  =C-h f=, =C-h k=, =C-h m= and
   =describe-variable= read docstrings from the live module; =docs/api= is
   generated from the live module, never parsed from source text.
@@ -1207,7 +1213,8 @@ numbers recorded.
    =~/Hacking= projects (Section 16).  Done when the ABI, caught-exception,
    bounded-walk, allocator and symbol/string tests pass.
 4. *M0-04 =platform-linux= skeleton + portability lint.*  Paths, clipboard,
-   notifications, =--doctor=.  Done when the lint fails on a
+   notifications, and the =Doctor= report that =--doctor= will print (the flag
+   itself is M0-09).  Done when the lint fails on a
    =#[cfg(target_os)]= planted outside the allowed crates.
 5. *M0-05 View backends.*  =view-native= (CEF child view) and =view-texture=
    (CEF OSR) behind one =ViewBackend= trait with present/input/resize/scale/

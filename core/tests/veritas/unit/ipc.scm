@@ -12,7 +12,7 @@
 ;; a thread in this process (README.org, Section 9's "fake host" layer); it
 ;; speaks JSON with `(json)' and nothing else, so it cannot share a bug with the
 ;; module under test.  Every socket path carries this process's pid and a
-;; counter, and every one of them is unlinked in a `dynamic-wind', so a failing
+;; counter, and every one of them is unlinked in a `dynamic-wind*', so a failing
 ;; assertion leaves no file behind for the next run to trip over.
 ;;
 ;; A test says one property in a sentence.  What it asserts comes from a scenario
@@ -35,6 +35,9 @@
   #:use-module (ice-9 regex)
   #:use-module (ice-9 threads)
   #:use-module (srfi srfi-1)
+  ;; `dynamic-wind*', for the two bracketing helpers below.  See the note on
+  ;; `call-with-host' for why a plain `dynamic-wind' is not correct here.
+  #:use-module (fibers scheduler)
   #:export (spec))
 
 ;; ====== The fixture ======
@@ -106,6 +109,8 @@
 ;; another test's live socket, and what that looks like is an ENOENT from a
 ;; `connect' that was correct -- an hour spent looking in the wrong place.  The
 ;; clock is the part that does not assume the counter survives a module reload.
+;; (Uniqueness is not what keeps this suite green: the same ENOENT also comes from
+;; a wind whose guard fires mid-scenario, which is the note on `call-with-host'.)
 (define (fresh-socket-path)
   (set! %sockets (+ %sockets 1))
   (let* ((now (gettimeofday))
@@ -209,6 +214,21 @@
 ;; deliberately not joined: joining would be a second way for the suite to hang,
 ;; and every fake host here ends when the core closes the connection, which each
 ;; scenario does in its own unwind.
+;;
+;; The wind is `dynamic-wind*' rather than `dynamic-wind', and that distinction is
+;; the whole of what makes this fixture deterministic.  `veritas-run' runs the
+;; tests of a suite concurrently as fibers, and a fiber suspends by unwinding to
+;; the scheduler and resumes by winding back in, so a plain `dynamic-wind' runs
+;; its after-thunk *every time the task yields* -- and starting the fake host's
+;; thread is enough to yield, because spawning waits for the new thread to be
+;; ready.  A guard that closes the listener and unlinks the path would then fire
+;; in the middle of the scenario, before the scenario had connected: the path it
+;; was about to connect to would be gone, and `connect' would report ENOENT on a
+;; socket that `bind' had created microseconds earlier.  `dynamic-wind*' skips the
+;; guards during those round trips and runs them when the extent is really entered
+;; and really left, which is what a bracketing helper inside a fiber needs; the
+;; cleanup a failing assertion needs is unchanged, because a raise leaves the
+;; extent for real.
 (define* (call-with-host accepted-token serve thunk #:key (protocol 1))
   (let* ((path (fresh-socket-path))
          (listener (listen-at path))
@@ -219,27 +239,30 @@
     ;; checked here rather than assumed.
     (unless (file-exists? path)
       (error "the fake host bound a socket that is not there" path))
-    (dynamic-wind
-      (lambda () #t)
-      (lambda ()
-        (call-with-new-thread
-         (lambda () (run-host listener accepted-token protocol serve log)))
-        (thunk path log))
-      (lambda ()
-        (catch #t
-               (lambda () (close-port listener))
-               (lambda (key . arguments) #f))
-        (when (file-exists? path) (delete-file path))))))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (call-with-new-thread
+        (lambda () (run-host listener accepted-token protocol serve log)))
+       (thunk path log))
+     (lambda ()
+       (catch #t
+              (lambda () (close-port listener))
+              (lambda (key . arguments) #f))
+       (when (file-exists? path) (delete-file path))))))
 
 ;; A host connection, closed however the body ends, and the body's value.  Every
 ;; scenario is one of these, which is what keeps a failed assertion from leaving
-;; a socket open behind it.
+;; a socket open behind it.  `dynamic-wind*' for the reason given on
+;; `call-with-host': with a plain `dynamic-wind' the close would run whenever the
+;; fiber yielded inside the conversation, and the rest of that conversation would
+;; be talking down a closed port.
 (define (call-with-connection path thunk)
   (let ((connection (ipc-connect path %token #:timeout %generous)))
-    (dynamic-wind
-      (lambda () #t)
-      (lambda () (thunk connection))
-      (lambda () (ipc-close connection)))))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk connection))
+     (lambda () (ipc-close connection)))))
 
 ;; ====== The scenarios a fake host can run ======
 
