@@ -165,4 +165,4 @@ does not drive the adapter yet (`NAVIGISTO_ENGINE=chromium` still answers
 reported `negotiated` and is not proven; and the conformance suite has no
 `ChromiumDriver`.  Those are the next three tasks, and the host's threading
 decision — CEF must own the thread that initialised it, which the async serve loop
-does not give it — is the one that deserves an ADR of its own before code.
+does not give it — is ADR-042.

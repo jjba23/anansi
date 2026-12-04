@@ -1783,6 +1783,7 @@ surface backend) and ADR-033 (Gecko) are retired, not revisited.
 | ADR-039 | The tab forest is the tab tree: a tab opened from a tab is its child, groups are interior nodes, and new tabs land as children by default (=open-new-tab-policy=) | proposed | M1/M2 UX spike; revisit if a site's popup storms make it wrong |
 | ADR-040 | The tab strip has four layouts (horizontal, vertical-left, vertical-right, off) drawn from the same declarative chrome state; unloading (=view.suspend=) is the memory policy | accepted | M2 strip spike; M7 memory numbers |
 | ADR-041 | The CEF distribution is a checksum-pinned release artefact, fetched by packaging and named by =NAVIGISTO_CEF= in a source checkout; the adapter is not built without it and the sandbox is never disabled to make it work (=docs/adr/041-cef-distribution.md=) | proposed | M0-06 / M8-01, with ADR-009 and ADR-030 |
+| ADR-042 | The thread that initialises CEF is the host's main thread, and serve mode runs a current-thread runtime on it, so no engine call crosses a thread the adapter did not start on (=docs/adr/042-cef-thread-owns-the-main-loop.md=) | proposed | if a toolkit loop demands the main thread (M1/M8) |
 
 * 15. Prior art, and what to take
 
