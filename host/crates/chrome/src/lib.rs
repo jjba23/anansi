@@ -39,7 +39,9 @@
 //! engine's frames, written by the host into one file per view, which the window imports
 //! into cairo surfaces and draws into the panes (ADR-044).  [`page_input`] is what the
 //! page area writes: the pointer, wheel, keys and text the window saw, each addressed to
-//! one view, which the host forwards to that view's engine (ADR-045).
+//! one view, which the host forwards to that view's engine (ADR-045).  Its toolkit half
+//! is `input`: GTK's event controllers, the helpers that turn one of its events into a
+//! [`PageInput`], and the one `Outbox` they write through.
 //!
 //! # What this milestone does not model, on purpose
 //!
@@ -111,6 +113,7 @@ pub mod capabilities;
 pub mod chord;
 pub mod headless;
 mod inbox;
+mod input;
 pub mod native;
 pub mod page;
 pub mod page_input;

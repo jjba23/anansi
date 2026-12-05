@@ -105,8 +105,8 @@ control plane.
   is silent: a click can be in flight when its pane closes, and that is a lost race,
   not an error a person should meet. `serve::run_windowed` drains the channel in the
   same 16 ms ticker that paints (ADR-044), so input costs at most a frame and never
-  a request. The window writes through one `Outbox`, so no two controllers can
-  interleave half a line.
+  a request. The window writes through one `Outbox` (`host/crates/chrome/src/input.rs`,
+  with the controllers that feed it), so no two controllers can interleave half a line.
 - **The engine's events arrive on that clock too.** A page changes its title while
   it is typed into, and the mode line is drawn from the host's view facts, so the
   ticker drains the engine's events as well as taking its frames. The events are
