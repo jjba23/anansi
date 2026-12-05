@@ -31,6 +31,19 @@ The values are the ones README.org's own transcript uses -- view =v7=, buffer
 =b7=, the =example.org= URLs -- so that the file and Section 5.3 can be read
 side by side.
 
+* valid-m1.jsonl
+
+The M1 conversation: the handshake, a =view.create=, a =view.command=
+=navigate= with the four events its load produces, a =view.command= =reload=
+with an empty =arguments= object and the three events its load produces, a
+=view.destroy= and a =quit=.
+
+The reload is the point of the file.  Its =arguments= is ={}= because the engine
+reloads the page the view is already on: a URL here would be a second,
+contradictory source of truth, and the load events carry the URL instead.  It
+also has no =view.url-changed= event, because a reload of a page that does not
+redirect is the same URL, not a new one.
+
 * invalid-m0.jsonl
 
 One line per rejection kind, and each line stays rejected:

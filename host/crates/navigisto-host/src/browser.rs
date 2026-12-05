@@ -250,6 +250,7 @@ impl navigisto_view::Engine for NoEngine {
         navigisto_view::EngineCapabilities::declare(|capability| navigisto_view::Support::No {
             reason: match capability {
                 navigisto_view::EngineCapability::Navigate
+                | navigisto_view::EngineCapability::Reload
                 | navigisto_view::EngineCapability::Evaluate
                 | navigisto_view::EngineCapability::ForwardedInput
                 | navigisto_view::EngineCapability::Frames
@@ -290,6 +291,10 @@ impl navigisto_view::Engine for NoEngine {
     }
 
     fn navigate(&mut self, view: ViewId, _url: &str) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn reload(&mut self, view: ViewId) -> Result<(), navigisto_view::EngineError> {
         Err(navigisto_view::EngineError::NoView { view })
     }
 
@@ -623,7 +628,8 @@ impl Browser {
         }
     }
 
-    /// Answer `view.command`: `navigate` and `evaluate`, and the events each causes.
+    /// Answer `view.command`: `navigate`, `reload` and `evaluate`, and the events each
+    /// causes.
     ///
     /// The events are returned rather than sent, because sending is the IPC server's
     /// job (`serve_with_notifications`); this module decides *what happened* and the
@@ -683,20 +689,28 @@ impl Browser {
                 engine
                     .navigate(id, &url)
                     .map_err(|error| refused(&handle, &error))?;
-                // v0 has no event pump beside the request loop yet, so a command
-                // that starts a load waits for that load to end and carries the
-                // events back with its answer: the core learns the title and the
-                // final state without a second round trip (README.org, Section 5.3).
-                // The wait is bounded -- a page that never finishes is a page that
-                // failed to finish, and the answer says so (invariant 5).
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                loop {
-                    self.collect(&handle, events)?;
-                    if load_ended(events) || std::time::Instant::now() >= deadline {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                self.await_load(&handle, events)?;
+                Ok(json!({}))
+            }
+            "reload" => {
+                if !arguments
+                    .as_object()
+                    .is_some_and(|arguments| arguments.is_empty())
+                {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        "reload takes no arguments: the engine reloads the page the view is showing",
+                    )
+                    .with_reason("arguments"));
                 }
+                announce(&format!("view.command {handle} reload"));
+                // The engine reloads the page it is showing, so the URL and the title
+                // stay the page's until it reports otherwise; only the load state is
+                // ours to know at once.
+                view.load = Some(LoadState::Started);
+                let (id, engine) = (view.id, &mut view.engine);
+                engine.reload(id).map_err(|error| refused(&handle, &error))?;
+                self.await_load(&handle, events)?;
                 Ok(json!({}))
             }
             "evaluate" => {
@@ -712,10 +726,28 @@ impl Browser {
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate and evaluate"
+                    "{other} is not a command this host has; v0 declares navigate, reload and evaluate"
                 ),
             )
             .with_reason("command")),
+        }
+    }
+
+    /// Pump the engine until the load a command started has ended, or its bound expires.
+    ///
+    /// v0 has no event pump beside the request loop yet, so a command that starts a load
+    /// waits for that load to end and carries the events back with its answer: the core
+    /// learns the title and the final state without a second round trip (README.org,
+    /// Section 5.3).  The wait is bounded -- a page that never finishes is a page that
+    /// failed to finish, and the answer says so (invariant 5).
+    fn await_load(&mut self, handle: &str, events: &mut Vec<Outgoing>) -> Result<(), ErrorBody> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            self.collect(handle, events)?;
+            if load_ended(events) || std::time::Instant::now() >= deadline {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
@@ -1346,7 +1378,7 @@ mod tests {
     use serde_json::json;
 
     use navigisto_chrome::{PageEvent, PageInput};
-    use navigisto_engine_mock::{Input, MockEngine, Script};
+    use navigisto_engine_mock::{Input, MockEngine, Received, Script};
     use navigisto_ipc::{ErrorKind, EventName};
     use navigisto_view::{
         KeyEvent, LoadState, Point, PointerEvent, Rect, ScrollEvent, Size, ViewId, WheelEvent,
@@ -1476,6 +1508,83 @@ mod tests {
         assert!(
             last.chrome().echo().is_empty(),
             "a page that exists needs no explanation in the echo area"
+        );
+    }
+
+    #[test]
+    fn view_command_reload_asks_the_engine_for_the_page_again() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        assert_eq!(
+            browser.create().expect("the double can attach a view"),
+            json!({ "view": "v1" })
+        );
+        let mut events = Vec::new();
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect("the double can navigate");
+        events.clear();
+
+        let answer = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "reload",
+                    "arguments": {}
+                }),
+                &mut events,
+            )
+            .expect("the double can reload");
+        assert_eq!(answer, json!({}));
+        assert!(
+            control.record().entries().contains(&Received::Reloaded {
+                view: ViewId::new(1)
+            }),
+            "the command reached the engine as a reload, got {:?}",
+            control.record()
+        );
+        assert_eq!(
+            browser.views[0].url.as_deref(),
+            Some("https://example.org/"),
+            "a reload keeps the URL the page is on"
+        );
+        assert_eq!(
+            browser.views[0].load,
+            Some(LoadState::Finished),
+            "the reload's load events reached the host"
+        );
+        assert!(
+            events.iter().any(|event| {
+                event.name == EventName::ViewLoadChanged
+                    && event.payload["state"] == "started"
+                    && event.payload["url"] == "https://example.org/"
+            }),
+            "the core is told the reload started, got {events:?}"
+        );
+
+        let refusal = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "reload",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect_err("reload takes no arguments");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("no arguments"),
+            "the refusal says what reload does not take, got {:?}",
+            refusal.message
         );
     }
 

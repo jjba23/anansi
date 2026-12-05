@@ -114,6 +114,68 @@ fn a_scripted_page_reports_its_url_title_and_load_in_the_engines_order() {
 }
 
 #[test]
+fn a_reload_replays_the_page_the_view_is_on() {
+    let (mut engine, control) = attached();
+    control
+        .clone()
+        .navigate(view(), "https://example.org/")
+        .expect("a scripted URL loads");
+    let _ = drain(&mut engine);
+
+    control
+        .clone()
+        .reload(view())
+        .expect("a loaded view can be reloaded");
+    assert!(
+        control
+            .record()
+            .entries()
+            .contains(&Received::Reloaded { view: view() }),
+        "the reload arrived as a reload, got {:?}",
+        control.record()
+    );
+    let events = drain(&mut engine);
+    assert_eq!(
+        events.first(),
+        Some(&ViewEvent::LoadChanged {
+            view: view(),
+            state: LoadState::Started,
+            url: "https://example.org/".to_owned(),
+            error: None,
+        }),
+        "a reload starts a load of the page the view is on"
+    );
+    assert_eq!(
+        events.last(),
+        Some(&ViewEvent::LoadChanged {
+            view: view(),
+            state: LoadState::Finished,
+            url: "https://example.org/".to_owned(),
+            error: None,
+        }),
+        "and reports how that load ended"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ViewEvent::UrlChanged { .. })),
+        "a reload is not a navigation, so it reports no URL change"
+    );
+}
+
+#[test]
+fn a_reload_without_a_page_is_refused_by_name() {
+    let (_engine, control) = attached();
+    match control.clone().reload(view()) {
+        Err(EngineError::Refused { reason }) => assert!(
+            reason.contains("nothing to reload"),
+            "the refusal must say what is missing, got {reason:?}"
+        ),
+        other => panic!("a view that never navigated has nothing to reload, got {other:?}"),
+    }
+}
+
+#[test]
 fn a_url_the_script_does_not_know_fails_rather_than_reaching_a_network() {
     let (mut engine, control) = attached();
     control
@@ -295,6 +357,7 @@ fn attach_rectangle_changes_and_focus_are_recorded() {
             Received::RectChanged { .. } => "rect".to_owned(),
             Received::Focused { .. } => "focused".to_owned(),
             Received::Navigated { .. } => "navigated".to_owned(),
+            Received::Reloaded { .. } => "reloaded".to_owned(),
             Received::Evaluated { .. } => "evaluated".to_owned(),
             Received::Input { .. } => "input".to_owned(),
         })
@@ -352,6 +415,7 @@ fn the_default_capability_set_is_the_doubles_own() {
     let set = capabilities();
     for capability in [
         EngineCapability::Navigate,
+        EngineCapability::Reload,
         EngineCapability::Evaluate,
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,

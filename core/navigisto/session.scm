@@ -597,20 +597,20 @@ is a request that bought nothing."
 ;; ====== Reloading the page (M1-04) ======
 
 (define (reload session)
-  "Load the focused window's URL again, replacing the page it shows.
+  "Reload the page in the focused window, asking the engine for it again.
 
-This is the @code{reload} command.  The URL is the buffer's current one -- the
-core applies @code{view.url-changed}, so a redirect or a @code{pushState} the
-engine reported is the URL reload starts from -- and the page is loaded through
-the same @code{view.command} @code{navigate} path @code{open-url} uses.  The
-browser's history is its visit tree (M1-08), not the engine's back/forward list,
-so a reload is a fresh load of the URL the buffer is on and not an engine
-history step.
+This is the @code{reload} command.  It sends @code{view.command} @code{reload}
+for the focused window's view; the engine reloads the page it is already showing,
+so the page keeps its history, form state and scroll position as the engine
+defines them, and the core does not navigate to the URL it happens to hold.  The
+buffer's URL is still checked because a window with no page has nothing to
+reload, and the browser's history remains its visit tree (M1-08), not the
+engine's back/forward list.
 
 A session that has never opened a page has nothing to reload, a window whose
-buffer has no URL says so by name instead of asking the host to load @code{#f},
-and a window whose view is gone says so rather than creating one without placing
-it.  The buffer is returned, as @code{open-url} returns it."
+buffer has no URL says so by name instead of asking the engine to reload
+@code{#f}, and a window whose view is gone says so rather than creating one
+without placing it.  The buffer is returned, as @code{open-url} returns it."
   (let* ((window (session-window session))
          (buffer (window-buffer window)))
     (unless buffer
@@ -633,8 +633,8 @@ it.  The buffer is returned, as @code{open-url} returns it."
         (ask session
              %view-command
              (list (cons "view" view)
-                   (cons "command" "navigate")
-                   (cons "arguments" (list (cons "url" url)))))
+                   (cons "command" "reload")
+                   (cons "arguments" '())))
         (set-buffer-load-state! buffer 'started)
         buffer))))
 

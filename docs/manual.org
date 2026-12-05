@@ -163,15 +163,13 @@ at once.
 | Key (emacs) | Key (cua) | Command | What it does |
 |-------------+-----------+---------+--------------|
 | =C-x C-f= | =C-o= | =open-url= | ask for a URL and open it in the focused pane |
-| =g= | =F5= | =reload= | load the focused pane's current URL again |
+| =g= | =F5= | =reload= | reload the page the focused pane is showing |
 
-=reload= starts from the URL the buffer is on -- the engine's last reported one,
-so a redirect is where the reload begins -- and loads it through the same
-navigation path =open-url= uses.  The browser's own history is the visit tree
-(M1-08), so a reload is a fresh load of the page the buffer is on, not a step in
-an engine history list.  The page's keys are its own: a key the keymap does not
-bind goes to the engine, which is what makes typing and a page's shortcuts work
-(ADR-045).
+=reload= asks the engine to reload the page the focused pane is showing.  The
+engine keeps the page's own history, form state and scroll position as it defines
+them; the core does not re-navigate to the URL it happens to hold, and the
+browser's history remains the visit tree (M1-08), not the engine's back/forward
+list.  The engine reports the URL, title and load state it always does.
 
 * Windows and splits
 

@@ -78,6 +78,8 @@ struct KnownView {
     rect: Rect,
     scale: Scale,
     focused: bool,
+    /// The URL of the page the view is on, or `None` before it has navigated.
+    url: Option<String>,
     serial: FrameSerial,
 }
 
@@ -93,6 +95,44 @@ struct State {
 }
 
 impl State {
+    /// Queue the events a load of `url` produces, then the frame that follows it.
+    ///
+    /// `url_changed` is false for a reload: the page is the one the view was already
+    /// on, so there is no new URL to report even though the page is loaded again.
+    fn replay(&mut self, view: ViewId, url: &str, url_changed: bool) -> Result<(), EngineError> {
+        let page = self
+            .script
+            .page(url)
+            .map(|page| (page.title().to_owned(), page.load().clone()));
+        match page {
+            Some((title, outcome)) => {
+                if url_changed {
+                    self.events.push(ViewEvent::UrlChanged {
+                        view,
+                        url: url.to_owned(),
+                    });
+                }
+                self.events.push(ViewEvent::TitleChanged { view, title });
+                self.events.push(ViewEvent::LoadChanged {
+                    view,
+                    state: load_state(&outcome),
+                    url: url.to_owned(),
+                    error: match outcome {
+                        LoadOutcome::Finished => None,
+                        LoadOutcome::Failed { reason } => Some(reason),
+                    },
+                });
+            }
+            None => self.events.push(ViewEvent::LoadChanged {
+                view,
+                state: LoadState::Failed,
+                url: url.to_owned(),
+                error: Some(unscripted(url)),
+            }),
+        }
+        self.queue_frame(view)
+    }
+
     /// Whether `view` is attached, as a refusal rather than a `bool`.
     fn require(&self, view: ViewId) -> Result<(), EngineError> {
         if self.views.iter().any(|known| known.id == view) {
@@ -215,6 +255,7 @@ impl Engine for MockEngine {
             rect,
             scale,
             focused: false,
+            url: None,
             serial: FrameSerial::new(0),
         });
         state.record.push(Received::Attached { view, rect, scale });
@@ -265,39 +306,43 @@ impl Engine for MockEngine {
             view,
             url: url.to_owned(),
         });
+        state.view_mut(view)?.url = Some(url.to_owned());
         state.events.push(ViewEvent::LoadChanged {
             view,
             state: LoadState::Started,
             url: url.to_owned(),
             error: None,
         });
-        match state.script.page(url) {
-            Some(page) => {
-                let title = page.title().to_owned();
-                let outcome = page.load().clone();
-                state.events.push(ViewEvent::UrlChanged {
-                    view,
-                    url: url.to_owned(),
-                });
-                state.events.push(ViewEvent::TitleChanged { view, title });
-                state.events.push(ViewEvent::LoadChanged {
-                    view,
-                    state: load_state(&outcome),
-                    url: url.to_owned(),
-                    error: match outcome {
-                        LoadOutcome::Finished => None,
-                        LoadOutcome::Failed { reason } => Some(reason),
-                    },
-                });
-            }
-            None => state.events.push(ViewEvent::LoadChanged {
-                view,
-                state: LoadState::Failed,
-                url: url.to_owned(),
-                error: Some(unscripted(url)),
-            }),
+        state.replay(view, url, true)
+    }
+
+    fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
+        if let Support::Negotiated { reason } | Support::No { reason } =
+            self.capabilities().support(EngineCapability::Reload)
+        {
+            return Err(EngineError::Unsupported {
+                capability: EngineCapability::Reload,
+                reason,
+            });
         }
-        state.queue_frame(view)
+        let mut state = self.state.borrow_mut();
+        state.require(view)?;
+        let url = state
+            .view_mut(view)?
+            .url
+            .clone()
+            .ok_or_else(|| EngineError::Refused {
+                reason: "the view has not loaded a page yet, so the double has nothing to reload"
+                    .to_owned(),
+            })?;
+        state.record.push(Received::Reloaded { view });
+        state.events.push(ViewEvent::LoadChanged {
+            view,
+            state: LoadState::Started,
+            url: url.clone(),
+            error: None,
+        });
+        state.replay(view, &url, false)
     }
 
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
@@ -379,6 +424,7 @@ pub fn capabilities() -> EngineCapabilities {
 pub fn capability(capability: EngineCapability) -> Support {
     match capability {
         EngineCapability::Navigate => Support::Yes,
+        EngineCapability::Reload => Support::Yes,
         EngineCapability::Evaluate => Support::Yes,
         EngineCapability::ForwardedInput => Support::Yes,
         EngineCapability::Frames => Support::Yes,

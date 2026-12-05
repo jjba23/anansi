@@ -489,6 +489,7 @@ impl Engine for ChromiumEngine {
     fn capabilities(&self) -> EngineCapabilities {
         EngineCapabilities::declare(|capability| match capability {
             EngineCapability::Navigate
+            | EngineCapability::Reload
             | EngineCapability::Evaluate
             | EngineCapability::ForwardedInput
             | EngineCapability::Frames => Support::Yes,
@@ -620,6 +621,11 @@ impl Engine for ChromiumEngine {
             });
         }
         frame.load_url(Some(&CefString::from(url)));
+        Ok(())
+    }
+
+    fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
+        self.view(view)?.reload();
         Ok(())
     }
 

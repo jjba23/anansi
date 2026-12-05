@@ -101,6 +101,11 @@ pub enum Received {
         /// The URL, verbatim.
         url: String,
     },
+    /// The engine was asked to reload the page it is showing.
+    Reloaded {
+        /// The view.
+        view: ViewId,
+    },
     /// The engine was asked to evaluate a script.
     Evaluated {
         /// The view.
@@ -127,6 +132,7 @@ impl Received {
             | Self::RectChanged { view, .. }
             | Self::Focused { view, .. }
             | Self::Navigated { view, .. }
+            | Self::Reloaded { view }
             | Self::Evaluated { view, .. }
             | Self::Input { view, .. } => *view,
         }
@@ -170,6 +176,7 @@ impl Record {
             | Received::RectChanged { .. }
             | Received::Focused { .. }
             | Received::Navigated { .. }
+            | Received::Reloaded { .. }
             | Received::Evaluated { .. } => None,
         })
     }

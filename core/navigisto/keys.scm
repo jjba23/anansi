@@ -432,7 +432,7 @@ URL and `C-x C-c' quits, which is also the chord M0-08's chrome recogniser alrea
 knows by name.  M1-01 adds the three chords a split browser needs, spelled as
 Emacs spells them so the muscle memory transfers: `C-x 2' splits the focused pane
 below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
-`g' reloads the page, which is the one navigation command M1-04 adds, and
+`g' reloads the page, which is the first navigation command M1-04 adds, and
 `C-z' is passed through to the page, so a site that binds it keeps it --
 Section 5.4's `passthrough' row.
 

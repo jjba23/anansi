@@ -121,8 +121,9 @@ core -> host   {"event":"view.focus","view":"v9","focused":true}
 #+end_example
 
 Two shapes in that transcript are worth reading twice.  A command's own
-parameters travel under =arguments= -- =navigate= takes ={"url"}=, =evaluate=
-takes ={"script"}= -- so that each command is validated against its own schema
+parameters travel under =arguments= -- =navigate= takes ={"url"}=, =reload= takes
+={}=, =evaluate= takes ={"script"}= -- so that each command is validated against
+its own schema
 instead of against a bag of fields, and a command that grows an argument does
 not grow the envelope.  And =view.load-changed= carries =state= (=started=,
 =finished= or =failed=) plus the URL, with the engine's own reason in an

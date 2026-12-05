@@ -56,6 +56,8 @@ use crate::input::{ImeEvent, KeyEvent, PointerEvent, ScrollEvent, WheelEvent};
 pub enum EngineCapability {
     /// The engine can load a URL.
     Navigate,
+    /// The engine can reload the page it is showing.
+    Reload,
     /// The engine can run a script in the page and answer with a value.
     Evaluate,
     /// The engine accepts forwarded pointer, wheel, key, text, IME and scroll input.
@@ -70,8 +72,9 @@ pub enum EngineCapability {
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Navigate,
+        Self::Reload,
         Self::Evaluate,
         Self::ForwardedInput,
         Self::Frames,
@@ -84,6 +87,7 @@ impl EngineCapability {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Navigate => "navigate",
+            Self::Reload => "reload",
             Self::Evaluate => "evaluate",
             Self::ForwardedInput => "forwarded-input",
             Self::Frames => "frames",
@@ -96,11 +100,12 @@ impl EngineCapability {
     const fn index(self) -> usize {
         match self {
             Self::Navigate => 0,
-            Self::Evaluate => 1,
-            Self::ForwardedInput => 2,
-            Self::Frames => 3,
-            Self::Video => 4,
-            Self::AccessibilityTree => 5,
+            Self::Reload => 1,
+            Self::Evaluate => 2,
+            Self::ForwardedInput => 3,
+            Self::Frames => 4,
+            Self::Video => 5,
+            Self::AccessibilityTree => 6,
         }
     }
 }
@@ -406,6 +411,15 @@ pub trait Engine: fmt::Debug {
 
     /// Load `url` in `view`.
     fn navigate(&mut self, view: ViewId, url: &str) -> Result<(), EngineError>;
+
+    /// Reload `view`'s current page.
+    ///
+    /// This is the engine's own reload, not a navigation to a URL the core holds: the
+    /// page keeps its history, its form state and its scroll position as the engine
+    /// defines them, and the engine reports how the load went.  [`Engine::navigate`] is
+    /// how a URL is loaded; this is how the page the view is already on is asked for
+    /// again.
+    fn reload(&mut self, view: ViewId) -> Result<(), EngineError>;
 
     /// Run `script` in `view`'s page and answer with the result, as text.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError>;

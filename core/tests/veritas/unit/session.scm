@@ -527,6 +527,29 @@
                   (cons "same-buffer" (eq? first second))
                   (cons "url" (buffer-url second))))))))))
 
+;; The reload transcript: open a URL, then reload, over the real transport.  The
+;; empty `arguments' object is the claim, so this fixture exists to prove it on the
+;; wire instead of only in the alist a scripted host is handed.
+(define (reload-run)
+  (call-with-host
+   serve-browser
+   (lambda (path log)
+     (call-with-connection
+      path
+      (lambda (connection)
+        (let* ((session (session-over connection))
+               (opened (session-dispatch session 'open-url (list %url))))
+          (session-dispatch session 'reload '())
+          (let* ((requests (logged-requests log))
+                 (reload-request (last requests))
+                 (params (assoc-ref reload-request "params")))
+            (list (cons "methods" (methods requests))
+                  (cons "view" (assoc-ref params "view"))
+                  (cons "command" (assoc-ref params "command"))
+                  (cons "arguments" (assoc-ref params "arguments"))
+                  (cons "url" (buffer-url opened))
+                  (cons "load-state" (buffer-load-state opened))))))))))
+
 ;; ====== The suite ======
 
 (define session-suite
@@ -630,11 +653,14 @@
         (assert-equal #:expect "https://example.org/second"
           #:got (assoc-ref run "url")
           #:name "and the buffer's URL is the one it was last asked for")))
-    (test "M-x reload loads the buffer's current URL again, asking nothing"
+    (test "M-x reload asks the engine for the page again, asking nothing"
       (let* ((recorded (make-requests))
              (script (make-prompt-script (list %url)))
              (session (scripted-session recorded script))
              (opened (call-interactively session 'open-url)))
+        ;; The URL the engine last reported is the one a reload starts from, and the
+        ;; core's buffer keeps it: reload sends no URL of its own.
+        (set-buffer-url! opened "https://example.org/redirected")
         (let ((before (length (recorded-requests recorded)))
               (questions (length (prompt-questions script))))
           (let ((reloaded (call-interactively session 'reload)))
@@ -645,28 +671,83 @@
               #:name "its empty interactive spec asks no question")
             (assert-equal #:expect (+ before 1)
               #:got (length (recorded-requests recorded))
-              #:name "one more request, which is the navigation")
+              #:name "one more request, which is the reload")
             (let* ((requests (recorded-requests recorded))
                    (last-request (last requests))
                    (params (cdr last-request)))
               (assert-equal #:expect "view.command"
                 #:got (car last-request)
                 #:name "reload uses the command method the host already has")
-              (assert-equal #:expect "navigate"
+              (assert-equal #:expect "reload"
                 #:got (assoc-ref params "command")
-                #:name "and the navigate command inside it")
-              (assert-equal #:expect (list (cons "url" %url))
+                #:name "and the host's own reload command inside it")
+              (assert-equal #:expect %view
+                #:got (assoc-ref params "view")
+                #:name "addressed to the focused window's view")
+              (assert-equal #:expect '()
                 #:got (assoc-ref params "arguments")
-                #:name "with the URL the buffer is currently on"))
+                #:name "with no URL: the engine reloads the page it is showing"))
+            (assert-equal #:expect "https://example.org/redirected"
+              #:got (buffer-url reloaded)
+              #:name "the core's URL is the engine's last report, not a new navigation")
             (assert-equal #:expect 'started
               #:got (buffer-load-state reloaded)
               #:name "and the buffer is loading again")))))
+    (test "reload sends an empty arguments object over the wire"
+      (let ((run (reload-run)))
+        (assert-equal #:expect '("view.create" "view.command" "view.command")
+          #:got (assoc-ref run "methods")
+          #:name "one open and one reload, each its own request")
+        (assert-equal #:expect %view
+          #:got (assoc-ref run "view")
+          #:name "the reload names the handle view.create answered with")
+        (assert-equal #:expect "reload"
+          #:got (assoc-ref run "command")
+          #:name "and the engine's own reload command")
+        (assert-equal #:expect '()
+          #:got (assoc-ref run "arguments")
+          #:name "arguments is an empty JSON object, not a URL")
+        (assert-equal #:expect %url
+          #:got (assoc-ref run "url")
+          #:name "the buffer keeps the URL the page was opened with")
+        (assert-equal #:expect 'started
+          #:got (assoc-ref run "load-state")
+          #:name "and the core records that the page is loading")))
     (test "reload refuses a window that has never shown a page"
       (let ((session (quiet-session)))
         (assert-matches #:pattern (make-regexp "nothing to reload")
           #:got (refusal-message
                  (lambda () (session-dispatch session 'reload '())))
           #:name "a fresh session says there is no page, before talking to a host")))
+    (test "reload refuses a buffer whose URL is gone"
+      (let* ((recorded (make-requests))
+             (session (scripted-session recorded (make-prompt-script (list %url))))
+             (opened (call-interactively session 'open-url)))
+        (set-buffer-url! opened #f)
+        (let ((before (length (recorded-requests recorded))))
+          (assert-matches #:pattern (make-regexp "has no URL")
+            #:got (refusal-message
+                   (lambda () (session-dispatch session 'reload '())))
+            #:name "a buffer with no URL says so by name")
+          (assert-equal #:expect before
+            #:got (length (recorded-requests recorded))
+            #:name "and the refusal sent nothing"))))
+    (test "reload refuses a window whose view is gone"
+      (let* ((recorded (make-requests))
+             (session (scripted-session recorded (make-prompt-script (list %url))))
+             (opened (call-interactively session 'open-url)))
+        (set-window-view! (session-window session) #f)
+        (let ((before (length (recorded-requests recorded))))
+          (assert-matches #:pattern (make-regexp "has no view")
+            #:got (refusal-message
+                   (lambda () (session-dispatch session 'reload '())))
+            #:name "a window with no view says so by name")
+          (assert-equal #:expect before
+            #:got (length (recorded-requests recorded))
+            #:name "and the refusal created no view")
+          (assert-equal #:expect "https://example.org/"
+            #:got (buffer-url opened)
+            #:name "while the buffer keeps the URL it had"))))
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
@@ -711,7 +792,7 @@
       (let ((session (quiet-session)))
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message
-                 (lambda () (session-dispatch session 'zoom '())))
+                 (lambda () (session-dispatch session 'frobnicate '())))
           #:name "an unknown name is refused by name")
         (assert-matches #:pattern (make-regexp "open-url takes 1 argument")
           #:got (refusal-message
@@ -766,7 +847,7 @@
                         "Open URL, from the REPL only."
                         echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
-          #:got (refusal-message (lambda () (call-interactively session 'zoom)))
+          #:got (refusal-message (lambda () (call-interactively session 'frobnicate)))
           #:name "an unknown name is refused by name")
         (assert-matches #:pattern (make-regexp "is not interactive")
           #:got (refusal-message (lambda () (call-interactively session 'helper)))
