@@ -27,8 +27,8 @@
 //! # Two handles, one engine
 //!
 //! A view's engine is moved into a backend and never handed back, while the *host's*
-//! control plane still has to navigate it (README.org, Section 3.1: navigate and evaluate
-//! travel on the control plane, not the render/input plane).  So a [`MockEngine`] is a
+//! control plane still has to navigate and reload it (README.org, Section 3.1: engine
+//! commands travel on the control plane, not the render/input plane).  So a [`MockEngine`] is a
 //! handle: cloning it gives a second handle to the same engine, one goes into the backend
 //! and one stays with the test, which navigates and then reads [`MockEngine::record`] to
 //! see what arrived.  The shared state is an `Rc<RefCell<…>>` and not an `Arc<Mutex<…>>`
@@ -150,17 +150,19 @@ impl State {
             .ok_or(EngineError::NoView { view })
     }
 
-    /// Refuse if the double was built without forwarded input.
-    fn require_input(&self) -> Result<(), EngineError> {
-        match self.capabilities.support(EngineCapability::ForwardedInput) {
+    /// Refuse if the double was built without `capability`.
+    fn require_capability(&self, capability: EngineCapability) -> Result<(), EngineError> {
+        match self.capabilities.support(capability) {
             Support::Yes => Ok(()),
             Support::Negotiated { reason } | Support::No { reason } => {
-                Err(EngineError::Unsupported {
-                    capability: EngineCapability::ForwardedInput,
-                    reason,
-                })
+                Err(EngineError::Unsupported { capability, reason })
             }
         }
+    }
+
+    /// Refuse if the double was built without forwarded input.
+    fn require_input(&self) -> Result<(), EngineError> {
+        self.require_capability(EngineCapability::ForwardedInput)
     }
 
     /// Queue the next frame for `view`: the view's rectangle, at the view's scale.
@@ -301,15 +303,8 @@ impl Engine for MockEngine {
     }
 
     fn navigate(&mut self, view: ViewId, url: &str) -> Result<(), EngineError> {
-        if let Support::Negotiated { reason } | Support::No { reason } =
-            self.capabilities().support(EngineCapability::Navigate)
-        {
-            return Err(EngineError::Unsupported {
-                capability: EngineCapability::Navigate,
-                reason,
-            });
-        }
         let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Navigate)?;
         state.require(view)?;
         state.record.push(Received::Navigated {
             view,
@@ -326,15 +321,8 @@ impl Engine for MockEngine {
     }
 
     fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
-        if let Support::Negotiated { reason } | Support::No { reason } =
-            self.capabilities().support(EngineCapability::Reload)
-        {
-            return Err(EngineError::Unsupported {
-                capability: EngineCapability::Reload,
-                reason,
-            });
-        }
         let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Reload)?;
         state.require(view)?;
         let url = state
             .view_mut(view)?

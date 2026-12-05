@@ -181,7 +181,7 @@ Rules:
 | trees | tree -> s-expression -> SQLite -> tree round trip; branches, dupes, unicode; index rebuild | Guile + Rust golden tests |
 | sibling libraries | =navigisto/internal/= wrappers against pinned =lenkesamler=/=araneola= tags | vendored upstream tests |
 | jobs | crawl and link-check fixtures: robots, redirects, HEAD/405, rate limits, cancellation | local fixture site, no network |
-| engine conformance | navigate/evaluate/events/input/find/download per engine | scripted scenarios |
+| engine conformance | navigate/reload/evaluate/events/input/find/download per engine | scripted scenarios |
 | platform conformance | paths, clipboard, IME, notifications, menus, URL scheme | per-OS suite |
 | view backends | present, input, resize, scale, damage | backend harness + real engine e2e |
 | chrome backends | native/page/headless on one declarative state | golden tests + screenshot diff |

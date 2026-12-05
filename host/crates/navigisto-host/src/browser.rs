@@ -705,11 +705,12 @@ impl Browser {
                 }
                 announce(&format!("view.command {handle} reload"));
                 // The engine reloads the page it is showing, so the URL and the title
-                // stay the page's until it reports otherwise; only the load state is
-                // ours to know at once.
-                view.load = Some(LoadState::Started);
+                // stay the page's until it reports otherwise.
                 let (id, engine) = (view.id, &mut view.engine);
                 engine.reload(id).map_err(|error| refused(&handle, &error))?;
+                // Only now that the engine accepted is the page ours to mark loading:
+                // a refusal leaves the old state in the mode line.
+                view.load = Some(LoadState::Started);
                 self.await_load(&handle, events)?;
                 Ok(json!({}))
             }
@@ -741,6 +742,20 @@ impl Browser {
     /// Section 5.3).  The wait is bounded -- a page that never finishes is a page that
     /// failed to finish, and the answer says so (invariant 5).
     fn await_load(&mut self, handle: &str, events: &mut Vec<Outgoing>) -> Result<(), ErrorBody> {
+        let index = self
+            .views
+            .iter()
+            .position(|open| open.handle == handle)
+            .ok_or_else(|| {
+                ErrorBody::new(
+                    ErrorKind::Malformed,
+                    format!("the host has no view called {handle}"),
+                )
+            })?;
+        // The ticker may have queued events from a load that ended before this
+        // command; deliver them first so one of them cannot be mistaken for the end
+        // of this command's load.
+        events.extend(self.views[index].pending.drain(..));
         let seen = events.len();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -1588,6 +1603,54 @@ mod tests {
             refusal.message.contains("no arguments"),
             "the refusal says what reload does not take, got {:?}",
             refusal.message
+        );
+    }
+
+    #[test]
+    fn a_refused_reload_leaves_the_page_state_alone() {
+        let engine = MockEngine::with_capabilities(
+            Script::new().answering_any_url(),
+            navigisto_engine_mock::without(navigisto_view::EngineCapability::Reload),
+        );
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        browser.create().expect("the double attaches a view");
+        let mut events = Vec::new();
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect("the double can navigate");
+        events.clear();
+
+        let refusal = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "reload",
+                    "arguments": {}
+                }),
+                &mut events,
+            )
+            .expect_err("an engine without Reload refuses the command");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert_eq!(
+            browser.views[0].load,
+            Some(LoadState::Finished),
+            "a refused reload must not leave the page marked loading"
+        );
+        assert!(
+            !control
+                .record()
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Received::Reloaded { .. })),
+            "the engine never started a reload"
         );
     }
 
