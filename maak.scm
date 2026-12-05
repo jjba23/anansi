@@ -368,9 +368,10 @@ same page in one -- so this is the engine and the pipeline seen from outside it.
 This is `browse', with the one thing the tree did not have: a window.  The host
 starts the window process beside itself, tells it the frame the core laid out and
 the mode line the engine's events describe, and the page loads off-screen in
-Chromium while the mode line reports what it said.  The page's own pixels land in that pane when the
-texture backend composites them (ADR-034, ADR-043); what this task shows today is
-the window, the frame and the chrome, live.
+Chromium while the mode line reports what it said.  The page's own pixels are
+composited into that pane too: the host puts every frame it takes in a page
+surface, and the window draws it (ADR-034, ADR-044).  What this task shows is the
+window, the frame, the chrome and the page, live.
 
 Closing the window -- or typing @code{C-x C-c} in it -- ends the session: the host
 closes the socket, the core stops through its clean `closed' path, and the launcher
@@ -381,7 +382,9 @@ that ends by itself; the URL is @env{NAVIGISTO_URL}, defaulting to
 It needs what `browse' needs and one thing more: @env{NAVIGISTO_CEF} naming the
 pinned CEF distribution (@code{maak cef} proves it works), and a display.  With no
 display the host reports what GTK said and this task fails; it does not hang behind
-a window that cannot exist.
+a window that cannot exist.  A session whose page surface cannot be created fails
+the same way, before the core connects, with the operating system's sentence: a
+page area with nowhere to put a page is not a window to serve behind.
 
 Without CEF there is still a window: @code{NAVIGISTO_WINDOW=1 maak demo} runs the
 scripted double behind the same window, which is the path the tests and a machine

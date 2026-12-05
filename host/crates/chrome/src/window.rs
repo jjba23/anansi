@@ -11,8 +11,9 @@
 //! settled, because there was nothing on screen for a user to be at.  This module is
 //! that window, and it is deliberately the *smallest* thing that can be called one:
 //!
-//! - a page area, which draws the rectangles the core placed its views at
-//!   (`view.show`) and marks the one that has the keyboard (`view.focus`);
+//! - a page area, which composites the engine's frame of each view into the rectangle
+//!   the core placed it at (`view.show`) and marks the one that has the keyboard
+//!   (`view.focus`);
 //! - the chrome bar ([`NativeChrome::bar`]), which draws the mode line and the echo
 //!   area from the same [`ChromeState`] the crate already had.
 //!
@@ -53,16 +54,23 @@
 //! bar draws, and the frame's panes as rectangles.  A window cannot draw a mode line from
 //! one moment beside panes from another, because one line carries both.
 //!
-//! # What is on the page area, and what is not
+//! # What is on the page area
 //!
-//! It shows the *frame*: the panes and their focus, which are core state.  It does not
-//! show page content, because there is no page content to show yet: the engine's frames
-//! carry no pixels by design (invariant 1; `navigisto_view::Frame` says why), and
-//! compositing CEF's off-screen frames into a surface is the texture backend's body,
-//! which ADR-034 schedules after this window.  The rectangles this module draws are the
-//! ones those frames will land in, so the compositing task changes the *filling* of a
-//! pane and not the window around it.  That decision, and why a window with an empty
-//! page is worth shipping before the first pixel arrives, is ADR-043.
+//! Two things, one under the other: the engine's frame of each view, and the frame's
+//! rectangles and focus from the core.  The pixels are the engine's (invariant 1: this
+//! window never parses HTML and never draws a page itself) and they arrive through the
+//! *page surface* -- one file per view under a directory the host names on the command
+//! line -- because the engine paints in the host's process and this window is another
+//! one (ADR-043).  The host writes a frame's bytes and then names its serial in the
+//! state; this window imports a serial it has not drawn yet into a cairo
+//! [`ImageSurface`] and draws it, scaled, into that view's pane (ADR-044).  A pane with
+//! no frame yet is the dark rectangle an empty page is, and the focus ring is drawn over
+//! the page because it is the one thing the frame says that the page cannot.
+//!
+//! This is the texture path's first body: the host owns the window's surface and the
+//! engine's picture is composited into it, which is what ADR-034 chose `texture` for.  A
+//! GPU import -- dma-buf, EGLImage -- is the later half of that task; this one copies the
+//! frame through the page cache, which is a bitmap import and not a rendering path.
 //!
 //! # No browser policy
 //!
@@ -72,22 +80,25 @@
 //! reaches it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitCode, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::time::Duration;
 
+use gtk::cairo::{Filter, Format, ImageSurface};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use serde::{Deserialize, Serialize};
 
-use navigisto_view::{Rect, Size};
+use navigisto_view::{FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
 use crate::chord::{ChordRecogniser, ChromeCommand, KeyChord};
 use crate::native::NativeChrome;
+use crate::page::{self, PageFrame, PageSurface};
 use crate::repaint::Chrome;
 use crate::state::ChromeState;
 
@@ -100,6 +111,14 @@ const WINDOW_TITLE: &str = "navigisto";
 
 /// The window program: a binary beside the host (`target/debug/navigisto-window`).
 const WINDOW_PROGRAM: &str = "navigisto-window";
+
+/// The argument that names the directory the host's page surfaces live in.
+///
+/// It travels as an argument and not in every state line: it is one fact for the whole
+/// session, and a path repeated at 30 frames a second would be the largest thing on the
+/// wire (ADR-044).  A window started without it -- `NAVIGISTO_WINDOW=1 maak demo`, whose
+/// engine paints nothing -- draws the frame and no page.
+const PAGE_ARGUMENT: &str = "--page";
 
 /// How large the page area is, in logical points.
 ///
@@ -134,23 +153,49 @@ const READY: &str = "ready";
 /// What the window program writes when the user closed it.
 const CLOSED: &str = "closed";
 
-/// One pane of the frame, as the window draws it: where the core put the view and whether
-/// it has the keyboard.
+/// One pane of the frame, as the window draws it: which view it shows, where the core put
+/// it, whether it has the keyboard, and which of the engine's frames it is showing.
 ///
 /// The rectangle is in the frame's own logical points, the same space `view.show` carries
 /// and the same space the page area is sized in, so drawing it is a copy and not a
-/// conversion.
+/// conversion.  The view id is how the window finds that view's page surface, and the
+/// frame is `None` until the engine has painted one: a pane before its first paint is an
+/// empty page, not a pane with no view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pane {
+    view: ViewId,
     rect: Rect,
     focused: bool,
+    frame: Option<PageFrame>,
 }
 
 impl Pane {
-    /// The pane at `rect`, focused or not.
+    /// The pane showing `view` at `rect`, focused or not, with no frame yet.
     #[must_use]
-    pub const fn new(rect: Rect, focused: bool) -> Self {
-        Self { rect, focused }
+    pub const fn new(view: ViewId, rect: Rect, focused: bool) -> Self {
+        Self {
+            view,
+            rect,
+            focused,
+            frame: None,
+        }
+    }
+
+    /// The pane as the window draws it once the engine has produced `frame`.
+    ///
+    /// `None` is a pane whose engine has not painted yet, which is what a page that is
+    /// still loading looks like; it is also how the host says "the page is blank",
+    /// because a frame with no pixels is not a picture (invariant 1).
+    #[must_use]
+    pub const fn showing(mut self, frame: Option<PageFrame>) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    /// The view this pane shows.
+    #[must_use]
+    pub const fn view(&self) -> ViewId {
+        self.view
     }
 
     /// Where the pane sits in the frame.
@@ -163,6 +208,12 @@ impl Pane {
     #[must_use]
     pub const fn focused(&self) -> bool {
         self.focused
+    }
+
+    /// The engine's frame this pane is showing, or `None` before the first paint.
+    #[must_use]
+    pub const fn frame(&self) -> Option<PageFrame> {
+        self.frame
     }
 }
 
@@ -210,13 +261,27 @@ struct WireState {
 }
 
 /// One pane as it crosses the pipe.
+///
+/// The numbers are the view's id, the rectangle in the frame's points, the focus and the
+/// frame the pane is showing -- no pixels: those are in the page surface, and the line
+/// that names the serial is what makes them readable (ADR-044).
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct WirePane {
+    view: u64,
     x: i32,
     y: i32,
     width: u32,
     height: u32,
     focused: bool,
+    frame: Option<WireFrame>,
+}
+
+/// One frame as it crosses the pipe: which serial and how large.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+struct WireFrame {
+    serial: u64,
+    width: u32,
+    height: u32,
 }
 
 impl WireState {
@@ -228,11 +293,17 @@ impl WireState {
                 .panes
                 .iter()
                 .map(|pane| WirePane {
+                    view: pane.view.get(),
                     x: pane.rect.x,
                     y: pane.rect.y,
                     width: pane.rect.width(),
                     height: pane.rect.height(),
                     focused: pane.focused,
+                    frame: pane.frame.map(|frame| WireFrame {
+                        serial: frame.serial().get(),
+                        width: frame.size().width,
+                        height: frame.size().height,
+                    }),
                 })
                 .collect(),
         }
@@ -246,9 +317,16 @@ impl WireState {
                 .into_iter()
                 .map(|pane| {
                     Pane::new(
+                        ViewId::new(pane.view),
                         Rect::new(pane.x, pane.y, Size::new(pane.width, pane.height)),
                         pane.focused,
                     )
+                    .showing(pane.frame.map(|frame| {
+                        PageFrame::new(
+                            FrameSerial::new(frame.serial),
+                            Size::new(frame.width, frame.height),
+                        )
+                    }))
                 })
                 .collect(),
         )
@@ -266,24 +344,41 @@ pub struct ChromeWindow {
     child: Child,
     input: RefCell<std::process::ChildStdin>,
     last: RefCell<Option<WindowState>>,
+    pages: PageSurface,
 }
 
 impl ChromeWindow {
     /// Start the window program and answer the handle the host draws with.
     ///
-    /// `on_close` is called once, on the reader thread, when the user closes the window,
-    /// when the program exits, or when its output ends.  It must not block: the host's
-    /// callback sends on a channel.
+    /// `pages_root` is the directory the session's page surface lives in: the host names
+    /// the session's runtime directory, which the launcher creates owner-only, so the
+    /// page is as private as the socket beside it (ADR-044).  `on_close` is called once,
+    /// on the reader thread, when the user closes the window, when the program exits, or
+    /// when its output ends.  It must not block: the host's callback sends on a channel.
     ///
     /// # Errors
     ///
-    /// [`ChromeError::ToolkitUnavailable`] when the program is not beside the host, cannot
-    /// be started, or reports that GTK could not open a window -- with the toolkit's own
-    /// sentence when there is one.  The error is reported *before* this function returns,
-    /// so a host can refuse the session instead of serving one nobody can see.
-    pub fn open(on_close: impl FnOnce() + Send + 'static) -> Result<Self, ChromeError> {
+    /// [`ChromeError::ToolkitUnavailable`] when the page surface cannot be created, when
+    /// the program is not beside the host, cannot be started, or reports that GTK could
+    /// not open a window -- with the toolkit's own sentence when there is one.  The
+    /// error is reported *before* this function returns, so a host can refuse the session
+    /// instead of serving one nobody can see.
+    pub fn open(
+        pages_root: &Path,
+        on_close: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, ChromeError> {
         let program = window_program()?;
+        // The page surfaces come first: the window is told where to read its frames in
+        // the same breath that starts it, so there is no moment in which a window exists
+        // and a frame has nowhere to go.
+        let pages = PageSurface::create_in(pages_root).map_err(|error| {
+            ChromeError::toolkit_unavailable(format!(
+                "the page surface the window draws from could not be created: {error}"
+            ))
+        })?;
         let mut child = Command::new(&program)
+            .arg(PAGE_ARGUMENT)
+            .arg(pages.directory())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -319,6 +414,7 @@ impl ChromeWindow {
                 child,
                 input: RefCell::new(input),
                 last: RefCell::new(None),
+                pages,
             },
             Ok(Err(reason)) => {
                 let _ = child.kill();
@@ -343,6 +439,16 @@ impl ChromeWindow {
             }
         };
         Ok(handle)
+    }
+
+    /// The page surface this window draws from, for the host that writes it.
+    ///
+    /// It is a handle and not a path: the host writes a frame into it without knowing
+    /// which directory the session named, and the directory lives exactly as long as one
+    /// handle does -- the window's, or the host's, whichever is last.
+    #[must_use]
+    pub fn pages(&self) -> PageSurface {
+        self.pages.clone()
     }
 
     /// Show `state`, or drop it when the window is gone.
@@ -463,6 +569,7 @@ enum Message {
 #[must_use]
 pub fn run_window_process() -> ExitCode {
     let mut output = std::io::stdout();
+    let pages = page_directory(std::env::args().skip(1));
     if let Err(error) = gtk::init() {
         let _ = writeln!(output, "error {error}");
         let _ = output.flush();
@@ -471,7 +578,9 @@ pub fn run_window_process() -> ExitCode {
     let main_loop = gtk::glib::MainLoop::new(None, false);
     let closed = Rc::new(Cell::new(false));
     let failure: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let Some((window, mut chrome, panes, area)) = build(&closed, &main_loop) else {
+    let Some((window, mut chrome, panes, area, textures)) =
+        build(&closed, &main_loop, pages.as_deref())
+    else {
         let _ = writeln!(output, "error the toolkit could not build the window");
         let _ = output.flush();
         return ExitCode::FAILURE;
@@ -510,6 +619,13 @@ pub fn run_window_process() -> ExitCode {
                             // The chrome has its own diff; this one keeps the panes from
                             // causing a redraw of a page nothing moved on.
                             let _ = chrome.update(state.chrome.clone());
+                            if let Some(problem) = textures.borrow_mut().refresh(&state.panes) {
+                                // The state still draws: a page that could not be
+                                // imported is an empty pane, not a window that should
+                                // stop being one.  stderr is the only channel that
+                                // neither ends the session nor rides the state pipe.
+                                eprintln!("{WINDOW_TITLE}: {problem}");
+                            }
                             *panes.borrow_mut() = state.panes.clone();
                             last = Some(state);
                             area.queue_draw();
@@ -575,20 +691,27 @@ fn read_states(states: Sender<Message>) {
     let _ = states.send(Message::HostGone);
 }
 
-/// What [`build`] answers: the window, its chrome, its panes and the drawing area.
+/// What [`build`] answers: the window, its chrome, its panes, the drawing area and the
+/// imported page frames.
 type Built = (
     gtk::Window,
     Chrome<NativeChrome>,
     Rc<RefCell<Vec<Pane>>>,
     gtk::DrawingArea,
+    Rc<RefCell<Textures>>,
 );
 
 /// Build the window and its widgets on the thread that initialised GTK.
 ///
 /// The close paths -- the window manager's close request and `C-x C-c` through the
 /// recogniser of [`crate::chord`] -- set `closed` and stop the loop; the caller writes
-/// `closed` on the pipe once the loop has ended.
-fn build(closed: &Rc<Cell<bool>>, main_loop: &gtk::glib::MainLoop) -> Option<Built> {
+/// `closed` on the pipe once the loop has ended.  `pages` is the directory the host named
+/// on the command line (ADR-044), or `None` for a window whose engine paints nothing.
+fn build(
+    closed: &Rc<Cell<bool>>,
+    main_loop: &gtk::glib::MainLoop,
+    pages: Option<&Path>,
+) -> Option<Built> {
     let bar = NativeChrome::bar().ok()?;
 
     let window = gtk::Window::new();
@@ -601,10 +724,12 @@ fn build(closed: &Rc<Cell<bool>>, main_loop: &gtk::glib::MainLoop) -> Option<Bui
     area.set_hexpand(true);
 
     let panes: Rc<RefCell<Vec<Pane>>> = Rc::new(RefCell::new(Vec::new()));
+    let textures = Rc::new(RefCell::new(Textures::new(pages.map(Path::to_path_buf))));
     {
         let panes = Rc::clone(&panes);
+        let textures = Rc::clone(&textures);
         area.set_draw_func(move |_area, context, width, height| {
-            draw_page(context, width, height, &panes.borrow());
+            draw_page(context, width, height, &panes.borrow(), &textures.borrow());
         });
     }
 
@@ -650,7 +775,7 @@ fn build(closed: &Rc<Cell<bool>>, main_loop: &gtk::glib::MainLoop) -> Option<Bui
         });
     }
 
-    Some((window, Chrome::new(bar), panes, area))
+    Some((window, Chrome::new(bar), panes, area, textures))
 }
 
 /// Read a toolkit key as the chrome's chord vocabulary.
@@ -674,13 +799,153 @@ fn chord_of(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> KeyChord {
     }
 }
 
+/// The page directory named on the window program's command line, if one was.
+///
+/// The host passes `--page <directory>` (see [`ChromeWindow::open`]); anything else is
+/// ignored, including a `--page` with nothing after it, because a window with no page
+/// directory is still a window.  Parsing it here rather than in the binary keeps the
+/// whole interface of the process in one module.
+fn page_directory(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
+        if argument == PAGE_ARGUMENT {
+            return arguments.next().map(PathBuf::from);
+        }
+    }
+    None
+}
+
+/// The page frames this window has imported, one per view.
+///
+/// A view's page is imported when a state names a serial this window has not drawn yet,
+/// and kept until the view goes away: importing is a copy of the whole frame, so doing it
+/// per state rather than per draw is what keeps a steady page from being re-read at 60 Hz.
+#[derive(Debug)]
+struct Textures {
+    directory: Option<PathBuf>,
+    frames: HashMap<ViewId, Imported>,
+}
+
+/// One imported page frame: the serial it is, and the surface it was imported into.
+#[derive(Debug)]
+struct Imported {
+    serial: FrameSerial,
+    surface: ImageSurface,
+}
+
+impl Textures {
+    /// A window with no pages imported yet, reading from `directory` when it has one.
+    fn new(directory: Option<PathBuf>) -> Self {
+        Self {
+            directory,
+            frames: HashMap::new(),
+        }
+    }
+
+    /// Import every pane's frame that is newer than the one already imported.
+    ///
+    /// It also forgets the frames of views the state no longer has: a destroyed view's
+    /// page is a megabyte of pixels nothing will draw again.  A failure is answered as
+    /// the one sentence to print and stops the import for this state; the pane keeps the
+    /// surface it had (or none), so a broken frame is a blank page and not a closed
+    /// window.
+    fn refresh(&mut self, panes: &[Pane]) -> Option<String> {
+        self.frames
+            .retain(|view, _| panes.iter().any(|pane| pane.view == *view));
+        let directory = self.directory.as_deref()?;
+        for pane in panes {
+            let Some(frame) = pane.frame() else {
+                continue;
+            };
+            if self
+                .frames
+                .get(&pane.view)
+                .is_some_and(|imported| imported.serial == frame.serial())
+            {
+                continue;
+            }
+            match import(directory, pane.view, frame) {
+                Ok(surface) => {
+                    self.frames.insert(
+                        pane.view,
+                        Imported {
+                            serial: frame.serial(),
+                            surface,
+                        },
+                    );
+                }
+                Err(problem) => return Some(problem),
+            }
+        }
+        None
+    }
+
+    /// The surface for the frame `pane` is showing, when it has been imported.
+    fn get(&self, pane: &Pane) -> Option<&ImageSurface> {
+        let frame = pane.frame()?;
+        self.frames
+            .get(&pane.view)
+            .filter(|imported| imported.serial == frame.serial())
+            .map(|imported| &imported.surface)
+    }
+}
+
+/// Read one frame's pixels and import them into a cairo image surface.
+///
+/// The page's layout is the one [`crate::page`] documents: premultiplied BGRA, four bytes
+/// per pixel, rows at `width * 4`.  cairo's `ARGB32` is the same bytes in memory on the
+/// little-endian tiers this tree targets (`B`, `G`, `R`, `A`), so an import is a row copy;
+/// a big-endian port is the one that would have to swap channels here (M10/M11).
+fn import(directory: &Path, view: ViewId, frame: PageFrame) -> Result<ImageSurface, String> {
+    let size = frame.size();
+    let bytes = page::read(directory, view.get(), size)
+        .map_err(|error| format!("{view}'s page could not be read: {error}"))?;
+    let width = i32::try_from(size.width).map_err(|_| {
+        format!(
+            "{view}'s page is {} pixels wide, which is not a surface",
+            size.width
+        )
+    })?;
+    let height = i32::try_from(size.height).map_err(|_| {
+        format!(
+            "{view}'s page is {} pixels tall, which is not a surface",
+            size.height
+        )
+    })?;
+    let mut surface = ImageSurface::create(Format::ARgb32, width, height)
+        .map_err(|error| format!("{view}'s page could not be imported: {error}"))?;
+    let source_stride = size.width as usize * 4;
+    let target_stride = surface.stride() as usize;
+    {
+        let mut pixels = surface
+            .data()
+            .map_err(|error| format!("{view}'s page could not be written to a surface: {error}"))?;
+        for row in 0..size.height as usize {
+            let from = row * source_stride;
+            let to = row * target_stride;
+            // Cairo pads rows to its own alignment; the frame does not.
+            let length = source_stride.min(target_stride);
+            pixels[to..to + length].copy_from_slice(&bytes[from..from + length]);
+        }
+    }
+    surface.flush();
+    Ok(surface)
+}
+
 /// Draw the frame's panes on the page area.
 ///
-/// The page is one dark surface -- the colour the engine's frames will replace -- and each
-/// pane is a rectangle with a border, brighter for the one that has the keyboard.  It
-/// draws no text: a pane's mode line belongs to the chrome bar, and the page area is where
-/// the engine's pixels go, so anything else here would be chrome drawn twice.
-fn draw_page(context: &gtk::cairo::Context, width: i32, height: i32, panes: &[Pane]) {
+/// Each pane is the engine's frame, when it has one, scaled into the pane's rectangle;
+/// a pane without a frame is the dark surface an empty page is.  Over both goes the
+/// frame's border, brighter for the one that has the keyboard.  It draws no text: a
+/// pane's mode line belongs to the chrome bar, and the page area is where the engine's
+/// pixels go, so anything else here would be chrome drawn twice.
+fn draw_page(
+    context: &gtk::cairo::Context,
+    width: i32,
+    height: i32,
+    panes: &[Pane],
+    textures: &Textures,
+) {
     let (width, height) = (f64::from(width), f64::from(height));
     context.set_source_rgb(0.063, 0.067, 0.078);
     context.rectangle(0.0, 0.0, width, height);
@@ -692,10 +957,32 @@ fn draw_page(context: &gtk::cairo::Context, width: i32, height: i32, panes: &[Pa
         // Pane coordinates are the core's frame coordinates and the page area is the
         // frame's default size, so no scaling is needed; a rectangle outside the area is
         // clipped by cairo, which is what a frame larger than this window looks like.
-        if pane.focused {
-            context.set_source_rgba(1.0, 1.0, 1.0, 0.055);
-            context.rectangle(x, y, w, h);
-            let _ = context.fill();
+        match textures.get(pane) {
+            Some(surface) => {
+                let _ = context.save();
+                context.rectangle(x, y, w, h);
+                context.clip();
+                let source_width = f64::from(surface.width());
+                let source_height = f64::from(surface.height());
+                if source_width > 0.0 && source_height > 0.0 {
+                    context.translate(x, y);
+                    // The engine paints in device pixels and the pane is in points; at a
+                    // scale of one they are the same size, and at any other this is the
+                    // one place the difference is applied.
+                    context.scale(w / source_width, h / source_height);
+                    let _ = context.set_source_surface(surface, 0.0, 0.0);
+                    context.source().set_filter(Filter::Good);
+                    let _ = context.paint();
+                }
+                let _ = context.restore();
+            }
+            None => {
+                if pane.focused {
+                    context.set_source_rgba(1.0, 1.0, 1.0, 0.055);
+                    context.rectangle(x, y, w, h);
+                    let _ = context.fill();
+                }
+            }
         }
         context.set_line_width(if pane.focused { 2.0 } else { 1.0 });
         context.set_source_rgba(1.0, 1.0, 1.0, if pane.focused { 0.32 } else { 0.12 });
@@ -706,18 +993,22 @@ fn draw_page(context: &gtk::cairo::Context, width: i32, height: i32, panes: &[Pa
 
 #[cfg(test)]
 mod tests {
-    //! The window's values, without a display: what a state means, when it differs, and
-    //! what crosses the pipe.
+    //! The window's values, without a display: what a state means, when it differs, what
+    //! crosses the pipe, and how a page becomes a surface.
     //!
     //! The drawing itself needs GTK and a frame, and is checked where a display exists (a
     //! run of `maak window`, and the screenshot that run leaves); what is asserted here is
-    //! the part a test can hold still -- a pane keeps the rectangle the core stated, two
-    //! window states differ exactly when the chrome or a pane differs, and a state comes
-    //! back from the wire as the state that was sent.
+    //! the part a test can hold still -- a pane keeps the view and rectangle the core
+    //! stated, two window states differ exactly when the chrome or a pane differs, a state
+    //! comes back from the wire as the state that was sent, and a frame's bytes become the
+    //! surface the page area draws (cairo needs no display to import one).
 
-    use navigisto_view::{LoadState, Rect, Size};
+    use std::path::PathBuf;
 
-    use super::{Pane, WindowState, WireState};
+    use navigisto_view::{FrameSerial, LoadState, Rect, Size, ViewId};
+
+    use super::{Pane, Textures, WindowState, WireState, import, page_directory};
+    use crate::page::{PageFrame, PageSurface};
     use crate::state::{ChromeState, Echo};
 
     fn chrome(title: &str) -> ChromeState {
@@ -725,16 +1016,26 @@ mod tests {
     }
 
     fn pane(x: i32, width: u32, focused: bool) -> Pane {
-        Pane::new(Rect::new(x, 0, Size::new(width, 800)), focused)
+        Pane::new(
+            ViewId::new(u64::from(width)),
+            Rect::new(x, 0, Size::new(width, 800)),
+            focused,
+        )
     }
 
     #[test]
-    fn a_pane_keeps_the_rectangle_the_core_stated() {
+    fn a_pane_keeps_the_view_and_rectangle_the_core_stated() {
         let stated = Rect::new(640, 400, Size::new(640, 400));
-        let pane = Pane::new(stated, true);
+        let pane = Pane::new(ViewId::new(2), stated, true);
+        assert_eq!(pane.view(), ViewId::new(2));
         assert_eq!(pane.rect(), stated);
         assert!(pane.focused());
-        assert!(!Pane::new(stated, false).focused());
+        assert_eq!(
+            pane.frame(),
+            None,
+            "a pane is blank until its engine paints"
+        );
+        assert!(!Pane::new(ViewId::new(3), stated, false).focused());
     }
 
     #[test]
@@ -754,13 +1055,31 @@ mod tests {
 
         let refocused = WindowState::new(chrome("Example"), vec![pane(0, 1280, false)]);
         assert_ne!(one, refocused, "focus that moved is a change");
+
+        let painted = WindowState::new(
+            chrome("Example"),
+            vec![pane(0, 1280, true).showing(Some(PageFrame::new(
+                FrameSerial::new(4),
+                Size::new(1280, 800),
+            )))],
+        );
+        assert_ne!(
+            one, painted,
+            "a page that painted is a change: the window must draw it"
+        );
     }
 
     #[test]
     fn a_state_crosses_the_pipe_and_comes_back_whole() {
         let state = WindowState::new(
             chrome("Example").with_echo(Echo::error("the page failed to load")),
-            vec![pane(0, 640, true), pane(640, 640, false)],
+            vec![
+                pane(0, 640, true).showing(Some(PageFrame::new(
+                    FrameSerial::new(9),
+                    Size::new(640, 800),
+                ))),
+                pane(640, 640, false),
+            ],
         );
         let line = serde_json::to_string(&WireState::new(&state)).expect("a state is JSON");
         let back = serde_json::from_str::<WireState>(&line)
@@ -774,6 +1093,94 @@ mod tests {
         assert!(
             line.contains("\"kind\":\"error\""),
             "an echo's kind crosses as its name too: {line}"
+        );
+        assert!(
+            line.contains("\"frame\":{\"serial\":9"),
+            "a pane's frame crosses as a serial and a size, never as pixels: {line}"
+        );
+    }
+
+    #[test]
+    fn the_window_finds_the_page_directory_its_host_named() {
+        let named = ["--page", "/tmp/pages"].map(str::to_owned);
+        assert_eq!(
+            page_directory(named.into_iter()),
+            Some(PathBuf::from("/tmp/pages"))
+        );
+        assert_eq!(
+            page_directory(std::iter::empty()),
+            None,
+            "a window started by hand has no page directory, and that is a window"
+        );
+        assert_eq!(
+            page_directory(["--page"].map(str::to_owned).into_iter()),
+            None,
+            "a flag with nothing after it names nothing"
+        );
+        assert_eq!(
+            page_directory(["--other", "/tmp/x"].map(str::to_owned).into_iter()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_frames_pixels_become_the_surface_the_page_area_draws() {
+        let pages = PageSurface::create().expect("a temporary directory is creatable");
+        // Two pixels: opaque blue (B, G, R, A) then opaque red, which is what CEF's
+        // premultiplied BGRA hands over.
+        let pixels = [
+            255, 0, 0, 255, 0, 0, 255, 255, // blue, red
+            0, 255, 0, 255, 255, 255, 255, 255, // green, white
+        ];
+        let size = Size::new(2, 2);
+        pages
+            .store(1, size, &pixels)
+            .expect("the host can write the page");
+
+        let mut surface = import(
+            pages.directory(),
+            ViewId::new(1),
+            PageFrame::new(FrameSerial::new(3), size),
+        )
+        .expect("a complete frame imports");
+        assert_eq!((surface.width(), surface.height()), (2, 2));
+        let data = surface.data().expect("an image surface has its pixels");
+        assert_eq!(
+            &data[..4],
+            &pixels[..4],
+            "the first pixel keeps the bytes the engine painted"
+        );
+        assert_eq!(&data[4..8], &pixels[4..8], "and so does the next one");
+    }
+
+    #[test]
+    fn a_page_is_imported_once_per_serial_and_forgotten_with_its_view() {
+        let pages = PageSurface::create().expect("a temporary directory is creatable");
+        let size = Size::new(1, 1);
+        pages
+            .store(1, size, &[1, 2, 3, 255])
+            .expect("the host can write the page");
+        let mut textures = Textures::new(Some(pages.directory().to_path_buf()));
+        let painted = Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true)
+            .showing(Some(PageFrame::new(FrameSerial::new(5), size)));
+        assert!(
+            textures.refresh(&[painted]).is_none(),
+            "a frame that is there imports"
+        );
+        assert!(textures.get(&painted).is_some(), "the pane has its surface");
+
+        let blank = Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true);
+        assert!(
+            textures.get(&blank).is_none(),
+            "a pane whose frame the state does not name draws nothing"
+        );
+        assert!(
+            textures.refresh(&[]).is_none(),
+            "nothing is imported for no panes"
+        );
+        assert!(
+            textures.frames.is_empty(),
+            "a view that is gone takes its imported page with it"
         );
     }
 }

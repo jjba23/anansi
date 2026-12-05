@@ -66,8 +66,9 @@ while the tree is still moving; the plan towards =1.0.0= lives in the
   core laid out -- the panes it stated and the one that has the keyboard -- and
   the chrome bar under them, its mode line live from the engine's events.  The
   window is a process of its own (ADR-043); closing it, or =C-x C-c= in it, ends
-  the session cleanly.  Its page area draws the frame today, not the page's
-  pixels: those arrive with the texture backend (ADR-034);
+  the session cleanly.  Its page area shows the page itself: Chromium paints
+  off-screen, the host puts each frame in a page surface, and the window
+  composites it into the pane (ADR-034, ADR-044);
 - *windows, frames and splits as core state*: =C-x 2=, =C-x 3= and =C-x o= are
   commands with docstrings, a frame lays its panes out exactly, and the core
   tells the host where every view sits (=view.show=) and who has the keyboard
@@ -75,8 +76,8 @@ while the tree is still moving; the plan towards =1.0.0= lives in the
 - the *command registry*, the *key grammar*, the *window/buffer records* and the
   *event vocabulary* with unit tests at every layer.
 
-**What does not exist yet:** the window shows the frame, not the page, and there is
-no prompt, no tabs, no modes, no history tree, no bookmarks.  Those are designed, not built; each has a
+**What does not exist yet:** there is no prompt, no tabs, no modes, no history tree,
+no bookmarks.  Those are designed, not built; each has a
 task id in the [[file:docs/milestones.org][milestones]] and an exit criterion that
 will prove it.  If a sentence in these docs describes something you cannot run,
 it is the plan talking, and the milestone is where it gets its number.
@@ -246,10 +247,13 @@ mode line that is live while the page loads.  Close the window or type =C-x C-c=
 in it and the session ends: the host closes the socket, the core stops through
 its =closed= path, and the launcher stops the other processes.
 
-The page area shows the frame, not the page: engine frames carry no pixels by
-design, and compositing them into the pane is the texture backend's task
-(ADR-034, ADR-043).  Without CEF the same window runs the scripted double:
-=NAVIGISTO_WINDOW=1 maak demo=.
+The page area shows the page: Chromium paints off-screen in the host, the host
+writes each frame into a page surface (one =v<id>.bgra= file per view, in the
+session's runtime directory), and the window composites it into the pane
+(ADR-034, ADR-044).  The file is what lets the page reach a window that is a
+process of its own without passing GPU handles across (ADR-043).  Without CEF
+the same window runs the scripted double, which has no pixels:
+=NAVIGISTO_WINDOW=1 maak demo= shows the frame and the chrome, not a page.
 
 * Configuration
 

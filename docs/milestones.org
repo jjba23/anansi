@@ -105,8 +105,9 @@ Exit criteria:
 1. *M1-01 Buffers, windows, frames, splits, focus, mode lines.*  Done when
    =C-x 2= shows two engine views, focus moves between them, and a resize
    message reaches both engines.  The window itself is on screen before the keys
-   arrive: =maak window= opens the frame the core states and the live mode line,
-   and closing it ends the session (ADR-043).
+   arrive: =maak window= opens the frame the core states, the page itself
+   composited into every pane (ADR-044), and the live mode line, and closing it
+   ends the session (ADR-043).
 2. *M1-02 Command registry.*  =define-command=, interactive specs,
    docstrings, =M-x=, =describe-command=.  Done when an undocumented command
    fails the docs gate.

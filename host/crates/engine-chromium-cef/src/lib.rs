@@ -52,6 +52,10 @@ pub const EXAMPLE_SCRIPT: &str = "document.getElementById('heading').textContent
 /// What [`EXAMPLE_SCRIPT`] answers on [`EXAMPLE_URL`].
 pub const EXAMPLE_ANSWER: &str = "navigisto";
 
+mod bitmap;
+
+pub use bitmap::{Bitmap, BitmapError};
+
 #[cfg(feature = "cef-runtime")]
 mod cef_engine;
 

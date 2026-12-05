@@ -134,12 +134,13 @@ engine's live report.  Close the window or type =C-x C-c= in it, and the session
 ends the way every session ends: the host closes the socket, the core stops
 through its =closed= path, and the launcher stops the other processes.
 
-The page area draws the frame, not the page.  Engine frames carry no pixels by
-design (invariant 1), so compositing the browser's output into that pane is the
-texture backend's task (ADR-034), and the window that will receive it is already
-here (ADR-043).  The window is a process of its own because GTK 4 and CEF each
+The page area draws the page.  Chromium paints off-screen in the host, the host
+puts each frame in a page surface -- one =v<id>.bgra= file per view, in the
+session's runtime directory -- and the window imports it and composites it into
+the pane (ADR-034, ADR-044).  The file is what lets a page reach a window that is a
+process of its own: the window cannot be in the host, because GTK 4 and CEF each
 need the process's main thread and its GLib context, and one process cannot give
-both to both.
+both to both (ADR-043).
 
 * Windows and splits
 
@@ -160,10 +161,10 @@ each rectangle to the display backend and the engine, which is what makes a
 split resize both views.  Every command is reachable from =M-x= with its
 docstring, and =C-x 2= and =C-x o= are in the emacs key scheme.
 
-The window draws those rectangles: =maak window= shows the split the core stated,
-with the focused pane marked, and its mode line follows the focused view.  What
-it does not draw yet is page content; until the texture backend lands, a split is
-visible as geometry and the page's pixels are not.
+The window draws those rectangles and the page inside each one: =maak window=
+shows the split the core stated, with the focused pane marked, its mode line
+following the focused view, and every pane showing its own view's page (ADR-044).
+A split is visible as geometry and as the pages in it.
 
 * Configuration
 

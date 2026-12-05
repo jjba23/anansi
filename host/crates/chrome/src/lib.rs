@@ -33,9 +33,11 @@
 //! M0-08, recognised as a *pure* function over a two-state machine.  It produces a
 //! [`ChromeCommand`] and nothing else -- it does not quit, does not call a core, and does
 //! not know what a command is.  [`window`] is the fifth: the one top-level window, a page
-//! area that draws the frame the core laid out, and the bar at its bottom.  It answers
-//! [`ChromeCommand::Quit`] by closing itself and telling its host, which is the end of
-//! the session from the window's side.
+//! area that composites the frame the core laid out, and the bar at its bottom.  It
+//! answers [`ChromeCommand::Quit`] by closing itself and telling its host, which is the
+//! end of the session from the window's side.  [`page`] is what the page area reads: the
+//! engine's frames, written by the host into one file per view, which the window imports
+//! into cairo surfaces and draws into the panes (ADR-044).
 //!
 //! # What this milestone does not model, on purpose
 //!
@@ -107,6 +109,7 @@ pub mod capabilities;
 pub mod chord;
 pub mod headless;
 pub mod native;
+pub mod page;
 pub mod repaint;
 pub mod state;
 pub mod window;
@@ -116,6 +119,7 @@ pub use capabilities::{ChromeCapabilities, ChromeCapability};
 pub use chord::{ChordRecogniser, ChromeCommand, KeyChord};
 pub use headless::HeadlessChrome;
 pub use native::NativeChrome;
+pub use page::{PageFrame, PageSurface};
 pub use repaint::{BoxedChrome, Chrome};
 pub use state::{ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole};
 pub use window::{ChromeWindow, Pane, WindowState, run_window_process};

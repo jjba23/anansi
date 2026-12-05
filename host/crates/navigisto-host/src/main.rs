@@ -33,6 +33,7 @@
 //! That is why `main` is not `#[tokio::main]`: the attribute picks the runtime
 //! before any of this can be read.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use navigisto_chrome::ChromeWindow;
@@ -102,7 +103,7 @@ fn serve_session(endpoint: &navigisto_ipc::Endpoint) -> ExitCode {
     // machine with no display gets a sentence instead of a session nobody can see: a
     // requested window that cannot exist is a failure to serve, reported here, before
     // the core is told to connect.
-    let window = match open_window() {
+    let window = match open_window(&pages_root(endpoint)) {
         Ok(window) => window,
         Err(error) => {
             eprintln!("{}: {error}", navigisto_host::NAME);
@@ -142,19 +143,38 @@ fn serve_session(endpoint: &navigisto_ipc::Endpoint) -> ExitCode {
     })
 }
 
+/// The directory a session's page surface lives in.
+///
+/// It is the directory the socket is in: the launcher creates it owner-only (mode 0700,
+/// ADR-043), so a page -- the user's screen -- is as private as the connection that names
+/// it.
+///
+/// The fallback is for a path with no directory at all, which only the filesystem root
+/// is: the ipc crate refuses a relative endpoint, and every absolute path but `/` has a
+/// parent.  It is written as an answer rather than an `expect` so that a path rule
+/// changing somewhere else costs a page surface in the temporary directory, not a panic
+/// before the window opens.
+fn pages_root(endpoint: &navigisto_ipc::Endpoint) -> PathBuf {
+    endpoint
+        .path()
+        .parent()
+        .map_or_else(std::env::temp_dir, Path::to_path_buf)
+}
+
 /// The chrome window the environment asked for, and the other half of its handle.
 ///
 /// `NAVIGISTO_WINDOW=1` asks for one; [`serve::window_requested`] is the one place that
 /// decides what counts as asking, so this process and the core cannot disagree.  The
 /// channel is what the window fires when it closes, and the host's select in
 /// [`serve::run_windowed`] is what turns that into the end of the session.
-fn open_window()
--> Result<Option<(ChromeWindow, oneshot::Receiver<()>)>, navigisto_chrome::ChromeError> {
+fn open_window(
+    pages_root: &Path,
+) -> Result<Option<(ChromeWindow, oneshot::Receiver<()>)>, navigisto_chrome::ChromeError> {
     if !serve::window_requested() {
         return Ok(None);
     }
     let (closed, receiver) = oneshot::channel();
-    match ChromeWindow::open(move || {
+    match ChromeWindow::open(pages_root, move || {
         // The receiver may be gone if the session ended first; a closed window with
         // nobody listening is not an error, it is a window that was closed.
         let _ = closed.send(());
@@ -222,4 +242,50 @@ fn ended(served: Served) -> ExitCode {
 fn failed(error: &HostError) -> ExitCode {
     eprintln!("{}: {error}", navigisto_host::NAME);
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    //! The window's page surface lives beside the socket the session already owns, which
+    //! is the directory the launcher made owner-only.
+
+    use std::path::PathBuf;
+
+    use navigisto_ipc::Endpoint;
+
+    use super::pages_root;
+
+    /// An endpoint at `path`, with the 64-character token the rule wants.
+    fn endpoint(path: &str) -> Endpoint {
+        Endpoint::new(path, "0".repeat(64)).expect("an absolute path and a 64-hex token")
+    }
+
+    #[test]
+    fn a_sessions_pages_live_beside_its_socket() {
+        assert_eq!(
+            pages_root(&endpoint("/run/user/1000/navigisto/navigisto.sock")),
+            PathBuf::from("/run/user/1000/navigisto"),
+            "the page surface is in the directory the launcher made owner-only"
+        );
+    }
+
+    #[test]
+    fn a_socket_at_the_root_has_the_root_as_its_directory() {
+        assert_eq!(
+            pages_root(&endpoint("/navigisto.sock")),
+            PathBuf::from("/"),
+            "a socket directly under the root still has a directory"
+        );
+    }
+
+    #[test]
+    fn the_root_itself_falls_back_to_the_temporary_directory() {
+        // The fallback exists for the only path with no directory, which is the root.
+        // No session binds a socket there, so this is a safety net, not a mode.
+        assert_eq!(
+            pages_root(&endpoint("/")),
+            std::env::temp_dir(),
+            "an endpoint with no directory falls back to the temporary directory"
+        );
+    }
 }

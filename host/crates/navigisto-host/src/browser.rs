@@ -59,11 +59,15 @@ use std::io::{self, Write as _};
 
 use serde_json::{Value, json};
 
-use navigisto_chrome::{ChromeState, ChromeWindow, Echo, ModeLine, Pane, WindowState};
+use navigisto_chrome::{
+    ChromeState, ChromeWindow, Echo, ModeLine, PageFrame, PageSurface, Pane, WindowState,
+};
+use navigisto_engine_chromium_cef::Bitmap;
 use navigisto_engine_mock::{MockEngine, Script};
 use navigisto_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use navigisto_view::{
-    Damage, LoadState, RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
+    Damage, Frame, FrameSerial, LoadState, RecordingSurface, Rect, Scale, Size, ViewBackend as _,
+    ViewEvent, ViewId,
 };
 use navigisto_view_native::NativeBackend;
 
@@ -366,6 +370,9 @@ struct OpenView {
     title: String,
     /// The load state the engine last reported, `None` before any navigation.
     load: Option<LoadState>,
+    /// The engine's frame this view is showing, or `None` before its first paint: the
+    /// window draws the page that frame's serial names (ADR-044).
+    frame: Option<PageFrame>,
 }
 
 /// The views of one window, on one display backend, with the one engine this build
@@ -380,13 +387,18 @@ pub struct Browser {
     /// toolkit: the host hands it [`ChromeWindow::show`], and a test hands it a channel
     /// and reads what the window would have drawn.
     sink: Option<Box<dyn Fn(WindowState)>>,
+    /// Where the engine's frames go so the window can draw them, when this host has a
+    /// window.  `None` is a session with nobody looking: a frame is presented into the
+    /// recording surface and its pixels are dropped, because the engine's copy exists to
+    /// be drawn (ADR-044).
+    pages: Option<PageSurface>,
 }
 
 impl Browser {
     /// A host with no view open and the engine the environment asks for.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_sink(Engines::from_environment(), None)
+        Self::with_sink(Engines::from_environment(), None, None)
     }
 
     /// A host with no view open, driving the environment's engine and drawing into
@@ -397,15 +409,21 @@ impl Browser {
     /// ask this host anything and this host never has to know which toolkit is drawing.
     #[must_use]
     pub fn windowed(window: ChromeWindow) -> Self {
+        let pages = window.pages();
         Self::with_sink(
             Engines::from_environment(),
             Some(Box::new(move |state| window.show(state))),
+            Some(pages),
         )
     }
 
-    /// The body of the constructors: the engine, the window's sink, and the first state
-    /// the window is shown before anything has happened.
-    fn with_sink(engine: Engines, sink: Option<Box<dyn Fn(WindowState)>>) -> Self {
+    /// The body of the constructors: the engine, the window's sink and page surface, and
+    /// the first state the window is shown before anything has happened.
+    fn with_sink(
+        engine: Engines,
+        sink: Option<Box<dyn Fn(WindowState)>>,
+        pages: Option<PageSurface>,
+    ) -> Self {
         match engine.reason() {
             None => announce(&format!("engine {} attached", engine.name())),
             Some(reason) => announce(&format!("no engine to attach: {reason}")),
@@ -416,6 +434,7 @@ impl Browser {
             views: Vec::new(),
             next: 0,
             sink,
+            pages,
         };
         browser.refresh_window();
         browser
@@ -436,14 +455,14 @@ impl Browser {
     ///
     /// The mode line is the focused view's, or the first view's before the core has
     /// focused one; the echo area says there is no page yet when there is none, and is
-    /// empty otherwise.  The panes are every view at the rectangle the core stated, which
-    /// is the only thing a window can draw before the engine's frames are composited
-    /// (ADR-043).
+    /// empty otherwise.  The panes are every view at the rectangle the core stated and
+    /// showing the frame its engine last painted (ADR-044); a pane with no frame is an
+    /// empty page, which is what a page still loading looks like.
     fn window_state(&self) -> WindowState {
         let panes = self
             .views
             .iter()
-            .map(|open| Pane::new(open.rect, open.focused))
+            .map(|open| Pane::new(open.id, open.rect, open.focused).showing(open.frame))
             .collect();
         let echo = if let Some(reason) = self.engine.reason() {
             Echo::error(format!("no engine to attach: {reason}"))
@@ -520,6 +539,7 @@ impl Browser {
             url: None,
             title: String::new(),
             load: None,
+            frame: None,
         });
         announce(&format!("view.create {handle} attached"));
         self.refresh_window();
@@ -660,6 +680,11 @@ impl Browser {
             Some(index) => {
                 let open = self.views.remove(index);
                 let _ = self.backend.destroy(open.id);
+                // The page belonged to the view: a destroyed view that left its file
+                // behind would be a megabyte the window can no longer be told to draw.
+                if let Some(pages) = self.pages.as_ref() {
+                    pages.forget(open.id.get());
+                }
                 announce(&format!("view.destroy {handle} detached"));
             }
             None => announce(&format!("view.destroy {handle} was already gone")),
@@ -850,21 +875,28 @@ impl Browser {
     /// Drain the view's events, present the frames it produced, and queue the events
     /// for the core.
     ///
-    /// The presentation is not decoration: a frame that the backend never presented is
-    /// a frame the engine produced into nothing, and the demo's job is to exercise the
-    /// path a real engine will take.  A backend refusal is reported and the events still
-    /// travel, because an engine's news matters more than a surface's complaint.
+    /// The presentation is the headless demo's display: a frame that its recording backend
+    /// never presented is a frame the demo produced into nothing, and the demo's job is to
+    /// exercise the path a real engine will take.  A windowed session's display is the
+    /// window, and [`Browser::paint`] is what shows a frame there -- including between
+    /// requests, where [`Browser::tick`] is the caller.  A backend refusal is reported and
+    /// the events still travel, because an engine's news matters more than a surface's
+    /// complaint.
     ///
     /// The frame is presented into the rectangle the core placed the view at, and not
     /// into the window: a present tells the engine where it composes, so presenting at
     /// the window would undo the layout the core stated with `view.show` on the first
     /// frame after it (M1-01).  A view the core has not placed is the whole window,
     /// which is where it was attached.
+    ///
+    /// After the present, the frame's *pixels* go to the page surface when this host has
+    /// a window ([`Browser::paint`]): a present is the geometry and the page is the
+    /// picture, and only the window can draw the second (ADR-044).
     fn collect(&mut self, handle: &str, events: &mut Vec<Outgoing>) -> Result<(), ErrorBody> {
-        let view = self
+        let index = self
             .views
-            .iter_mut()
-            .find(|open| open.handle == handle)
+            .iter()
+            .position(|open| open.handle == handle)
             .ok_or_else(|| {
                 ErrorBody::new(
                     ErrorKind::Malformed,
@@ -872,22 +904,15 @@ impl Browser {
                 )
             })?;
         let mut pending = Vec::new();
-        view.engine.drain_events(&mut pending);
-        while let Ok(Some(frame)) = view.engine.take_frame(view.id) {
-            match self
-                .backend
-                .present(frame, view.rect, window_scale(), Damage::Full)
-            {
-                Ok(presented) => announce(&format!(
-                    "presented {} of {handle} at {}x{}",
-                    presented.serial, presented.size.width, presented.size.height
-                )),
-                Err(error) => announce(&format!("{handle} could not present a frame: {error}")),
-            }
+        {
+            let view = &mut self.views[index];
+            view.engine.drain_events(&mut pending);
         }
+        self.take_frames(index);
         for event in &pending {
             // The window's facts are the engine's own: the same event that tells the core
             // the title also tells the mode line, so the two cannot disagree.
+            let view = &mut self.views[index];
             match event {
                 ViewEvent::LoadChanged { state, url, .. } => {
                     view.url = Some(url.clone());
@@ -902,6 +927,119 @@ impl Browser {
         // change while a page is still loading rather than only when the answer is sent.
         self.refresh_window();
         Ok(())
+    }
+
+    /// Take every frame the view at `index` has and show it.
+    ///
+    /// The frames are all taken before any is shown: taking one is a borrow of the
+    /// view's engine, and showing one is a borrow of the host, and the two cannot be
+    /// held at once.  A headless session shows a frame by presenting it to the display
+    /// backend; a windowed session's display is the window, and [`Browser::paint`] is
+    /// how the frame reaches it (ADR-044).  Answers whether the view showed a frame,
+    /// which is what tells [`Browser::tick`] that the window has something new to draw.
+    fn take_frames(&mut self, index: usize) -> bool {
+        let (id, rect) = (self.views[index].id, self.views[index].rect);
+        let mut frames = Vec::new();
+        {
+            let view = &mut self.views[index];
+            while let Ok(Some(frame)) = view.engine.take_frame(view.id) {
+                frames.push(frame);
+            }
+        }
+        let mut painted = false;
+        for frame in frames {
+            // A windowed session's display is the window, and the page surface is how a
+            // frame gets there; the recording backend is the headless demo's stand-in
+            // for a window, so there is nothing for it to present when there is one --
+            // and a tick at the window's frame rate would grow its recording by sixty
+            // frames a second for nobody to read.
+            if self.pages.is_none() {
+                let handle = &self.views[index].handle;
+                match self
+                    .backend
+                    .present(frame, rect, window_scale(), Damage::Full)
+                {
+                    Ok(presented) => announce(&format!(
+                        "presented {} of {handle} at {}x{}",
+                        presented.serial, presented.size.width, presented.size.height
+                    )),
+                    Err(error) => announce(&format!("{handle} could not present a frame: {error}")),
+                }
+            }
+            self.paint(id, frame);
+            painted = true;
+        }
+        painted
+    }
+
+    /// Pump every view's engine for frames and put the new page where the window reads
+    /// it.
+    ///
+    /// The core drives everything else this host does: a request comes in, the browser
+    /// answers it, and the loop waits for the next one.  A frame is not a request.  An
+    /// off-screen engine paints on its own schedule -- the paint is a timer's work,
+    /// delivered when the message loop is pumped over wall-clock time -- so a host that
+    /// only asked for frames while answering a request would show the first page and
+    /// then never another one, and a tight pump with no time between turns would show
+    /// nothing at all.  The windowed loop ticks this at the window's frame rate, which
+    /// is both when the engine may have a new page and the interval its timers need
+    /// (ADR-044).
+    ///
+    /// Events are not drained here: they belong to the core, and the next request's
+    /// [`Browser::collect`] is what takes and sends them.  Pumping the loop does not
+    /// lose them, it only lets them wait.
+    pub fn tick(&mut self) {
+        let mut painted = false;
+        for index in 0..self.views.len() {
+            painted |= self.take_frames(index);
+        }
+        if painted {
+            self.refresh_window();
+        }
+    }
+
+    /// Put a frame's pixels where the window will read them, and tell the window which
+    /// frame it can draw.
+    ///
+    /// The order is the handshake of ADR-044: the bytes are written first, then the state
+    /// that names their serial, so a window that reads the file on a serial it has not
+    /// drawn is never reading a half-written page.  A host with no window has nowhere to
+    /// put them: the engine's copy is taken and dropped, because the whole point of the
+    /// copy is the window it goes to.
+    fn paint(&mut self, view: ViewId, frame: Frame) {
+        let Some(bytes) = self.take_bitmap(view, frame.serial()) else {
+            return;
+        };
+        let Some(pages) = self.pages.as_ref() else {
+            return;
+        };
+        let size = bytes.size();
+        match pages.store(view.get(), size, bytes.bytes()) {
+            Ok(()) => {
+                if let Some(open) = self.views.iter_mut().find(|open| open.id == view) {
+                    open.frame = Some(PageFrame::new(frame.serial(), size));
+                }
+            }
+            Err(error) => announce(&format!(
+                "{view}'s frame could not be written for the window: {error}"
+            )),
+        }
+    }
+
+    /// The pixels of frame `serial`, when the engine this host drives keeps them.
+    ///
+    /// Only the Chromium adapter paints off-screen, so only it has a bitmap to hand over;
+    /// the scripted double draws nothing and an absent engine has no view, which is why a
+    /// windowed `maak demo` shows the frame's geometry and no page.  The adapter is asked
+    /// through its own interface and not through `navigisto_view::Engine`: a frame there
+    /// is a size and a serial and no pixels (README.org, invariant 1; ADR-044).
+    fn take_bitmap(&mut self, view: ViewId, serial: FrameSerial) -> Option<Bitmap> {
+        #[cfg(feature = "cef-runtime")]
+        if let Engines::Chromium(engine) = &mut self.engine {
+            return engine.take_bitmap(view, serial);
+        }
+        let _ = (view, serial);
+        None
     }
 }
 
@@ -1134,7 +1272,7 @@ mod tests {
 
     /// A host driving the scripted double, with no view open.
     fn mock() -> Browser {
-        Browser::with_sink(Engines::Mock, None)
+        Browser::with_sink(Engines::Mock, None, None)
     }
 
     /// The rectangle the named view's *attachment* is at, which is what the presented
@@ -1178,6 +1316,7 @@ mod tests {
         let mut browser = Browser::with_sink(
             Engines::Mock,
             Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
         );
 
         // A host with nothing open still tells its window so: the echo area says there
@@ -1227,7 +1366,11 @@ mod tests {
             .expect("the navigation sent a state");
         assert_eq!(
             last.panes(),
-            &[Pane::new(Rect::new(0, 0, Size::new(800, 600)), true)],
+            &[Pane::new(
+                ViewId::new(1),
+                Rect::new(0, 0, Size::new(800, 600)),
+                true
+            )],
             "the pane is the rectangle and focus the core stated"
         );
         let mode_line: Vec<&str> = last
@@ -1486,6 +1629,53 @@ mod tests {
             refusal.message.contains("view.focus") && refusal.message.contains("v7"),
             "got {:?}",
             refusal.message
+        );
+    }
+
+    #[test]
+    fn a_tick_between_requests_shows_the_frames_the_engine_produced() {
+        // The core is not talking between requests, which is most of a session's life: an
+        // engine that paints then has nobody asking it for a frame.  The windowed loop's
+        // tick is that ask (ADR-044): it takes what the engine has, paints it into the
+        // page surface when the engine hands over pixels, and tells the window.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<navigisto_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let pages = navigisto_chrome::PageSurface::create_in(&std::env::temp_dir())
+            .expect("a page surface is creatable");
+        let directory = pages.directory().to_path_buf();
+        let mut browser = Browser::with_sink(
+            Engines::Mock,
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            Some(pages),
+        );
+        assert_eq!(
+            browser.create().expect("the double can attach a view"),
+            json!({ "view": "v1" })
+        );
+        // The double queues its frames when it is told to navigate.  Asking the engine
+        // directly is a frame that arrived while the host was not collecting one, which
+        // is exactly the frame a tick exists for.
+        let view = ViewId::new(1);
+        browser.views[0]
+            .engine
+            .navigate(view, "https://example.org/")
+            .expect("the double can navigate");
+        let before = states.borrow().len();
+        browser.tick();
+        assert!(
+            states.borrow().len() > before,
+            "a tick that took a frame must tell the window"
+        );
+        assert_eq!(
+            std::fs::read_dir(&directory)
+                .expect("the page directory is readable")
+                .count(),
+            0,
+            "the scripted double has no pixels, so a tick writes no page"
         );
     }
 

@@ -116,7 +116,7 @@ table, not a condition in =buffer-load=.
 | Backend | Where | How | Performance |
 |---------+-------+-----+-------------|
 | =native= | all | CEF child view, WebKitGTK widget, WKWebView view: the engine owns its GPU surface | best |
-| =texture= | all | host owns the window; engine renders into a GPU texture (CEF OSR, Servo, WebView2 visual) | good |
+| =texture= | all | host owns the window; engine renders off-screen and its pixels reach the pane through a page surface (CEF OSR today, ADR-044; a GPU texture at the end of ADR-034) | good |
 | =frame= | CI/SSH/fallback | headless engine, CDP screencast or screenshots | functional only |
 
 A =ViewBackend= contract: attach/destroy a view and its engine; present a
@@ -129,6 +129,16 @@ answered `yes`, `negotiated` or `no` with a reason, never left implicit, so a
 caller can see what is absent instead of discovering it at run time.  =native=
 is the default; =texture= is the portable fallback; =frame= is for tests and
 remote use.  The core sees a view and a capability set, nothing else.
+
+The first half of =texture= is in place for the window.  An off-screen engine
+paints into the host, the host writes each frame into a *page surface* (one
+=v<id>.bgra= file per view, in the session's owner-only runtime directory), and
+the window process imports the file as a cairo surface and composites it into
+the pane (ADR-044).
+The file is a portable shared buffer: it needs no =unsafe= and no platform code
+in the host, and it keeps the window a process of its own (ADR-043).  The second
+half -- a dma-buf or a shared texture imported into the window instead of a file
+-- is ADR-034's remaining work, and the pane's serial is the handshake it keeps.
 
 ** 3.4 Chrome: one state, three renderers
 

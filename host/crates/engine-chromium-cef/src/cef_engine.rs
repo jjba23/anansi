@@ -26,6 +26,8 @@ use navigisto_view::{
     device_size,
 };
 
+use crate::Bitmap;
+
 /// The engine's name, as [`Engine::name`], `--doctor` and the protocol spell it.
 pub const NAME: &str = "chromium";
 
@@ -65,9 +67,23 @@ struct View {
     _client: Client,
     rect: Rc<Cell<Rect>>,
     scale: Rc<Cell<Scale>>,
-    painted: Option<Size>,
+    /// The last paint CEF delivered, waiting for the frame path to mint it a serial.
+    painted: Option<Paint>,
     serial: FrameSerial,
     url: String,
+    /// The pixels of the last frame `take_frame` handed out, until its caller asks
+    /// for them.  CEF's own buffer dies with the paint callback, so this copy is the
+    /// frame's only life after it (ADR-044).
+    bitmap: Option<(FrameSerial, Bitmap)>,
+}
+
+/// One paint, as CEF handed it over: the size it was painted at and its pixels.
+///
+/// It is separate from [`Bitmap`] because a serial is minted by the frame path, not
+/// by the paint callback: the paint has no identity until `take_frame` gives it one.
+struct Paint {
+    size: Size,
+    bytes: Vec<u8>,
 }
 
 /// What the handlers and the engine share.
@@ -111,20 +127,41 @@ wrap_render_handler! {
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
             _dirty: Option<&[cef::Rect]>,
-            _buffer: *const u8,
+            buffer: *const u8,
             width: i32,
             height: i32,
         ) {
-            // OSR paints the view and may also paint a popup surface; both are
-            // pictures of this view, and the size is what the frame path asks for.
-            let _ = type_;
+            // OSR paints two surfaces: the view itself, and a popup drawn over it.
+            // A popup is a surface of its own and compositing it belongs to the
+            // prompt list (M2); this frame is the view's page, so a popup paint is
+            // not it -- taking one would make the page shrink to a menu's rectangle.
+            if type_ != PaintElementType::VIEW {
+                return;
+            }
+            let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
+                return;
+            };
+            let size = Size::new(width, height);
+            if size.is_empty() || buffer.is_null() {
+                return;
+            }
+            // CEF's OSR buffer is `width * height` premultiplied BGRA pixels with no
+            // padding: four bytes per pixel, which is also the row's stride.
+            let Some(stride) = width.checked_mul(4) else {
+                return;
+            };
+            let Some(length) = (stride as usize).checked_mul(height as usize) else {
+                return;
+            };
+            // SAFETY: CEF's `OnPaint` documents `buffer` as `width * height` BGRA
+            // pixels -- `length` bytes -- and guarantees it is valid for the length of
+            // this call.  The copy is made before returning, because nothing may keep
+            // CEF's buffer: it belongs to the renderer and is reused by the next paint.
+            let bytes = unsafe { std::slice::from_raw_parts(buffer, length) }.to_vec();
             let view = self.view;
             STATE.with(|state| {
                 if let Some(known) = state.borrow_mut().views.get_mut(&view) {
-                    known.painted = Some(Size::new(
-                        u32::try_from(width).unwrap_or(0),
-                        u32::try_from(height).unwrap_or(0),
-                    ));
+                    known.painted = Some(Paint { size, bytes });
                 }
             });
         }
@@ -395,6 +432,33 @@ impl ChromiumEngine {
     fn host(&self, view: ViewId) -> Result<BrowserHost, EngineError> {
         self.view(view)?.host().ok_or(EngineError::NoView { view })
     }
+
+    /// The pixels of frame `serial` of `view`, when this engine still holds them.
+    ///
+    /// This is the engine's own interface and not [`navigisto_view::Engine`]'s: a
+    /// frame in the display contract is a size and a serial and no pixels (README.org,
+    /// invariant 1, and `navigisto_view::Frame` says why), while the pixels are CEF's
+    /// output in CEF's layout.  The adapter copies each paint into a [`Bitmap`] and
+    /// keeps it beside the serial `take_frame` minted, so a caller asks for the frame
+    /// it was told about: a stale serial answers `None` rather than another frame's
+    /// picture.
+    ///
+    /// The host is the only caller, and it is the one that puts the pixels where the
+    /// window can read them (ADR-044).
+    pub fn take_bitmap(&mut self, view: ViewId, serial: FrameSerial) -> Option<Bitmap> {
+        let mut state = self.state.borrow_mut();
+        let known = state.views.get_mut(&view)?;
+        match known.bitmap.take() {
+            Some((minted, bitmap)) if minted == serial => Some(bitmap),
+            // The request was for a frame this engine no longer holds; put the newer
+            // one back, so asking twice for a stale serial does not destroy the frame
+            // that is actually current.
+            other => {
+                known.bitmap = other;
+                None
+            }
+        }
+    }
 }
 
 /// Pump CEF's message loop until `done` answers true or the deadline passes.
@@ -458,19 +522,32 @@ impl Engine for ChromiumEngine {
         let browser = browser.ok_or_else(|| EngineError::Refused {
             reason: "CEF refused to create a windowless browser for this view".to_owned(),
         })?;
-        let mut state = self.state.borrow_mut();
-        state.views.insert(
-            view,
-            View {
-                browser,
-                _client: client,
-                rect: known_rect,
-                scale: known_scale,
-                painted: None,
-                serial: FrameSerial::new(0),
-                url: String::new(),
-            },
-        );
+        {
+            let mut state = self.state.borrow_mut();
+            state.views.insert(
+                view,
+                View {
+                    browser,
+                    _client: client,
+                    rect: known_rect,
+                    scale: known_scale,
+                    painted: None,
+                    serial: FrameSerial::new(0),
+                    url: String::new(),
+                    bitmap: None,
+                },
+            );
+        }
+        // An off-screen browser is created *hidden*, and a hidden browser is a browser
+        // CEF paints nothing for: `was_resized` and `invalidate` are requests a hidden
+        // view never answers, which is a window with a page area and no page in it.
+        // Showing it is what starts the frames (ADR-041's spike and ADR-044); the size
+        // and the invalidation are the rest of the sequence OSR needs, asked here so a
+        // view that is attached and never resized still paints once.
+        let host = self.host(view)?;
+        host.was_hidden(0);
+        host.was_resized();
+        host.invalidate(PaintElementType::VIEW);
         Ok(())
     }
 
@@ -588,11 +665,17 @@ impl Engine for ChromiumEngine {
             .views
             .get_mut(&view)
             .ok_or(EngineError::NoView { view })?;
-        let Some(size) = known.painted.take() else {
+        let Some(paint) = known.painted.take() else {
             return Ok(None);
         };
         known.serial = known.serial.next();
-        Ok(Some(Frame::new(view, known.serial, size)))
+        let serial = known.serial;
+        let Paint { size, bytes } = paint;
+        // The copy is exactly what CEF painted, at the size it painted it, so the
+        // constructor cannot refuse it; the `else` keeps a hypothetical refusal from
+        // turning into a frame with somebody else's pixels beside it.
+        known.bitmap = Bitmap::new(size, bytes).ok().map(|bitmap| (serial, bitmap));
+        Ok(Some(Frame::new(view, serial, size)))
     }
 
     fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError> {

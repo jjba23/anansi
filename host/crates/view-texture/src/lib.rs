@@ -44,6 +44,12 @@
 //! - *input*: forward the platform's events into the engine's off-screen input API, in the
 //!   same shape the `native` backend forwards them (invariant 3 holds in both).
 //!
+//! ADR-044 records where the first real composite landed, and it did not land here: the
+//! window is a process of its own (ADR-043), so the host writes each engine frame into a
+//! page surface and the window imports it.  This crate is still the in-process
+//! `ViewBackend` seam M0-05 promised; a task that unifies the two does so behind a
+//! decision, not by moving a file.
+//!
 //! The accessibility export is a seam of its own and not this backend's: it belongs to
 //! the host's a11y module (README.org, Section 5.1), which is why this backend reports the
 //! capability as *no* with that reason rather than pretending the tree is walkable.

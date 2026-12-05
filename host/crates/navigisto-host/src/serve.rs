@@ -80,8 +80,8 @@ use std::time::Duration;
 use navigisto_chrome::ChromeWindow;
 use navigisto_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use navigisto_ipc::{
-    BindError, Endpoint, EndpointError, ErrorBody, HandshakeError, Listener, Method, Outgoing,
-    ServeError, Served, Value,
+    Accepted, BindError, Endpoint, EndpointError, ErrorBody, HandshakeError, Listener, Method,
+    Outgoing, ServeError, Served, Value,
 };
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -97,6 +97,16 @@ use crate::browser::Browser;
 /// behind a window that will never appear is worse than one that reports the
 /// failure and lets the launcher decide what comes next (Section 6.5).
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often a windowed session pumps the engine for a new page.
+///
+/// It is the window's own frame interval, and the one number ADR-044 turns on: an
+/// off-screen engine paints when the message loop is pumped, and its paint is a timer's
+/// work, so the loop has to be pumped *over wall-clock time* for a frame to arrive at
+/// all.  Sixty times a second is smooth for a page, cheap for an idle one (a pump with
+/// no paint is a few message-loop turns), and leaves each turn the milliseconds CEF's
+/// compositor asks for between frames.
+pub const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// The variable that asks this host for a chrome window, and what it must say.
 ///
@@ -183,7 +193,18 @@ pub fn start_from_env() -> Start {
 pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
     let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
-    let outcome = answer_core(&listener, None).await;
+    // One block for the whole session, so a handshake that fails still reaches the
+    // cleanup below instead of leaving its socket behind.
+    let outcome = async {
+        let accepted = listener.accept(HANDSHAKE_TIMEOUT).await?;
+        announce(&format!("core connected ({})", accepted.peer));
+        // The browser is built once a core is here to use it, so the engine attaches
+        // after the handshake and the session's lines tell their story in that order:
+        // the socket, the core, the engine.
+        let browser = RefCell::new(Browser::new());
+        serve(accepted, &browser).await
+    }
+    .await;
     // The socket this host bound is removed on the way out, so that a finished
     // session leaves no path behind for the next one to trip over.  The launcher
     // removes it as well, because a host that is killed cannot -- a killed
@@ -211,43 +232,58 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
 pub async fn run_windowed(
     endpoint: &Endpoint,
     window: ChromeWindow,
-    closed: oneshot::Receiver<()>,
+    mut closed: oneshot::Receiver<()>,
 ) -> Result<Ended, HostError> {
     let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
-    let outcome = tokio::select! {
-        served = answer_core(&listener, Some(window)) => Ended::Core(served?),
-        _ = closed => Ended::Window,
-    };
+    let outcome = async {
+        // The window can be closed before a core ever connects, and that is a session
+        // nobody can see: it ends at once, handshake or not.
+        let accepted = tokio::select! {
+            accepted = listener.accept(HANDSHAKE_TIMEOUT) => accepted?,
+            _ = &mut closed => return Ok(Ended::Window),
+        };
+        announce(&format!("core connected ({})", accepted.peer));
+        // One browser, reached from both halves of the loop: the requests answer through
+        // it, and the frame ticker pumps the engines it holds (ADR-044).  A `RefCell` and
+        // not two browsers, because two would be two engines and two sets of views -- and
+        // because `select!` polls both futures on this one thread, a borrow never crosses
+        // an await.
+        let browser = RefCell::new(Browser::windowed(window));
+        let ticker = async {
+            let mut interval = tokio::time::interval(FRAME_INTERVAL);
+            loop {
+                interval.tick().await;
+                browser.borrow_mut().tick();
+            }
+        };
+        tokio::select! {
+            served = serve(accepted, &browser) => served.map(Ended::Core),
+            // The ticker has no way to finish: it is a frame clock, and the session is
+            // what ends it.  Naming that here keeps the `select!` exhaustive without a
+            // `_` arm that would swallow a future nobody meant to end.
+            () = ticker => unreachable!("the frame ticker is an endless clock"),
+            _ = closed => Ok(Ended::Window),
+        }
+    }
+    .await;
     // The same cleanup as `run`: the socket goes with the session that bound it, whichever
     // side ended it.
     drop(listener);
     remove_socket(endpoint);
-    Ok(outcome)
+    outcome
 }
 
-/// Accept the core, say who connected, and answer it until the connection ends.
+/// Answer one handshaken core until the connection ends.
 ///
-/// The peer is printed as soon as the handshake has completed, which is the whole
-/// reason the ipc crate hands the identity out of `accept`: a line printed at the
-/// first request would report a connection that had not been made yet at the
-/// moment it was reported.
-async fn answer_core(
-    listener: &Listener,
-    window: Option<ChromeWindow>,
-) -> Result<Served, HostError> {
-    let accepted = listener.accept(HANDSHAKE_TIMEOUT).await?;
-    announce(&format!("core connected ({})", accepted.peer));
-    // One browser, reached from both halves of the loop: the handler creates,
-    // commands and destroys views, and the event handler places and focuses the ones
-    // that already exist.  A `RefCell` and not two browsers, because two would be two
-    // engines and two sets of views -- the core would be stating a layout to a browser
-    // that does not hold the view it is describing.  Neither borrow outlives its
+/// The caller has already accepted the connection and printed who connected, which is
+/// the whole reason the ipc crate hands the identity out of `accept`: a line printed at
+/// the first request would report a connection that had not been made yet at the moment
+/// it was reported.
+async fn serve(accepted: Accepted, browser: &RefCell<Browser>) -> Result<Served, HostError> {
+    // The browser belongs to the caller, which is what lets a windowed session's frame
+    // ticker reach it between requests ([`run_windowed`]).  Neither borrow outlives its
     // closure, so the cell is only ever borrowed for the length of one message.
-    let browser = RefCell::new(match window {
-        Some(window) => Browser::windowed(window),
-        None => Browser::new(),
-    });
     let mut events = Vec::new();
     accepted
         .serve_with_notifications(
