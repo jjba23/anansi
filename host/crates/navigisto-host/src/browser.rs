@@ -55,12 +55,14 @@
 //! this struct is where that lands (M0-06); nothing else in the host assumes the
 //! double's shape.
 
+use std::collections::VecDeque;
 use std::io::{self, Write as _};
 
 use serde_json::{Value, json};
 
 use navigisto_chrome::{
-    ChromeState, ChromeWindow, Echo, ModeLine, PageFrame, PageSurface, Pane, WindowState,
+    ChromeState, ChromeWindow, Echo, ModeLine, PageEvent, PageFrame, PageInput, PageSurface, Pane,
+    WindowState,
 };
 use navigisto_engine_chromium_cef::Bitmap;
 use navigisto_engine_mock::{MockEngine, Script};
@@ -72,6 +74,14 @@ use navigisto_view::{
 use navigisto_view_native::NativeBackend;
 
 use crate::NAME;
+
+/// How many engine events a view holds for the core while the core is not asking.
+///
+/// The window's frame clock drains them, and the core reads them with its next request;
+/// sixty-four is more than a page's title and load changes between two commands, and a
+/// bound is what keeps a page that renames itself every frame from growing the host
+/// without limit (ADR-045).
+const PENDING_EVENTS: usize = 64;
 
 /// The variable that names the engine this host drives.
 ///
@@ -106,7 +116,12 @@ fn window_scale() -> Scale {
 #[derive(Clone, Debug)]
 pub enum Engines {
     /// The scripted double, by explicit request: `NAVIGISTO_ENGINE=mock`.
-    Mock,
+    ///
+    /// It carries the double's handle for the same reason the Chromium arm does: a view's
+    /// engine is a handle to the one engine this host drives, so two views share the
+    /// double's script, views and record, and a test can read what the pages were told
+    /// (ADR-045).
+    Mock(MockEngine),
     /// Chromium through CEF, when this build carries the adapter (ADR-041) and a
     /// distribution is configured.  It owns CEF's thread, so a host that drives it
     /// runs a current-thread runtime on the thread that initialised it (ADR-042).
@@ -129,7 +144,7 @@ pub enum Engines {
 impl PartialEq for Engines {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Mock, Self::Mock) => true,
+            (Self::Mock(_), Self::Mock(_)) => true,
             #[cfg(feature = "cef-runtime")]
             (Self::Chromium(_), Self::Chromium(_)) => true,
             (Self::Absent { name: one, .. }, Self::Absent { name: other, .. }) => one == other,
@@ -159,7 +174,7 @@ impl Engines {
     #[must_use]
     pub fn from_name(name: &str) -> Self {
         match name {
-            "mock" => Self::Mock,
+            "mock" => Self::Mock(MockEngine::new(Script::new().answering_any_url())),
             "chromium" => Self::chromium(name),
             other => Self::Absent {
                 name: other.to_owned(),
@@ -199,7 +214,7 @@ impl Engines {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::Mock => "mock",
+            Self::Mock(_) => "mock",
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => "chromium",
             Self::Absent { name, .. } => name,
@@ -210,7 +225,7 @@ impl Engines {
     #[must_use]
     pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::Mock => None,
+            Self::Mock(_) => None,
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => None,
             Self::Absent { reason, .. } => Some(reason),
@@ -373,6 +388,12 @@ struct OpenView {
     /// The engine's frame this view is showing, or `None` before its first paint: the
     /// window draws the page that frame's serial names (ADR-044).
     frame: Option<PageFrame>,
+    /// Events the ticker drained before the core asked for them, oldest first.  The
+    /// window reads the facts they set at once; the core reads the events themselves
+    /// with its next request.  The list is bounded: a page that renames itself every
+    /// frame must not grow the host without limit, and the oldest events are the ones a
+    /// later request has least use for (ADR-045).
+    pending: VecDeque<Outgoing>,
 }
 
 /// The views of one window, on one display backend, with the one engine this build
@@ -494,6 +515,38 @@ impl Browser {
         &self.engine
     }
 
+    /// Forward one event the window's page area produced to the view it names.
+    ///
+    /// This is invariant 3's fast path arriving from the window: the event names its
+    /// view, that view's engine takes it, and the core never sees it.  A view that is
+    /// gone is not an error a user should meet -- a click can be in flight when a view
+    /// closes -- so it is dropped in silence; an engine that refuses for another reason
+    /// is one sentence on stderr and the session carries on, because a page that cannot
+    /// take a key is a page, not a broken session.
+    pub fn input(&mut self, input: &PageInput) {
+        let view = input.view();
+        let Some(open) = self.views.iter_mut().find(|open| open.id == view) else {
+            return;
+        };
+        let result = match input.event() {
+            PageEvent::Pointer(event) => open.engine.pointer(view, event),
+            PageEvent::Wheel(event) => open.engine.wheel(view, event),
+            PageEvent::Key(event) => open.engine.key(view, event),
+            PageEvent::Text(text) => open.engine.text(view, text),
+            PageEvent::Scroll(event) => open.engine.scroll(view, event),
+        };
+        if let Err(error) = result {
+            // A view the engine no longer has is the view this host is about to be told
+            // to destroy: the event lost that race, and there is nothing to report.
+            if !matches!(error, navigisto_view::EngineError::NoView { .. }) {
+                announce(&format!(
+                    "{}'s page could not take input: {error}",
+                    open.handle
+                ));
+            }
+        }
+    }
+
     /// Answer `view.create`.
     ///
     /// The core asks for an engine and the *host* decides what serves that request
@@ -540,6 +593,7 @@ impl Browser {
             title: String::new(),
             load: None,
             frame: None,
+            pending: VecDeque::new(),
         });
         announce(&format!("view.create {handle} attached"));
         self.refresh_window();
@@ -560,10 +614,7 @@ impl Browser {
         Box<dyn navigisto_view::Engine>,
     ) {
         match &self.engine {
-            Engines::Mock => {
-                let engine = MockEngine::new(Script::new().answering_any_url());
-                (Box::new(engine.clone()), Box::new(engine))
-            }
+            Engines::Mock(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
             #[cfg(feature = "cef-runtime")]
             Engines::Chromium(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
             // `create` refuses before it gets here when there is no engine; this arm
@@ -903,12 +954,34 @@ impl Browser {
                     format!("the host has no view called {handle}"),
                 )
             })?;
+        self.pump_events(index);
+        self.take_frames(index);
+        events.extend(self.views[index].pending.drain(..));
+        // Called from inside `view.command`'s wait too, which is what makes the mode line
+        // change while a page is still loading rather than only when the answer is sent.
+        self.refresh_window();
+        Ok(())
+    }
+
+    /// Drain the engine's events for the view at `index`, update the facts the window
+    /// draws, and queue them for the core's next request.
+    ///
+    /// The windowed session's frame ticker calls this as well as [`Browser::collect`],
+    /// which is what keeps the mode line honest while the core is not asking anything:
+    /// typing into a page changes its title, and a title that changed under the person's
+    /// fingers is a window fact before it is a core event (ADR-045).  The event waits in
+    /// the view for the next `collect`, up to [`PENDING_EVENTS`] of them.
+    ///
+    /// Answers whether the window's facts changed.
+    fn pump_events(&mut self, index: usize) -> bool {
         let mut pending = Vec::new();
         {
             let view = &mut self.views[index];
             view.engine.drain_events(&mut pending);
         }
-        self.take_frames(index);
+        if pending.is_empty() {
+            return false;
+        }
         for event in &pending {
             // The window's facts are the engine's own: the same event that tells the core
             // the title also tells the mode line, so the two cannot disagree.
@@ -921,12 +994,13 @@ impl Browser {
                 ViewEvent::TitleChanged { title, .. } => view.title.clone_from(title),
                 ViewEvent::UrlChanged { url, .. } => view.url = Some(url.clone()),
             }
-            events.push(outgoing(event));
+            let pending = &mut self.views[index].pending;
+            if pending.len() == PENDING_EVENTS {
+                pending.pop_front();
+            }
+            pending.push_back(outgoing(event));
         }
-        // Called from inside `view.command`'s wait too, which is what makes the mode line
-        // change while a page is still loading rather than only when the answer is sent.
-        self.refresh_window();
-        Ok(())
+        true
     }
 
     /// Take every frame the view at `index` has and show it.
@@ -985,15 +1059,21 @@ impl Browser {
     /// is both when the engine may have a new page and the interval its timers need
     /// (ADR-044).
     ///
-    /// Events are not drained here: they belong to the core, and the next request's
-    /// [`Browser::collect`] is what takes and sends them.  Pumping the loop does not
-    /// lose them, it only lets them wait.
+    /// Events are taken here as well as frames, because the window draws facts the engine
+    /// reports (ADR-045): a title a page changed while it was typed into has to reach the
+    /// mode line at once.  The event then waits in the view for the next request's
+    /// [`Browser::collect`], which is what sends it to the core; it is not lost by the
+    /// tick, only taken earlier.
     pub fn tick(&mut self) {
-        let mut painted = false;
+        let mut changed = false;
         for index in 0..self.views.len() {
-            painted |= self.take_frames(index);
+            // The engine's facts and its pixels arrive on the same clock: a title a
+            // page changed while it was being typed into has to reach the mode line
+            // before the frame that shows the typing does (ADR-045).
+            changed |= self.pump_events(index);
+            changed |= self.take_frames(index);
         }
-        if painted {
+        if changed {
             self.refresh_window();
         }
     }
@@ -1013,11 +1093,11 @@ impl Browser {
         let Some(pages) = self.pages.as_ref() else {
             return;
         };
-        let size = bytes.size();
-        match pages.store(view.get(), size, bytes.bytes()) {
+        let page = PageFrame::new(frame.serial(), bytes.size());
+        match pages.store(view.get(), page, bytes.bytes()) {
             Ok(()) => {
                 if let Some(open) = self.views.iter_mut().find(|open| open.id == view) {
-                    open.frame = Some(PageFrame::new(frame.serial(), size));
+                    open.frame = Some(page);
                 }
             }
             Err(error) => announce(&format!(
@@ -1265,14 +1345,23 @@ mod tests {
 
     use serde_json::json;
 
+    use navigisto_chrome::{PageEvent, PageInput};
+    use navigisto_engine_mock::{Input, MockEngine, Script};
     use navigisto_ipc::{ErrorKind, EventName};
-    use navigisto_view::{Rect, Size, ViewId};
+    use navigisto_view::{
+        KeyEvent, LoadState, Point, PointerEvent, Rect, ScrollEvent, Size, ViewId, WheelEvent,
+    };
 
     use super::{Browser, Engines, window_rect};
 
+    /// The double this host drives, as a handle a test can read beside the browser.
+    fn double() -> MockEngine {
+        MockEngine::new(Script::new().answering_any_url())
+    }
+
     /// A host driving the scripted double, with no view open.
     fn mock() -> Browser {
-        Browser::with_sink(Engines::Mock, None, None)
+        Browser::with_sink(Engines::Mock(double()), None, None)
     }
 
     /// The rectangle the named view's *attachment* is at, which is what the presented
@@ -1314,7 +1403,7 @@ mod tests {
             Rc::new(RefCell::new(Vec::new()));
         let seen = Rc::clone(&states);
         let mut browser = Browser::with_sink(
-            Engines::Mock,
+            Engines::Mock(double()),
             Some(Box::new(move |state| seen.borrow_mut().push(state))),
             None,
         );
@@ -1648,7 +1737,7 @@ mod tests {
             .expect("a page surface is creatable");
         let directory = pages.directory().to_path_buf();
         let mut browser = Browser::with_sink(
-            Engines::Mock,
+            Engines::Mock(double()),
             Some(Box::new(move |state| seen.borrow_mut().push(state))),
             Some(pages),
         );
@@ -1707,6 +1796,129 @@ mod tests {
             refusal.message.contains("view.show"),
             "got {:?}",
             refusal.message
+        );
+    }
+
+    #[test]
+    fn an_input_event_reaches_the_engine_of_the_view_it_names() {
+        // Invariant 3's fast path from the window: the event names its view, the engine
+        // takes it, and the core is not asked.  The order is the window's order, because
+        // a key down that arrived after its text would be a different keystroke.
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        let view = ViewId::new(1);
+        let pointer = PointerEvent::moved(Point::new(12, 34));
+        browser.input(&PageInput::new(view, PageEvent::Pointer(pointer)));
+        browser.input(&PageInput::new(
+            view,
+            PageEvent::Key(KeyEvent::pressed("a")),
+        ));
+        browser.input(&PageInput::new(view, PageEvent::Text("a".to_owned())));
+        browser.input(&PageInput::new(
+            view,
+            PageEvent::Wheel(WheelEvent::new(0, 1)),
+        ));
+        browser.input(&PageInput::new(
+            view,
+            PageEvent::Scroll(ScrollEvent::changed(0.0, 40.0)),
+        ));
+        let record = engine.record();
+        let inputs: Vec<&Input> = record.inputs().collect();
+        assert_eq!(
+            inputs,
+            vec![
+                &Input::Pointer(pointer),
+                &Input::Key(KeyEvent::pressed("a")),
+                &Input::Text("a".to_owned()),
+                &Input::Wheel(WheelEvent::new(0, 1)),
+                &Input::Scroll(ScrollEvent::changed(0.0, 40.0)),
+            ],
+            "every event reached the view's engine, in the order it was sent"
+        );
+    }
+
+    #[test]
+    fn the_frame_clock_delivers_a_title_the_core_has_not_asked_for() {
+        // The ticker drains the engine as well as painting: a page that renames itself
+        // while it is typed into must reach the mode line at once, and the event must wait
+        // for the core instead of being dropped with the tick (ADR-045).  This is the bug
+        // the end-to-end run found, which is why it has a test of its own.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let engine = double();
+        let states: Rc<RefCell<Vec<navigisto_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(engine.clone()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        browser.create().expect("the double can attach a view");
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+        // A mode line is drawn from the three facts a view has, so the view has been
+        // somewhere: a title is only a mode line once there is a page it belongs to.
+        browser.views[0].url = Some("https://example.org/".to_owned());
+        browser.views[0].load = Some(LoadState::Finished);
+        let told = states.borrow().len();
+        engine.emit(navigisto_view::ViewEvent::TitleChanged {
+            view: ViewId::new(1),
+            title: "typed".to_owned(),
+        });
+        browser.tick();
+        assert_eq!(
+            browser.views[0].title, "typed",
+            "the tick took the engine's title, not only its frames"
+        );
+        assert_eq!(
+            states.borrow().len(),
+            told + 1,
+            "the window was told again, because the mode line changed"
+        );
+        let line = states.borrow().last().cloned().expect("a window was told");
+        assert!(
+            line.chrome()
+                .mode_line_spans()
+                .iter()
+                .any(|span| span.text().contains("typed")),
+            "the mode line the window draws says the new title"
+        );
+
+        let mut events = Vec::new();
+        browser
+            .collect("v1", &mut events)
+            .expect("the view is open, so its events are collected");
+        assert_eq!(
+            events.len(),
+            1,
+            "the event the tick drained waited for the core"
+        );
+        assert_eq!(events[0].name, EventName::ViewTitleChanged);
+        assert_eq!(events[0].payload["title"], "typed");
+    }
+
+    #[test]
+    fn input_for_a_view_that_is_gone_is_dropped_in_silence() {
+        // A click can be in flight when its view closes: that is a lost race, not an
+        // error a user should meet, so it reaches no engine and says nothing.
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        browser.input(&PageInput::new(
+            ViewId::new(99),
+            PageEvent::Text("gone".to_owned()),
+        ));
+        assert_eq!(
+            engine.record().inputs().count(),
+            0,
+            "an event for a view this host does not have reaches no engine"
         );
     }
 }

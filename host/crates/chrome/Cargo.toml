@@ -63,3 +63,14 @@ path = "src/bin/navigisto-window.rs"
 name = "native"
 path = "tests/native.rs"
 harness = false
+
+# The windowed resize race: a private Xvfb, the real `navigisto-window` process, and
+# the pixels it drew, so the page's header check is proved where a person would see
+# it and not only in the page surface's own tests.  A binary of its own for the same
+# reason as `native`: the display and the process tree are the test's subject.  It
+# skips with a named reason where `Xvfb` or ImageMagick is missing.  See
+# `tests/windowed.rs`.
+[[test]]
+name = "windowed"
+path = "tests/windowed.rs"
+harness = false

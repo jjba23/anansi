@@ -37,11 +37,12 @@ engine would have to answer it, and one of them cannot.
    dma-buf, GBM) and a second wire for the handle, in a crate that is deliberately
    free of all three. It is also a GPU import, and the window draws with cairo today.
 3. **A page surface: one file per view in a directory both processes know.** The host
-   writes the frame's pixels into `v<id>.bgra`; the pane's state carries the serial and
-   the size; the window reads a file whose serial it has not drawn yet and composites it
-   into the pane. The directory is created by the host inside the session's runtime
-   directory -- the one the launcher creates owner-only for the socket -- named for the
-   host's process, and removed when the host drops it.
+   writes a header naming the frame and then its pixels into `v<id>.bgra`; the pane's
+   state carries the serial and the size; the window reads a file that holds the frame
+   it has not drawn yet and composites it into the pane. The directory is created by the
+   host inside the session's runtime directory -- the one the launcher creates
+   owner-only for the socket -- named for the host's process, and removed when the host
+   drops it.
 4. **Draw the page in the host.** It would avoid the file, and it would undo ADR-043:
    the host cannot own a GTK window and CEF's main thread at once. Rejected for the
    same reasons ADR-043 rejected it.
@@ -69,9 +70,10 @@ engine would have to answer it, and one of them cannot.
   never a prefix of one. The serial is named only after that rename, and that is the
   handshake: a window that reads the file after seeing the serial is never reading a
   half-written page. It can find a *newer* complete frame than the one its state named --
-  a resize between the two is the case -- and the size in `PageFrame` is what turns that
-  mismatch into a skipped or partial draw for one state, not a wrongly sized surface.
-  The next state follows within a frame.
+  a resize between the two is the case -- and the header the file starts with names that
+  frame's serial and size, so the reader skips it instead of drawing another picture's
+  rows at the wrong width, and the pane keeps the surface it had until the next state
+  (ADR-046).
 - **The window imports and composites.** It imports the file into a cairo
   `ImageSurface` (`Format::ARgb32` is premultiplied BGRA on little-endian, so the bytes
   are the surface's bytes), draws it scaled into the pane with a clip, and draws the
@@ -112,7 +114,9 @@ find:
   when the host drops the surface; a killed host leaves a directory that nobody reads,
   and a new session never reuses it.
 - **The window only redraws on a new serial.** The pane keeps the frame it was told
-  about, so a state line that changes the mode line does not re-read the page.
+  about, so a state line that changes the mode line does not re-read the page; a page
+  that holds a newer frame than the state named is skipped and the last imported surface
+  is what the pane keeps drawing (ADR-046).
 - **The mock engine's window shows geometry only.** `maak demo` is unchanged, and that
   is correct: the pixels are the real engine's output, and the fake has none.
 - **ADR-043's empty page area is filled without revising ADR-043.** The same state
@@ -131,7 +135,7 @@ window use it: ADR-043 put the display in another process, and a `ViewBackend` i
 in-process seam. What is real now is the *composite* -- the host takes the engine's
 frame, writes it to a surface beside it, and the window draws that surface -- in two
 halves that live where their processes live (`Browser::paint` in the host,
-`chrome::window`'s `Textures`/`draw_page` in the window). `view-texture` remains the
+`chrome::textures`'s `Textures`/`draw_page` in the window). `view-texture` remains the
 seam for an in-process compositor (M0-05's `native` vs `texture` comparison), and its
 TODO now says so. If a later task unifies the two, it unifies them behind a decision,
 not by moving a file.

@@ -75,6 +75,13 @@ struct View {
     /// for them.  CEF's own buffer dies with the paint callback, so this copy is the
     /// frame's only life after it (ADR-044).
     bitmap: Option<(FrameSerial, Bitmap)>,
+    /// Where the pointer last was, in the view's points.  A wheel event has no position
+    /// of its own and a click is preceded by a move: both take the position the pointer
+    /// reported last (ADR-045).
+    pointer: navigisto_view::Point,
+    /// The button that is down, when one is: a drag is a move with a button flag, and
+    /// CEF needs the flag on the move to know it is a drag.
+    pressed: Option<PointerButton>,
 }
 
 /// One paint, as CEF handed it over: the size it was painted at and its pixels.
@@ -535,6 +542,8 @@ impl Engine for ChromiumEngine {
                     serial: FrameSerial::new(0),
                     url: String::new(),
                     bitmap: None,
+                    pointer: navigisto_view::Point::ORIGIN,
+                    pressed: None,
                 },
             );
         }
@@ -680,15 +689,39 @@ impl Engine for ChromiumEngine {
 
     fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError> {
         let host = self.host(view)?;
-        let mut mouse = MouseEvent::default();
-        mouse.x = event.position.x;
-        mouse.y = event.position.y;
+        // The position and the held button are the view's, and they are read and written
+        // under one borrow that ends before CEF is called: sending an event pumps the
+        // message loop, and a handler that wrote to this state would find it borrowed.
+        let (position, pressed) = {
+            let mut state = self.state.borrow_mut();
+            let known = state
+                .views
+                .get_mut(&view)
+                .ok_or(EngineError::NoView { view })?;
+            known.pointer = event.position;
+            match event.action {
+                PointerAction::Pressed => known.pressed = event.button,
+                PointerAction::Released => known.pressed = None,
+                _ => {}
+            }
+            (known.pointer, known.pressed)
+        };
+        // The keyboard's modifiers plus the button that is down: a move while the
+        // primary button is held is a drag, and CEF only knows that from the flag.
+        let mouse = MouseEvent {
+            x: position.x,
+            y: position.y,
+            modifiers: modifiers(event.modifiers) | button_flags(pressed),
+        };
         match event.action {
-            PointerAction::Left => host.send_mouse_move_event(Some(&mouse), 1),
+            PointerAction::Left => host.send_mouse_move_event(None, 1),
             PointerAction::Moved | PointerAction::Entered => {
                 host.send_mouse_move_event(Some(&mouse), 0);
             }
             PointerAction::Pressed | PointerAction::Released => {
+                // A click is a position and a button: the move first is what makes the
+                // page see the pointer arrive where the click is.
+                host.send_mouse_move_event(Some(&mouse), 0);
                 let button = match event.button.unwrap_or(PointerButton::Primary) {
                     PointerButton::Middle => MouseButtonType::MIDDLE,
                     PointerButton::Secondary => MouseButtonType::RIGHT,
@@ -708,71 +741,60 @@ impl Engine for ChromiumEngine {
     }
 
     fn wheel(&mut self, view: ViewId, event: &WheelEvent) -> Result<(), EngineError> {
-        let mut mouse = MouseEvent::default();
-        mouse.x = 0;
-        mouse.y = 0;
-        self.host(view)?
-            .send_mouse_wheel_event(Some(&mouse), event.delta_x, event.delta_y);
+        let host = self.host(view)?;
+        let position = self
+            .state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.pointer)
+            .ok_or(EngineError::NoView { view })?;
+        let mouse = MouseEvent {
+            x: position.x,
+            y: position.y,
+            modifiers: modifiers(event.modifiers),
+        };
+        host.send_mouse_wheel_event(
+            Some(&mouse),
+            wheel_pixels(event.delta_x),
+            wheel_pixels(event.delta_y),
+        );
         Ok(())
     }
 
     fn key(&mut self, view: ViewId, event: &ViewKeyEvent) -> Result<(), EngineError> {
         let host = self.host(view)?;
-        let Some((code, character)) = key_code(&event.key) else {
+        // The key's *key* events and nothing else: the text a key types arrives as a
+        // [`Engine::text`] event of its own, so a shifted punctuation key is one
+        // keydown and one character, not two of either (ADR-045).
+        let Some(code) = key_code(&event.key) else {
             return Ok(());
         };
-        let modifiers = modifiers(event.modifiers);
-        if event.state == KeyState::Pressed {
-            let mut down = cef::KeyEvent::default();
-            down.type_ = KeyEventType::RAWKEYDOWN;
-            down.modifiers = modifiers;
-            down.windows_key_code = code;
-            down.native_key_code = code;
-            host.send_key_event(Some(&down));
-            if let Some(character) = character {
-                let mut typed = cef::KeyEvent::default();
-                typed.type_ = KeyEventType::CHAR;
-                typed.modifiers = modifiers;
-                typed.windows_key_code = code;
-                typed.native_key_code = code;
-                typed.character = character;
-                typed.unmodified_character = character;
-                host.send_key_event(Some(&typed));
-            }
+        let mut down = cef::KeyEvent::default();
+        down.type_ = if event.state == KeyState::Pressed {
+            KeyEventType::RAWKEYDOWN
         } else {
-            let mut up = cef::KeyEvent::default();
-            up.type_ = KeyEventType::KEYUP;
-            up.modifiers = modifiers;
-            up.windows_key_code = code;
-            up.native_key_code = code;
-            host.send_key_event(Some(&up));
-        }
+            KeyEventType::KEYUP
+        };
+        down.modifiers = modifiers(event.modifiers);
+        down.windows_key_code = code;
+        down.native_key_code = native_key_code(event);
+        host.send_key_event(Some(&down));
         Ok(())
     }
 
     fn text(&mut self, view: ViewId, text: &str) -> Result<(), EngineError> {
         let host = self.host(view)?;
         for character in text.encode_utf16() {
-            // A typed character is a keystroke and not just a code point: the page
-            // sees the key go down, the text, and the key come up, in that order.
-            let code = i32::from(u8::try_from(character).unwrap_or(0).to_ascii_uppercase());
-            let mut down = cef::KeyEvent::default();
-            down.type_ = KeyEventType::RAWKEYDOWN;
-            down.windows_key_code = code;
-            down.native_key_code = code;
-            host.send_key_event(Some(&down));
+            // A character event and not a keystroke: the caller has already sent the key
+            // down that belongs to this text (or there is no key, as for a composed
+            // character), and a second raw keydown here would be a second keystroke the
+            // page never saw the user make (ADR-045).
             let mut typed = cef::KeyEvent::default();
             typed.type_ = KeyEventType::CHAR;
-            typed.windows_key_code = code;
-            typed.native_key_code = code;
             typed.character = character;
             typed.unmodified_character = character;
             host.send_key_event(Some(&typed));
-            let mut up = cef::KeyEvent::default();
-            up.type_ = KeyEventType::KEYUP;
-            up.windows_key_code = code;
-            up.native_key_code = code;
-            host.send_key_event(Some(&up));
         }
         // The events are queued on the message loop; two turns of it are what a
         // caller of `text` needs to see the text in the field it typed into.
@@ -797,15 +819,23 @@ impl Engine for ChromiumEngine {
     }
 
     fn scroll(&mut self, view: ViewId, event: &ScrollEvent) -> Result<(), EngineError> {
-        let mut mouse = MouseEvent::default();
-        mouse.x = 0;
-        mouse.y = 0;
-        // A gesture is in logical points and CEF's wheel is in notches of 40.
-        let notches = |delta: f64| (delta / 40.0).round() as i32;
-        self.host(view)?.send_mouse_wheel_event(
+        let host = self.host(view)?;
+        let position = self
+            .state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.pointer)
+            .ok_or(EngineError::NoView { view })?;
+        let mouse = MouseEvent {
+            x: position.x,
+            y: position.y,
+            modifiers: 0,
+        };
+        host.send_mouse_wheel_event(
             Some(&mouse),
-            notches(event.delta_x),
-            notches(event.delta_y),
+            gesture_pixels(event.delta_x),
+            gesture_pixels(event.delta_y),
         );
         Ok(())
     }
@@ -855,26 +885,27 @@ impl Drop for ChromiumEngine {
 
 /// The Windows virtual key code for a platform key name, and the character it
 /// types when it types one.
-fn key_code(key: &str) -> Option<(i32, Option<u16>)> {
-    let single = {
-        let mut characters = key.chars();
-        match (characters.next(), characters.next()) {
-            (Some(character), None) => Some(character),
-            _ => None,
-        }
-    };
-    if let Some(character) = single {
+/// CEF's key code for a key the contract named, when the name is one the page can use.
+///
+/// The contract's key names are the platform's (`"a"`, `"Return"`, `"F1"`), and CEF's
+/// codes are the Windows virtual-key codes Chromium switches on.  A single alphanumeric
+/// is its uppercase letter's code (65 for both `a` and `A`), space, tab and return are
+/// themselves, and the named keys are the table.  A name with no code -- a punctuation
+/// character, a character outside ASCII -- has no key event: its text still arrives as an
+/// [`Engine::text`] event, which is what typing it means (ADR-045).
+fn key_code(key: &str) -> Option<i32> {
+    let mut characters = key.chars();
+    if let (Some(character), None) = (characters.next(), characters.next()) {
         let upper = character.to_ascii_uppercase();
         if upper.is_ascii_alphanumeric() {
-            return Some((i32::from(upper as u8), Some(character as u16)));
+            return Some(i32::from(upper as u8));
         }
-        let code = match character {
-            ' ' => 32,
-            '\t' => 9,
-            '\r' | '\n' => 13,
-            _ => return None,
+        return match character {
+            ' ' => Some(32),
+            '\t' => Some(9),
+            '\r' | '\n' => Some(13),
+            _ => None,
         };
-        return Some((code, Some(character as u16)));
     }
     let code = match key {
         "Return" | "Enter" => 13,
@@ -882,6 +913,7 @@ fn key_code(key: &str) -> Option<(i32, Option<u16>)> {
         "Backspace" => 8,
         "Escape" => 27,
         "Delete" => 46,
+        "Insert" => 45,
         "Left" => 37,
         "Up" => 38,
         "Right" => 39,
@@ -893,12 +925,23 @@ fn key_code(key: &str) -> Option<(i32, Option<u16>)> {
         "Shift" => 16,
         "Control" => 17,
         "Alt" => 18,
-        _ => return None,
+        _ => return function_key_code(key),
     };
-    Some((code, None))
+    Some(code)
 }
 
-/// CEF's modifier mask from the contract's four flags.
+/// `F1` through `F24` are 112 through 135, in order.
+fn function_key_code(key: &str) -> Option<i32> {
+    let number: u8 = key.strip_prefix('F')?.parse().ok()?;
+    (1..=24).contains(&number).then(|| 111 + i32::from(number))
+}
+
+/// CEF's modifier mask, from the contract's four flags.
+///
+/// The bits are CEF's `cef_event_flags_t`, not this crate's invention: shift, control and
+/// alt are 1, 2 and 3, and the logo key is 7 -- 4 is the left mouse button, which is the
+/// flag [`button_flags`] answers, and a logo key that set it would make every command key
+/// look like a drag.
 fn modifiers(modifiers: Modifiers) -> u32 {
     let mut mask = 0;
     if modifiers.shift {
@@ -911,7 +954,150 @@ fn modifiers(modifiers: Modifiers) -> u32 {
         mask |= 1 << 3;
     }
     if modifiers.logo {
-        mask |= 1 << 4;
+        mask |= 1 << 7;
     }
     mask
+}
+
+/// CEF's native key code for `event`: the toolkit's hardware code, or 0 when it has one.
+///
+/// On Linux CEF's native code is an X11 key code, which is what Chromium derives a
+/// page's `KeyboardEvent.code` from; `windows_key_code` is the virtual key.  Sending the
+/// virtual key as both made a page see `code: "F6"` for `h` and `"KeyO"` for space
+/// (ADR-045).
+fn native_key_code(event: &ViewKeyEvent) -> i32 {
+    event
+        .native_code
+        .map_or(0, |code| i32::try_from(code).unwrap_or(0))
+}
+
+/// One wheel notch, in the pixels CEF's wheel counts.
+///
+/// A notch is 100 pixels: the step Chromium gives a wheel of its own on this platform.
+const NOTCH_PIXELS: i32 = 100;
+
+/// CEF's wheel delta for a wheel turned `notches` times.
+///
+/// CEF's wheel takes pixels and its sign is the screen's, not the page's: a notch down is
+/// a negative Y here, while the contract's positive Y is down (ADR-045).  An e2e run
+/// proved that inversion: a notch down arrived at the page as `deltaY: -1` and scrolled
+/// nothing at the top of a page.
+fn wheel_pixels(notches: i32) -> i32 {
+    -notches * NOTCH_PIXELS
+}
+
+/// CEF's wheel delta for a gesture `points` long.
+///
+/// A gesture is already in logical points and CEF's wheel takes pixels, so only the sign
+/// differs, for the same reason as [`wheel_pixels`] (ADR-045).
+fn gesture_pixels(points: f64) -> i32 {
+    -points.round() as i32
+}
+
+/// CEF's mouse-button flags for the button that is down, when one is.
+fn button_flags(button: Option<PointerButton>) -> u32 {
+    match button {
+        Some(PointerButton::Primary | PointerButton::Back | PointerButton::Forward) => 1 << 4,
+        Some(PointerButton::Middle) => 1 << 5,
+        Some(PointerButton::Secondary) => 1 << 6,
+        None => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The input mapping, without a browser: a name is a code, a flag is CEF's bit, and a
+    //! held button is the flag a drag needs.
+
+    use navigisto_view::{Modifiers, PointerButton};
+
+    use navigisto_view::KeyEvent;
+
+    use super::{
+        NOTCH_PIXELS, button_flags, gesture_pixels, key_code, modifiers, native_key_code,
+        wheel_pixels,
+    };
+
+    #[test]
+    fn the_named_keys_have_the_codes_chromium_switches_on() {
+        assert_eq!(key_code("Return"), Some(13));
+        assert_eq!(key_code("Tab"), Some(9));
+        assert_eq!(key_code("Backspace"), Some(8));
+        assert_eq!(key_code("Escape"), Some(27));
+        assert_eq!(key_code("Delete"), Some(46));
+        assert_eq!(key_code("PageDown"), Some(34));
+        assert_eq!(key_code("Shift"), Some(16));
+    }
+
+    #[test]
+    fn an_alphanumeric_is_its_uppercase_letter() {
+        assert_eq!(key_code("a"), Some(65));
+        assert_eq!(key_code("A"), Some(65), "shift is a flag, not a code");
+        assert_eq!(key_code("7"), Some(55));
+        assert_eq!(key_code(" "), Some(32), "a space is a code too");
+    }
+
+    #[test]
+    fn function_keys_are_numbered_from_112() {
+        assert_eq!(key_code("F1"), Some(112));
+        assert_eq!(key_code("F5"), Some(116));
+        assert_eq!(key_code("F24"), Some(135));
+        assert_eq!(key_code("F25"), None, "there is no twenty-fifth");
+    }
+
+    #[test]
+    fn a_name_with_no_code_is_not_a_key_the_page_hears() {
+        assert_eq!(key_code("!"), None, "punctuation is text, not a key code");
+        assert_eq!(key_code("é"), None, "a non-ASCII character is text too");
+        assert_eq!(key_code("VoidSymbol"), None);
+    }
+
+    #[test]
+    fn the_logo_key_is_commands_bit_and_not_the_left_button() {
+        assert_eq!(modifiers(Modifiers::NONE), 0);
+        assert_eq!(modifiers(Modifiers::new().with_shift()), 1 << 1);
+        assert_eq!(modifiers(Modifiers::new().with_control()), 1 << 2);
+        assert_eq!(modifiers(Modifiers::new().with_alt()), 1 << 3);
+        assert_eq!(
+            modifiers(Modifiers::new().with_logo()),
+            1 << 7,
+            "1 << 4 is the left mouse button"
+        );
+    }
+
+    #[test]
+    fn the_physical_key_code_is_the_one_the_window_gave() {
+        assert_eq!(
+            native_key_code(&KeyEvent::pressed("h")),
+            0,
+            "a caller with no hardware code does not invent one"
+        );
+        assert_eq!(
+            native_key_code(&KeyEvent::pressed("h").with_native_code(43)),
+            43
+        );
+    }
+
+    #[test]
+    fn a_notch_is_a_hundred_pixels_and_a_downward_one_is_negative() {
+        assert_eq!(wheel_pixels(1), -NOTCH_PIXELS);
+        assert_eq!(wheel_pixels(-2), 2 * NOTCH_PIXELS);
+        assert_eq!(wheel_pixels(0), 0);
+    }
+
+    #[test]
+    fn a_gesture_is_its_points_with_the_screens_sign() {
+        assert_eq!(gesture_pixels(12.4), -12);
+        assert_eq!(gesture_pixels(-3.6), 4);
+        assert_eq!(gesture_pixels(0.0), 0);
+    }
+
+    #[test]
+    fn a_held_button_is_a_mouse_flag() {
+        assert_eq!(button_flags(Some(PointerButton::Primary)), 1 << 4);
+        assert_eq!(button_flags(Some(PointerButton::Middle)), 1 << 5);
+        assert_eq!(button_flags(Some(PointerButton::Secondary)), 1 << 6);
+        assert_eq!(button_flags(Some(PointerButton::Back)), 1 << 4);
+        assert_eq!(button_flags(None), 0);
+    }
 }

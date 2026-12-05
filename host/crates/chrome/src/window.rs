@@ -40,8 +40,8 @@
 //! # The whole interface is a line of JSON
 //!
 //! The host starts `navigisto-window` (a binary beside it) with a pipe in each direction
-//! and writes one [`WindowState`] per line to its stdin.  The window writes exactly two
-//! things back:
+//! and writes one [`WindowState`] per line to its stdin.  The window writes three kinds
+//! of line back:
 //!
 //! - `ready`, once, after it is on screen.  The host does not accept a session until
 //!   this line arrives, so a machine with no display fails with GTK's sentence before
@@ -49,28 +49,38 @@
 //! - `closed`, once, when the user closes the window or types `C-x C-c`.  That is the
 //!   clean end from the user's side: the host ends the session, the socket closes, and
 //!   the core stops through its own `closed` path.
+//! - `input <json>`, one per page event, prefixed so the words stay words: the view and
+//!   the event, for the host to hand to that view's engine.  The page's input path has
+//!   its own section below.
 //!
 //! The state crosses as itself rather than as a draw list: the same [`ChromeState`] the
 //! bar draws, and the frame's panes as rectangles.  A window cannot draw a mode line from
 //! one moment beside panes from another, because one line carries both.
 //!
+//! The window keeps at most one state waiting.  Its reader thread replaces the pending
+//! state instead of queueing it, so a GTK loop that stops leaves one state, not a
+//! backlog (ADR-047); the line that ends the input follows the last state, so the window
+//! still has the last picture it was sent before it ends.
+//!
 //! # What is on the page area
 //!
-//! Two things, one under the other: the engine's frame of each view, and the frame's
-//! rectangles and focus from the core.  The pixels are the engine's (invariant 1: this
-//! window never parses HTML and never draws a page itself) and they arrive through the
-//! *page surface* -- one file per view under a directory the host names on the command
-//! line -- because the engine paints in the host's process and this window is another
-//! one (ADR-043).  The host writes a frame's bytes and then names its serial in the
-//! state; this window imports a serial it has not drawn yet into a cairo
-//! [`ImageSurface`] and draws it, scaled, into that view's pane (ADR-044).  A pane with
-//! no frame yet is the dark rectangle an empty page is, and the focus ring is drawn over
-//! the page because it is the one thing the frame says that the page cannot.
+//! The engine's frame of each view, under the frame's rectangles and focus.  The pixels
+//! are the engine's (invariant 1: this window never parses HTML and never draws a page
+//! itself); the `textures` module imports a frame the state names and draws it into that
+//! view's pane, scaled (ADR-044).  A pane with no frame yet is the dark rectangle an
+//! empty page is, and the focus ring is drawn over the page because it is the one thing
+//! the frame says that the page cannot.
 //!
-//! This is the texture path's first body: the host owns the window's surface and the
-//! engine's picture is composited into it, which is what ADR-034 chose `texture` for.  A
-//! GPU import -- dma-buf, EGLImage -- is the later half of that task; this one copies the
-//! frame through the page cache, which is a bitmap import and not a rendering path.
+//! # The page's input
+//!
+//! The page area is also where the page is *used*.  A motion, a click, a wheel notch, a
+//! key and the text a key commits are forwarded, addressed to the view under the pointer
+//! or the view the core focused, as one [`PageInput`] line per event (ADR-045).  The
+//! window does not interpret any of it: no keymap, no mode, no command (invariant 3).
+//! The chords its recogniser claims are the chrome's, and every other key is the page's.
+//! Coordinates are the frame's own points -- the page area draws the frame without a
+//! scale, so they are the pixels a click landed on -- which is what makes a click land on
+//! the element the user sees under the pointer.
 //!
 //! # No browser policy
 //!
@@ -80,37 +90,50 @@
 //! reaches it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitCode, Stdio};
 use std::rc::Rc;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
-use gtk::cairo::{Filter, Format, ImageSurface};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use serde::{Deserialize, Serialize};
 
-use navigisto_view::{FrameSerial, Rect, Size, ViewId};
+use navigisto_view::{
+    FrameSerial, KeyEvent, KeyState, Modifiers, Point, PointerButton, PointerEvent, Rect,
+    ScrollEvent, Size, ViewId, WheelEvent,
+};
 
 use crate::backend::ChromeError;
 use crate::chord::{ChordRecogniser, ChromeCommand, KeyChord};
+use crate::inbox::{Inbox, Message};
 use crate::native::NativeChrome;
-use crate::page::{self, PageFrame, PageSurface};
+use crate::page::{PageFrame, PageSurface};
+use crate::page_input::{PageEvent, PageInput};
 use crate::repaint::Chrome;
 use crate::state::ChromeState;
+use crate::state_pipe::StatePipe;
+use crate::textures::{Textures, draw_page};
 
 /// The window's title: the chrome's own, never the page's.
 ///
 /// A page title in the window's decoration would be the chrome deciding which page the
 /// window is *about*, and the mode line already says what the page reported -- in the
 /// core's words, not the window manager's.
-const WINDOW_TITLE: &str = "navigisto";
+pub const WINDOW_TITLE: &str = "navigisto";
 
 /// The window program: a binary beside the host (`target/debug/navigisto-window`).
 const WINDOW_PROGRAM: &str = "navigisto-window";
+
+/// The prefix that makes a line on the window's output an input event.
+///
+/// Every other line is a word (`ready`, `closed`), so the pipe stays readable at both
+/// ends: the host reads one line, and a line that is not one of the words is an event it
+/// can hand to the engine (ADR-045).
+const INPUT_PREFIX: &str = "input ";
 
 /// The argument that names the directory the host's page surfaces live in.
 ///
@@ -335,14 +358,15 @@ impl WireState {
 
 /// The host's handle to the window process.
 ///
-/// Opening it starts the program and waits for `ready`; showing it writes a state when it
-/// differs from the last one written, so an unchanged picture costs no pipe traffic;
-/// dropping it closes the program, which is what makes the handle's lifetime the
-/// session's.
+/// Opening it starts the program and waits for `ready`; showing it queues a state when it
+/// differs from the last one given, so an unchanged picture costs neither a serialization
+/// nor a pipe write, and a window that has stopped reading costs the host nothing at all
+/// (ADR-046); dropping it closes the program, which is what makes the handle's lifetime
+/// the session's.
 #[derive(Debug)]
 pub struct ChromeWindow {
     child: Child,
-    input: RefCell<std::process::ChildStdin>,
+    states: StatePipe,
     last: RefCell<Option<WindowState>>,
     pages: PageSurface,
 }
@@ -354,7 +378,9 @@ impl ChromeWindow {
     /// the session's runtime directory, which the launcher creates owner-only, so the
     /// page is as private as the socket beside it (ADR-044).  `on_close` is called once,
     /// on the reader thread, when the user closes the window, when the program exits, or
-    /// when its output ends.  It must not block: the host's callback sends on a channel.
+    /// when its output ends; `on_input` is called there for every event the page area
+    /// produced, in the order the window saw it (ADR-045).  Neither may block: the host's
+    /// callbacks send on channels.
     ///
     /// # Errors
     ///
@@ -366,6 +392,7 @@ impl ChromeWindow {
     pub fn open(
         pages_root: &Path,
         on_close: impl FnOnce() + Send + 'static,
+        on_input: impl Fn(PageInput) + Send + 'static,
     ) -> Result<Self, ChromeError> {
         let program = window_program()?;
         // The page surfaces come first: the window is told where to read its frames in
@@ -388,20 +415,44 @@ impl ChromeWindow {
                     program.display()
                 ))
             })?;
-        let input = child.stdin.take().ok_or_else(|| {
-            ChromeError::toolkit_unavailable(
-                "the window program was started without a pipe to write to".to_owned(),
-            )
-        })?;
-        let output = child.stdout.take().ok_or_else(|| {
-            ChromeError::toolkit_unavailable(
-                "the window program was started without a pipe to read".to_owned(),
-            )
+        // A program started without the two pipes is a program this handle cannot talk
+        // to: it is killed before the error leaves here, so no window outlives the
+        // failure to own it.
+        let input = match child.stdin.take() {
+            Some(input) => input,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ChromeError::toolkit_unavailable(
+                    "the window program was started without a pipe to write to".to_owned(),
+                ));
+            }
+        };
+        let output = match child.stdout.take() {
+            Some(output) => output,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ChromeError::toolkit_unavailable(
+                    "the window program was started without a pipe to read".to_owned(),
+                ));
+            }
+        };
+        // The window's side of the pipe is taken before the wait for `ready`, so a
+        // window that never answers is one the host already owns the pipe of and can
+        // close.  The writer is what makes showing a state an offer and not a wait: a
+        // window that stopped reading fills the slot, never the session (ADR-046).
+        let states = StatePipe::spawn(input).map_err(|error| {
+            let _ = child.kill();
+            let _ = child.wait();
+            ChromeError::toolkit_unavailable(format!(
+                "the window program's state writer could not be started: {error}"
+            ))
         })?;
         let (ready, outcome) = mpsc::sync_channel(1);
         let reader = std::thread::Builder::new()
             .name("navigisto-window-reader".to_owned())
-            .spawn(move || watch(output, ready, on_close));
+            .spawn(move || watch(output, ready, on_close, on_input));
         if let Err(error) = reader {
             let _ = child.kill();
             let _ = child.wait();
@@ -412,7 +463,7 @@ impl ChromeWindow {
         let handle = match outcome.recv_timeout(OPEN_DEADLINE) {
             Ok(Ok(())) => Self {
                 child,
-                input: RefCell::new(input),
+                states,
                 last: RefCell::new(None),
                 pages,
             },
@@ -453,10 +504,13 @@ impl ChromeWindow {
 
     /// Show `state`, or drop it when the window is gone.
     ///
-    /// A state equal to the last one written is not written again: the window's own
-    /// `Chrome` dedupes draws, and this dedupes the pipe.  A closed window is not an
-    /// error: the close has already told the host to end the session, and a state
-    /// produced after it has nowhere to go and nothing to change.
+    /// A state equal to the last one given is not given again: the window's own `Chrome`
+    /// dedupes draws, and this dedupes the serialization.  A state a stalled window has
+    /// not read yet is replaced by the next one -- a person can only look at the newest
+    /// -- so showing is a slot and a wake and never a write the window can hold up
+    /// (ADR-046).  A closed window is not an error: the close has already told the host
+    /// to end the session, and a state produced after it has nowhere to go and nothing
+    /// to change.
     pub fn show(&self, state: WindowState) {
         if self.last.borrow().as_ref() == Some(&state) {
             return;
@@ -464,13 +518,8 @@ impl ChromeWindow {
         let Ok(line) = serde_json::to_string(&WireState::new(&state)) else {
             return;
         };
-        let mut input = self.input.borrow_mut();
-        if writeln!(input, "{line}")
-            .and_then(|()| input.flush())
-            .is_ok()
-        {
-            *self.last.borrow_mut() = Some(state);
-        }
+        self.states.send(line);
+        *self.last.borrow_mut() = Some(state);
     }
 }
 
@@ -508,12 +557,57 @@ fn window_program() -> Result<PathBuf, ChromeError> {
     }
 }
 
+/// One line of the window program's output.
+#[derive(Debug)]
+enum WindowLine {
+    /// The window is on screen.
+    Ready,
+    /// The user closed the window.
+    Closed,
+    /// An input event from the page area.
+    Input(PageInput),
+    /// An `input ` line this host cannot read, with what it said.
+    ///
+    /// It is not an unknown word: the window said it was an event, so a mismatch here is
+    /// a bug in the wire, and the reader says so rather than letting typing silently do
+    /// nothing (ADR-045).
+    Malformed(String),
+}
+
+/// Read one of the window program's lines.
+///
+/// `None` is a line this host does not know -- an `error …` sentence, or something a
+/// later version of the window says -- and is ignored by the reader: a program of its
+/// own must be able to add a line without this one ending the session on the first one
+/// it sends.  An `input ` line that does not parse is not one of those: it is a wire
+/// that disagrees with itself, and [`WindowLine::Malformed`] carries it to the reader's
+/// diagnostic.
+fn parse_line(line: &str) -> Option<WindowLine> {
+    let line = line.trim();
+    match line {
+        READY => Some(WindowLine::Ready),
+        CLOSED => Some(WindowLine::Closed),
+        _ => line.strip_prefix(INPUT_PREFIX).map(|json| {
+            serde_json::from_str(json)
+                .map(WindowLine::Input)
+                .unwrap_or_else(|error| WindowLine::Malformed(format!("{error}: {json}")))
+        }),
+    }
+}
+
 /// Read the window program's side of the pipe.
 ///
 /// The first line is the answer to opening; after it, `closed` (or the end of the pipe)
-/// means the window is gone, which is the host's cue to end the session.  Other lines are
-/// ignored, so a later version of the program can say more without breaking this one.
-fn watch(output: ChildStdout, ready: SyncSender<Result<(), String>>, on_close: impl FnOnce()) {
+/// means the window is gone, which is the host's cue to end the session, and an `input `
+/// line is an event the page area produced, handed to `on_input` in the order the window
+/// wrote it (ADR-045).  Other lines are ignored, so a later version of the program can
+/// say more without breaking this one.
+fn watch(
+    output: ChildStdout,
+    ready: SyncSender<Result<(), String>>,
+    on_close: impl FnOnce(),
+    on_input: impl Fn(PageInput),
+) {
     let mut lines = BufReader::new(output).lines();
     match lines.next() {
         Some(Ok(line)) if line.trim() == READY => {
@@ -541,22 +635,55 @@ fn watch(output: ChildStdout, ready: SyncSender<Result<(), String>>, on_close: i
     }
     for line in lines {
         match line {
-            Ok(line) if line.trim() == CLOSED => break,
-            Ok(_) => {}
+            Ok(line) => match parse_line(&line) {
+                Some(WindowLine::Closed) => break,
+                Some(WindowLine::Input(input)) => on_input(input),
+                Some(WindowLine::Malformed(problem)) => eprintln!(
+                    "navigisto-host: dropped a page input line it could not read: {problem}"
+                ),
+                Some(WindowLine::Ready) | None => {}
+            },
             Err(_) => break,
         }
     }
     on_close();
 }
 
-/// One thing the window program can be told, besides a state to draw.
-enum Message {
-    /// A state to draw.
-    State(WindowState),
-    /// The host is gone: the pipe ended.
-    HostGone,
-    /// A line that is not a state; the reason is the parse error.
-    Invalid(String),
+/// The window's one writer to the host.
+///
+/// Every line the window says -- `ready`, `closed`, an error and every input event --
+/// goes through here, from the thread that owns the GTK loop.  One writer is what makes a
+/// line a line: the state reader only reads, and two writers sharing a pipe would
+/// eventually put one line's bytes inside another's (ADR-045).  A write that fails is a
+/// host that is gone, and the window has nothing to say to a host that is gone.
+#[derive(Debug)]
+struct Outbox {
+    output: RefCell<std::io::Stdout>,
+}
+
+impl Outbox {
+    /// The process's standard output, flushed line by line.
+    fn new() -> Self {
+        Self {
+            output: RefCell::new(std::io::stdout()),
+        }
+    }
+
+    /// Write `line` and flush it: the host is reading.
+    fn line(&self, line: &str) -> std::io::Result<()> {
+        let mut output = self.output.borrow_mut();
+        output
+            .write_all(format!("{line}\n").as_bytes())
+            .and_then(|()| output.flush())
+    }
+
+    /// Write one input event, as the line the host reads (ADR-045).
+    fn input(&self, input: &PageInput) {
+        let Ok(json) = serde_json::to_string(input) else {
+            return;
+        };
+        let _ = self.line(&format!("{INPUT_PREFIX}{json}"));
+    }
 }
 
 /// The window program: draw the states the host sends, until the user closes it.
@@ -568,31 +695,38 @@ enum Message {
 /// everything a person should know is in the window.
 #[must_use]
 pub fn run_window_process() -> ExitCode {
-    let mut output = std::io::stdout();
+    let outbox = Rc::new(Outbox::new());
     let pages = page_directory(std::env::args().skip(1));
     if let Err(error) = gtk::init() {
-        let _ = writeln!(output, "error {error}");
-        let _ = output.flush();
+        let _ = outbox.line(&format!("error {error}"));
         return ExitCode::FAILURE;
     }
     let main_loop = gtk::glib::MainLoop::new(None, false);
     let closed = Rc::new(Cell::new(false));
     let failure: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let Some((window, mut chrome, panes, area, textures)) =
-        build(&closed, &main_loop, pages.as_deref())
+        build(&closed, &main_loop, pages.as_deref(), Rc::clone(&outbox))
     else {
-        let _ = writeln!(output, "error the toolkit could not build the window");
-        let _ = output.flush();
+        let _ = outbox.line("error the toolkit could not build the window");
         return ExitCode::FAILURE;
     };
 
-    let (states, incoming) = mpsc::channel();
+    let inbox = Arc::new(Inbox::new());
+    let reader_inbox = Arc::clone(&inbox);
     let reader = std::thread::Builder::new()
         .name("navigisto-window-input".to_owned())
-        .spawn(move || read_states(states));
+        .spawn(move || {
+            // The guard ends the window even if this thread stops without saying so: a
+            // reader that panicked used to close the channel, and the window must not
+            // go on drawing a stale picture because its only reader died.
+            let _gone = ReportGone(Arc::clone(&reader_inbox));
+            let stdin = std::io::stdin();
+            read_states(stdin.lock(), &reader_inbox);
+        });
     if let Err(error) = reader {
-        let _ = writeln!(output, "error the window could not read its host: {error}");
-        let _ = output.flush();
+        let _ = outbox.line(&format!(
+            "error the window could not read its host: {error}"
+        ));
         return ExitCode::FAILURE;
     }
 
@@ -600,10 +734,7 @@ pub fn run_window_process() -> ExitCode {
     // window", and a window that is still being mapped would be a lie in one direction or
     // the other.
     window.present();
-    if writeln!(output, "{READY}")
-        .and_then(|()| output.flush())
-        .is_err()
-    {
+    if outbox.line(READY).is_err() {
         return ExitCode::FAILURE;
     }
 
@@ -612,9 +743,9 @@ pub fn run_window_process() -> ExitCode {
         let failure = Rc::clone(&failure);
         let main_loop = main_loop.clone();
         gtk::glib::timeout_add_local(POLL, move || {
-            loop {
-                match incoming.try_recv() {
-                    Ok(Message::State(state)) => {
+            if let Some(message) = inbox.take() {
+                match message {
+                    Message::State(state) => {
                         if last.as_ref() != Some(&state) {
                             // The chrome has its own diff; this one keeps the panes from
                             // causing a redraw of a page nothing moved on.
@@ -631,19 +762,14 @@ pub fn run_window_process() -> ExitCode {
                             area.queue_draw();
                         }
                     }
-                    Ok(Message::HostGone) => {
+                    Message::HostGone => {
                         // Nobody is left to draw for; this is not a user closing a window,
                         // so no `closed` is written.
                         main_loop.quit();
                         return gtk::glib::ControlFlow::Break;
                     }
-                    Ok(Message::Invalid(reason)) => {
+                    Message::Invalid(reason) => {
                         *failure.borrow_mut() = Some(reason);
-                        main_loop.quit();
-                        return gtk::glib::ControlFlow::Break;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
                         main_loop.quit();
                         return gtk::glib::ControlFlow::Break;
                     }
@@ -657,38 +783,52 @@ pub fn run_window_process() -> ExitCode {
 
     let reason = failure.borrow_mut().take();
     if let Some(reason) = reason {
-        let _ = writeln!(output, "error {reason}");
-        let _ = output.flush();
+        let _ = outbox.line(&format!("error {reason}"));
         return ExitCode::FAILURE;
     }
     if closed.get() {
-        let _ = writeln!(output, "{CLOSED}");
-        let _ = output.flush();
+        let _ = outbox.line(CLOSED);
     }
     ExitCode::SUCCESS
 }
 
+/// The ending a reader thread leaves behind however it stops.
+///
+/// [`read_states`] offers `HostGone` when the input ends and the parser's reason when a
+/// line is not a state; this guard covers the third way out, a thread that unwinds or is
+/// torn down before either.  The window then quits instead of drawing the last state
+/// forever, which is what the channel's disconnection arm used to do (ADR-047).  The
+/// first ending wins, so on the two normal paths this changes nothing.
+struct ReportGone(Arc<Inbox>);
+
+impl Drop for ReportGone {
+    fn drop(&mut self) {
+        self.0.offer(Message::HostGone);
+    }
+}
+
 /// Read one state per line from the host, until the pipe ends.
-fn read_states(states: Sender<Message>) {
-    let stdin = std::io::stdin();
-    for line in stdin.lock().lines() {
+///
+/// The newest state replaces one nobody has taken, so a window loop that stops reading
+/// leaves one state rather than a queue (ADR-047).  A line that is not a state is the
+/// end of the input here: the window quits with the parser's reason rather than reading
+/// past a protocol it does not understand.  The end of the pipe follows the last state,
+/// which the window draws before it ends.
+fn read_states<R: BufRead>(lines: R, inbox: &Inbox) {
+    for line in lines.lines() {
         match line {
             Ok(line) if line.trim().is_empty() => {}
             Ok(line) => match serde_json::from_str::<WireState>(&line) {
-                Ok(state) => {
-                    if states.send(Message::State(state.into_state())).is_err() {
-                        return;
-                    }
-                }
+                Ok(state) => inbox.offer(Message::State(state.into_state())),
                 Err(error) => {
-                    let _ = states.send(Message::Invalid(error.to_string()));
+                    inbox.offer(Message::Invalid(error.to_string()));
                     return;
                 }
             },
             Err(_) => break,
         }
     }
-    let _ = states.send(Message::HostGone);
+    inbox.offer(Message::HostGone);
 }
 
 /// What [`build`] answers: the window, its chrome, its panes, the drawing area and the
@@ -711,6 +851,7 @@ fn build(
     closed: &Rc<Cell<bool>>,
     main_loop: &gtk::glib::MainLoop,
     pages: Option<&Path>,
+    outbox: Rc<Outbox>,
 ) -> Option<Built> {
     let bar = NativeChrome::bar().ok()?;
 
@@ -744,7 +885,19 @@ fn build(
         let closed = Rc::clone(closed);
         let main_loop = main_loop.clone();
         let recogniser = RefCell::new(ChordRecogniser::new());
-        keys.connect_key_pressed(move |_controller, key, _code, modifiers| {
+        let pressed_panes = Rc::clone(&panes);
+        let pressed_outbox = Rc::clone(&outbox);
+        // The keys the page has been told are down, each as its hardware code, its keyval
+        // and the view it went to.  A set and not one key: a chord such as shift and a
+        // letter presses two, and each has a release the page that saw the press must see
+        // -- a key-up nobody sent is a modifier the page thinks is still held, and a
+        // key-up to the wrong view leaves that view's modifier stuck (ADR-045).  The
+        // *code* is what identifies a physical key: Shift+h goes down as `H` and comes up
+        // as `h` once shift is released, and matching by keyval would lose that release.
+        let held: Rc<RefCell<Vec<(u32, gtk::gdk::Key, ViewId)>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let down = Rc::clone(&held);
+        keys.connect_key_pressed(move |_controller, key, code, modifiers| {
             let chord = chord_of(key, modifiers);
             match recogniser.borrow_mut().feed(chord) {
                 ChromeCommand::Quit => {
@@ -757,13 +910,191 @@ fn build(
                 // nor a page key, so it stops here (M0-08's table; M1-03's router takes
                 // this over).
                 ChromeCommand::Prefix => gtk::glib::Propagation::Stop,
-                // Nothing else in this window listens yet; the page's input path is the
-                // engine's and arrives with the composited surface.
-                ChromeCommand::Forward => gtk::glib::Propagation::Proceed,
+                ChromeCommand::Forward => {
+                    // The page's key: the view the key went down in, or the focused one for
+                    // a new key.  Invariant 3 says an unbound key goes to the engine without
+                    // asking the core again, and a repeat keeps the view its press went to
+                    // even if the core moved focus while it was held (ADR-045).
+                    let mut down = down.borrow_mut();
+                    let focused = focused_view(&pressed_panes.borrow());
+                    if let Some((view, repeat)) = key_target(&down, focused, code, key) {
+                        if !repeat {
+                            down.push((code, key, view));
+                        }
+                        drop(down);
+                        send_key(&pressed_outbox, view, key, code, modifiers, repeat);
+                    }
+                    gtk::glib::Propagation::Stop
+                }
             }
+        });
+        let outbox = Rc::clone(&outbox);
+        // gtk4-rs 0.11 wraps `key-pressed` and not `key-released`, while the toolkit has
+        // emitted the release since 4.0: the signal is connected by name so that a key-up
+        // reaches the page on the version this tree targets (GTK 4.18; ADR-045).
+        keys.connect_local("key-released", false, move |values| {
+            let key = values.get(1)?.get::<gtk::gdk::Key>().ok()?;
+            let code = values.get(2)?.get::<u32>().ok()?;
+            let modifiers = values.get(3)?.get::<gtk::gdk::ModifierType>().ok()?;
+            // The view that got the press, not the one focused now: the core may have
+            // moved focus while the key was held (ADR-045).
+            let pressed_on = {
+                let mut held = held.borrow_mut();
+                held_index(&held, code, key).map(|index| held.remove(index).2)
+            };
+            if let Some(view) = pressed_on {
+                send_key_up(&outbox, view, key, code, modifiers);
+            }
+            None
         });
     }
     window.add_controller(keys);
+
+    // Where the pointer is, and which view it is over: wheel events have no coordinates of
+    // their own, so the page the wheel turns is the page the pointer last entered.
+    let hovered: Rc<RefCell<Option<(ViewId, Point)>>> = Rc::new(RefCell::new(None));
+    {
+        let motion = gtk::EventControllerMotion::new();
+        let motion_panes = Rc::clone(&panes);
+        let motion_outbox = Rc::clone(&outbox);
+        let over = Rc::clone(&hovered);
+        motion.connect_motion(move |controller, x, y| {
+            let modifiers = page_modifiers(controller.current_event_state());
+            let mut over = over.borrow_mut();
+            match pane_at(&motion_panes.borrow(), x, y) {
+                Some((view, point)) => {
+                    if over.as_ref().map(|(seen, _)| *seen) != Some(view) {
+                        if let Some((old, old_point)) = over.take() {
+                            motion_outbox.input(&PageInput::new(
+                                old,
+                                PageEvent::Pointer(
+                                    PointerEvent::left(old_point).with_modifiers(modifiers),
+                                ),
+                            ));
+                        }
+                        motion_outbox.input(&PageInput::new(
+                            view,
+                            PageEvent::Pointer(
+                                PointerEvent::entered(point).with_modifiers(modifiers),
+                            ),
+                        ));
+                    }
+                    motion_outbox.input(&PageInput::new(
+                        view,
+                        PageEvent::Pointer(PointerEvent::moved(point).with_modifiers(modifiers)),
+                    ));
+                    *over = Some((view, point));
+                }
+                None => {
+                    if let Some((old, old_point)) = over.take() {
+                        motion_outbox.input(&PageInput::new(
+                            old,
+                            PageEvent::Pointer(
+                                PointerEvent::left(old_point).with_modifiers(modifiers),
+                            ),
+                        ));
+                    }
+                }
+            }
+        });
+        let outbox = Rc::clone(&outbox);
+        let over = Rc::clone(&hovered);
+        motion.connect_leave(move |_controller| {
+            if let Some((old, old_point)) = over.borrow_mut().take() {
+                outbox.input(&PageInput::new(
+                    old,
+                    PageEvent::Pointer(PointerEvent::left(old_point)),
+                ));
+            }
+        });
+        area.add_controller(motion);
+    }
+
+    {
+        let panes = Rc::clone(&panes);
+        let outbox = Rc::clone(&outbox);
+        // Which view the button that is down belongs to: a release can happen outside the
+        // pane it was pressed in, and the page that got the press must get the release.
+        let pressed: Rc<RefCell<Option<ViewId>>> = Rc::new(RefCell::new(None));
+        let clicks = gtk::GestureClick::new();
+        // Every button, including the back and forward ones: a page may ask for them.
+        clicks.set_button(0);
+        let click_panes = Rc::clone(&panes);
+        let click_outbox = Rc::clone(&outbox);
+        let held = Rc::clone(&pressed);
+        clicks.connect_pressed(move |gesture, _presses, x, y| {
+            let Some(button) = pointer_button(gesture.current_button()) else {
+                return;
+            };
+            let Some((view, point)) = pane_at(&click_panes.borrow(), x, y) else {
+                return;
+            };
+            *held.borrow_mut() = Some(view);
+            let modifiers = page_modifiers(gesture.current_event_state());
+            click_outbox.input(&PageInput::new(
+                view,
+                PageEvent::Pointer(PointerEvent::pressed(point, button).with_modifiers(modifiers)),
+            ));
+        });
+        let panes = Rc::clone(&panes);
+        let outbox = Rc::clone(&outbox);
+        clicks.connect_released(move |gesture, _presses, x, y| {
+            let Some(button) = pointer_button(gesture.current_button()) else {
+                return;
+            };
+            let Some(view) = pressed.borrow_mut().take() else {
+                return;
+            };
+            let point = pane_point(&panes.borrow(), view, x, y);
+            let modifiers = page_modifiers(gesture.current_event_state());
+            outbox.input(&PageInput::new(
+                view,
+                PageEvent::Pointer(PointerEvent::released(point, button).with_modifiers(modifiers)),
+            ));
+        });
+        area.add_controller(clicks);
+    }
+
+    {
+        let panes = Rc::clone(&panes);
+        let outbox = Rc::clone(&outbox);
+        let over = Rc::clone(&hovered);
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        scroll.connect_scroll(move |controller, dx, dy| {
+            let Some(view) = over
+                .borrow()
+                .as_ref()
+                .map(|(view, _)| *view)
+                .or_else(|| focused_view(&panes.borrow()))
+            else {
+                return gtk::glib::Propagation::Proceed;
+            };
+            // A wheel turns in notches and a trackpad in points: the contract has one
+            // event of each shape, and the toolkit says which one it reported (ADR-045).
+            match controller.unit() {
+                gtk::gdk::ScrollUnit::Wheel => {
+                    let (dx, dy) = (dx.round() as i32, dy.round() as i32);
+                    if dx != 0 || dy != 0 {
+                        let modifiers = page_modifiers(controller.current_event_state());
+                        outbox.input(&PageInput::new(
+                            view,
+                            PageEvent::Wheel(WheelEvent::new(dx, dy).with_modifiers(modifiers)),
+                        ));
+                    }
+                }
+                _ => {
+                    if dx != 0.0 || dy != 0.0 {
+                        outbox.input(&PageInput::new(
+                            view,
+                            PageEvent::Scroll(ScrollEvent::changed(dx, dy)),
+                        ));
+                    }
+                }
+            }
+            gtk::glib::Propagation::Stop
+        });
+        area.add_controller(scroll);
+    }
 
     {
         let closed = Rc::clone(closed);
@@ -799,6 +1130,233 @@ fn chord_of(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> KeyChord {
     }
 }
 
+/// The pane the core says has the keyboard, if it has said one.
+fn focused_view(panes: &[Pane]) -> Option<ViewId> {
+    panes.iter().find(|pane| pane.focused).map(Pane::view)
+}
+
+/// The pane at `(x, y)` in the page area, and that point in the view's own coordinates.
+///
+/// The page area draws the frame's rectangles without a scale, so the toolkit's point is
+/// the frame's point: a pane's rectangle is its hit area and a click lands on the pixel
+/// that was drawn under it (ADR-045).  The point is the view's own -- the pane's origin
+/// subtracted -- because that is the coordinate space the engine's input contract uses.
+fn pane_at(panes: &[Pane], x: f64, y: f64) -> Option<(ViewId, Point)> {
+    let (x, y) = (x.floor(), y.floor());
+    panes.iter().find_map(|pane| {
+        let rect = pane.rect;
+        let (left, top) = (f64::from(rect.x), f64::from(rect.y));
+        let (right, bottom) = (
+            left + f64::from(rect.width()),
+            top + f64::from(rect.height()),
+        );
+        (x >= left && y >= top && x < right && y < bottom)
+            .then(|| (pane.view, Point::new((x - left) as i32, (y - top) as i32)))
+    })
+}
+
+/// The point inside `view`'s pane nearest to `(x, y)`.
+///
+/// A release can happen outside the pane its press was in -- a selection dragged past the
+/// edge is the common one -- and the page that received the press must receive the
+/// release, so the coordinate is clamped into the pane instead of dropped.
+fn pane_point(panes: &[Pane], view: ViewId, x: f64, y: f64) -> Point {
+    let Some(pane) = panes.iter().find(|pane| pane.view == view) else {
+        return Point::ORIGIN;
+    };
+    let rect = pane.rect;
+    let clamp = |value: f64, origin: i32, length: u32| {
+        (value.floor() - f64::from(origin)).clamp(0.0, f64::from(length.saturating_sub(1))) as i32
+    };
+    Point::new(
+        clamp(x, rect.x, rect.width()),
+        clamp(y, rect.y, rect.height()),
+    )
+}
+
+/// Which of the contract's buttons a toolkit button is, when it is one the page knows.
+fn pointer_button(button: u32) -> Option<PointerButton> {
+    match button {
+        1 => Some(PointerButton::Primary),
+        2 => Some(PointerButton::Middle),
+        3 => Some(PointerButton::Secondary),
+        8 => Some(PointerButton::Back),
+        9 => Some(PointerButton::Forward),
+        _ => None,
+    }
+}
+
+/// The contract's four modifier flags, from the toolkit's mask.
+fn page_modifiers(modifiers: gtk::gdk::ModifierType) -> Modifiers {
+    use gtk::gdk::ModifierType as Gdk;
+    Modifiers {
+        shift: modifiers.contains(Gdk::SHIFT_MASK),
+        control: modifiers.contains(Gdk::CONTROL_MASK),
+        alt: modifiers.contains(Gdk::ALT_MASK),
+        logo: modifiers.contains(Gdk::SUPER_MASK) || modifiers.contains(Gdk::META_MASK),
+    }
+}
+
+/// Read a toolkit key as the name the engine's input contract uses.
+///
+/// The names are the ones the Chromium adapter maps to key codes (ADR-045): `Return`,
+/// `Tab`, `Backspace`, `Escape`, `Delete`, the arrows, `Home`, `End`, `PageUp`,
+/// `PageDown`, the three modifiers and `F1`-`F24`.  Any other key is named by the
+/// character it types (`!` for shift-1, `a` for a letter), and the adapter maps an
+/// alphanumeric to its key code and carries the rest as text: a page sees typed
+/// punctuation as text, which is what typing it means.  A key with neither a name nor a
+/// character has no page event.
+fn page_key(key: gtk::gdk::Key) -> Option<String> {
+    let special = match key {
+        gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => Some("Return"),
+        gtk::gdk::Key::Tab | gtk::gdk::Key::ISO_Left_Tab => Some("Tab"),
+        gtk::gdk::Key::BackSpace => Some("Backspace"),
+        gtk::gdk::Key::Escape => Some("Escape"),
+        gtk::gdk::Key::Delete => Some("Delete"),
+        gtk::gdk::Key::Left => Some("Left"),
+        gtk::gdk::Key::Up => Some("Up"),
+        gtk::gdk::Key::Right => Some("Right"),
+        gtk::gdk::Key::Down => Some("Down"),
+        gtk::gdk::Key::Home => Some("Home"),
+        gtk::gdk::Key::End => Some("End"),
+        gtk::gdk::Key::Page_Up => Some("PageUp"),
+        gtk::gdk::Key::Page_Down => Some("PageDown"),
+        gtk::gdk::Key::Shift_L | gtk::gdk::Key::Shift_R => Some("Shift"),
+        gtk::gdk::Key::Control_L | gtk::gdk::Key::Control_R => Some("Control"),
+        gtk::gdk::Key::Alt_L | gtk::gdk::Key::Alt_R => Some("Alt"),
+        _ => None,
+    };
+    if let Some(name) = special {
+        return Some(name.to_owned());
+    }
+    if let Some(name) = key.name().filter(|name| is_function_key(name)) {
+        return Some(name.to_string());
+    }
+    let character = key.to_unicode()?;
+    if character.is_control() {
+        return None;
+    }
+    Some(character.to_string())
+}
+
+/// Whether `name` is `F1` through `F24`, the function keys an engine maps by number.
+fn is_function_key(name: &str) -> bool {
+    name.strip_prefix('F').is_some_and(|number| {
+        number
+            .parse::<u8>()
+            .is_ok_and(|number| (1..=24).contains(&number))
+    })
+}
+
+/// The text a key press commits, when it commits any.
+///
+/// A shortcut is not text: with control, alt or logo held the key belongs to the page's
+/// commands and not to its fields.  Shift *is* text -- it is how `!` is typed -- and the
+/// character comes from the layout (`to_unicode`), so a dead key commits nothing until
+/// the input method completes it (ADR-045 records IME as the next task's).
+fn page_text(key: gtk::gdk::Key, modifiers: Modifiers) -> Option<String> {
+    if modifiers.control || modifiers.alt || modifiers.logo {
+        return None;
+    }
+    let character = key.to_unicode()?;
+    if character.is_control() {
+        return None;
+    }
+    Some(character.to_string())
+}
+
+/// Send a key press, and the text it commits, to `view`.
+fn send_key(
+    outbox: &Outbox,
+    view: ViewId,
+    key: gtk::gdk::Key,
+    code: u32,
+    modifiers: gtk::gdk::ModifierType,
+    repeat: bool,
+) {
+    let modifiers = page_modifiers(modifiers);
+    if let Some(name) = page_key(key) {
+        let event = KeyEvent {
+            key: name,
+            state: KeyState::Pressed,
+            repeat,
+            modifiers,
+            native_code: hardware_code(code),
+        };
+        outbox.input(&PageInput::new(view, PageEvent::Key(event)));
+    }
+    if let Some(text) = page_text(key, modifiers) {
+        outbox.input(&PageInput::new(view, PageEvent::Text(text)));
+    }
+}
+
+/// Send the release of a key the page was told was down.
+fn send_key_up(
+    outbox: &Outbox,
+    view: ViewId,
+    key: gtk::gdk::Key,
+    code: u32,
+    modifiers: gtk::gdk::ModifierType,
+) {
+    if let Some(name) = page_key(key) {
+        let event = KeyEvent {
+            key: name,
+            state: KeyState::Released,
+            repeat: false,
+            modifiers: page_modifiers(modifiers),
+            native_code: hardware_code(code),
+        };
+        outbox.input(&PageInput::new(view, PageEvent::Key(event)));
+    }
+}
+
+/// The entry in `held` for the physical key the toolkit is reporting, when it is down.
+///
+/// The hardware code is the key's identity; the keyval is only the fallback for a toolkit
+/// that reports no code.  A shifted letter's keyval changes when shift is released
+/// (`H` becomes `h`), while its code does not, so a release matches the press it belongs
+/// to (ADR-045).
+fn held_index(
+    held: &[(u32, gtk::gdk::Key, ViewId)],
+    code: u32,
+    key: gtk::gdk::Key,
+) -> Option<usize> {
+    held.iter().position(|(down_code, down_key, _)| {
+        if code == 0 {
+            *down_key == key
+        } else {
+            *down_code == code
+        }
+    })
+}
+
+/// Where a pressed key goes: the view that already has it down, and whether this event is
+/// a repeat, or the focused view for a key nobody has down yet.
+///
+/// A key's down, its repeats and its up are one gesture, so they belong to one page even
+/// when the core moves the keyboard's focus between them; this is the same rule as the
+/// release's (ADR-045).
+fn key_target(
+    held: &[(u32, gtk::gdk::Key, ViewId)],
+    focused: Option<ViewId>,
+    code: u32,
+    key: gtk::gdk::Key,
+) -> Option<(ViewId, bool)> {
+    match held_index(held, code, key) {
+        Some(index) => Some((held[index].2, true)),
+        None => focused.map(|view| (view, false)),
+    }
+}
+
+/// The toolkit's hardware key code, when it gave one.
+///
+/// A key event's name says what the key types; this code says which physical key it was,
+/// which is what a page's `KeyboardEvent.code` is derived from.  GTK reports zero when it
+/// has no code, and that is `None`, not a code (ADR-045).
+const fn hardware_code(code: u32) -> Option<u32> {
+    if code == 0 { None } else { Some(code) }
+}
+
 /// The page directory named on the window program's command line, if one was.
 ///
 /// The host passes `--page <directory>` (see [`ChromeWindow::open`]); anything else is
@@ -815,200 +1373,35 @@ fn page_directory(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
     None
 }
 
-/// The page frames this window has imported, one per view.
-///
-/// A view's page is imported when a state names a serial this window has not drawn yet,
-/// and kept until the view goes away: importing is a copy of the whole frame, so doing it
-/// per state rather than per draw is what keeps a steady page from being re-read at 60 Hz.
-#[derive(Debug)]
-struct Textures {
-    directory: Option<PathBuf>,
-    frames: HashMap<ViewId, Imported>,
-}
-
-/// One imported page frame: the serial it is, and the surface it was imported into.
-#[derive(Debug)]
-struct Imported {
-    serial: FrameSerial,
-    surface: ImageSurface,
-}
-
-impl Textures {
-    /// A window with no pages imported yet, reading from `directory` when it has one.
-    fn new(directory: Option<PathBuf>) -> Self {
-        Self {
-            directory,
-            frames: HashMap::new(),
-        }
-    }
-
-    /// Import every pane's frame that is newer than the one already imported.
-    ///
-    /// It also forgets the frames of views the state no longer has: a destroyed view's
-    /// page is a megabyte of pixels nothing will draw again.  A failure is answered as
-    /// the one sentence to print and stops the import for this state; the pane keeps the
-    /// surface it had (or none), so a broken frame is a blank page and not a closed
-    /// window.
-    fn refresh(&mut self, panes: &[Pane]) -> Option<String> {
-        self.frames
-            .retain(|view, _| panes.iter().any(|pane| pane.view == *view));
-        let directory = self.directory.as_deref()?;
-        for pane in panes {
-            let Some(frame) = pane.frame() else {
-                continue;
-            };
-            if self
-                .frames
-                .get(&pane.view)
-                .is_some_and(|imported| imported.serial == frame.serial())
-            {
-                continue;
-            }
-            match import(directory, pane.view, frame) {
-                Ok(surface) => {
-                    self.frames.insert(
-                        pane.view,
-                        Imported {
-                            serial: frame.serial(),
-                            surface,
-                        },
-                    );
-                }
-                Err(problem) => return Some(problem),
-            }
-        }
-        None
-    }
-
-    /// The surface for the frame `pane` is showing, when it has been imported.
-    fn get(&self, pane: &Pane) -> Option<&ImageSurface> {
-        let frame = pane.frame()?;
-        self.frames
-            .get(&pane.view)
-            .filter(|imported| imported.serial == frame.serial())
-            .map(|imported| &imported.surface)
-    }
-}
-
-/// Read one frame's pixels and import them into a cairo image surface.
-///
-/// The page's layout is the one [`crate::page`] documents: premultiplied BGRA, four bytes
-/// per pixel, rows at `width * 4`.  cairo's `ARGB32` is the same bytes in memory on the
-/// little-endian tiers this tree targets (`B`, `G`, `R`, `A`), so an import is a row copy;
-/// a big-endian port is the one that would have to swap channels here (M10/M11).
-fn import(directory: &Path, view: ViewId, frame: PageFrame) -> Result<ImageSurface, String> {
-    let size = frame.size();
-    let bytes = page::read(directory, view.get(), size)
-        .map_err(|error| format!("{view}'s page could not be read: {error}"))?;
-    let width = i32::try_from(size.width).map_err(|_| {
-        format!(
-            "{view}'s page is {} pixels wide, which is not a surface",
-            size.width
-        )
-    })?;
-    let height = i32::try_from(size.height).map_err(|_| {
-        format!(
-            "{view}'s page is {} pixels tall, which is not a surface",
-            size.height
-        )
-    })?;
-    let mut surface = ImageSurface::create(Format::ARgb32, width, height)
-        .map_err(|error| format!("{view}'s page could not be imported: {error}"))?;
-    let source_stride = size.width as usize * 4;
-    let target_stride = surface.stride() as usize;
-    {
-        let mut pixels = surface
-            .data()
-            .map_err(|error| format!("{view}'s page could not be written to a surface: {error}"))?;
-        for row in 0..size.height as usize {
-            let from = row * source_stride;
-            let to = row * target_stride;
-            // Cairo pads rows to its own alignment; the frame does not.
-            let length = source_stride.min(target_stride);
-            pixels[to..to + length].copy_from_slice(&bytes[from..from + length]);
-        }
-    }
-    surface.flush();
-    Ok(surface)
-}
-
-/// Draw the frame's panes on the page area.
-///
-/// Each pane is the engine's frame, when it has one, scaled into the pane's rectangle;
-/// a pane without a frame is the dark surface an empty page is.  Over both goes the
-/// frame's border, brighter for the one that has the keyboard.  It draws no text: a
-/// pane's mode line belongs to the chrome bar, and the page area is where the engine's
-/// pixels go, so anything else here would be chrome drawn twice.
-fn draw_page(
-    context: &gtk::cairo::Context,
-    width: i32,
-    height: i32,
-    panes: &[Pane],
-    textures: &Textures,
-) {
-    let (width, height) = (f64::from(width), f64::from(height));
-    context.set_source_rgb(0.063, 0.067, 0.078);
-    context.rectangle(0.0, 0.0, width, height);
-    let _ = context.fill();
-
-    for pane in panes {
-        let (x, y) = (f64::from(pane.rect.x), f64::from(pane.rect.y));
-        let (w, h) = (f64::from(pane.rect.width()), f64::from(pane.rect.height()));
-        // Pane coordinates are the core's frame coordinates and the page area is the
-        // frame's default size, so no scaling is needed; a rectangle outside the area is
-        // clipped by cairo, which is what a frame larger than this window looks like.
-        match textures.get(pane) {
-            Some(surface) => {
-                let _ = context.save();
-                context.rectangle(x, y, w, h);
-                context.clip();
-                let source_width = f64::from(surface.width());
-                let source_height = f64::from(surface.height());
-                if source_width > 0.0 && source_height > 0.0 {
-                    context.translate(x, y);
-                    // The engine paints in device pixels and the pane is in points; at a
-                    // scale of one they are the same size, and at any other this is the
-                    // one place the difference is applied.
-                    context.scale(w / source_width, h / source_height);
-                    let _ = context.set_source_surface(surface, 0.0, 0.0);
-                    context.source().set_filter(Filter::Good);
-                    let _ = context.paint();
-                }
-                let _ = context.restore();
-            }
-            None => {
-                if pane.focused {
-                    context.set_source_rgba(1.0, 1.0, 1.0, 0.055);
-                    context.rectangle(x, y, w, h);
-                    let _ = context.fill();
-                }
-            }
-        }
-        context.set_line_width(if pane.focused { 2.0 } else { 1.0 });
-        context.set_source_rgba(1.0, 1.0, 1.0, if pane.focused { 0.32 } else { 0.12 });
-        context.rectangle(x + 0.5, y + 0.5, w - 1.0, h - 1.0);
-        let _ = context.stroke();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! The window's values, without a display: what a state means, when it differs, what
     //! crosses the pipe, and how a page becomes a surface.
     //!
     //! The drawing itself needs GTK and a frame, and is checked where a display exists (a
-    //! run of `maak window`, and the screenshot that run leaves); what is asserted here is
-    //! the part a test can hold still -- a pane keeps the view and rectangle the core
-    //! stated, two window states differ exactly when the chrome or a pane differs, a state
-    //! comes back from the wire as the state that was sent, and a frame's bytes become the
-    //! surface the page area draws (cairo needs no display to import one).
+    //! run of `maak window`, the screenshot that run leaves, and `tests/windowed.rs`, which
+    //! drives a real window through the resize race and reads its pixels); what is asserted
+    //! here is the part a test can hold still -- a pane keeps the view and rectangle the
+    //! core stated, two window states differ exactly when the chrome or a pane differs, a
+    //! state comes back from the wire as the state that was sent, and the reader leaves
+    //! the newest state and then the end.
 
     use std::path::PathBuf;
 
-    use navigisto_view::{FrameSerial, LoadState, Rect, Size, ViewId};
+    use navigisto_view::{
+        FrameSerial, LoadState, Modifiers, Point, PointerButton, Rect, Size, ViewId,
+    };
 
-    use super::{Pane, Textures, WindowState, WireState, import, page_directory};
-    use crate::page::{PageFrame, PageSurface};
+    use gtk4::gdk;
+
+    use super::{
+        Pane, ReportGone, WindowLine, WindowState, WireState, held_index, key_target,
+        page_directory, page_key, page_modifiers, page_text, pane_at, pane_point, parse_line,
+        pointer_button, read_states,
+    };
+    use crate::inbox::{Inbox, Message};
+    use crate::page::PageFrame;
+    use crate::page_input::{PageEvent, PageInput};
     use crate::state::{ChromeState, Echo};
 
     fn chrome(title: &str) -> ChromeState {
@@ -1021,6 +1414,90 @@ mod tests {
             Rect::new(x, 0, Size::new(width, 800)),
             focused,
         )
+    }
+
+    /// A state whose only pane names `serial`, so a replaced state is identifiable.
+    fn state_at(serial: u64) -> WindowState {
+        WindowState::new(
+            chrome("the inbox"),
+            vec![
+                Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true).showing(Some(
+                    PageFrame::new(FrameSerial::new(serial), Size::new(1, 1)),
+                )),
+            ],
+        )
+    }
+
+    /// The wire line for [`state_at`].
+    fn state_line(serial: u64) -> String {
+        serde_json::to_string(&WireState::new(&state_at(serial))).expect("a state is JSON")
+    }
+
+    #[test]
+    fn the_reader_keeps_the_newest_state_and_then_the_end() {
+        let inbox = Inbox::new();
+        let mut input = String::new();
+        for serial in 1..=4 {
+            input.push_str(&state_line(serial));
+            input.push('\n');
+        }
+        read_states(std::io::Cursor::new(input), &inbox);
+        let Some(Message::State(state)) = inbox.take() else {
+            panic!("the reader must leave the newest state");
+        };
+        assert_eq!(
+            state.panes()[0].frame().map(|frame| frame.serial()),
+            Some(FrameSerial::new(4)),
+            "a reader that never waited for the loop keeps the last state, not the first"
+        );
+        assert_eq!(inbox.take(), Some(Message::HostGone));
+        assert!(
+            inbox.take().is_none(),
+            "the end is taken once, like every other message"
+        );
+    }
+
+    #[test]
+    fn a_reader_that_stops_without_an_ending_still_ends_the_window() {
+        let inbox = std::sync::Arc::new(Inbox::new());
+        inbox.offer(Message::State(state_at(5)));
+        // The guard is what a reader thread holds for its whole life; dropping it is the
+        // thread ending, by a panic or by a teardown, without having offered anything.
+        drop(ReportGone(std::sync::Arc::clone(&inbox)));
+        let Some(Message::State(state)) = inbox.take() else {
+            panic!("the state waiting when the reader stopped is still drawn");
+        };
+        assert_eq!(
+            state.panes()[0].frame().map(|frame| frame.serial()),
+            Some(FrameSerial::new(5))
+        );
+        assert_eq!(
+            inbox.take(),
+            Some(Message::HostGone),
+            "a reader that died must not leave the window drawing a stale picture"
+        );
+    }
+
+    #[test]
+    fn the_reader_stops_at_the_line_it_cannot_read() {
+        let inbox = Inbox::new();
+        let input = format!("{}\nnot a state\n{}\n", state_line(3), state_line(4));
+        read_states(std::io::Cursor::new(input), &inbox);
+        let Some(Message::State(state)) = inbox.take() else {
+            panic!("the valid line before the invalid one must be kept");
+        };
+        assert_eq!(
+            state.panes()[0].frame().map(|frame| frame.serial()),
+            Some(FrameSerial::new(3))
+        );
+        assert!(
+            matches!(inbox.take(), Some(Message::Invalid(reason)) if !reason.is_empty()),
+            "the parser's reason is the ending the window reports"
+        );
+        assert!(
+            inbox.take().is_none(),
+            "the reader must not read past a line it does not understand"
+        );
     }
 
     #[test]
@@ -1123,64 +1600,209 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_frames_pixels_become_the_surface_the_page_area_draws() {
-        let pages = PageSurface::create().expect("a temporary directory is creatable");
-        // Two pixels: opaque blue (B, G, R, A) then opaque red, which is what CEF's
-        // premultiplied BGRA hands over.
-        let pixels = [
-            255, 0, 0, 255, 0, 0, 255, 255, // blue, red
-            0, 255, 0, 255, 255, 255, 255, 255, // green, white
-        ];
-        let size = Size::new(2, 2);
-        pages
-            .store(1, size, &pixels)
-            .expect("the host can write the page");
-
-        let mut surface = import(
-            pages.directory(),
+    /// One view's pane, at `(x, y)` sized `width` by `height`.
+    fn one_pane(x: i32, y: i32, width: u32, height: u32) -> Pane {
+        Pane::new(
             ViewId::new(1),
-            PageFrame::new(FrameSerial::new(3), size),
+            Rect::new(x, y, Size::new(width, height)),
+            true,
         )
-        .expect("a complete frame imports");
-        assert_eq!((surface.width(), surface.height()), (2, 2));
-        let data = surface.data().expect("an image surface has its pixels");
-        assert_eq!(
-            &data[..4],
-            &pixels[..4],
-            "the first pixel keeps the bytes the engine painted"
-        );
-        assert_eq!(&data[4..8], &pixels[4..8], "and so does the next one");
     }
 
     #[test]
-    fn a_page_is_imported_once_per_serial_and_forgotten_with_its_view() {
-        let pages = PageSurface::create().expect("a temporary directory is creatable");
-        let size = Size::new(1, 1);
-        pages
-            .store(1, size, &[1, 2, 3, 255])
-            .expect("the host can write the page");
-        let mut textures = Textures::new(Some(pages.directory().to_path_buf()));
-        let painted = Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true)
-            .showing(Some(PageFrame::new(FrameSerial::new(5), size)));
-        assert!(
-            textures.refresh(&[painted]).is_none(),
-            "a frame that is there imports"
+    fn a_pane_is_hit_where_it_is_drawn() {
+        let panes = [one_pane(10, 20, 100, 50)];
+        assert_eq!(
+            pane_at(&panes, 15.9, 25.2),
+            Some((ViewId::new(1), Point::new(5, 5))),
+            "the point is the view's own, not the frame's"
         );
-        assert!(textures.get(&painted).is_some(), "the pane has its surface");
+        assert_eq!(
+            pane_at(&panes, 10.0, 20.0),
+            Some((ViewId::new(1), Point::ORIGIN)),
+            "the top-left corner belongs to the pane"
+        );
+        assert_eq!(pane_at(&panes, 9.0, 25.0), None, "left of it is outside");
+        assert_eq!(
+            pane_at(&panes, 110.0, 25.0),
+            None,
+            "the right edge is the next pixel, which is outside"
+        );
+        assert_eq!(pane_at(&panes, 15.0, 70.0), None, "below it is outside");
+    }
 
-        let blank = Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true);
+    #[test]
+    fn a_release_outside_its_pane_is_clamped_into_it() {
+        let panes = [one_pane(10, 20, 100, 50)];
+        assert_eq!(
+            pane_point(&panes, ViewId::new(1), 0.0, 0.0),
+            Point::ORIGIN,
+            "a release above and left is the pane's own origin"
+        );
+        assert_eq!(
+            pane_point(&panes, ViewId::new(1), 500.0, 500.0),
+            Point::new(99, 49),
+            "a release below and right is its last pixel"
+        );
+        assert_eq!(
+            pane_point(&panes, ViewId::new(9), 500.0, 500.0),
+            Point::ORIGIN,
+            "a view that is gone has no point to answer"
+        );
+    }
+
+    #[test]
+    fn toolkit_buttons_are_the_contracts_five() {
+        assert_eq!(pointer_button(1), Some(PointerButton::Primary));
+        assert_eq!(pointer_button(2), Some(PointerButton::Middle));
+        assert_eq!(pointer_button(3), Some(PointerButton::Secondary));
+        assert_eq!(pointer_button(8), Some(PointerButton::Back));
+        assert_eq!(pointer_button(9), Some(PointerButton::Forward));
+        assert_eq!(pointer_button(4), None, "scrolling is not a button");
+    }
+
+    #[test]
+    fn a_key_is_named_by_its_key_and_not_its_shift() {
+        assert_eq!(page_key(gdk::Key::a).as_deref(), Some("a"));
+        assert_eq!(
+            page_key(gdk::Key::A).as_deref(),
+            Some("A"),
+            "a capital is named by the character it types, and its key code is the letter's"
+        );
+        assert_eq!(
+            page_key(gdk::Key::exclam).as_deref(),
+            Some("!"),
+            "shift-1 is named by the character it types"
+        );
+        assert_eq!(page_key(gdk::Key::Return).as_deref(), Some("Return"));
+        assert_eq!(page_key(gdk::Key::Page_Down).as_deref(), Some("PageDown"));
+        assert_eq!(page_key(gdk::Key::F5).as_deref(), Some("F5"));
+        assert_eq!(page_key(gdk::Key::Shift_L).as_deref(), Some("Shift"));
+        assert_eq!(
+            page_key(gdk::Key::VoidSymbol),
+            None,
+            "a key with neither a name nor a character is not the page's"
+        );
+    }
+
+    #[test]
+    fn text_is_what_the_key_types_and_a_shortcut_types_nothing() {
+        assert_eq!(
+            page_text(gdk::Key::A, Modifiers::new().with_shift()).as_deref(),
+            Some("A"),
+            "shift is how a capital is typed"
+        );
+        assert_eq!(
+            page_text(gdk::Key::exclam, Modifiers::new().with_shift()).as_deref(),
+            Some("!"),
+            "the character is the layout's, not the key's"
+        );
+        assert_eq!(
+            page_text(gdk::Key::a, Modifiers::new().with_control()),
+            None,
+            "control-a is a command, not an a"
+        );
+        assert_eq!(
+            page_text(gdk::Key::Return, Modifiers::NONE),
+            None,
+            "Return is a key, and a field's newline is the page's decision"
+        );
+        assert_eq!(
+            page_text(gdk::Key::space, Modifiers::NONE).as_deref(),
+            Some(" "),
+            "a space is text"
+        );
+    }
+
+    #[test]
+    fn the_modifier_mask_keeps_its_four_flags() {
+        use gdk::ModifierType as Gdk;
+        assert_eq!(
+            page_modifiers(Gdk::SHIFT_MASK | Gdk::CONTROL_MASK | Gdk::SUPER_MASK | Gdk::ALT_MASK),
+            Modifiers {
+                shift: true,
+                control: true,
+                alt: true,
+                logo: true,
+            }
+        );
+        assert_eq!(page_modifiers(Gdk::empty()), Modifiers::NONE);
+    }
+
+    #[test]
+    fn a_repeat_keeps_the_view_that_got_the_press() {
+        use gtk4::gdk::Key;
+
+        let first = ViewId::new(1);
+        let second = ViewId::new(2);
+        let held = [(43, Key::a, first)];
+        assert_eq!(
+            key_target(&held, Some(second), 43, Key::a),
+            Some((first, true)),
+            "a key that is down stays with the pane that saw it go down, even after C-x o"
+        );
+        assert_eq!(
+            key_target(&held, Some(second), 56, Key::b),
+            Some((second, false)),
+            "a new key goes to the pane that has the keyboard now"
+        );
+        assert_eq!(
+            key_target(&[], None, 43, Key::a),
+            None,
+            "with no focus and no press there is no page to send a key to"
+        );
+    }
+
+    #[test]
+    fn a_shifted_key_is_released_by_its_hardware_code() {
+        use gtk4::gdk::Key;
+
+        // Shift+h is `H` at the press and `h` at the release once shift is let go: one
+        // physical key, so the release must find the entry the press left (ADR-045).
+        let held = [(43, Key::H, ViewId::new(1))];
+        assert_eq!(held_index(&held, 43, Key::h), Some(0));
+        assert_eq!(
+            key_target(&held, Some(ViewId::new(2)), 43, Key::h),
+            Some((ViewId::new(1), true)),
+            "the repeat of a shifted key belongs to the same pane"
+        );
+        // A toolkit with no hardware code falls back to the keyval, which is all it has.
+        assert_eq!(held_index(&held, 0, Key::h), None);
+        assert_eq!(
+            held_index(&[(0, Key::h, ViewId::new(1))], 0, Key::h),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn the_pipe_parser_knows_the_words_and_the_events() {
         assert!(
-            textures.get(&blank).is_none(),
-            "a pane whose frame the state does not name draws nothing"
+            matches!(parse_line("ready\n"), Some(WindowLine::Ready)),
+            "ready is the word the host waits for"
         );
         assert!(
-            textures.refresh(&[]).is_none(),
-            "nothing is imported for no panes"
+            matches!(parse_line(" closed "), Some(WindowLine::Closed)),
+            "a line is trimmed before it is read"
         );
         assert!(
-            textures.frames.is_empty(),
-            "a view that is gone takes its imported page with it"
+            parse_line("error the toolkit said no").is_none(),
+            "a sentence this host does not know is ignored, not fatal"
+        );
+        let input = PageInput::new(ViewId::new(2), PageEvent::Text("hi".to_owned()));
+        let line = format!(
+            "input {}",
+            serde_json::to_string(&input).expect("a page input is serializable")
+        );
+        match parse_line(&line) {
+            Some(WindowLine::Input(parsed)) => assert_eq!(parsed, input, "the event comes back"),
+            other => panic!("the input line was read as {other:?}"),
+        }
+        assert!(
+            matches!(
+                parse_line("input {\"kind\":\"teleport\"}"),
+                Some(WindowLine::Malformed(_))
+            ),
+            "an event the host cannot read is reported, not dropped as an unknown word"
         );
     }
 }

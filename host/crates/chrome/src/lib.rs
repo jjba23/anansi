@@ -37,7 +37,9 @@
 //! answers [`ChromeCommand::Quit`] by closing itself and telling its host, which is the
 //! end of the session from the window's side.  [`page`] is what the page area reads: the
 //! engine's frames, written by the host into one file per view, which the window imports
-//! into cairo surfaces and draws into the panes (ADR-044).
+//! into cairo surfaces and draws into the panes (ADR-044).  [`page_input`] is what the
+//! page area writes: the pointer, wheel, keys and text the window saw, each addressed to
+//! one view, which the host forwards to that view's engine (ADR-045).
 //!
 //! # What this milestone does not model, on purpose
 //!
@@ -108,10 +110,14 @@ pub mod backend;
 pub mod capabilities;
 pub mod chord;
 pub mod headless;
+mod inbox;
 pub mod native;
 pub mod page;
+pub mod page_input;
 pub mod repaint;
 pub mod state;
+mod state_pipe;
+mod textures;
 pub mod window;
 
 pub use backend::{ChromeBackend, ChromeError};
@@ -120,6 +126,7 @@ pub use chord::{ChordRecogniser, ChromeCommand, KeyChord};
 pub use headless::HeadlessChrome;
 pub use native::NativeChrome;
 pub use page::{PageFrame, PageSurface};
+pub use page_input::{PageEvent, PageInput};
 pub use repaint::{BoxedChrome, Chrome};
 pub use state::{ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole};
 pub use window::{ChromeWindow, Pane, WindowState, run_window_process};

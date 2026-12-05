@@ -36,7 +36,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use navigisto_chrome::ChromeWindow;
+use navigisto_chrome::{ChromeWindow, PageInput};
 use navigisto_host::cli;
 use navigisto_host::serve::{self, Ended, HostError, Start};
 use navigisto_ipc::Served;
@@ -122,19 +122,22 @@ fn serve_session(endpoint: &navigisto_ipc::Endpoint) -> ExitCode {
     };
     runtime.block_on(async {
         match window {
-            Some((window, closed)) => match serve::run_windowed(endpoint, window, closed).await {
-                Ok(Ended::Core(served)) => ended(served),
-                Ok(Ended::Window) => {
-                    // The user closed the window: the socket goes with it, the core reads
-                    // that as its host going away, and the launcher stops it (Section 6.5).
-                    println!(
-                        "{}: the window was closed, so the session ends",
-                        navigisto_host::NAME
-                    );
-                    ExitCode::SUCCESS
+            Some((window, closed, inputs)) => {
+                match serve::run_windowed(endpoint, window, closed, inputs).await {
+                    Ok(Ended::Core(served)) => ended(served),
+                    Ok(Ended::Window) => {
+                        // The user closed the window: the socket goes with it, the core
+                        // reads that as its host going away, and the launcher stops it
+                        // (Section 6.5).
+                        println!(
+                            "{}: the window was closed, so the session ends",
+                            navigisto_host::NAME
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => failed(&error),
                 }
-                Err(error) => failed(&error),
-            },
+            }
             None => match serve::run(endpoint).await {
                 Ok(served) => ended(served),
                 Err(error) => failed(&error),
@@ -161,25 +164,42 @@ fn pages_root(endpoint: &navigisto_ipc::Endpoint) -> PathBuf {
         .map_or_else(std::env::temp_dir, Path::to_path_buf)
 }
 
-/// The chrome window the environment asked for, and the other half of its handle.
+/// The window the environment asked for, and the two channels that reach it: the close
+/// signal and the page area's input events.
+type OpenedWindow = (
+    ChromeWindow,
+    oneshot::Receiver<()>,
+    tokio::sync::mpsc::UnboundedReceiver<PageInput>,
+);
+
+/// The chrome window the environment asked for, and the other halves of its handle.
 ///
 /// `NAVIGISTO_WINDOW=1` asks for one; [`serve::window_requested`] is the one place that
 /// decides what counts as asking, so this process and the core cannot disagree.  The
-/// channel is what the window fires when it closes, and the host's select in
-/// [`serve::run_windowed`] is what turns that into the end of the session.
-fn open_window(
-    pages_root: &Path,
-) -> Result<Option<(ChromeWindow, oneshot::Receiver<()>)>, navigisto_chrome::ChromeError> {
+/// close channel is what the window fires when it closes, and the host's select in
+/// [`serve::run_windowed`] is what turns that into the end of the session.  The input
+/// channel is the other direction: every event the page area produced, which the frame
+/// clock forwards to the view's engine (ADR-045).
+fn open_window(pages_root: &Path) -> Result<Option<OpenedWindow>, navigisto_chrome::ChromeError> {
     if !serve::window_requested() {
         return Ok(None);
     }
     let (closed, receiver) = oneshot::channel();
-    match ChromeWindow::open(pages_root, move || {
-        // The receiver may be gone if the session ended first; a closed window with
-        // nobody listening is not an error, it is a window that was closed.
-        let _ = closed.send(());
-    }) {
-        Ok(window) => Ok(Some((window, receiver))),
+    let (inputs, receiver_inputs) = tokio::sync::mpsc::unbounded_channel();
+    match ChromeWindow::open(
+        pages_root,
+        move || {
+            // The receiver may be gone if the session ended first; a closed window with
+            // nobody listening is not an error, it is a window that was closed.
+            let _ = closed.send(());
+        },
+        move |input| {
+            // The session's end drops the receiver; an event with nobody listening is a
+            // window that is already closing, and nothing to report.
+            let _ = inputs.send(input);
+        },
+    ) {
+        Ok(window) => Ok(Some((window, receiver, receiver_inputs))),
         Err(error) => Err(error),
     }
 }

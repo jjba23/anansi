@@ -135,12 +135,28 @@ ends the way every session ends: the host closes the socket, the core stops
 through its =closed= path, and the launcher stops the other processes.
 
 The page area draws the page.  Chromium paints off-screen in the host, the host
-puts each frame in a page surface -- one =v<id>.bgra= file per view, in the
-session's runtime directory -- and the window imports it and composites it into
-the pane (ADR-034, ADR-044).  The file is what lets a page reach a window that is a
-process of its own: the window cannot be in the host, because GTK 4 and CEF each
-need the process's main thread and its GLib context, and one process cannot give
-both to both (ADR-043).
+puts each frame in a page surface -- one =v<id>.bgra= file per view, a header
+naming the frame followed by its pixels, in the session's runtime directory -- and
+the window imports it and composites it into the pane (ADR-034, ADR-044, ADR-046).
+The file is what lets a page reach a window that is a process of its own: the
+window cannot be in the host, because GTK 4 and CEF each need the process's main
+thread and its GLib context, and one process cannot give both to both (ADR-043).
+
+The host never waits for the window to read a state.  A window that stalls -- a
+suspended process, a toolkit behind a debugger -- leaves one pending state and a
+stale picture when it comes back, while the session keeps answering the core.  A
+resize that publishes a newer frame between the state and the read is a skipped
+frame, not a torn one: the pane draws the last picture it had for a tick, and then
+the frame the next state names (ADR-046).
+
+The page in the window is a page you can use.  Clicking a link follows it, clicking
+a field puts the page's own caret in it, the wheel or a trackpad scrolls the pane
+under the pointer, and typing goes to the focused pane and to the focused field
+(ADR-045).  A key the chrome claims stays the chrome's: =C-x C-c= quits rather than
+reaching the page.  Each event is one =input= line from the window to the host, and
+the host hands it to that pane's engine on its frame clock, so typing is never a
+core request.  A title the page changes while you type shows up in the mode line
+at once.
 
 * Windows and splits
 

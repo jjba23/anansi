@@ -77,7 +77,7 @@ use std::cell::RefCell;
 use std::io;
 use std::time::Duration;
 
-use navigisto_chrome::ChromeWindow;
+use navigisto_chrome::{ChromeWindow, PageInput};
 use navigisto_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use navigisto_ipc::{
     Accepted, BindError, Endpoint, EndpointError, ErrorBody, HandshakeError, Listener, Method,
@@ -223,6 +223,9 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
 /// `closed` is the other half of the window's handle: the window fires it once when it
 /// closes (the close button or `C-x C-c`), and a sender that goes away without firing
 /// counts the same, because a window thread that is gone is a window nobody can see.
+/// `inputs` is the window's other channel: every event the page area produced, in the
+/// order the window saw it, which the frame clock forwards to the view's engine
+/// (ADR-045).
 ///
 /// # Errors
 ///
@@ -233,6 +236,7 @@ pub async fn run_windowed(
     endpoint: &Endpoint,
     window: ChromeWindow,
     mut closed: oneshot::Receiver<()>,
+    mut inputs: tokio::sync::mpsc::UnboundedReceiver<PageInput>,
 ) -> Result<Ended, HostError> {
     let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
@@ -254,7 +258,15 @@ pub async fn run_windowed(
             let mut interval = tokio::time::interval(FRAME_INTERVAL);
             loop {
                 interval.tick().await;
-                browser.borrow_mut().tick();
+                let mut browser = browser.borrow_mut();
+                browser.tick();
+                // The same clock as the frames, and for the same reason: both are things
+                // the window did between two requests, and a page that is being typed
+                // into deserves the latency a frame gets (ADR-045).  A view that is gone
+                // drops its events in `Browser::input`; nothing here needs the outcome.
+                while let Ok(input) = inputs.try_recv() {
+                    browser.input(&input);
+                }
             }
         };
         tokio::select! {

@@ -370,8 +370,11 @@ starts the window process beside itself, tells it the frame the core laid out an
 the mode line the engine's events describe, and the page loads off-screen in
 Chromium while the mode line reports what it said.  The page's own pixels are
 composited into that pane too: the host puts every frame it takes in a page
-surface, and the window draws it (ADR-034, ADR-044).  What this task shows is the
-window, the frame, the chrome and the page, live.
+surface, and the window draws it (ADR-034, ADR-044).  The page in it is a page you
+can use: clicks, the wheel, keys and typed text go from the window to that pane's
+engine on the host's frame clock (ADR-045), and the mode line follows a title the
+page changes while you type.  What this task shows is the window, the frame, the
+chrome and the page, live.
 
 Closing the window -- or typing @code{C-x C-c} in it -- ends the session: the host
 closes the socket, the core stops through its clean `closed' path, and the launcher

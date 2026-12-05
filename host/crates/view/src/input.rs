@@ -263,6 +263,13 @@ pub struct KeyEvent {
     pub repeat: bool,
     /// The modifiers that were held.
     pub modifiers: Modifiers,
+    /// The platform's hardware code for the key, when the caller has one.
+    ///
+    /// The name is what this contract routes on; the code is what an engine needs to tell
+    /// a page *which physical key* it was, which is a different question: `Shift+2` types
+    /// `"@"` and is still the `2` key, and a page's `KeyboardEvent.code` asks the second
+    /// one.  `None` is a caller with no hardware code (a composed character, a unit test).
+    pub native_code: Option<u32>,
 }
 
 impl KeyEvent {
@@ -274,6 +281,7 @@ impl KeyEvent {
             state: KeyState::Pressed,
             repeat: false,
             modifiers: Modifiers::NONE,
+            native_code: None,
         }
     }
 
@@ -285,6 +293,7 @@ impl KeyEvent {
             state: KeyState::Released,
             repeat: false,
             modifiers: Modifiers::NONE,
+            native_code: None,
         }
     }
 
@@ -296,6 +305,7 @@ impl KeyEvent {
             state: KeyState::Pressed,
             repeat: true,
             modifiers: Modifiers::NONE,
+            native_code: None,
         }
     }
 
@@ -303,6 +313,15 @@ impl KeyEvent {
     #[must_use]
     pub fn with_modifiers(self, modifiers: Modifiers) -> Self {
         Self { modifiers, ..self }
+    }
+
+    /// The same event carrying the platform's hardware code for the key.
+    #[must_use]
+    pub fn with_native_code(self, code: u32) -> Self {
+        Self {
+            native_code: Some(code),
+            ..self
+        }
     }
 }
 

@@ -184,6 +184,16 @@ impl MockEngine {
     pub fn script(&self) -> Script {
         self.state.borrow().script.clone()
     }
+
+    /// Queue `event` as if the page had produced it.
+    ///
+    /// A scripted navigation is what a page's load does; this is what a page does
+    /// *after* its script -- a title that changes while the page is typed into, a URL a
+    /// history push wrote -- and it is what a harness drives the host's event pump with,
+    /// where the real engine's events arrive on the frame clock (ADR-045).
+    pub fn emit(&self, event: ViewEvent) {
+        self.state.borrow_mut().events.push(event);
+    }
 }
 
 impl Engine for MockEngine {

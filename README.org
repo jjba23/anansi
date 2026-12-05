@@ -68,7 +68,12 @@ while the tree is still moving; the plan towards =1.0.0= lives in the
   window is a process of its own (ADR-043); closing it, or =C-x C-c= in it, ends
   the session cleanly.  Its page area shows the page itself: Chromium paints
   off-screen, the host puts each frame in a page surface, and the window
-  composites it into the pane (ADR-034, ADR-044);
+  composites it into the pane (ADR-034, ADR-044); and the page in it is a page you
+  can use -- clicks, the wheel or a trackpad, keys and typed text cross the
+  window's own wire to that pane's engine, and a title the page changes while you
+  type reaches the mode line (ADR-045); a window that stops reading cannot freeze
+  the session, and a frame that arrives between a state and its read is skipped
+  rather than drawn at the wrong size (ADR-046);
 - *windows, frames and splits as core state*: =C-x 2=, =C-x 3= and =C-x o= are
   commands with docstrings, a frame lays its panes out exactly, and the core
   tells the host where every view sits (=view.show=) and who has the keyboard

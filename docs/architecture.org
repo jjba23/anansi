@@ -132,13 +132,20 @@ remote use.  The core sees a view and a capability set, nothing else.
 
 The first half of =texture= is in place for the window.  An off-screen engine
 paints into the host, the host writes each frame into a *page surface* (one
-=v<id>.bgra= file per view, in the session's owner-only runtime directory), and
-the window process imports the file as a cairo surface and composites it into
-the pane (ADR-044).
+=v<id>.bgra= file per view, a header naming the frame followed by its pixels, in
+the session's owner-only runtime directory), and the window process imports the
+file as a cairo surface and composites it into the pane (ADR-044, ADR-046).
 The file is a portable shared buffer: it needs no =unsafe= and no platform code
 in the host, and it keeps the window a process of its own (ADR-043).  The second
 half -- a dma-buf or a shared texture imported into the window instead of a file
 -- is ADR-034's remaining work, and the pane's serial is the handshake it keeps.
+
+Input travels the other way on the window's own pipe: the window names the view and
+the event in an =input= line, and the host forwards it to that view's engine on its
+frame clock, after the chrome's key grammar has had the key (ADR-045).  Neither a
+click nor a keystroke is a core request, which is what keeps the input plane free of
+Lisp; the engine's events go the other way on the same clock, so the mode line
+follows a page whose title changes under the person's fingers.
 
 ** 3.4 Chrome: one state, three renderers
 
@@ -172,8 +179,13 @@ pump runs on the thread CEF was initialised on (ADR-042) and is GLib-based too.
 One process cannot give both toolkits the same owner, so the host starts
 =navigisto-window= beside itself and writes it one =WindowState= per line: the
 same chrome state the bar draws, plus the frame's panes as rectangles.  The
-window writes =ready= once and =closed= when the user closes it; a window that
-cannot open is a session that does not start, with the toolkit's own sentence.
+window writes =ready= once, =closed= when the user closes it, and one =input=
+line per page event it takes (ADR-045); a window that cannot open is a session
+that does not start, with the toolkit's own sentence.  The line is offered to a
+writer thread with one pending state, so a window that stops reading leaves a
+stale picture when it returns instead of freezing the session (ADR-046).  The
+window's own reader keeps one pending state and one ending as well, so a GTK loop
+that wedges cannot grow its memory (ADR-047).
 
 *The tab strip is chrome geometry.*  In =horizontal= it is a row of the chrome
 area; in the vertical layouts it is a resizable column and the content region

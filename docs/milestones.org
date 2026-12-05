@@ -106,8 +106,11 @@ Exit criteria:
    =C-x 2= shows two engine views, focus moves between them, and a resize
    message reaches both engines.  The window itself is on screen before the keys
    arrive: =maak window= opens the frame the core states, the page itself
-   composited into every pane (ADR-044), and the live mode line, and closing it
-   ends the session (ADR-043).
+   composited into every pane (ADR-044), the live mode line, and a page that takes
+   clicks, the wheel and typing through the window (ADR-045); closing it ends the
+   session (ADR-043), a stalled window cannot freeze it, a wedged window loop keeps only
+   the newest pending state rather than a queue (ADR-047), and a resize mid-read is a
+   skipped frame rather than a torn one (ADR-046).
 2. *M1-02 Command registry.*  =define-command=, interactive specs,
    docstrings, =M-x=, =describe-command=.  Done when an undocumented command
    fails the docs gate.

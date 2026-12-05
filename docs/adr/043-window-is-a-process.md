@@ -58,7 +58,9 @@ the host starts beside itself when `NAVIGISTO_WINDOW=1`. The whole interface is 
 pipe:
 
 - the host writes one `WindowState` per line — the chrome's `ChromeState` and the
-  frame's panes as rectangles — and writes nothing when the state is unchanged;
+  frame's panes as rectangles — and writes nothing when the state is unchanged; the
+  line is offered to a writer thread with one pending state, so a window that stops
+  reading cannot stop the session (ADR-046);
 - the window writes `ready` once, after it is on screen, and `closed` once, when the
   user closes it or types `C-x C-c`;
 - the host refuses the session if `ready` does not arrive within five seconds, with
@@ -86,6 +88,9 @@ the texture backend will composite when it arrives.
   process CEF owns.
 - **A window crash is not an engine crash.** The host sees the pipe end, treats it as
   a closed window, and ends the session cleanly; the reverse is also true.
+- **A window that stops reading is not a stuck host.** The state is last-one-wins and
+  the write happens off the host's loop, so a suspended window leaves one pending line
+  and the session keeps serving the core (ADR-046).
 - **One more process, one more wire.** The state is serialized once per change, and
   the window binary has to be built beside the host — `maak demo`, `maak browse` and
   `maak window` build both binaries for that reason.
