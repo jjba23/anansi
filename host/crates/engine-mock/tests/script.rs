@@ -164,6 +164,41 @@ fn a_reload_replays_the_page_the_view_is_on() {
 }
 
 #[test]
+fn a_reload_after_a_url_change_reloads_the_new_url() {
+    let (mut engine, control) = attached();
+    control
+        .clone()
+        .navigate(view(), "https://example.org/")
+        .expect("a scripted URL loads");
+    let _ = drain(&mut engine);
+
+    // A redirect or a history push changes the page the view is on without a
+    // navigation.  The reload must follow that URL, not the one first asked for.
+    control.emit(ViewEvent::UrlChanged {
+        view: view(),
+        url: "https://example.org/gone".to_owned(),
+    });
+    let _ = drain(&mut engine);
+
+    control
+        .clone()
+        .reload(view())
+        .expect("the view still has a page to reload");
+    let events = drain(&mut engine);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            ViewEvent::LoadChanged {
+                state: LoadState::Failed,
+                url,
+                ..
+            } if url.as_str() == "https://example.org/gone"
+        )),
+        "the reload must use the URL the page reported last, got {events:?}"
+    );
+}
+
+#[test]
 fn a_reload_without_a_page_is_refused_by_name() {
     let (_engine, control) = attached();
     match control.clone().reload(view()) {

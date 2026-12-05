@@ -741,10 +741,13 @@ impl Browser {
     /// Section 5.3).  The wait is bounded -- a page that never finishes is a page that
     /// failed to finish, and the answer says so (invariant 5).
     fn await_load(&mut self, handle: &str, events: &mut Vec<Outgoing>) -> Result<(), ErrorBody> {
+        let seen = events.len();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             self.collect(handle, events)?;
-            if load_ended(events) || std::time::Instant::now() >= deadline {
+            // Only the events this wait added count: a finished load the caller already
+            // held is history, not this command's answer.
+            if load_ended(&events[seen..]) || std::time::Instant::now() >= deadline {
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(5));

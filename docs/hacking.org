@@ -81,8 +81,8 @@ change; a patch that violates one is a conversation, not a bug.
    implementation in one form:
 
    #+begin_src scheme
-   (define-command registry 'reload '()
-     "Reload the current buffer from the network."
+   (define-command registry 'refresh-from-disk '()
+     "Reload the current buffer from disk."
      (lambda () (buffer-reload (current-buffer))))
    #+end_src
 

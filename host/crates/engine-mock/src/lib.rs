@@ -37,8 +37,8 @@
 //!
 //! # Its capability set
 //!
-//! The double navigates, evaluates, accepts forwarded input and produces frames, so those
-//! are `yes`.  It plays no video and exports no accessibility tree, because it renders
+//! The double navigates, reloads, evaluates, accepts forwarded input and produces
+//! frames, so those are `yes`.  It plays no video and exports no accessibility tree, because it renders
 //! nothing and has no page to describe: reporting those as `yes` would let a test believe
 //! a negotiation had happened when it had not.  [`without`] takes one capability away, so
 //! a test can drive the "the engine cannot do X" path a real engine adapter will also have.
@@ -232,7 +232,16 @@ impl MockEngine {
     /// history push wrote -- and it is what a harness drives the host's event pump with,
     /// where the real engine's events arrive on the frame clock (ADR-045).
     pub fn emit(&self, event: ViewEvent) {
-        self.state.borrow_mut().events.push(event);
+        let mut state = self.state.borrow_mut();
+        // A URL event is a redirect or a history push: the page the view is on has
+        // changed, so a later reload must start from that URL, not the one the double
+        // was first told to navigate to.
+        if let ViewEvent::UrlChanged { view, url } = &event
+            && let Some(known) = state.views.iter_mut().find(|known| known.id == *view)
+        {
+            known.url = Some(url.clone());
+        }
+        state.events.push(event);
     }
 }
 

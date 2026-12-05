@@ -358,7 +358,7 @@
               "description": "For evaluate, the script's result when it can be represented as JSON; absent when the result was undefined, a function or otherwise not representable. The schema deliberately does not constrain this value: what a page returns is the page's business."
             }
           },
-          "description": "navigate and reload answer with an empty object once the load has been started and an event reports how it went; evaluate answers with the script's result under \"value\". Neither answer waits for the page to finish loading, because a call that did would have to block the core."
+          "description": "navigate and reload answer with an empty object once the host has accepted the command.  Their load's progress and final state travel as view.load-changed events; this host also waits for the load with a bounded deadline and carries the events it gathered back in the answer, which the protocol permits but does not require.  evaluate answers with the script's result under \"value\"."
         }
       },
       "view.destroy": {
