@@ -158,6 +158,21 @@ the host hands it to that pane's engine on its frame clock, so typing is never a
 core request.  A title the page changes while you type shows up in the mode line
 at once.
 
+* Navigation
+
+| Key (emacs) | Key (cua) | Command | What it does |
+|-------------+-----------+---------+--------------|
+| =C-x C-f= | =C-o= | =open-url= | ask for a URL and open it in the focused pane |
+| =g= | =F5= | =reload= | load the focused pane's current URL again |
+
+=reload= starts from the URL the buffer is on -- the engine's last reported one,
+so a redirect is where the reload begins -- and loads it through the same
+navigation path =open-url= uses.  The browser's own history is the visit tree
+(M1-08), so a reload is a fresh load of the page the buffer is on, not a step in
+an engine history list.  The page's keys are its own: a key the keymap does not
+bind goes to the engine, which is what makes typing and a page's shortcuts work
+(ADR-045).
+
 * Windows and splits
 
 A frame is the split tree a tab shows: each pane is a window showing a buffer,
@@ -175,7 +190,7 @@ The core owns the layout, so it decides the rectangles and tells the host with
 the pane that lost the keyboard and the one that gained it.  The host applies
 each rectangle to the display backend and the engine, which is what makes a
 split resize both views.  Every command is reachable from =M-x= with its
-docstring, and =C-x 2= and =C-x o= are in the emacs key scheme.
+docstring, and =C-x 2=, =C-x o= and =g= are in the emacs key scheme.
 
 The window draws those rectangles and the page inside each one: =maak window=
 shows the split the core stated, with the focused pane marked, its mode line

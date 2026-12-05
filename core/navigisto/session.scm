@@ -58,8 +58,8 @@
 ;; buffer (M2-01 owns it; M1-02 added the capability), no tabs (M1-09 owns the
 ;; forest a frame is one of) and no visit tree (M1-08).  Nothing here is on a timer
 ;; and nothing here reads input: a command runs when somebody calls it, and
-;; `open-url' and the three layout commands are the ones that produce the message
-;; sequences the milestones ask for.
+;; `open-url', `reload' and the three layout commands are the ones that produce
+;; the message sequences the milestones ask for.
 ;;
 ;; Nothing here names an OS, a path or an environment variable, and nothing here
 ;; opens a socket: the session is browser policy, and the transport is somebody
@@ -83,6 +83,7 @@
             session-dispatch
             call-interactively
             open-url
+            reload
             quit-session
             split-window-below
             split-window-right
@@ -237,16 +238,20 @@ own URL and title, is M1-04's.
 ;; `define-command' a mode will use, so neither the docs rule nor the
 ;; interactive rule has an exception for the core's own commands.
 ;;
-;; `open-url' asks for a URL and the three layout commands ask for nothing, which
-;; is exactly what their interactive specs say; they still carry `#:interactive
-;; '()` and not the default, because the difference is whether `M-x' can reach
-;; them at all (Section 4.9, item 4).
+;; `open-url' asks for a URL, and `reload' and the three layout commands ask for
+;; nothing, which is exactly what their interactive specs say; they still carry
+;; `#:interactive '()` and not the default, because the difference is whether
+;; `M-x' can reach them at all (Section 4.9, item 4).
 (define (register-built-in-commands! session)
   (let ((registry (session-registry session)))
     (define-command registry 'open-url '(url)
                     "Open URL in the focused window, creating its buffer and view."
                     open-url
                     #:interactive '(url))
+    (define-command registry 'reload '()
+                    "Load the focused window's URL again, replacing the page it shows."
+                    reload
+                    #:interactive '())
     (define-command registry 'quit '()
                     "Ask the host to shut down and close the connection."
                     quit-session
@@ -312,8 +317,8 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{quit}, @code{split-window-below}, @code{split-window-right} and
-@code{other-window} -- and nothing else."
+@code{reload}, @code{quit}, @code{split-window-below}, @code{split-window-right}
+and @code{other-window} -- and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -588,6 +593,50 @@ is a request that bought nothing."
                  (cons "arguments" (list (cons "url" url))))))
     (set-buffer-load-state! buffer 'started)
     buffer))
+
+;; ====== Reloading the page (M1-04) ======
+
+(define (reload session)
+  "Load the focused window's URL again, replacing the page it shows.
+
+This is the @code{reload} command.  The URL is the buffer's current one -- the
+core applies @code{view.url-changed}, so a redirect or a @code{pushState} the
+engine reported is the URL reload starts from -- and the page is loaded through
+the same @code{view.command} @code{navigate} path @code{open-url} uses.  The
+browser's history is its visit tree (M1-08), not the engine's back/forward list,
+so a reload is a fresh load of the URL the buffer is on and not an engine
+history step.
+
+A session that has never opened a page has nothing to reload, a window whose
+buffer has no URL says so by name instead of asking the host to load @code{#f},
+and a window whose view is gone says so rather than creating one without placing
+it.  The buffer is returned, as @code{open-url} returns it."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'reload
+       (string-append "the command reload has nothing to reload: the focused "
+                      "window is not showing a page")))
+    (let ((url (buffer-url buffer)))
+      (unless (and (string? url) (> (string-length url) 0))
+        (refuse-command
+         'reload
+         "the command reload has nothing to reload: the buffer ~s has no URL"
+         (buffer-id buffer)))
+      (let ((view (window-view window)))
+        (unless view
+          (refuse-command
+           'reload
+           (string-append "the command reload has nothing to reload: the focused "
+                          "window has no view")))
+        (ask session
+             %view-command
+             (list (cons "view" view)
+                   (cons "command" "navigate")
+                   (cons "arguments" (list (cons "url" url)))))
+        (set-buffer-load-state! buffer 'started)
+        buffer))))
 
 ;; ====== Splitting a frame (M1-01) ======
 

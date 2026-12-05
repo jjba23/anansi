@@ -45,9 +45,9 @@
 ;; keymaps built by `define-key', not special cases: a scheme is what a user's
 ;; `key-scheme` setting picks, and a mode adds to it with the same `define-key` a
 ;; user would (Section 4.2: "modes compose in priority order").  The bindings are
-;; the commands the core actually has -- `open-url`, `quit`, the two splits and
-;; `other-window` -- because a keymap that bound a command nobody had defined would
-;; be a snapshot the host could route to a name the core would refuse.
+;; the commands the core actually has -- `open-url`, `reload`, `quit`, the two
+;; splits and `other-window` -- because a keymap that bound a command nobody had
+;; defined would be a snapshot the host could route to a name the core would refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).
@@ -432,6 +432,7 @@ URL and `C-x C-c' quits, which is also the chord M0-08's chrome recogniser alrea
 knows by name.  M1-01 adds the three chords a split browser needs, spelled as
 Emacs spells them so the muscle memory transfers: `C-x 2' splits the focused pane
 below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
+`g' reloads the page, which is the one navigation command M1-04 adds, and
 `C-z' is passed through to the page, so a site that binds it keeps it --
 Section 5.4's `passthrough' row.
 
@@ -443,6 +444,7 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x 2" 'split-window-below)
     (define-key keymap "C-x 3" 'split-window-right)
     (define-key keymap "C-x o" 'other-window)
+    (define-key keymap "g" 'reload)
     (define-passthrough keymap "C-z")
     keymap))
 
@@ -450,11 +452,12 @@ a mode that bound a key into the shared map would change every later session."
   "Return the CUA key scheme, as a fresh keymap.
 
 The chords a user of a common-user-access application already knows: `C-o' opens,
-`C-q' quits, and `C-z' goes to the page as it does in the emacs scheme.  There is
-no prefix, so a user of this scheme never waits for a second chord -- which is the
-difference the two schemes exist to show."
+`F5' reloads, `C-q' quits, and `C-z' goes to the page as it does in the emacs
+scheme.  There is no prefix, so a user of this scheme never waits for a second
+chord -- which is the difference the two schemes exist to show."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "C-o" 'open-url)
+    (define-key keymap "F5" 'reload)
     (define-key keymap "C-q" 'quit)
     (define-passthrough keymap "C-z")
     keymap))

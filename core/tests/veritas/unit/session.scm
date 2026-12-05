@@ -630,16 +630,53 @@
         (assert-equal #:expect "https://example.org/second"
           #:got (assoc-ref run "url")
           #:name "and the buffer's URL is the one it was last asked for")))
+    (test "M-x reload loads the buffer's current URL again, asking nothing"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script (list %url)))
+             (session (scripted-session recorded script))
+             (opened (call-interactively session 'open-url)))
+        (let ((before (length (recorded-requests recorded)))
+              (questions (length (prompt-questions script))))
+          (let ((reloaded (call-interactively session 'reload)))
+            (assert-true (eq? opened reloaded)
+              #:name "reload answers the buffer it reloaded")
+            (assert-equal #:expect questions
+              #:got (length (prompt-questions script))
+              #:name "its empty interactive spec asks no question")
+            (assert-equal #:expect (+ before 1)
+              #:got (length (recorded-requests recorded))
+              #:name "one more request, which is the navigation")
+            (let* ((requests (recorded-requests recorded))
+                   (last-request (last requests))
+                   (params (cdr last-request)))
+              (assert-equal #:expect "view.command"
+                #:got (car last-request)
+                #:name "reload uses the command method the host already has")
+              (assert-equal #:expect "navigate"
+                #:got (assoc-ref params "command")
+                #:name "and the navigate command inside it")
+              (assert-equal #:expect (list (cons "url" %url))
+                #:got (assoc-ref params "arguments")
+                #:name "with the URL the buffer is currently on"))
+            (assert-equal #:expect 'started
+              #:got (buffer-load-state reloaded)
+              #:name "and the buffer is loading again")))))
+    (test "reload refuses a window that has never shown a page"
+      (let ((session (quiet-session)))
+        (assert-matches #:pattern (make-regexp "nothing to reload")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'reload '())))
+          #:name "a fresh session says there is no page, before talking to a host")))
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url quit split-window-below split-window-right
-                                          other-window)
+        (assert-equal #:expect '(open-url reload quit split-window-below
+                                          split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () () ())
+        (assert-equal #:expect '((url) () () () () ())
           #:got (map command-arguments commands)
-          #:name "one takes a URL and the four layout commands take nothing")
+          #:name "one takes a URL and the five navigation and layout commands take nothing")
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))
@@ -674,7 +711,7 @@
       (let ((session (quiet-session)))
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message
-                 (lambda () (session-dispatch session 'reload '())))
+                 (lambda () (session-dispatch session 'zoom '())))
           #:name "an unknown name is refused by name")
         (assert-matches #:pattern (make-regexp "open-url takes 1 argument")
           #:got (refusal-message
@@ -729,7 +766,7 @@
                         "Open URL, from the REPL only."
                         echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
-          #:got (refusal-message (lambda () (call-interactively session 'reload)))
+          #:got (refusal-message (lambda () (call-interactively session 'zoom)))
           #:name "an unknown name is refused by name")
         (assert-matches #:pattern (make-regexp "is not interactive")
           #:got (refusal-message (lambda () (call-interactively session 'helper)))
