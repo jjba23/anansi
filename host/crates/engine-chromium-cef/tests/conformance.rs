@@ -28,9 +28,8 @@
 //!
 //! Run directly without `NAVIGISTO_CEF`, this binary prints the named reason and
 //! exits successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
-//! does not: it fails with the same sentence when there is no distribution, because
-//! the task is what CI runs, and a green job that never started a browser would prove
-//! nothing.  The binary links `libcef`, though, so a machine without the
+//! does not: it fails with a sentence naming the missing distribution, because the task
+//! is what CI runs, and a green job that never started a browser would prove nothing.  The binary links `libcef`, though, so a machine without the
 //! distribution's libraries cannot reach this `main` at all: the task looks for a
 //! distribution before it builds or runs anything.
 
@@ -478,8 +477,9 @@ fn iframe_failure_is_not_the_page_failing(driver: &ChromiumDriver) -> Result<(),
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The iframe's error can arrive after the page's finished; give it the moment the
-    // old behaviour needed to poison the terminal state.
+    // The iframe's error can arrive after the page's finished; one second is the bound
+    // in which this CEF reports it, and the price of the contract having no subframe
+    // signal of its own.  A later report would be missed rather than waited for.
     let late = Instant::now() + Duration::from_secs(1);
     while Instant::now() < late {
         std::thread::sleep(Duration::from_millis(20));

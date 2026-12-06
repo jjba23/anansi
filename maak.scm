@@ -18,7 +18,7 @@
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
 ;;   maak cef-stop  the stop-only probe, or a named skip when CEF is absent
 ;;   maak conformance  the engine conformance suite with no engine at all
-;;   maak conformance-chromium  the same suite against real Chromium, or a named skip
+;;   maak conformance-chromium  the same suite against real Chromium, or a named reason
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -329,8 +329,8 @@ tests in this tree already use; a machine with a display gets no wrapper."
 (define (conformance)
   "Run the engine conformance suite with no engine at all.
 
-M1-06's first half: the suite -- a load and its failure, an evaluation and its
-refusal, input, frames, unknown views and missing capabilities -- against the
+M1-06's first half: the suite -- a load and its failure, a reload, an evaluation and
+its refusal, input, frames, unknown views and missing capabilities -- against the
 scripted double, with no browser, no display, no network and no fixture page.
 @code{maak ci} already runs it as part of @code{cargo test --workspace}; this task
 names the half, so it can be run and read on its own."
@@ -350,9 +350,8 @@ workflow runs it as its own job beside the gate.
 @env{NAVIGISTO_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset.
 Without either, the task fails with a sentence naming what is missing instead of
-skipping: this is the
-task a CI job runs to prove the engine, and a green job that never started a browser
-would prove nothing.  @code{maak conformance} is the half that needs no browser at
+skipping: this is the task a CI job runs to prove the engine, and a green job that
+never started a browser would prove nothing.  @code{maak conformance} is the half that needs no browser at
 all, and a direct run of the test binary still prints its named skip (README.org,
 Section 9)."
   (let* ((standard (standard-cef-root))

@@ -44,6 +44,10 @@ jobs:
       project: navigisto
       branch-name: trunk
       clone-url: https://github.com/jjba23/navigisto.git
+      # The bridge hands the daemon no GitHub token, so a private repository
+      # names the SSH remote its daemon can read; the default HTTPS clone has
+      # no credentials to offer.
+      clone-url: git@github.com:jjba23/navigisto.git
       tasks: maak-ci
       poll-limit: "450"
     secrets: inherit
@@ -60,6 +64,7 @@ jobs:
       # one in the standard cache, and must have a display or `xvfb-run';
       # otherwise the task fails with the named sentence, so this job cannot pass
       # without running the engine.
+      clone-url: git@github.com:jjba23/navigisto.git
       tasks: maak-conformance-chromium
       poll-limit: "900"
       timeout-minutes: 120
