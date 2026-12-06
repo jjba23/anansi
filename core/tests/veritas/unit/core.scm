@@ -445,6 +445,8 @@
 ;; two variables are how the test reads its observations.
 (define %crash-navigation #f)
 (define %restart-navigation #f)
+;; Every URL the core asked a view to navigate to, newest first.
+(define %navigation-urls '())
 
 ;; A host that serves a page, reports the renderer's end, records the crash page
 ;; the core navigates to, routes the `R' restart, records the navigation back, and
@@ -481,6 +483,9 @@
                     (command (assoc-ref params "command"))
                     (arguments (assoc-ref params "arguments")))
                (answer message '())
+               (when (equal? command "navigate")
+                 (set! %navigation-urls
+                       (cons (assoc-ref arguments "url") %navigation-urls)))
                (cond
                  [(and (eq? phase 'page) (equal? command "navigate"))
                   (page-finished "https://example.org/")
@@ -513,6 +518,16 @@
                   (loop 'restarting)]
                  [(and (eq? phase 'restarting) (equal? command "navigate"))
                   (set! %restart-navigation arguments)
+                  ;; The crash document's own load can abort after R, because the
+                  ;; renderer that was showing it is gone.  That report belongs
+                  ;; to the retired page and must not turn the restart into the
+                  ;; error page.
+                  (write-message port (list (cons "event" "view.load-changed")
+                                            (cons "view" "v1")
+                                            (cons "state" "failed")
+                                            (cons "url"
+                                                  (assoc-ref %crash-navigation "url"))
+                                            (cons "error" "ERR_ABORTED")))
                   (page-finished (assoc-ref arguments "url"))
                   (write-message port (list (cons "event" "command")
                                             (cons "command" "quit")
@@ -920,6 +935,7 @@
       (set! %keymap #f)
       (set! %crash-navigation #f)
       (set! %restart-navigation #f)
+      (set! %navigation-urls '())
       (let* ((run (call-with-host host-with-a-crash
                                   (lambda (path)
                                     (run-on path
@@ -965,6 +981,12 @@
           #:name "the host also reported a late URL from the dead document")
         (assert-true (and (string-contains out "not this internal page, ignored") #t)
           #:name "which the crash page did not take as its own")
+        (assert-true (and (string-contains out "retired internal document, ignored") #t)
+          #:name "the aborted crash-document load after R was ignored too")
+        (assert-length #:expect 3
+          #:got %navigation-urls
+          #:name (string-append "the run navigated only the page, the crash page and "
+                                "the restart -- no error page"))
         (assert-true (and (string-contains out "view.crashed") #t)
           #:name "the core reports the crash event it applied")
         (assert-true (and (string-contains out "command restart") #t)

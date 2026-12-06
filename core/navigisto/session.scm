@@ -691,6 +691,9 @@ both \"no spec\".
   (for-each (lambda (pane-view)
               (navigate-view! session buffer pane-view url))
             (views-showing session buffer))
+  ;; A new navigation supersedes the internal document a recovery left behind;
+  ;; `recover-buffer!' records its retired page again after asking for this one.
+  (set-buffer-retired-page! buffer #f)
   (set-buffer-load-state! buffer 'started))
 
 (define (reload-buffer! session buffer)
@@ -703,6 +706,7 @@ both \"no spec\".
                 (cons "command" "reload")
                 (cons "arguments" '()))))
    (views-showing session buffer))
+  (set-buffer-retired-page! buffer #f)
   (set-buffer-load-state! buffer 'started))
 
 (define (window-for-view session view)
@@ -927,9 +931,11 @@ says so rather than creating one without placing it.  The buffer is returned, as
         (cond
           [(eq? (buffer-page buffer) 'crash) (recover-buffer! session buffer)]
           [(eq? (buffer-page buffer) 'error)
-           (set-buffer-page! buffer #f #f)
-           (set-buffer-title! buffer #f)
-           (navigate-buffer! session buffer url)]
+           (let ((retired (buffer-page-url buffer)))
+             (set-buffer-page! buffer #f #f)
+             (set-buffer-title! buffer #f)
+             (navigate-buffer! session buffer url)
+             (set-buffer-retired-page! buffer retired))]
           [else (reload-buffer! session buffer)])
         buffer))))
 
@@ -984,9 +990,12 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
 ;; crashed; the start page is the one whose address is not a document an engine
 ;; can load, and its document is built again instead.  The buffer's id,
 ;; variables and visit cursor are not touched, because recovery is the same visit
-;; and not a new one.
+;; and not a new one.  The crash document's URL is kept as the buffer's retired
+;; page: a load or URL report from it after this navigation belongs to a document
+;; nobody is seeing, and must not undo the recovery.
 (define (recover-buffer! session buffer)
   (let* ((url (buffer-url buffer))
+         (retired (buffer-page-url buffer))
          (start? (equal? url (start-page-address)))
          (page-url (if start? (start-page-url) url)))
     ;; The start page is the internal page whose address is not a document an
@@ -997,6 +1006,7 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
       (set-buffer-page! buffer #f #f))
     (set-buffer-title! buffer #f)
     (navigate-buffer! session buffer page-url)
+    (set-buffer-retired-page! buffer retired)
     buffer))
 
 ;; ====== Stopping a load (M1-04) ======

@@ -226,6 +226,23 @@
           #:got (refusal-message
                  (lambda () (set-buffer-page! buffer #f "data:text/html,x")))
           #:name "and so is a document without the page it belongs to")))
+    (test "the retired internal document is recorded and cleared by name"
+      (let ((buffer (make-buffer #:id "b1")))
+        (assert-equal #:expect #f
+          #:got (buffer-retired-page buffer)
+          #:name "a new buffer has retired no internal document")
+        (set-buffer-retired-page! buffer "data:text/html;charset=utf-8,crash")
+        (assert-equal #:expect "data:text/html;charset=utf-8,crash"
+          #:got (buffer-retired-page buffer)
+          #:name "a recovery records the document it left behind")
+        (set-buffer-retired-page! buffer #f)
+        (assert-equal #:expect #f
+          #:got (buffer-retired-page buffer)
+          #:name "and a new navigation clears it")
+        (assert-matches #:pattern (make-regexp "string or #f")
+          #:got (refusal-message
+                 (lambda () (set-buffer-retired-page! buffer 42)))
+          #:name "a retired page is a URL, not a number")))
     (test "the engine view is the pane's, so the buffer has none of it"
       (assert-equal #:expect #f
         #:got (memq 'buffer-view (exported-names))

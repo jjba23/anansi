@@ -79,6 +79,7 @@
                           buffer-engine
                           buffer-page
                           buffer-page-url
+                          buffer-retired-page
                           set-buffer-url!
                           set-buffer-title!
                           set-buffer-load-state!))
@@ -288,6 +289,13 @@
          (cond
            [(or (not (string? url)) (string=? url ""))
             (trace "view.url-changed ~a (empty URL ignored)" view)]
+           ;; A recovery navigation leaves its internal document behind.  A URL
+           ;; report from that document is not the page the buffer is waiting for;
+           ;; accepting it would put the crash page's data URL in the mode line.
+           [(equal? url (buffer-retired-page buffer))
+            (trace "view.url-changed ~a ~a (retired internal document, ignored)"
+                   view
+                   url)]
            ;; An internal page is the buffer's whole state.  The engine reports
            ;; the document's data URL, and CEF reports `about:blank' before it;
            ;; a late report from the page that failed, from the page the start
@@ -341,6 +349,18 @@
               (page (buffer-page buffer))
               (internal? (and page (equal? url (buffer-page-url buffer)))))
          (cond
+           ;; A report from the internal document a recovery left behind is not
+           ;; the load the buffer is waiting for.  In particular, CEF reports the
+           ;; abort of the crash page's own load after `R'; treating that as the
+           ;; retried page's failure would replace a successful restart with the
+           ;; error page.
+           [(equal? url (buffer-retired-page buffer))
+            (trace
+             "view.load-changed ~a ~a ~a (retired internal document, ignored)"
+             view
+             state
+             url)
+            #f]
            ;; A `stop' is a command, and the engine ends the cancelled load with
            ;; `failed'.  That is not a page error: what the engine painted is
            ;; still the page the user was reading, so the error page would be a
