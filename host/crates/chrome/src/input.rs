@@ -5,13 +5,14 @@
 
 //! The window's input: what the toolkit saw on the page area, as the page's events.
 //!
-//! The window has no input model of its own (invariant 3: the page's input is the
-//! engine's).  What it has is a translation.  GTK's event controllers report a motion, a
-//! click, a wheel or trackpad delta, a key press and the text a key commits, and this
+//! The window translates, and the host routes.  GTK's event controllers report a motion,
+//! a click, a wheel or trackpad delta, a key press and the text a key commits, and this
 //! module turns each into one [`PageInput`] -- the view the event belongs to and the
-//! event in `navigisto_view`'s vocabulary -- which the host forwards to that view's
-//! engine (ADR-045).  The one thing that does not reach the wire is a chord the chrome's
-//! compiled [`ChordRecogniser`] claims: `C-x C-c` is the chrome's, not the page's.
+//! event in `navigisto_view`'s vocabulary -- which the host sends to the view's engine
+//! or, when the core's compiled keymap claims it, back to the core as a command
+//! (ADR-045, ADR-048).  The window keeps no page grammar of its own: `C-x C-c` is the
+//! core's `quit` like every other bound chord.  Its one local sequence is the empty
+//! window's `C-x C-c`, where no view exists to address a key to.
 //!
 //! # Why the controllers and the wire are one module
 //!
@@ -25,8 +26,9 @@
 //! eventually put one event's bytes inside another's (ADR-045).
 //!
 //! This module has no policy.  It does not focus a view (the core does), it does not know
-//! what a click means to a page, and it does not decide which keys are bound: a key the
-//! recogniser did not claim is the page's by definition.
+//! what a click means to a page, and it does not decide which keys are bound: the
+//! compiled snapshot lives in the host, and every key the page area sees is a key the
+//! host has not claimed.
 
 use std::cell::{Cell, RefCell};
 use std::io::Write;
@@ -40,7 +42,6 @@ use navigisto_view::{
     WheelEvent,
 };
 
-use crate::chord::{ChordRecogniser, ChromeCommand, KeyChord};
 use crate::page_input::{PageEvent, PageInput};
 use crate::window::Pane;
 
@@ -90,11 +91,11 @@ impl Outbox {
 
 /// Connect the page area's controllers: keys, pointer, clicks and the wheel.
 ///
-/// The key controller belongs to the window, so the chrome's chords are seen before any
-/// pane is; the other three belong to the drawing area, because their coordinates are
-/// the page area's points (ADR-045).  Everything the controllers keep between events --
-/// the chord recogniser, the keys the page has been told are down, the pane the pointer
-/// is over, the view a button went down in -- lives in this call, so a window has exactly
+/// The key controller belongs to the window, so it sees a key even when the pointer is
+/// outside the page area; the other three belong to the drawing area, because their
+/// coordinates are the page area's points (ADR-045).  Everything the controllers keep
+/// between events -- the keys the page has been told are down, the pane the pointer is
+/// over, the view a button went down in -- lives in this call, so a window has exactly
 /// one of each.
 pub(crate) fn connect_controllers(
     window: &gtk::Window,
@@ -109,7 +110,11 @@ pub(crate) fn connect_controllers(
         let window = window.clone();
         let closed = Rc::clone(closed);
         let main_loop = main_loop.clone();
-        let recogniser = RefCell::new(ChordRecogniser::new());
+        // The one local sequence left: with no page there is no view to address, so
+        // `C-x C-c` has nowhere to go on the compiled path and closes the empty window
+        // exactly as M0 did.  Once a pane is focused, every key, including this one,
+        // is the host's compiled map (ADR-048).
+        let quit_prefix = Rc::new(Cell::new(false));
         let pressed_panes = Rc::clone(panes);
         let pressed_outbox = Rc::clone(outbox);
         // The keys the page has been told are down, each as its hardware code, its keyval
@@ -123,35 +128,24 @@ pub(crate) fn connect_controllers(
             Rc::new(RefCell::new(Vec::new()));
         let down = Rc::clone(&held);
         keys.connect_key_pressed(move |_controller, key, code, modifiers| {
-            let chord = chord_of(key, modifiers);
-            match recogniser.borrow_mut().feed(chord) {
-                ChromeCommand::Quit => {
-                    closed.set(true);
-                    window.close();
-                    main_loop.quit();
-                    gtk::glib::Propagation::Stop
-                }
-                // The prefix is the chrome's half of the sequence: it is neither a command
-                // nor a page key, so it stops here (M0-08's table; M1-03's router takes
-                // this over).
-                ChromeCommand::Prefix => gtk::glib::Propagation::Stop,
-                ChromeCommand::Forward => {
-                    // The page's key: the view the key went down in, or the focused one for
-                    // a new key.  Invariant 3 says an unbound key goes to the engine without
-                    // asking the core again, and a repeat keeps the view its press went to
-                    // even if the core moved focus while it was held (ADR-045).
-                    let mut down = down.borrow_mut();
-                    let focused = focused_view(&pressed_panes.borrow());
-                    if let Some((view, repeat)) = key_target(&down, focused, code, key) {
-                        if !repeat {
-                            down.push((code, key, view));
-                        }
-                        drop(down);
-                        send_key(&pressed_outbox, view, key, code, modifiers, repeat);
-                    }
-                    gtk::glib::Propagation::Stop
-                }
+            let mut emit = |input: PageInput| pressed_outbox.input(&input);
+            let mut down = down.borrow_mut();
+            let close = key_pressed(
+                &pressed_panes.borrow(),
+                &mut down,
+                &quit_prefix,
+                key,
+                code,
+                modifiers,
+                &mut emit,
+            );
+            drop(down);
+            if close {
+                closed.set(true);
+                window.close();
+                main_loop.quit();
             }
+            gtk::glib::Propagation::Stop
         });
         let outbox = Rc::clone(outbox);
         // gtk4-rs 0.11 wraps `key-pressed` and not `key-released`, while the toolkit has
@@ -322,25 +316,18 @@ pub(crate) fn connect_controllers(
     }
 }
 
-/// Read a toolkit key as the chrome's chord vocabulary.
+/// Whether this key completes the empty-session `C-x C-c` quit, updating the
+/// half-typed prefix as it goes.
 ///
-/// It is the smallest mapping that lets `C-x C-c` work: a control chord with a character,
-/// a plain character, the cancel key, and everything else as [`KeyChord::Other`] (which
-/// would go to the page -- invariant 3 keeps the chrome out of the unbound-key path).
-fn chord_of(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> KeyChord {
-    if key == gtk::gdk::Key::Escape {
-        return KeyChord::Escape;
-    }
-    let Some(character) = key.to_unicode() else {
-        return KeyChord::Other;
-    };
-    if modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
-        KeyChord::Control(character)
-    } else if modifiers.is_empty() {
-        KeyChord::Unmodified(character)
-    } else {
-        KeyChord::Other
-    }
+/// It is the only key grammar the window still owns, and only while there is no
+/// pane: a page with the keyboard sends every key to the host's compiled map
+/// (ADR-048).  The character and the control flag are passed separately so the
+/// rule can be tested without a display or a toolkit event.
+fn quit_sequence(prefix: &Cell<bool>, character: Option<char>, control: bool) -> bool {
+    let starts = control && character == Some('x');
+    let completes = control && character == Some('c') && prefix.get();
+    prefix.set(starts);
+    completes
 }
 
 /// The pane the core says has the keyboard, if it has said one.
@@ -478,9 +465,44 @@ fn page_text(key: gtk::gdk::Key, modifiers: Modifiers) -> Option<String> {
     Some(character.to_string())
 }
 
+/// Handle one key press from the toolkit, emitting the events a focused page gets
+/// and answering whether the empty window should close.
+///
+/// It is the body the GTK controller calls, with the toolkit's window removed: the
+/// fallback, the press/repeat bookkeeping and the key-plus-text pair are the real
+/// translation, so a test can send `g`, `F5` or the empty `C-x C-c` without a display
+/// or synthetic keyboard input.  `emit` is the one write path; production passes the
+/// `Outbox`, a test passes a vector.
+fn key_pressed(
+    panes: &[Pane],
+    held: &mut Vec<(u32, gtk::gdk::Key, ViewId)>,
+    quit_prefix: &Cell<bool>,
+    key: gtk::gdk::Key,
+    code: u32,
+    modifiers: gtk::gdk::ModifierType,
+    emit: &mut impl FnMut(PageInput),
+) -> bool {
+    // Every key is the page area's until the host's compiled keymap says otherwise:
+    // the view is the one the key went down in, or the focused one for a new key.  A
+    // repeat keeps the view its press went to even if the core moved focus while it
+    // was held (ADR-045).
+    let Some(focused) = focused_view(panes) else {
+        let control = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        return quit_sequence(quit_prefix, key.to_unicode(), control);
+    };
+    quit_prefix.set(false);
+    if let Some((view, repeat)) = key_target(held, Some(focused), code, key) {
+        if !repeat {
+            held.push((code, key, view));
+        }
+        send_key(emit, view, key, code, modifiers, repeat);
+    }
+    false
+}
+
 /// Send a key press, and the text it commits, to `view`.
 fn send_key(
-    outbox: &Outbox,
+    emit: &mut impl FnMut(PageInput),
     view: ViewId,
     key: gtk::gdk::Key,
     code: u32,
@@ -496,10 +518,10 @@ fn send_key(
             modifiers,
             native_code: hardware_code(code),
         };
-        outbox.input(&PageInput::new(view, PageEvent::Key(event)));
+        emit(PageInput::new(view, PageEvent::Key(event)));
     }
     if let Some(text) = page_text(key, modifiers) {
-        outbox.input(&PageInput::new(view, PageEvent::Text(text)));
+        emit(PageInput::new(view, PageEvent::Text(text)));
     }
 }
 
@@ -576,13 +598,16 @@ mod tests {
     //! release is clamped into its pane, a key is named by what it types, and a held key
     //! stays with the pane that saw it go down.
 
+    use std::cell::Cell;
+
     use gtk4::gdk;
     use navigisto_view::{Modifiers, Point, PointerButton, Rect, Size, ViewId};
 
     use super::{
-        held_index, key_target, page_key, page_modifiers, page_text, pane_at, pane_point,
-        pointer_button,
+        held_index, key_pressed, key_target, page_key, page_modifiers, page_text, pane_at,
+        pane_point, pointer_button, quit_sequence,
     };
+    use crate::page_input::PageEvent;
     use crate::window::Pane;
 
     /// One view's pane, at `(x, y)` sized `width` by `height`.
@@ -757,5 +782,107 @@ mod tests {
             held_index(&[(0, Key::h, ViewId::new(1))], 0, Key::h),
             Some(0)
         );
+    }
+
+    #[test]
+    fn the_empty_window_quits_only_on_the_complete_sequence() {
+        let prefix = Cell::new(false);
+        assert!(
+            !quit_sequence(&prefix, Some('x'), true),
+            "C-x is half a chord"
+        );
+        assert!(prefix.get(), "C-x opens the sequence");
+        assert!(quit_sequence(&prefix, Some('c'), true), "C-x C-c quits");
+        assert!(!prefix.get(), "the sequence starts over after it completes");
+
+        assert!(
+            !quit_sequence(&prefix, Some('f'), true),
+            "C-x C-f is not a quit"
+        );
+        assert!(
+            !quit_sequence(&prefix, Some('c'), true),
+            "the prefix was abandoned"
+        );
+        assert!(
+            !quit_sequence(&prefix, Some('x'), false),
+            "bare x is not a prefix"
+        );
+    }
+
+    #[test]
+    fn a_focused_page_gets_g_and_f5_but_an_empty_window_gets_the_quit_fallback() {
+        use gtk4::gdk::{Key, ModifierType};
+
+        let panes = [one_pane(0, 0, 200, 100)];
+        let prefix = Cell::new(false);
+        let mut held = Vec::new();
+        let mut emitted = Vec::new();
+
+        let close = key_pressed(
+            &panes,
+            &mut held,
+            &prefix,
+            Key::g,
+            0,
+            ModifierType::empty(),
+            &mut |input| emitted.push(input),
+        );
+        assert!(!close, "g is a page key, not a window command");
+        assert_eq!(emitted.len(), 2, "g is a key press and its text");
+        assert_eq!(emitted[0].view(), ViewId::new(1));
+        assert!(matches!(
+            emitted[0].event(),
+            PageEvent::Key(event) if event.key == "g" && !event.repeat
+        ));
+        assert_eq!(emitted[1].event(), &PageEvent::Text("g".to_owned()));
+        assert_eq!(held.len(), 1, "the press is held for its release");
+
+        emitted.clear();
+        held.clear();
+        let close = key_pressed(
+            &panes,
+            &mut held,
+            &prefix,
+            Key::F5,
+            0,
+            ModifierType::empty(),
+            &mut |input| emitted.push(input),
+        );
+        assert!(!close);
+        assert_eq!(emitted.len(), 1, "a function key types no text");
+        assert!(matches!(
+            emitted[0].event(),
+            PageEvent::Key(event) if event.key == "F5"
+        ));
+
+        // With no pane there is no view to address, so the one local fallback runs:
+        // C-x alone does nothing, C-x C-c asks the window to close, and no input line
+        // is written because there is no page to receive one.
+        let empty = [];
+        let prefix = Cell::new(false);
+        let mut held = Vec::new();
+        let mut emitted = Vec::new();
+        let close = key_pressed(
+            &empty,
+            &mut held,
+            &prefix,
+            Key::x,
+            0,
+            ModifierType::CONTROL_MASK,
+            &mut |input| emitted.push(input),
+        );
+        assert!(!close, "C-x is half a chord");
+        assert!(prefix.get());
+        let close = key_pressed(
+            &empty,
+            &mut held,
+            &prefix,
+            Key::c,
+            0,
+            ModifierType::CONTROL_MASK,
+            &mut |input| emitted.push(input),
+        );
+        assert!(close, "C-x C-c closes a window with no page");
+        assert!(emitted.is_empty(), "there is no view to receive a key");
     }
 }

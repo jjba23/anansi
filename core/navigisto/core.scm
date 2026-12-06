@@ -18,18 +18,19 @@
 ;; real protocol -- handshake, =view.create=, =view.command= =navigate=,
 ;; =view.load-changed=, =view.title-changed=, the mode line -- with no browser
 ;; installed and no display.  Nothing in the file knows which engine answered,
-;; which is invariant 2 as a property of the code: the core sees a view handle and
-;; three events, exactly as it will when M0-06 puts Chromium behind the same
-;; three messages.
+;; which is invariant 2 as a property of the code: the core sees a view handle,
+;; the engine's reports, and the compiled keymap it hands the host, exactly as it
+;; will when M0-06 puts Chromium behind the same messages.
 ;;
 ;; What this module is not.  The records and the commands are their own modules:
 ;; `(navigisto buffer)', `(navigisto window)', `(navigisto command)' and
 ;; `(navigisto session)' arrived with M0-07, and this file builds one session
-;; after the handshake and holds nothing else.  The event loop of Section 4.3 is
-;; M0-09 and later -- so nothing here dispatches a command, on a timer or
-;; otherwise, and the core still ends when the host closes the socket -- chrome is
-;; M0-08, modes, hooks, the prompt and keymaps are M1 and M2, and the visit tree
-;; is M1-08.  The one thing this file does own is the shape of a *failure*: the
+;; after the handshake and holds nothing else.  It also routes the command event a
+;; key produced through the same registry the open-url path uses; the event loop of
+;; Section 4.3 is M0-09 and later, so there is still no timer driving commands.  A
+;; keymap is pushed at startup and commands run; modes, hooks and the prompt remain
+;; M1 and M2, and the visit tree is M1-08.  The one thing this file does own is the
+;; shape of a *failure*: the
 ;; process reports it in a single sentence and exits non-zero, which is what the
 ;; launcher's restart policy and `*Messages*' are built on (Section 6.5).
 ;;
@@ -64,7 +65,9 @@
   ;; nothing to do with the names it does not use -- `quit-session' is one of
   ;; them here, because the transport's `ipc-close' is what ends this
   ;; conversation.
-  #:use-module ((navigisto session) #:select (make-session session-dispatch session-buffer))
+  #:use-module ((navigisto session)
+                #:select (make-session call-interactively session-dispatch session-buffer))
+  #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
                           buffer-url
@@ -114,6 +117,18 @@
 ;; one that says so and lets the launcher retry.
 (define %handshake-timeout
   5000)
+
+;; The event the core sends once, after the handshake, to give the host the grammar
+;; it routes keys with.  Section 5.4 says the core pushes a compiled snapshot; the
+;; host never reads Scheme, and a key route does not wait for a request.
+(define %keymap-event
+  "keymap.changed")
+
+;; The event the host sends when a routed key names a command.  It is the other end
+;; of the same contract: the host decides *where* a key goes without asking the core,
+;; and the core decides what the command it names does.
+(define %command-event
+  "command")
 
 ;; The event name that ends the process cleanly.
 ;;
@@ -190,14 +205,39 @@
              (buffer-load-state buffer)
              (buffer-engine buffer)))))
 
-;; Apply one event to the buffer the session is showing, and answer whether the load
-;; it is about has settled.
+;; Run the command a `command' event names.  It returns `#f' because a command is
+;; not a load report: it never makes a windowless session look settled.
 ;;
-;; The three events are the protocol's three (README.org, Section 5.3) and each one
-;; writes exactly the slot it is about: a URL change is the URL, a title change is the
-;; title, and a load change is the load state -- and, because the event repeats it,
-;; the URL the load is for.  Writing one slot is what keeps a coalesced event harmless:
-;; the host may drop an older title but never invents one.
+;; The host only sends a name its compiled snapshot bound, and the snapshot is
+;; compiled from this core's registry, so a name here is normally in the registry.
+;; It can still be stale after a redefinition; that is a `command-error', reported
+;; as a trace line and a `#f' rather than a dead core, because a refused command is
+;; a command the user can run again and a core that exited is a browser that did not.
+(define (apply-command! session event)
+  (let ((command (assoc-ref event "command")))
+    (if (string? command)
+      (begin
+        (trace "command ~a" command)
+        (catch 'command-error
+               (lambda ()
+                 ;; A key runs a command the way `M-x' does: the command's own
+                 ;; interactive spec decides what it needs.  reload and quit need
+                 ;; nothing; open-url needs a prompt that M2 brings, and its refusal
+                 ;; is caught below rather than killing the core.
+                 (call-interactively session (string->symbol command))
+                 #f)
+               (lambda (key . arguments)
+                 (trace "command ~a was refused" command)
+                 #f)))
+      #f)))
+
+;; Apply one event to the session, and answer whether the load it is about settled.
+;;
+;; The three `view.*' events are the protocol's three (README.org, Section 5.3) and
+;; each writes exactly the slot it is about: a URL change is the URL, a title change is
+;; the title, and a load change is the load state -- and, because the event repeats it,
+;; the URL the load is for.  Writing one slot keeps a coalesced event harmless: the host
+;; may drop an older title but never invents one.
 ;;
 ;; An event about a known view but no buffer, or an event this version does not know,
 ;; is ignored rather than refused: the host may send something a newer milestone added,
@@ -205,31 +245,52 @@
 (define (apply-event! session event)
   (let ((name (assoc-ref event "event"))
         (buffer (session-buffer session)))
-    (and buffer
-      (cond
-        [(equal? name "view.url-changed")
-         (let ((url (assoc-ref event "url")))
-           (set-buffer-url! buffer url)
-           (trace "view.url-changed ~a ~a" (assoc-ref event "view") url)
-           #f)]
-        [(equal? name "view.title-changed")
-         (let ((title (assoc-ref event "title")))
-           (set-buffer-title! buffer (or title ""))
-           (trace "view.title-changed ~a ~s" (assoc-ref event "view") title)
-           #f)]
-        [(equal? name "view.load-changed")
-         (let* ((state (assoc-ref event "state"))
-                (url (assoc-ref event "url"))
-                (error (assoc-ref event "error")))
-           (set-buffer-url! buffer url)
-           (set-buffer-load-state! buffer (string->symbol state))
-           (trace "view.load-changed ~a ~a ~a~a"
-                  (assoc-ref event "view")
-                  state
-                  url
-                  (if error (format #f " (~a)" error) ""))
-           (or (equal? state "finished") (equal? state "failed")))]
-        [else #f]))))
+    (cond
+      ;; A command is not about a buffer: `quit' must work before one is open, and
+      ;; `reload' names the buffer the session already shows.
+      [(equal? name %command-event) (apply-command! session event)]
+      [(not buffer) #f]
+      [(equal? name "view.url-changed")
+       (let ((url (assoc-ref event "url")))
+         (set-buffer-url! buffer url)
+         (trace "view.url-changed ~a ~a" (assoc-ref event "view") url)
+         #f)]
+      [(equal? name "view.title-changed")
+       (let ((title (assoc-ref event "title")))
+         (set-buffer-title! buffer (or title ""))
+         (trace "view.title-changed ~a ~s" (assoc-ref event "view") title)
+         #f)]
+      [(equal? name "view.load-changed")
+       (let* ((state (assoc-ref event "state"))
+              (url (assoc-ref event "url"))
+              (error (assoc-ref event "error")))
+         (set-buffer-url! buffer url)
+         (set-buffer-load-state! buffer (string->symbol state))
+         (trace "view.load-changed ~a ~a ~a~a"
+                (assoc-ref event "view")
+                state
+                url
+                (if error (format #f " (~a)" error) ""))
+         (or (equal? state "finished") (equal? state "failed")))]
+      [else #f])))
+
+;; Give the host the grammar it routes keys with.  The snapshot is the emacs scheme
+;; (the default until a settings file picks one) and it binds both `g' and `F5' to
+;; reload, so the window can dispatch the command without a per-key core request.
+(define (send-keymap connection)
+  (ipc-send connection
+            (cons (cons "event" %keymap-event)
+                  (keymap-snapshot (key-scheme 'emacs)))))
+
+;; Send the keymap, treating a host that has already gone as the clean end `serve'
+;; would report a line later.  The write is the first thing after the handshake, so a
+;; host that hangs up immediately meets it rather than a request.
+(define (send-keymap! connection)
+  (catch 'ipc-error
+         (lambda () (send-keymap connection))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
 
 ;; ====== Staying on the connection ======
 
@@ -278,8 +339,9 @@ The socket path and the handshake token are read from @code{NAVIGISTO_IPC_SOCKET
 and @code{NAVIGISTO_IPC_TOKEN}, which the launcher sets; the URL to open, when
 there is one, comes from @code{NAVIGISTO_OPEN_URL}.  The core connects, completes
 the handshake, builds the session its commands act on, opens that URL through the
-real command registry -- @code{session-dispatch} on @code{open-url}, which is the
-same path a key binding will take -- and then applies every @code{view.*} event to
+real command registry -- @code{session-dispatch} on @code{open-url}, the same registry
+a key binding now names in a @code{command} event -- and then applies every
+@code{view.*} event to
 the buffer until the page settles or the host goes away.
 
 With no URL it is a core that connects and waits, which is what a window with no
@@ -329,6 +391,7 @@ it returned; the launcher is what turns the number into a process status."
                      (lambda () #t)
                      (lambda ()
                        (let ((session (connection-session connection)))
+                         (send-keymap! connection)
                          (when open-url
                            (trace "opening ~a" open-url)
                            (session-dispatch session 'open-url (list open-url)))

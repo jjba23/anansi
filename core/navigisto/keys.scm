@@ -428,13 +428,15 @@ snapshot's `passthrough' list something the host can test before its own lookup.
   "Return the emacs key scheme, as a fresh keymap.
 
 `C-x' is the prefix and the commands the core has are behind it: `C-x C-f' opens a
-URL and `C-x C-c' quits, which is also the chord M0-08's chrome recogniser already
-knows by name.  M1-01 adds the three chords a split browser needs, spelled as
+URL and `C-x C-c' quits, which the live window now routes to the core like every
+other compiled chord (ADR-048).  M1-01 adds the three chords a split browser needs, spelled as
 Emacs spells them so the muscle memory transfers: `C-x 2' splits the focused pane
 below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
 `g' reloads the page, which is the first navigation command M1-04 adds, and
-`C-z' is passed through to the page, so a site that binds it keeps it --
-Section 5.4's `passthrough' row.
+`F5' is the same command: the window has one live keymap until a settings file
+picks a scheme (Section 4.4), so binding both advertised reload keys keeps the
+CUA reflex working with the emacs default.  `C-z' is passed through to the page,
+so a site that binds it keeps it -- Section 5.4's `passthrough' row.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
@@ -445,6 +447,7 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x 3" 'split-window-right)
     (define-key keymap "C-x o" 'other-window)
     (define-key keymap "g" 'reload)
+    (define-key keymap "F5" 'reload)
     (define-passthrough keymap "C-z")
     keymap))
 

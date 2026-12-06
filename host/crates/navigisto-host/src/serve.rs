@@ -202,7 +202,7 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
         // after the handshake and the session's lines tell their story in that order:
         // the socket, the core, the engine.
         let browser = RefCell::new(Browser::new());
-        serve(accepted, &browser).await
+        serve(accepted, &browser, None).await
     }
     .await;
     // The socket this host bound is removed on the way out, so that a finished
@@ -220,9 +220,11 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
 ///
 /// It is [`run`] plus the window: the same socket, the same handshake, the same answers,
 /// and a fourth way for the session to be over -- the user closed the window.
-/// `closed` is the other half of the window's handle: the window fires it once when it
-/// closes (the close button or `C-x C-c`), and a sender that goes away without firing
+/// `closed` is the other half of the window's handle: the window fires it once when the
+/// user closes it with the window manager, and a sender that goes away without firing
 /// counts the same, because a window thread that is gone is a window nobody can see.
+/// `C-x C-c` is not this path: it is a compiled key the core runs as `quit`, and the
+/// core's `quit` is what ends the socket and then the window (ADR-048).
 /// `inputs` is the window's other channel: every event the page area produced, in the
 /// order the window saw it, which the frame clock forwards to the view's engine
 /// (ADR-045).
@@ -249,11 +251,15 @@ pub async fn run_windowed(
         };
         announce(&format!("core connected ({})", accepted.peer));
         // One browser, reached from both halves of the loop: the requests answer through
-        // it, and the frame ticker pumps the engines it holds (ADR-044).  A `RefCell` and
-        // not two browsers, because two would be two engines and two sets of views -- and
-        // because `select!` polls both futures on this one thread, a borrow never crosses
-        // an await.
-        let browser = RefCell::new(Browser::windowed(window));
+        // it, the frame ticker pumps the engines it holds (ADR-044), and a key the core's
+        // grammar claims sends its command on this channel while the core is waiting.
+        // A `RefCell` and not two browsers, because two would be two engines and two sets
+        // of views -- and because `select!` polls both futures on this one thread, a
+        // borrow never crosses an await.
+        let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
+        let mut browser = Browser::windowed(window);
+        browser.set_command_sink(commands);
+        let browser = RefCell::new(browser);
         let ticker = async {
             let mut interval = tokio::time::interval(FRAME_INTERVAL);
             loop {
@@ -270,7 +276,7 @@ pub async fn run_windowed(
             }
         };
         tokio::select! {
-            served = serve(accepted, &browser) => served.map(Ended::Core),
+            served = serve(accepted, &browser, Some(command_events)) => served.map(Ended::Core),
             // The ticker has no way to finish: it is a frame clock, and the session is
             // what ends it.  Naming that here keeps the `select!` exhaustive without a
             // `_` arm that would swallow a future nobody meant to end.
@@ -292,13 +298,17 @@ pub async fn run_windowed(
 /// the whole reason the ipc crate hands the identity out of `accept`: a line printed at
 /// the first request would report a connection that had not been made yet at the moment
 /// it was reported.
-async fn serve(accepted: Accepted, browser: &RefCell<Browser>) -> Result<Served, HostError> {
+async fn serve(
+    accepted: Accepted,
+    browser: &RefCell<Browser>,
+    commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
+) -> Result<Served, HostError> {
     // The browser belongs to the caller, which is what lets a windowed session's frame
     // ticker reach it between requests ([`run_windowed`]).  Neither borrow outlives its
     // closure, so the cell is only ever borrowed for the length of one message.
     let mut events = Vec::new();
     accepted
-        .serve_with_notifications(
+        .serve_with_notifications_and_commands(
             |_peer, method, params, outgoing| {
                 // The queue is the transport's, so a request that fails still sends
                 // whatever it had already queued: an error is not a reason to lose the
@@ -307,6 +317,7 @@ async fn serve(accepted: Accepted, browser: &RefCell<Browser>) -> Result<Served,
                 answer(&mut browser.borrow_mut(), method, params, outgoing)
             },
             |name, payload| browser.borrow_mut().apply_event(name, &payload),
+            commands,
         )
         .await
         .map_err(HostError::Serve)
@@ -399,3 +410,153 @@ fn answer(
 /// One observation line, from the browser's printer: the module has one, so a line
 /// from the host and a line from the browser cannot be spelled two ways.
 use crate::browser::announce;
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    use navigisto_engine_mock::{MockEngine, Script};
+    use navigisto_ipc::transport::Listener;
+    use navigisto_ipc::{
+        Connection, Deadline, Endpoint, EventName, Message, Method, PROTOCOL_VERSION, Served,
+    };
+    use navigisto_view::{KeyEvent, ViewId};
+    use serde_json::json;
+    use tokio::net::UnixStream;
+
+    use super::{HANDSHAKE_TIMEOUT, serve};
+    use crate::browser::{Browser, Engines};
+    use navigisto_chrome::{PageEvent, PageInput};
+
+    fn socket_path() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "navigisto-serve-key-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock is after the epoch")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[tokio::test]
+    async fn a_page_key_crosses_the_serving_loop_as_a_command() {
+        // The missing join between the three boundary tests: a real socket, the
+        // host's serving loop, the browser the window's frame ticker calls, and the
+        // command channel that carries a routed key while the core waits.
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let browser = RefCell::new(Browser::with_sink(
+            Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
+            None,
+            None,
+        ));
+        let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
+        browser.borrow_mut().set_command_sink(commands);
+
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(accepted, &browser, Some(command_events)).await
+        };
+        let core = async {
+            let mut connection = Connection::new(
+                UnixStream::connect(&path)
+                    .await
+                    .expect("the test core must connect"),
+            );
+            connection
+                .send(&Message::Hello {
+                    protocol: PROTOCOL_VERSION,
+                    name: "navigisto-core-test".to_owned(),
+                    version: "0.2.0".to_owned(),
+                    token: endpoint.token().to_owned(),
+                })
+                .await
+                .expect("the hello must be writable");
+            let ack = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("the host must answer the hello");
+            assert!(matches!(ack, Message::HelloAck { .. }));
+
+            // The core's first line gives the host the grammar, then a request makes
+            // the host create the view the key names.  The response is the barrier:
+            // the keymap is applied before it can arrive.
+            connection
+                .send(&Message::Event {
+                    name: EventName::KeymapChanged,
+                    payload: json!({
+                        "event": "keymap.changed",
+                        "mode": "normal",
+                        "bindings": { "g": "reload" },
+                        "prefixes": [],
+                        "passthrough": [],
+                        "leader": "ESC"
+                    }),
+                })
+                .await
+                .expect("the keymap must be writable");
+            connection
+                .send(&Message::Request {
+                    id: 1,
+                    method: Method::ViewCreate,
+                    params: json!({}),
+                })
+                .await
+                .expect("view.create must be writable");
+            let created = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("view.create must be answered");
+            assert!(matches!(created, Message::Response { id: 1, .. }));
+
+            // The window's frame ticker does exactly this call; the browser routes g
+            // through the keymap and queues the command for the serving loop.
+            browser.borrow_mut().input(&PageInput::new(
+                ViewId::new(1),
+                PageEvent::Key(KeyEvent::pressed("g")),
+            ));
+            let command = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("the routed command must cross the socket");
+            match command {
+                Message::Event { name, payload } => {
+                    assert_eq!(name, EventName::Command);
+                    assert_eq!(payload["command"], "reload");
+                    assert_eq!(payload["sequence"], "g");
+                }
+                other => panic!("expected the routed command, got {other:?}"),
+            }
+
+            connection
+                .send(&Message::Request {
+                    id: 2,
+                    method: Method::Quit,
+                    params: json!({}),
+                })
+                .await
+                .expect("quit must be writable");
+            let quit = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("quit must be answered");
+            assert!(matches!(quit, Message::Response { id: 2, .. }));
+        };
+
+        let (served, ()) = tokio::join!(server, core);
+        assert!(
+            matches!(served, Ok(Served::Quit)),
+            "the host must end on quit, got {served:?}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+}

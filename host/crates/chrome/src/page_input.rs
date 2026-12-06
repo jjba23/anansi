@@ -24,9 +24,9 @@
 //!
 //! # What is deliberately not here
 //!
-//! No keymap, no mode, no binding, no command and no core: a chord that the window's
-//! recogniser claims is a chrome command and never reaches this type, and the chords
-//! that are left are the page's by definition (invariant 3).  No click count either: the
+//! No keymap, no mode, no binding, no command and no core: the window translates a key
+//! and the host decides whether the compiled map claims it or the page gets it
+//! (invariant 3, ADR-048).  No click count either: the
 //! view's pointer event has none, so the window cannot yet tell a page that two clicks
 //! were a double click (ADR-045 records the decision).
 

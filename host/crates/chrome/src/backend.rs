@@ -29,9 +29,7 @@
 //!
 //! There is no input method on this trait, and that is deliberate.  Chrome input is
 //! routed by the host's input router through the core's compiled keymap (Section 5.4,
-//! M1-03); the only piece of chrome input grammar M0 owes is the `C-x C-c` recogniser,
-//! which lives in [`chord`](crate::chord) as a pure function so that it can be tested
-//! without a backend, a window or a display.
+//! ADR-048); this crate translates the toolkit's keys and has no grammar to decide with.
 //!
 //! # `Box<dyn ChromeBackend>` is the host's type
 //!

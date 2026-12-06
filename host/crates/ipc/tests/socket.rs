@@ -21,7 +21,7 @@ use tokio::net::UnixStream;
 use navigisto_ipc::transport::{self, Listener};
 use navigisto_ipc::{
     Client, ClientError, Connection, Deadline, Endpoint, ErrorBody, ErrorKind, EventName,
-    HandshakeError, Message, Method, Peer, RecvError, ServeError, Served, Server,
+    HandshakeError, Message, Method, Outgoing, Peer, RecvError, ServeError, Served, Server,
 };
 
 /// How long a handshake may take in a test.  It is short because a test that
@@ -1183,6 +1183,66 @@ async fn a_core_event_reaches_the_host_and_the_connection_keeps_serving() {
     assert_eq!(seen[1].0, "view.focus");
     assert_eq!(seen[1].1["focused"], json!(true));
 
+    clean(&path);
+}
+
+#[tokio::test]
+async fn a_routed_command_reaches_the_core_between_requests() {
+    // A window key is not an answer to anything: the user types while the core is
+    // waiting for a page event.  The host's serving loop must write the command on
+    // the socket without a request to hang it on, and keep serving afterwards.
+    let path = socket_path("routed-command");
+    let endpoint =
+        Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+    let served_endpoint = endpoint.clone();
+    let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        Server::bind(&served_endpoint, HANDSHAKE)
+            .expect("the socket must bind")
+            .serve_with_notifications_and_commands(
+                |_peer, _method, _params, _events| Ok(json!({})),
+                |_name, _payload| Ok(()),
+                Some(command_events),
+            )
+            .await
+    });
+
+    wait_for_socket(&path).await;
+    let mut raw = handshaken_client(&endpoint).await;
+    commands
+        .send(Outgoing::new(
+            EventName::Command,
+            json!({ "command": "reload", "sequence": "g" }),
+        ))
+        .expect("the window's command is sendable");
+
+    let event = raw
+        .recv(Deadline::after(ANSWER))
+        .await
+        .expect("the host must write the routed command");
+    match event {
+        Message::Event { name, payload } => {
+            assert_eq!(name, EventName::Command);
+            assert_eq!(payload["command"], json!("reload"));
+            assert_eq!(payload["sequence"], json!("g"));
+        }
+        other => panic!("expected the routed command, got {}", other.envelope()),
+    }
+
+    raw.send_line(r#"{"id":62,"method":"quit","params":{}}"#)
+        .await
+        .expect("the quit must be writable");
+    let answer = raw
+        .recv(Deadline::after(ANSWER))
+        .await
+        .expect("the host must still answer after a routed command");
+    assert!(matches!(answer, Message::Response { id: 62, .. }));
+
+    let served = server
+        .await
+        .expect("the server task must not panic")
+        .expect("serving must not fail");
+    assert!(matches!(served, Served::Quit), "got {served:?}");
     clean(&path);
 }
 

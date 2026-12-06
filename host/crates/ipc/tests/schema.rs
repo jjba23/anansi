@@ -241,10 +241,12 @@ fn the_event_names_agree() {
                 .is_some_and(|text| text.to_lowercase().contains("coalescible")),
             "$defs.events.{event} does not tell a reader whether it is coalescible"
         );
-        assert!(
-            entry["properties"]["view"].is_object(),
-            "$defs.events.{event} is not reported against a view"
-        );
+        if event.starts_with("view.") {
+            assert!(
+                entry["properties"]["view"].is_object(),
+                "$defs.events.{event} is not reported against a view"
+            );
+        }
     }
 
     // The event envelope dispatches on every declared event.

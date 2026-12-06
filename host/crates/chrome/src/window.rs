@@ -46,9 +46,10 @@
 //! - `ready`, once, after it is on screen.  The host does not accept a session until
 //!   this line arrives, so a machine with no display fails with GTK's sentence before
 //!   anybody is told to connect (Section 3.5).
-//! - `closed`, once, when the user closes the window or types `C-x C-c`.  That is the
-//!   clean end from the user's side: the host ends the session, the socket closes, and
-//!   the core stops through its own `closed` path.
+//! - `closed`, once, when the user closes the window.  That is the clean end from the
+//!   user's side: the host ends the session, the socket closes, and the core stops
+//!   through its own `closed` path.  A host that goes away first ends the loop without
+//!   writing `closed`, because there is no host left to read it.
 //! - `input <json>`, one per page event, prefixed so the words stay words: the view and
 //!   the event, for the host to hand to that view's engine.  The page's input path has
 //!   its own section below.
@@ -77,8 +78,7 @@
 //! a motion, a click, a wheel notch, a key and the text a key commits, and each becomes
 //! one [`PageInput`] line addressed to the view under the pointer or the view the core
 //! focused, written through the one `Outbox` that module owns (ADR-045).  The window does
-//! not interpret any of it: no keymap, no mode, no command (invariant 3).
-//! The chords its recogniser claims are the chrome's, and every other key is the page's.
+//! not interpret any of it: no keymap, no mode, no command (invariant 3, ADR-048).
 //! Coordinates are the frame's own points -- the page area draws the frame without a
 //! scale, so they are the pixels a click landed on -- which is what makes a click land on
 //! the element the user sees under the pointer.
@@ -797,9 +797,10 @@ type Built = (
 
 /// Build the window and its widgets on the thread that initialised GTK.
 ///
-/// The close paths -- the window manager's close request and `C-x C-c` through the
-/// recogniser of [`crate::chord`] -- set `closed` and stop the loop; the caller writes
-/// `closed` on the pipe once the loop has ended.  `pages` is the directory the host named
+/// The window manager's close request and the empty-session `C-x C-c` fallback set
+/// `closed` and stop the loop; a core `quit` arrives as the host closing the pipe
+/// instead.  The caller writes `closed` on the pipe once the loop has ended.  `pages`
+/// is the directory the host named
 /// on the command line (ADR-044), or `None` for a window whose engine paints nothing.
 fn build(
     closed: &Rc<Cell<bool>>,

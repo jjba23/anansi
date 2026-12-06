@@ -66,10 +66,11 @@ use navigisto_chrome::{
 };
 use navigisto_engine_chromium_cef::Bitmap;
 use navigisto_engine_mock::{MockEngine, Script};
+use navigisto_input::{Chord, Focus, Key, Route, Router, Snapshot};
 use navigisto_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use navigisto_view::{
-    Damage, Frame, FrameSerial, LoadState, RecordingSurface, Rect, Scale, Size, ViewBackend as _,
-    ViewEvent, ViewId,
+    Damage, Frame, FrameSerial, KeyEvent, KeyState, LoadState, RecordingSurface, Rect, Scale, Size,
+    ViewBackend as _, ViewEvent, ViewId,
 };
 use navigisto_view_native::NativeBackend;
 
@@ -418,6 +419,33 @@ pub struct Browser {
     /// recording surface and its pixels are dropped, because the engine's copy exists to
     /// be drawn (ADR-044).
     pages: Option<PageSurface>,
+    /// The core's compiled grammar, once it has pushed one.  `None` is a session whose
+    /// core has not sent `keymap.changed` yet, and every key goes to the page until it
+    /// does: a host that invented a grammar would be routing keys it was never given.
+    router: Option<Router>,
+    /// Where a routed command goes when no request is in flight.  The window's frame
+    /// clock calls [`Browser::input`] between requests, so the command travels on this
+    /// channel to the serving loop rather than waiting for the core to ask something.
+    commands: Option<tokio::sync::mpsc::UnboundedSender<Outgoing>>,
+    /// Keys whose press this host consumed, so their release does not reach a page that
+    /// never saw the press.  The identity is the view plus the hardware code when there
+    /// is one, and the key's name otherwise -- the same rule the window uses.
+    consumed: Vec<ConsumedKey>,
+    /// Whether the next text event belongs to a key a command swallowed.  A character
+    /// key sends a key event and then its text; the page must get neither when the
+    /// character selected a command, and `g` is exactly that kind of key.
+    swallow_text: bool,
+}
+
+/// One key press this host consumed instead of forwarding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConsumedKey {
+    /// The view the press was addressed to.
+    view: ViewId,
+    /// The platform's hardware code, when the event carried one.
+    native_code: Option<u32>,
+    /// The key's name, the fallback identity when there is no code.
+    key: String,
 }
 
 impl Browser {
@@ -445,7 +473,7 @@ impl Browser {
 
     /// The body of the constructors: the engine, the window's sink and page surface, and
     /// the first state the window is shown before anything has happened.
-    fn with_sink(
+    pub(crate) fn with_sink(
         engine: Engines,
         sink: Option<Box<dyn Fn(WindowState)>>,
         pages: Option<PageSurface>,
@@ -461,6 +489,10 @@ impl Browser {
             next: 0,
             sink,
             pages,
+            router: None,
+            commands: None,
+            consumed: Vec::new(),
+            swallow_text: false,
         };
         browser.refresh_window();
         browser
@@ -520,16 +552,60 @@ impl Browser {
         &self.engine
     }
 
-    /// Forward one event the window's page area produced to the view it names.
+    /// Where a command the window routed goes when it is not the answer to a request.
     ///
-    /// This is invariant 3's fast path arriving from the window: the event names its
-    /// view, that view's engine takes it, and the core never sees it.  A view that is
-    /// gone is not an error a user should meet -- a click can be in flight when a view
-    /// closes -- so it is dropped in silence; an engine that refuses for another reason
-    /// is one sentence on stderr and the session carries on, because a page that cannot
-    /// take a key is a page, not a broken session.
+    /// The serving loop drains this beside the socket, so a key can run a command while
+    /// the core is waiting for an event.  A host with no window has no sender and no
+    /// keys to route; a test attaches a channel and reads what the window would have
+    /// sent.
+    pub fn set_command_sink(&mut self, commands: tokio::sync::mpsc::UnboundedSender<Outgoing>) {
+        self.commands = Some(commands);
+    }
+
+    /// Forward one event the window's page area produced to the view it names, or route
+    /// a key through the core's compiled grammar.
+    ///
+    /// Invariant 3's fast path is the default: an unbound key names its view, that
+    /// view's engine takes it, and the core never sees it.  A key the compiled keymap
+    /// binds is the other case (README.org, Section 5.4): the router names the command,
+    /// this method sends it to the core, and neither the key nor the text it would have
+    /// typed reaches the page.  A prefix is consumed the same way and kept by the router
+    /// until the next chord completes or abandons it.
+    ///
+    /// A view that is gone is not an error a user should meet -- a click can be in flight
+    /// when a view closes -- so it is dropped in silence; an engine that refuses for
+    /// another reason is one sentence on stderr and the session carries on, because a
+    /// page that cannot take a key is a page, not a broken session.
     pub fn input(&mut self, input: &PageInput) {
         let view = input.view();
+        // A consumed key's text is dropped whenever it arrives, including after the
+        // view went away: clearing the flag first means a destroyed view cannot leave
+        // it set to swallow an unrelated later text event.
+        if matches!(input.event(), PageEvent::Text(_)) && self.swallow_text {
+            self.swallow_text = false;
+            return;
+        }
+        // An event for a view this host no longer has lost the race with a destroy.
+        // It is dropped before routing, so a stale `g` cannot run a command for a
+        // page that is not there (the same silence the engine path promises).
+        if !self.views.iter().any(|open| open.id == view) {
+            return;
+        }
+        if let PageEvent::Key(event) = input.event() {
+            match event.state {
+                KeyState::Pressed => {
+                    self.swallow_text = false;
+                    if self.route_key(view, event) {
+                        return;
+                    }
+                }
+                KeyState::Released => {
+                    if self.release_consumed(view, event) {
+                        return;
+                    }
+                }
+            }
+        }
         let Some(open) = self.views.iter_mut().find(|open| open.id == view) else {
             return;
         };
@@ -626,6 +702,84 @@ impl Browser {
             // exists so that the match stays exhaustively checked.
             Engines::Absent { .. } => (Box::new(NoEngine), Box::new(NoEngine)),
         }
+    }
+
+    /// Route one key through the core's compiled grammar, and answer whether this host
+    /// consumed it instead of forwarding it.
+    ///
+    /// The router is asked with [`Focus::Engine`] because the chrome's prompt is not
+    /// live yet: every key in the window reaches the page area.  A chord the toolkit
+    /// spells in a way the grammar does not know is forwarded, which is invariant 3's
+    /// answer for an unbound key and the only safe answer for a key this crate cannot
+    /// name.
+    fn route_key(&mut self, view: ViewId, event: &KeyEvent) -> bool {
+        let Some(chord) = chord_of(event) else {
+            return false;
+        };
+        let Some(router) = self.router.as_mut() else {
+            return false;
+        };
+        match router.route(Focus::Engine, &chord) {
+            Route::Command { sequence, command } => {
+                self.consume(view, event);
+                if !event.repeat {
+                    self.send_command(&sequence, &command);
+                }
+                if key_produces_text(event) {
+                    self.swallow_text = true;
+                }
+                true
+            }
+            Route::Prefix { .. } => {
+                self.consume(view, event);
+                if key_produces_text(event) {
+                    self.swallow_text = true;
+                }
+                true
+            }
+            // The chrome's own grammar and the leader have no command path here yet;
+            // forwarding them keeps a key from disappearing until they do.
+            Route::Chrome | Route::Leader | Route::Engine => false,
+        }
+    }
+
+    /// Remember that `event` was consumed, so its release is dropped too.
+    fn consume(&mut self, view: ViewId, event: &KeyEvent) {
+        let key = ConsumedKey {
+            view,
+            native_code: event.native_code,
+            key: event.key.clone(),
+        };
+        if !self.consumed.contains(&key) {
+            self.consumed.push(key);
+        }
+    }
+
+    /// Drop a release for a press this host consumed, and answer whether it did.
+    fn release_consumed(&mut self, view: ViewId, event: &KeyEvent) -> bool {
+        let key = ConsumedKey {
+            view,
+            native_code: event.native_code,
+            key: event.key.clone(),
+        };
+        match self.consumed.iter().position(|held| *held == key) {
+            Some(index) => {
+                self.consumed.remove(index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Send the command a routed key named, when there is a serving loop to send it to.
+    fn send_command(&self, sequence: &str, command: &str) {
+        let Some(commands) = self.commands.as_ref() else {
+            return;
+        };
+        let _ = commands.send(Outgoing::new(
+            EventName::Command,
+            json!({ "command": command, "sequence": sequence }),
+        ));
     }
 
     /// Answer `view.command`: `navigate`, `reload` and `evaluate`, and the events each
@@ -822,16 +976,45 @@ impl Browser {
     /// new kind is a protocol change, not a convenience.
     pub fn apply_event(&mut self, name: EventName, payload: &Value) -> Result<(), ErrorBody> {
         match name {
+            EventName::KeymapChanged => self.set_keymap(payload),
             EventName::ViewShow => self.show(payload),
             EventName::ViewFocus => self.focus_view(payload),
             other => Err(refusal(
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show and its focus with view.focus, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, its focus with view.focus and its grammar with keymap.changed, and {other} is one the host reports"
                 ),
             )),
         }
+    }
+
+    /// Replace the routing grammar with the snapshot the core compiled.
+    ///
+    /// The whole router is replaced rather than patched: a prefix half-typed against
+    /// the old grammar has no meaning in the new one (Section 5.4).  A snapshot the
+    /// input crate refuses is a malformed event, because the two sides disagree about
+    /// the shape of a value the core owns.
+    fn set_keymap(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::KeymapChanged;
+        let text = serde_json::to_string(payload)
+            .map_err(|error| refusal(event, "keymap", format!("could not be read: {error}")))?;
+        let snapshot = Snapshot::from_json(&text).map_err(|error| {
+            refusal(
+                event,
+                "keymap",
+                format!("is not the compiled keymap the core sends: {error}"),
+            )
+        })?;
+        let router = Router::new(snapshot).map_err(|error| {
+            refusal(
+                event,
+                "keymap",
+                format!("is not a routing grammar: {error}"),
+            )
+        })?;
+        self.router = Some(router);
+        Ok(())
     }
 
     /// The rectangle the core has placed the named view at, or [`None`] when this host
@@ -1268,6 +1451,36 @@ fn text(object: &Value, field: &str, method: &str) -> Result<String, ErrorBody> 
         })
 }
 
+/// The routing grammar's chord for one page key event, or `None` when this crate does
+/// not know the key's spelling.
+///
+/// The event's modifiers are the toolkit's, and the chord's are the grammar's: Control,
+/// Meta and Shift are the three the core compiles, so Alt and the platform's Logo key
+/// both become Meta and an unknown name is left to the page rather than guessed at.
+fn chord_of(event: &KeyEvent) -> Option<Chord> {
+    let mut chord = Chord::new(Key::parse(&event.key).ok()?);
+    if event.modifiers.control {
+        chord = chord.with_control();
+    }
+    if event.modifiers.alt || event.modifiers.logo {
+        chord = chord.with_meta();
+    }
+    if event.modifiers.shift {
+        chord = chord.with_shift();
+    }
+    Some(chord)
+}
+
+/// Whether a key press will be followed by a text event this host must swallow when it
+/// consumes the press.  A character with no command modifier types text; a function key,
+/// an arrow and a Control chord do not.
+fn key_produces_text(event: &KeyEvent) -> bool {
+    event.key.chars().count() == 1
+        && !event.modifiers.control
+        && !event.modifiers.alt
+        && !event.modifiers.logo
+}
+
 /// The refusal an engine gave, as the protocol's error body.
 fn refused(handle: &str, error: &navigisto_view::EngineError) -> ErrorBody {
     ErrorBody::new(
@@ -1399,7 +1612,8 @@ mod tests {
     use navigisto_engine_mock::{Input, MockEngine, Received, Script};
     use navigisto_ipc::{ErrorKind, EventName};
     use navigisto_view::{
-        KeyEvent, LoadState, Point, PointerEvent, Rect, ScrollEvent, Size, ViewId, WheelEvent,
+        KeyEvent, LoadState, Modifiers, Point, PointerEvent, Rect, ScrollEvent, Size, ViewId,
+        WheelEvent,
     };
 
     use super::{Browser, Engines, window_rect};
@@ -1604,6 +1818,130 @@ mod tests {
             "the refusal says what reload does not take, got {:?}",
             refusal.message
         );
+    }
+
+    #[test]
+    fn the_compiled_keymap_routes_g_f5_and_c_x_c_c_to_the_core_and_not_the_page() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        assert_eq!(
+            browser.create().expect("the double attaches a view"),
+            json!({ "view": "v1" })
+        );
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": { "C-x C-c": "quit", "g": "reload", "F5": "reload" },
+                    "prefixes": ["C-x"],
+                    "passthrough": [],
+                    "leader": "ESC"
+                }),
+            )
+            .expect("a compiled keymap is applied");
+
+        for key in ["g", "F5"] {
+            browser.input(&PageInput::new(
+                ViewId::new(1),
+                PageEvent::Key(KeyEvent::pressed(key)),
+            ));
+            let event = routed.try_recv().expect("the key routed a command");
+            assert_eq!(event.name, EventName::Command);
+            assert_eq!(event.payload["command"], "reload");
+            assert_eq!(event.payload["sequence"], key);
+        }
+
+        // A prefix is held, not sent, and the key that completes it routes too: the
+        // window no longer owns `C-x C-c`, so quitting is one more compiled chord.
+        let control_key = KeyEvent::pressed("x").with_modifiers(Modifiers::NONE.with_control());
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_key)));
+        assert!(
+            routed.try_recv().is_err(),
+            "a half-typed prefix is not a command"
+        );
+        let cancel_key = KeyEvent::pressed("c").with_modifiers(Modifiers::NONE.with_control());
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(cancel_key)));
+        let quit = routed.try_recv().expect("C-x C-c routed quit");
+        assert_eq!(quit.payload["command"], "quit");
+        assert_eq!(quit.payload["sequence"], "C-x C-c");
+
+        assert!(
+            !control
+                .record()
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Received::Input { .. })),
+            "a bound key must not reach the page"
+        );
+
+        // A character key sends its text after the key event; a consumed `g` must
+        // swallow both, or the page would receive the command's letter as typing.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("g")),
+        ));
+        assert!(routed.try_recv().is_ok(), "g routed again");
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Text("g".to_owned()),
+        ));
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::released("g")),
+        ));
+        assert!(
+            !control
+                .record()
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Received::Input { .. })),
+            "neither the text nor the release of a consumed key reaches the page"
+        );
+
+        // A key for a view that has gone is dropped before it can route a command;
+        // a stale `g` is not a reload of whatever is left.  Its text is dropped too,
+        // and the flag does not leak into the next view's typing.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("g")),
+        ));
+        assert!(routed.try_recv().is_ok(), "the live g routed");
+        browser.input(&PageInput::new(
+            ViewId::new(99),
+            PageEvent::Text("g".to_owned()),
+        ));
+        browser.input(&PageInput::new(
+            ViewId::new(99),
+            PageEvent::Key(KeyEvent::pressed("g")),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "a key for a view that is gone must not run a command"
+        );
+
+        // An unbound key is still invariant 3's fast path: both the key and its text
+        // go to the engine without the core hearing about them.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("a")),
+        ));
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Text("a".to_owned()),
+        ));
+        let inputs = control
+            .record()
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry, Received::Input { .. }))
+            .count();
+        assert_eq!(inputs, 2, "an unbound key and its text both reach the page");
+        assert!(routed.try_recv().is_err(), "a, not g, is the page's key");
     }
 
     #[test]

@@ -112,18 +112,21 @@ pub const METHODS: &[&str] = &["view.create", "view.command", "view.destroy", "q
 
 /// Every event in the protocol, in the order the schema lists them.
 ///
-/// All five are coalescible, as the schema records per event: the sender may drop
-/// an undelivered one in favour of a newer one of the same kind for the same
-/// view, since only the latest title, URL, load state, rectangle or focus answer
-/// is meaningful.  Three travel host to core and two core to host
-/// ([`EventDirection`](crate::EventDirection)); an event name outside this list is
-/// a malformed message, not something a receiver is expected to skip.
+/// All but `command` are coalescible, as the schema records per event: the sender
+/// may drop an undelivered one in favour of a newer one of the same kind, since
+/// only the latest title, URL, load state, rectangle, focus answer or keymap is
+/// meaningful.  `command` is reliable because a dropped keystroke is a command the
+/// user gave and the core never ran.  Four travel host to core and three core to
+/// host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
     "view.title-changed",
     "view.url-changed",
+    "command",
     "view.show",
     "view.focus",
+    "keymap.changed",
 ];
 
 /// Why a request can fail, as the small closed vocabulary the core switches on.

@@ -62,6 +62,9 @@ navigisto-engine-chromium-cef = { path = "../engine-chromium-cef" }
 # The host is what decides which view is focused and what the mode line says, so
 # it is the host that builds the state; the crate draws it and nothing more.
 navigisto-chrome = { path = "../chrome" }
+# The compiled keymap's routing table.  The core compiles the grammar and the host
+# applies it without Scheme on the key path (README.org, Sections 5.1 and 5.4).
+navigisto-input = { path = "../input" }
 navigisto-ipc = { path = "../ipc" }
 # The CLI's report is composed from these rather than restated: the platform
 # crate owns the directories and services, and the view backends answer for

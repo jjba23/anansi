@@ -33,13 +33,19 @@ side by side.
 
 * valid-m1.jsonl
 
-The M1 conversation: the handshake, a =view.create=, a =view.command=
-=navigate= with the four events its load produces, a =view.command= =reload=
-with an empty =arguments= object and the three events its load produces, a
-=view.destroy= and a =quit=.
+The M1 conversation: the handshake, the =keymap.changed= event the core pushes
+before its first request, a =view.create=, a =view.command= =navigate= with the
+four events its load produces, a =command= event routing =g= to =reload=, a
+=view.command= =reload= with an empty =arguments= object and the three events its
+load produces, a =view.destroy= and a =quit=.
 
-The reload is the point of the file.  Its =arguments= is ={}= because the engine
-reloads the page the view is already on: a URL here would be a second,
+The keymap names both =g= and =F5= for =reload=, because the window has one live
+snapshot until a settings file selects a scheme.  The =command= event carries the
+sequence for a diagnostic and the command name the core runs; it is reliable, so
+unlike the view reports it may not be coalesced.
+
+The reload is the point of the command.  Its =arguments= is ={}= because the
+engine reloads the page the view is already on: a URL here would be a second,
 contradictory source of truth, and the load events carry the URL instead.  It
 also has no =view.url-changed= event, because a reload of a page that does not
 redirect is the same URL, not a new one.

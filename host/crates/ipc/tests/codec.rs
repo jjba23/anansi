@@ -191,19 +191,24 @@ fn the_codec_names_are_the_crates_constants() {
             Some(direction)
         );
     }
-    // The direction split is the contract M1-01 turns on: the three engine
-    // reports travel one way, the two layout statements the other.
+    // The direction split is the contract M1-01 turns on: the engine reports and a
+    // routed key travel one way, the layout, focus and keymap the other.
     assert_eq!(
         EventName::in_direction(EventDirection::HostToCore).collect::<Vec<_>>(),
         vec![
             EventName::ViewLoadChanged,
             EventName::ViewTitleChanged,
-            EventName::ViewUrlChanged
+            EventName::ViewUrlChanged,
+            EventName::Command
         ]
     );
     assert_eq!(
         EventName::in_direction(EventDirection::CoreToHost).collect::<Vec<_>>(),
-        vec![EventName::ViewShow, EventName::ViewFocus]
+        vec![
+            EventName::ViewShow,
+            EventName::ViewFocus,
+            EventName::KeymapChanged
+        ]
     );
     assert_eq!(Method::from_name("view.show"), None);
     assert_eq!(EventName::from_name("view.zoom-changed"), None);

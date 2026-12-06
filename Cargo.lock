@@ -1271,6 +1271,7 @@ dependencies = [
  "navigisto-chrome",
  "navigisto-engine-chromium-cef",
  "navigisto-engine-mock",
+ "navigisto-input",
  "navigisto-ipc",
  "navigisto-platform-linux",
  "navigisto-view",

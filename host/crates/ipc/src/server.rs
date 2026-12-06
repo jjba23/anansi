@@ -145,6 +145,28 @@ impl Server {
         let accepted = self.listener.accept(self.handshake_timeout).await?;
         accepted.serve_with_notifications(handler, on_event).await
     }
+
+    /// [`Server::serve_with_notifications`], plus the commands a window routed
+    /// between requests.
+    ///
+    /// The accepting half of
+    /// [`Accepted::serve_with_notifications_and_commands`]: a host that has nothing
+    /// to do between binding and accepting should not spell out the two steps.
+    pub async fn serve_with_notifications_and_commands<H, N>(
+        self,
+        handler: H,
+        on_event: N,
+        commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
+    ) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+        N: FnMut(EventName, Value) -> Result<(), ErrorBody>,
+    {
+        let accepted = self.listener.accept(self.handshake_timeout).await?;
+        accepted
+            .serve_with_notifications_and_commands(handler, on_event, commands)
+            .await
+    }
 }
 
 impl fmt::Debug for Server {
@@ -229,8 +251,39 @@ impl Accepted {
     /// is a fact the caller reports, not an I/O error.
     pub async fn serve_with_notifications<H, N>(
         self,
+        handler: H,
+        on_event: N,
+    ) -> Result<Served, ServeError>
+    where
+        H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
+        N: FnMut(EventName, Value) -> Result<(), ErrorBody>,
+    {
+        self.serve_with_notifications_and_commands(handler, on_event, None)
+            .await
+    }
+
+    /// Answer requests, act on core events, and deliver commands the host routed
+    /// between requests.
+    ///
+    /// This is [`Accepted::serve_with_notifications`] plus the other unsolicited
+    /// direction: a window's key router can decide a chord is the core's while the
+    /// core is waiting for an event, so the host sends that command without a request
+    /// to hang it on.  The receiver is drained beside the socket, and a command is
+    /// written as one event line before the loop waits again.
+    ///
+    /// `None` is a host with no window keys to route; it behaves exactly like
+    /// [`Accepted::serve_with_notifications`].  A receiver that closes is forgotten,
+    /// because a sender that is gone is a window that is gone, not a reason to spin.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Accepted::serve_with_notifications`], plus an I/O error writing
+    /// an unsolicited event.
+    pub async fn serve_with_notifications_and_commands<H, N>(
+        self,
         mut handler: H,
         mut on_event: N,
+        mut commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
     ) -> Result<Served, ServeError>
     where
         H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
@@ -242,7 +295,33 @@ impl Accepted {
         } = self;
 
         loop {
-            match connection.recv(Deadline::never()).await {
+            let next = tokio::select! {
+                received = connection.recv(Deadline::never()) => Next::Received(received),
+                command = async {
+                    match commands.as_mut() {
+                        Some(receiver) => receiver.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => Next::Command(command),
+            };
+            let received = match next {
+                Next::Command(Some(event)) => {
+                    connection
+                        .send(&Message::Event {
+                            name: event.name,
+                            payload: event.payload,
+                        })
+                        .await
+                        .map_err(ServeError::Io)?;
+                    continue;
+                }
+                Next::Command(None) => {
+                    commands = None;
+                    continue;
+                }
+                Next::Received(received) => received,
+            };
+            match received {
                 Ok(Message::Request { id, method, params }) => {
                     let mut events = Vec::new();
                     let answer = handler(&peer, method, params, &mut events);
@@ -320,6 +399,15 @@ impl Accepted {
             }
         }
     }
+}
+
+/// One thing the serving loop can act on: a line from the core, or a command the
+/// window routed while no request was in flight.
+enum Next {
+    /// The next line, or the error that ended the wait.
+    Received(Result<Message, RecvError>),
+    /// A routed command, or `None` when its sender has gone away.
+    Command(Option<Outgoing>),
 }
 
 /// One event a handler queues while it answers a request.

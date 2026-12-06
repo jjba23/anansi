@@ -108,14 +108,16 @@
       "enum": ["view.create", "view.command", "view.destroy", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed and view.url-changed to the core, and the core tells the host where a view is and whether it has focus with view.show and view.focus (README.org, Section 5.3). All five are coalescible for the same reason -- only the newest title, URL, load state, rectangle or focus answer is meaningful -- so a sender may replace an undelivered one for the same view. Reliable events, which may not be dropped, arrive with later milestones. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed and a routed command to the core, and the core tells the host where a view is, whether it has focus, and which compiled keymap to route with through view.show, view.focus and keymap.changed (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command is reliable, because a dropped keystroke is a command the user gave and the core never ran. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
         "view.title-changed",
         "view.url-changed",
+        "command",
         "view.show",
-        "view.focus"
+        "view.focus",
+        "keymap.changed"
       ]
     },
     "hello": {
@@ -256,8 +258,10 @@
         { "$ref": "#/$defs/events/view.load-changed" },
         { "$ref": "#/$defs/events/view.title-changed" },
         { "$ref": "#/$defs/events/view.url-changed" },
+        { "$ref": "#/$defs/events/command" },
         { "$ref": "#/$defs/events/view.show" },
-        { "$ref": "#/$defs/events/view.focus" }
+        { "$ref": "#/$defs/events/view.focus" },
+        { "$ref": "#/$defs/events/keymap.changed" }
       ]
     },
     "methods": {
@@ -389,7 +393,7 @@
       }
     },
     "events": {
-      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports, \"core-to-host\" for the layout and focus the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind for the same view, because only the newest value is meaningful. All five v0 events are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle. A test asserts that these keys are exactly navigisto_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
+      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command is reliable because a dropped keystroke is a command the user gave and the core never ran. A test asserts that these keys are exactly navigisto_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
       "view.load-changed": {
         "description": "The load state of a view changed. Coalescible: the host may drop an undelivered one for the same view when a newer one is ready, since only the latest state is meaningful and the walking skeleton's mode line shows exactly one. \"started\" arrives when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when it gave up; the event repeats the URL so that a core applying coalesced states out of order still knows which load it is looking at.",
         "direction": "host-to-core",
@@ -434,6 +438,26 @@
           "url": { "$ref": "#/$defs/url" }
         }
       },
+      "command": {
+        "description": "The host routed a key through the core's compiled keymap and the key is the core's, not the page's. The command name is one the snapshot bound and the sequence is the complete canonical sequence the user typed, carried for diagnostics and for the core's refusal sentence. Reliable and not coalescible: a command may not be coalesced or dropped, because dropping it loses a keystroke the user gave; the host sends it with no id and the core answers through whatever requests the command makes -- reload's view.command, quit's quit, or a split's view.create and view.show. A name the core does not know is refused there by name, because the snapshot may be older than the command registry after a redefinition.",
+        "direction": "host-to-core",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "command"],
+        "properties": {
+          "event": { "const": "command" },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The command name the compiled keymap bound, for example \"reload\"."
+          },
+          "sequence": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The complete canonical sequence that selected the command, for example \"g\" or \"C-x C-f\". Optional because it is diagnostic: the command name is what the core runs."
+          }
+        }
+      },
       "view.show": {
         "description": "Tell the host where one view sits in its window: the core has laid out a frame and this is one leaf of it (README.org, Section 4.2, M1-01). Sent by the core, applied by the host to whichever display backend it chose; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
         "direction": "core-to-host",
@@ -444,6 +468,41 @@
           "event": { "const": "view.show" },
           "view": { "$ref": "#/$defs/viewId" },
           "rect": { "$ref": "#/$defs/viewRect" }
+        }
+      },
+      "keymap.changed": {
+        "description": "The core compiled a keymap and the host must route with it. The payload is the snapshot's five fields at the top level -- mode, bindings, prefixes, passthrough and leader -- and the host replaces its router wholesale, because a prefix half-typed against the old grammar has no meaning in the new one. Coalescible: only the newest compiled map is worth routing with, so an undelivered older one may be dropped. Sent once when the session starts and again whenever the grammar changes.",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "mode", "bindings", "prefixes", "passthrough", "leader"],
+        "properties": {
+          "event": { "const": "keymap.changed" },
+          "mode": {
+            "type": "string",
+            "enum": ["insert", "normal", "passthrough"],
+            "description": "The engine mode the bindings apply in."
+          },
+          "bindings": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "minLength": 1 },
+            "description": "Canonical sequence to command name, as the core compiled them."
+          },
+          "prefixes": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "The sequences that are half-typed grammar."
+          },
+          "passthrough": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "The chords the page keeps whatever the mode says."
+          },
+          "leader": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The one chord the core receives in every engine mode."
+          }
         }
       },
       "view.focus": {

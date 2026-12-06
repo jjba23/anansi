@@ -73,8 +73,10 @@ control plane.
   the focused pane when the pointer has never entered one. Click-to-focus in the
   core is not built: a click focuses a field *inside* Chromium, while the pane that
   gets the keys is still the one the core chose.
-- **The key grammar runs first, and only unbound keys reach the page.** The window's
-  compiled recogniser sees `C-x C-c` (quit) and the prefixes before anything else;
+- **The key grammar runs first, and only unbound keys reach the page.** *(Superseded
+  for keys by ADR-048: the window's private recogniser was removed and the host routes
+  the core's compiled keymap; the naming, repeat and release rules below still hold.)*
+  The window's compiled recogniser sees `C-x C-c` (quit) and the prefixes before anything else;
   a forwarded key is one the recogniser did not claim. Named keys map to the
   contract's names (`Return`, `Tab`, `Backspace`, `Escape`, `Delete`, the arrows,
   `Home`, `End`, `PageUp`, `PageDown`, the modifiers, `F1` through `F24`); every

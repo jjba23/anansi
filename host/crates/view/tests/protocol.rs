@@ -58,12 +58,14 @@ fn schema_enum(pointer: &str) -> Vec<String> {
 
 #[test]
 fn the_event_name_constants_are_the_protocols_host_to_core_events() {
-    // The protocol also carries two core-to-host events (view.show, view.focus);
-    // this crate produces engine reports, so its mirror is the host-to-core half
-    // of the table, not the whole of it.
+    // The protocol also carries core-to-host events (view.show, view.focus,
+    // keymap.changed), and a host-to-core `command` that is a routed key rather
+    // than an engine report.  This crate produces the `view.*` reports, so its
+    // mirror is the `view.*` half of the host-to-core table, not all of it.
     let host_to_core: Vec<&str> =
         navigisto_ipc::EventName::in_direction(navigisto_ipc::EventDirection::HostToCore)
             .map(navigisto_ipc::EventName::as_str)
+            .filter(|name| name.starts_with("view."))
             .collect();
     assert_eq!(
         EVENT_NAMES.as_slice(),

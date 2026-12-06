@@ -138,11 +138,13 @@ impl fmt::Display for Method {
 
 /// An event in the protocol, in either direction.
 ///
-/// Every event is coalescible, which is a property of the event, not of this
+/// Most events are coalescible, which is a property of the event, not of this
 /// enum: the schema states it per event so that whoever drops an undelivered one
-/// can justify it.  The codec itself never coalesces anything, and it does not
-/// enforce the direction on decode -- that belongs to the side that received the
-/// line, which knows which direction it is (`EventName::direction`).
+/// can justify it.  `Command` is reliable and may not be dropped: a keystroke the
+/// user gave is not superseded by a later one.  The codec itself never coalesces
+/// anything, and it does not enforce the direction on decode -- that belongs to
+/// the side that received the line, which knows which direction it is
+/// (`EventName::direction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EventName {
     /// `view.load-changed`: a view started, finished or failed a load.
@@ -151,10 +153,14 @@ pub enum EventName {
     ViewTitleChanged,
     /// `view.url-changed`: the view's current URL moved, without a load.
     ViewUrlChanged,
+    /// `command`: the host routed a key and the core must run the command.
+    Command,
     /// `view.show`: the core placed or resized a view in its window.
     ViewShow,
     /// `view.focus`: the core moved focus to or away from a view.
     ViewFocus,
+    /// `keymap.changed`: the core compiled a keymap for the host to route with.
+    KeymapChanged,
 }
 
 /// Which way an event travels.
@@ -201,12 +207,14 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
+        Self::Command,
         Self::ViewShow,
         Self::ViewFocus,
+        Self::KeymapChanged,
     ];
 
     /// The event's name on the wire, exactly as the schema spells it.
@@ -216,8 +224,10 @@ impl EventName {
             Self::ViewLoadChanged => "view.load-changed",
             Self::ViewTitleChanged => "view.title-changed",
             Self::ViewUrlChanged => "view.url-changed",
+            Self::Command => "command",
             Self::ViewShow => "view.show",
             Self::ViewFocus => "view.focus",
+            Self::KeymapChanged => "keymap.changed",
         }
     }
 
@@ -225,10 +235,11 @@ impl EventName {
     #[must_use]
     pub const fn direction(self) -> EventDirection {
         match self {
-            Self::ViewLoadChanged | Self::ViewTitleChanged | Self::ViewUrlChanged => {
-                EventDirection::HostToCore
-            }
-            Self::ViewShow | Self::ViewFocus => EventDirection::CoreToHost,
+            Self::ViewLoadChanged
+            | Self::ViewTitleChanged
+            | Self::ViewUrlChanged
+            | Self::Command => EventDirection::HostToCore,
+            Self::ViewShow | Self::ViewFocus | Self::KeymapChanged => EventDirection::CoreToHost,
         }
     }
 

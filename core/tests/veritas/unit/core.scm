@@ -53,6 +53,12 @@
 (define %window-variable
   "NAVIGISTO_WINDOW")
 
+;; The name the launcher sets the first URL in.  A core with no URL is a browser
+;; waiting for its user and sends no view.create, so a fixture that serves a page
+;; has to name one.
+(define %open-url-variable
+  "NAVIGISTO_OPEN_URL")
+
 ;; A token of the shape the launcher mints: 64 lowercase hex characters.
 (define %token
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
@@ -94,6 +100,17 @@
      (lambda ()
        (set-unless-false %socket-variable socket-before)
        (set-unless-false %token-variable token-before)))))
+
+;; Call THUNK with NAVIGISTO_OPEN_URL set to a page, and put the environment back
+;; afterwards.  The core opens it through the same command registry a key uses.
+(define (with-open-url thunk)
+  (let ((before (getenv %open-url-variable)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (setenv %open-url-variable "https://example.org/")
+       (thunk))
+     (lambda () (set-unless-false %open-url-variable before)))))
 
 ;; Call THUNK with NAVIGISTO_WINDOW set to "1", and put the environment back
 ;; afterwards.  It is the one variable that tells this core a user is at a window,
@@ -248,6 +265,72 @@
             [else (loop)])))))
   (close-port port))
 
+;; What the keyboard host below saw: the keymap the core pushed and whether the
+;; `g' it routed reached the core as a reload request.  The host runs on its own
+;; thread, and these two variables are how the test reads its observations without
+;; a second fixture protocol.
+(define %keymap #f)
+(define %reloaded? #f)
+
+;; A host that records the keymap the core pushes, serves one page, and then routes
+;; the `g' a window's router would send.  It proves both directions of M1-04's
+;; live path: the core gives the host the grammar, and the host gives the core the
+;; command a key selected, which the core runs as its own `view.command reload`.
+(define (host-with-a-keyboard port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" "https://example.org/"))))
+  ;; The first line after the handshake is the keymap, before any request: a
+  ;; window that has a page to show already has a grammar to route its keys.
+  (set! %keymap (read-message port))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop)]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command")))
+               (answer message '())
+               (cond
+                 [(equal? command "navigate")
+                  (page-finished)
+                  ;; The chord `g' is the emacs reload binding; the host sends the
+                  ;; command name, not the key, because that is what the snapshot
+                  ;; compiled.
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "reload")
+                                            (cons "sequence" "g")))
+                  (loop)]
+                 [(equal? command "reload")
+                  (set! %reloaded? #t)
+                  (page-finished)
+                  ;; The second routed key is the window's quit chord.  The core runs
+                  ;; it through the same command path as reload and sends the `quit'
+                  ;; request; the host answers it and closes, which is the clean end.
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "quit")
+                                            (cons "sequence" "C-x C-c")))
+                  (loop)]
+                 [else (loop)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (close-port port)]
+            [else (loop)])))))
+  (close-port port))
+
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
 ;; the path, and clean up whatever THUNK did.  The thread is not joined: every
 ;; host here ends when the core closes the connection, and a join would be a
@@ -373,7 +456,9 @@
                                             (with-environment
                                              path
                                              %token
-                                             (lambda () (with-window run-main)))))))
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -393,7 +478,10 @@
       (let* ((run (call-with-host host-with-a-page
                                   (lambda (path)
                                     (run-on path
-                                            (with-environment path %token run-main)))))
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda () (with-open-url run-main)))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -401,6 +489,44 @@
           #:name "the exit code is zero")
         (assert-true (and (string-contains out "the page settled, so the demo quits") #t)
           #:name "a session with no window still ends when the page settles")))
+    (test "the core pushes a keymap and runs the commands the host routed"
+      ;; M1-04's live path, at the real socket: the core sends keymap.changed
+      ;; before its first request, then host-routed `g' and `C-x C-c' arrive as
+      ;; `command' and the core turns them into its own reload and quit requests.
+      (set! %keymap #f)
+      (set! %reloaded? #f)
+      (let* ((run (call-with-host host-with-a-keyboard
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout"))
+             (bindings (and %keymap (assoc-ref %keymap "bindings"))))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the routed command")
+        (assert-true (and (list? %keymap) #t)
+          #:name "the host received a keymap before the first request")
+        (assert-equal #:expect "normal"
+          #:got (and %keymap (assoc-ref %keymap "mode"))
+          #:name "the pushed snapshot names the mode its bindings apply in")
+        (assert-equal #:expect "reload"
+          #:got (and bindings (assoc-ref bindings "g"))
+          #:name "the emacs reload key is in the snapshot the host routes")
+        (assert-equal #:expect "reload"
+          #:got (and bindings (assoc-ref bindings "F5"))
+          #:name "the CUA reload key is in the same snapshot")
+        (assert-true (and %reloaded? #t)
+          #:name "the routed command became the core's own view.command reload")
+        (assert-true (and (string-contains out "command reload") #t)
+          #:name "the core reports the reload command it was given")
+        (assert-true (and (string-contains out "command quit") #t)
+          #:name "the core reports the quit command it was given")))
     (test "a host that closes the socket ends the core cleanly"
       (let* ((run (hang-up-run))
              (code (assoc-ref run "code")))

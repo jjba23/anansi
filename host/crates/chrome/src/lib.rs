@@ -29,13 +29,13 @@
 //!    [`render_count`](Chrome::render_count) makes that property observable, which is what
 //!    M0-08's "done when" asks for.
 //!
-//! [`chord`] is the fourth thing and it is deliberately tiny: the `C-x C-c` sequence of
-//! M0-08, recognised as a *pure* function over a two-state machine.  It produces a
-//! [`ChromeCommand`] and nothing else -- it does not quit, does not call a core, and does
-//! not know what a command is.  [`window`] is the fifth: the one top-level window, a page
-//! area that composites the frame the core laid out, and the bar at its bottom.  It
-//! answers [`ChromeCommand::Quit`] by closing itself and telling its host, which is the
-//! end of the session from the window's side.  [`page`] is what the page area reads: the
+//! [`window`] is the fourth thing: the one top-level window, a page area that composites
+//! the frame the core laid out, and the bar at its bottom.  It has no keyboard grammar of
+//! its own once a page is focused: every key reaches the host, whose compiled keymap
+//! routes it, and `C-x C-c` is the core's `quit` like every other binding (ADR-048).
+//! The one exception is an empty window, where there is no view to address and `C-x C-c`
+//! closes it locally so a session with no page can still end.  [`page`] is what the page area
+//! reads: the
 //! engine's frames, written by the host into one file per view, which the window imports
 //! into cairo surfaces and draws into the panes (ADR-044).  [`page_input`] is what the
 //! page area writes: the pointer, wheel, keys and text the window saw, each addressed to
@@ -47,8 +47,9 @@
 //!
 //! Section 3.4 names the whole chrome tree: rows of text and spans, mode lines, the echo
 //! area, *the prompt list, hint badges, and the tab strip in any of its four layouts,
-//! including group headers, tree indentation and collapse triangles*.  M0-08 is the mode
-//! line, the echo line and `C-x C-c`, and this crate models exactly that.  The rest is
+//! including group headers, tree indentation and collapse triangles*.  This crate models
+//! the mode line, the echo line and the page area; keys are the host's compiled map,
+//! not a chrome grammar (ADR-048).  The rest is
 //! absent rather than sketched, because a shape guessed now would be a shape the task
 //! that owns it has to break:
 //!
@@ -66,8 +67,8 @@
 //! *No browser policy.*  README.org, Section 5.1 says the chrome modules "must never draw
 //! page content, or decide which tab is current".  There is no buffer, tab, mode,
 //! command, history, prompt or engine type here, no engine call, no Guile, no HTML, CSS
-//! or pixel handling, no network, and no file I/O.  The one thing that could look like
-//! policy -- the `C-x C-c` recogniser -- returns a value and stops.
+//! or pixel handling, no network, and no file I/O.  Even a key is translated, not
+//! interpreted: the host decides whether it is a command or the page's.
 //!
 //! *No OS conditional, no `unsafe`.*  Portability is structural (invariant 12) and
 //! `chrome-*` is not on the portability lint's allow-list, so this crate must not contain
@@ -110,7 +111,6 @@
 
 pub mod backend;
 pub mod capabilities;
-pub mod chord;
 pub mod headless;
 mod inbox;
 mod input;
@@ -125,7 +125,6 @@ pub mod window;
 
 pub use backend::{ChromeBackend, ChromeError};
 pub use capabilities::{ChromeCapabilities, ChromeCapability};
-pub use chord::{ChordRecogniser, ChromeCommand, KeyChord};
 pub use headless::HeadlessChrome;
 pub use native::NativeChrome;
 pub use page::{PageFrame, PageSurface};
