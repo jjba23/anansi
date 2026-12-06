@@ -46,6 +46,7 @@ fn every_envelope_round_trips_and_is_schema_valid() {
         },
         Message::HelloAck {
             protocol: PROTOCOL_VERSION,
+            engine: Some("mock".to_owned()),
         },
         Message::Request {
             id: 41,
@@ -127,8 +128,18 @@ fn the_envelope_keys_are_written_in_schema_order() {
     // A transcript that reads in the schema's order is one a reader can compare
     // with the schema, so the order is asserted rather than left to serde.
     assert_eq!(
-        encode(&Message::HelloAck { protocol: 1 }),
+        encode(&Message::HelloAck {
+            protocol: 1,
+            engine: None
+        }),
         r#"{"hello-ack":{"protocol":1}}"#
+    );
+    assert_eq!(
+        encode(&Message::HelloAck {
+            protocol: 1,
+            engine: Some("mock".to_owned())
+        }),
+        r#"{"hello-ack":{"protocol":1,"engine":"mock"}}"#
     );
     assert_eq!(
         encode(&Message::Request {

@@ -389,10 +389,16 @@ pub enum Message {
         /// The launcher's random token, echoed byte for byte.
         token: String,
     },
-    /// The host's answer to [`Message::Hello`]: the version it agreed to.
+    /// The host's answer to [`Message::Hello`]: the version it agreed to and, when
+    /// it drives one, the engine it can attach views from.
     HelloAck {
         /// The protocol version both sides will speak from here on.
         protocol: u32,
+        /// The engine adapter this host drives, named as the schema's `$defs.engine`
+        /// names it.  It is optional so that a host with no engine, or a peer written
+        /// before the field existed, can still complete the handshake; a core that
+        /// does not read it keeps its own default.
+        engine: Option<String>,
     },
     /// A request: one named method, its named parameters, and an id to answer.
     Request {
@@ -562,9 +568,13 @@ pub fn encode(message: &Message) -> String {
             line.push_str(&quoted(token));
             line.push_str("}}");
         }
-        Message::HelloAck { protocol } => {
+        Message::HelloAck { protocol, engine } => {
             line.push_str("{\"hello-ack\":{\"protocol\":");
             line.push_str(&protocol.to_string());
+            if let Some(engine) = engine {
+                line.push_str(",\"engine\":");
+                line.push_str(&quoted(engine));
+            }
             line.push_str("}}");
         }
         Message::Request { id, method, params } => {
@@ -666,8 +676,13 @@ pub fn decode_line(line: &str) -> Result<Message, DecodeError> {
             .get("hello-ack")
             .and_then(Value::as_object)
             .ok_or_else(|| DecodeError::malformed("\"hello-ack\" must be an object"))?;
+        let engine = match ack.get("engine") {
+            Some(value) => Some(text(Some(value), "hello-ack.engine")?),
+            None => None,
+        };
         return Ok(Message::HelloAck {
             protocol: protocol(ack.get("protocol"))?,
+            engine,
         });
     }
 

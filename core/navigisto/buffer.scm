@@ -21,9 +21,12 @@
 ;;   load state  `unloaded', `started', `finished' or `failed' -- four symbols,
 ;;               three of which the protocol spells as strings, and the
 ;;               translation between the two happens where a message is built;
-;;   engine      the engine's name, `"chromium"' for the one engine M0 has.  It
-;;               is a slot and not a branch: adding an engine adds an adapter and
-;;               a capability table, never a condition here (Section 3.2);
+;;   engine      the engine's name, `"chromium"' for the one required engine.
+;;               It is a slot and not a branch: adding an engine adds an adapter and
+;;               a capability table, never a condition here (Section 3.2).  The
+;;               session switches it with `set-buffer-engine!' when the user runs
+;;               `switch-engine' (M1-05), and the rest of the buffer -- URL, title,
+;;               load state, variables and view -- is left exactly as it was;
 ;;   variables   an alist of buffer-local variables, empty to start with.  Modes
 ;;               are what will use them (M1), so this module only carries them;
 ;;   visit       the cursor into the visit tree, *reserved and unused*: the tree
@@ -65,6 +68,7 @@
   #:declarative? #t
   #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-1)
+  #:use-module ((navigisto engines) #:select (engine-names engine-name?))
   #:export (mint-buffer-id
             make-buffer
             buffer?
@@ -80,6 +84,7 @@
             set-buffer-url!
             set-buffer-title!
             set-buffer-load-state!
+            set-buffer-engine!
             set-buffer-variables!
             set-buffer-page!))
 
@@ -142,7 +147,7 @@ does own the counter -- is the one place that decides which id comes next.
   (url %buffer-url %set-buffer-url!)
   (title %buffer-title %set-buffer-title!)
   (load-state %buffer-load-state %set-buffer-load-state!)
-  (engine %buffer-engine)
+  (engine %buffer-engine %set-buffer-engine!)
   (variables %buffer-variables %set-buffer-variables!)
   (visit-cursor %buffer-visit-cursor)
   (page %buffer-page %set-buffer-page!)
@@ -167,10 +172,14 @@ does own the counter -- is the one place that decides which id comes next.
             %load-states))
   value)
 
+;; The vocabulary lives in `(navigisto engines)' because the transport and the
+;; command kind ask the same question; this record only decides when a name may
+;; be stored.
 (define (check-engine procedure value)
-  (unless (and (string? value) (> (string-length value) 0))
+  (unless (engine-name? value)
     (refuse procedure
-            "a buffer's engine is a name such as \"chromium\", not ~s"
+            "a buffer's engine is one of ~s, not ~s"
+            engine-names
             value))
   value)
 
@@ -194,9 +203,9 @@ owns.
 
 The rest default to a buffer that has been asked for nothing: no URL, no title,
 the load state @code{unloaded}, the engine @code{\"chromium\"} and no variables.
-@var{url} and @var{title} are strings or @code{#f}, @var{engine} is a non-empty
-string (never a branch in the core: M0 has one engine and M1-05 is the task that
-switches it), and @var{variables} is an alist.
+@var{url} and @var{title} are strings or @code{#f}, @var{engine} is one of the
+protocol's engine names (never a branch in the core: `switch-engine' changes the
+slot, no code asks which engine it holds), and @var{variables} is an alist.
 
 There is no keyword for an engine view: since M1-01 the handle belongs to the
 pane that shows this buffer (@code{window-view}), because one buffer may be shown
@@ -270,9 +279,10 @@ other three are the protocol's @code{$defs.loadState}.  The state says what the
 (define (buffer-engine buffer)
   "Return the name of the engine that renders @var{buffer}, as a string.
 
-@code{\"chromium\"} is the engine M0 has.  The name is data, not a decision: no
-code in the core branches on the result (Section 3.2), and an engine is added by
-adding an adapter and a capability table."
+@code{\"chromium\"} was the only engine M0 had; M1-05 makes the slot switchable,
+and the name is still data and not a decision: no code in the core branches on
+the result (Section 3.2).  An engine is added by adding an adapter and a
+capability table."
   (%buffer-engine buffer))
 
 (define (buffer-variables buffer)
@@ -339,6 +349,21 @@ its title, which is different from one whose title is the empty string."
 no one knows how to draw or test."
   (check-load-state 'set-buffer-load-state! state)
   (%set-buffer-load-state! buffer state)
+  buffer)
+
+(define (set-buffer-engine! buffer engine)
+  "Set @var{buffer}'s engine to the protocol's engine name @var{engine}, and return it.
+
+The caller is `switch-engine' (M1-05), which changes this slot only after every
+pane has a view from the new engine, and changes the panes' handles in the same
+commit: a buffer that named an engine while its panes still showed the old one
+would make the mode line lie.  The other slots
+are untouched -- the URL, title, load state, variables and page are what
+switching engines is required to keep -- and the pane's view handle is the
+session's to replace, because a view belongs to a pane and not to this record
+(M1-01)."
+  (check-engine 'set-buffer-engine! engine)
+  (%set-buffer-engine! buffer engine)
   buffer)
 
 (define (set-buffer-variables! buffer variables)

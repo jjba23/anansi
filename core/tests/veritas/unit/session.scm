@@ -60,6 +60,7 @@
   #:use-module (navigisto command)
   #:use-module (navigisto keys)
   #:use-module (navigisto session)
+  #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 threads)
@@ -120,6 +121,16 @@
 ;; `scm-error' throws a format string and its arguments, so the sentence a user
 ;; reads is what the properties match against.
 (define (refusal-message thunk)
+  (catch 'command-error
+         (lambda () (thunk) #f)
+         (lambda (key subr message arguments data)
+           (apply format #f message arguments))))
+
+;; The sentence of the `command-error' THUNK raised, in the same shape as
+;; `refusal-message', but returning `#f' rather than raising when it did not.
+;; A host refusal a command rolled back is this key, not the transport's
+;; `ipc-error': the host is alive, the command is what failed.
+(define (caught-command thunk)
   (catch 'command-error
          (lambda () (thunk) #f)
          (lambda (key subr message arguments data)
@@ -237,6 +248,94 @@
           (write-message port (answer-for message)))
         (loop)))))
 
+;; A host that drives the mock and answers every `view.create` for it, but can
+;; attach only *one* chromium view before refusing the engine by name.  The
+;; single success is what makes the cleanup path testable: a switch of two panes
+;; creates the first new view, is refused on the second, and has to destroy the
+;; one it created without touching either pane.
+(define (make-refusing-host)
+  (vector 0 0))
+
+(define (refusing-answer request host)
+  (let* ((id (assoc-ref request "id"))
+         (method (assoc-ref request "method"))
+         (parameters (assoc-ref request "params")))
+    (if (and (equal? "view.create" method)
+          (equal? "chromium" (and (list? parameters)
+                               (assoc-ref parameters "engine"))))
+      (if (= 0 (vector-ref host 1))
+        (begin
+          (vector-set! host 1 1)
+          (let ((number (+ 1 (vector-ref host 0))))
+            (vector-set! host 0 number)
+            (list (cons "id" id)
+                  (cons "ok" #t)
+                  (cons "value" (list (cons "view" (format #f "v~a" number)))))))
+        (list (cons "id" id)
+              (cons "ok" #f)
+              (cons "error" (list (cons "kind" "capability-missing")
+                                  (cons "message"
+                                        (string-append
+                                         "this host drives the mock engine and "
+                                         "cannot attach a chromium view"))
+                                  (cons "reason" "chromium")))))
+      (if (equal? "view.create" method)
+        (let ((number (+ 1 (vector-ref host 0))))
+          (vector-set! host 0 number)
+          (list (cons "id" id)
+                (cons "ok" #t)
+                (cons "value" (list (cons "view" (format #f "v~a" number))))))
+        (list (cons "id" id) (cons "ok" #t) (cons "value" '()))))))
+
+(define (serve-refusing-browser port log)
+  (let ((host (make-refusing-host)))
+    (let loop ()
+      (let ((message (read-message port)))
+        (when message
+          (log! log message)
+          (when (assoc "method" message)
+            (write-message port (refusing-answer message host)))
+          (loop))))))
+
+;; A host that creates views but refuses the navigate that follows.  It is the
+;; failure after the create phase, where the switch must put the old views back
+;; instead of leaving a half-shown page.
+(define (navigate-refusing-answer request host)
+  (let* ((id (assoc-ref request "id"))
+         (method (assoc-ref request "method"))
+         (parameters (assoc-ref request "params")))
+    (cond
+      [(and (equal? "view.command" method)
+         (vector-ref host 1)
+         (equal? "navigate" (and (list? parameters)
+                              (assoc-ref parameters "command"))))
+       (list (cons "id" id)
+             (cons "ok" #f)
+             (cons "error" (list (cons "kind" "capability-missing")
+                                 (cons "message" "this host cannot navigate a view")
+                                 (cons "reason" "navigate"))))]
+      [(equal? "view.create" method)
+       ;; The switch asks for the mock; from then on a navigate is refused.
+       (when (equal? "mock" (and (list? parameters)
+                              (assoc-ref parameters "engine")))
+         (vector-set! host 1 #t))
+       (let ((number (+ 1 (vector-ref host 0))))
+         (vector-set! host 0 number)
+         (list (cons "id" id)
+               (cons "ok" #t)
+               (cons "value" (list (cons "view" (format #f "v~a" number))))))]
+      [else (list (cons "id" id) (cons "ok" #t) (cons "value" '()))])))
+
+(define (serve-navigate-refusing-browser port log)
+  (let ((host (vector 0 #f)))
+    (let loop ()
+      (let ((message (read-message port)))
+        (when message
+          (log! log message)
+          (when (assoc "method" message)
+            (write-message port (navigate-refusing-answer message host)))
+          (loop))))))
+
 ;; Answer hello with hello-ack, then hand the connection to SERVE.  The token
 ;; check is the host's, in the same place the host does it: before the ack, so a
 ;; rejected handshake is a closed socket rather than an error response.
@@ -311,12 +410,13 @@
 ;; host access -- `(navigisto session)' does not import the transport, so that the
 ;; stable API can be loaded without a socket -- and handing over the real ones is
 ;; what makes the transcript below a transcript.
-(define (session-over connection)
+(define* (session-over connection #:key (engine "chromium"))
   (make-session
    #:request (lambda (method parameters)
                (ipc-request connection method parameters #:timeout %generous))
    #:send (lambda (message) (ipc-send connection message))
-   #:close (lambda () (ipc-close connection))))
+   #:close (lambda () (ipc-close connection))
+   #:engine engine))
 
 ;; A session whose host never answers and never closes: for the properties that
 ;; are about dispatch and refusal and never send anything.  It has no `#:send'
@@ -460,6 +560,23 @@
                 #:close (lambda () #t)
                 #:send (conversation-send conversation)))
 
+;; A session over the same scripted host, but one request is refused with a
+;; `capability-missing' the way a real host refuses a capability.  The transport
+;; value is built here rather than through a socket because these properties are
+;; about what the command does with a refusal, not about how it arrives.
+(define (refusing-session conversation refuse?)
+  (let ((request (conversation-request conversation)))
+    (make-session
+     #:request (lambda (method parameters)
+                 (if (refuse? method parameters)
+                   (throw 'ipc-error
+                          (make-ipc-error 'capability-missing
+                                          "this host refuses the request"
+                                          "test"))
+                   (request method parameters)))
+     #:close (lambda () #t)
+     #:send (conversation-send conversation))))
+
 ;; Press a key the way the browser does: the emacs keymap says which command a
 ;; sequence runs and the session dispatches it by name.  A binding that named a
 ;; command nobody registered fails here, and calling the command procedure directly
@@ -581,6 +698,72 @@
                   (cons "arguments" (assoc-ref params "arguments"))
                   (cons "url" (buffer-url opened))
                   (cons "load-state" (buffer-load-state opened))))))))))
+
+;; The switch an engine the host cannot attach: open a page on the mock, split
+;; it, then ask for chromium.  The host attaches one chromium view and refuses
+;; the second, so the scenario proves both halves of the refusal: the buffer and
+;; its two views are untouched, and the view the host did create is destroyed
+;; instead of being leaked.
+(define (switch-refusal-run)
+  (call-with-host
+   serve-refusing-browser
+   (lambda (path log)
+     (call-with-connection
+      path
+      (lambda (connection)
+        (let* ((session (session-over connection #:engine "mock"))
+               (keymap (key-scheme 'emacs)))
+          (session-dispatch session 'open-url (list %url))
+          (press session keymap "C-x 2")
+          (let* ((buffer (session-buffer session))
+                 (views (map window-view (frame-windows (session-frame session))))
+                 (before-requests (length (logged-requests log)))
+                 (before-events (length (logged-events log)))
+                 (failure (caught-command
+                           (lambda ()
+                             (session-dispatch session 'switch-engine
+                                               (list "chromium"))))))
+            (list (cons "failure" failure)
+                  (cons "buffer" (eq? buffer (session-buffer session)))
+                  (cons "buffer-id" (buffer-id buffer))
+                  (cons "buffer-url" (buffer-url buffer))
+                  (cons "buffer-engine" (buffer-engine buffer))
+                  (cons "buffer-load-state" (buffer-load-state buffer))
+                  (cons "views" views)
+                  (cons "windows" (map window-view (frame-windows (session-frame session))))
+                  (cons "requests"
+                        (list-tail (logged-requests log) before-requests))
+                  ;; The switch itself sends no event; the split's own events may
+                  ;; still be in flight when the host logs the last request, so the
+                  ;; count is not the claim.  No event may name a *new* view.
+                  (cons "new-events"
+                        (filter (lambda (message)
+                                  (member (assoc-ref message "view") '("v3")))
+                                (list-tail (logged-events log) before-events)))))))))))
+
+;; The same two-pane switch, but the host accepts every create and refuses the
+;; first navigate.  The switch has already placed the new views by then, so the
+;; rollback is what this fixture reads: the buffer and its panes must be exactly
+;; what they were, and the new views must be gone.
+(define (navigate-refusal-run)
+  (call-with-host
+   serve-navigate-refusing-browser
+   (lambda (path log)
+     (call-with-connection
+      path
+      (lambda (connection)
+        (let* ((session (session-over connection))
+               (opened (session-dispatch session 'open-url (list %url)))
+               (before (length (logged-requests log)))
+               (failure (caught-command
+                         (lambda ()
+                           (session-dispatch session 'switch-engine (list "mock"))))))
+          (list (cons "failure" failure)
+                (cons "buffer-engine" (buffer-engine opened))
+                (cons "windows" (map window-view (frame-windows (session-frame session))))
+                (cons "requests"
+                      (map (lambda (request) (assoc-ref request "method"))
+                           (list-tail (logged-requests log) before))))))))))
 
 ;; ====== The suite ======
 
@@ -873,13 +1056,14 @@
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url reload stop zoom quit split-window-below
-                                          split-window-right other-window)
+        (assert-equal #:expect '(open-url reload stop zoom switch-engine quit
+                                          split-window-below split-window-right
+                                          other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () (factor) () () () ())
+        (assert-equal #:expect '((url) () () (factor) (engine) () () () ())
           #:got (map command-arguments commands)
-          #:name "one takes a URL, zoom takes a factor, and the rest take nothing")
+          #:name "one takes a URL, zoom a factor, switching an engine, and the rest nothing")
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))
@@ -1013,6 +1197,29 @@
                                         #:close (lambda () #t)
                                         #:prompt "read a URL")))
         #:name "a prompt capability that is not a procedure is refused by make-session"))
+    (test "make-session refuses an engine name the protocol does not define"
+      (assert-matches #:pattern (make-regexp "engine names")
+        #:got (session-refusal-message
+               (lambda () (make-session #:request (lambda (method parameters) '())
+                                        #:close (lambda () #t)
+                                        #:engine "foo")))
+        #:name "the buffer cannot start on a name no view.create may carry"))
+
+    (test "switch-engine refuses an undefined engine before it asks the host"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script '()))
+             (session (scripted-session recorded script)))
+        (assert-matches #:pattern (make-regexp "protocol's engine names")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'switch-engine (list "foo"))))
+          #:name "the command refuses a name outside the schema's engine enum")
+        (assert-length #:expect 0
+          #:got (recorded-requests recorded)
+          #:name "and writes no invalid view.create, because nothing was sent")
+        (assert-equal #:expect "chromium"
+          #:got (buffer-engine (session-buffer session))
+          #:name "the buffer still names the engine it started on")))
+
     (test "a send capability that is not a procedure is refused by make-session"
       (assert-matches #:pattern (make-regexp "send is a procedure")
         #:got (session-refusal-message
@@ -1289,6 +1496,233 @@
                    "factor")
             #:name "with the factor the buffer records"))))
 
+    (test "switch-engine keeps the buffer and recreates every pane's view"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let ((buffer (session-buffer session)))
+          (set-buffer-title! buffer "Example Domain")
+          (set-buffer-variables! buffer (cons (cons 'modes 'reading)
+                                              (buffer-variables buffer)))
+          (session-dispatch session 'zoom '(1.5))
+          (forget-sent! conversation)
+          (let* ((before (length (conversation-requests conversation)))
+                 (old-views (map window-view (frame-windows (session-frame session))))
+                 (commands-before (length (conversation-commands conversation)))
+                 (returned (session-dispatch session 'switch-engine (list "mock")))
+                 (requests (list-tail (conversation-requests conversation) before))
+                 (methods (map car requests))
+                 (creates (filter (lambda (request)
+                                    (equal? "view.create" (car request)))
+                                  requests))
+                 (destroys (filter (lambda (request)
+                                     (equal? "view.destroy" (car request)))
+                                   requests)))
+            (assert-true (eq? returned buffer)
+              #:name "the command returns the same buffer, not a new one")
+            (assert-equal #:expect (buffer-id buffer)
+              #:got (buffer-id (session-buffer session))
+              #:name "the buffer keeps its id, so modes and history have the same key")
+            (assert-equal #:expect %url
+              #:got (buffer-url buffer)
+              #:name "the URL is untouched")
+            (assert-equal #:expect "Example Domain"
+              #:got (buffer-title buffer)
+              #:name "the title the engine reported is untouched")
+            (assert-equal #:expect 'started
+              #:got (buffer-load-state buffer)
+              #:name "the reload on the new engine is a load the core asked for")
+            (assert-equal #:expect #f
+              #:got (buffer-page buffer)
+              #:name "and the ordinary page is still an ordinary page")
+            (assert-equal #:expect 1.5
+              #:got (assoc-ref (buffer-variables buffer) 'zoom)
+              #:name "the buffer's zoom survives the switch")
+            (assert-equal #:expect 'reading
+              #:got (assoc-ref (buffer-variables buffer) 'modes)
+              #:name "so do the other buffer variables, which is where modes will live")
+            (assert-equal #:expect "mock"
+              #:got (buffer-engine buffer)
+              #:name "and the buffer now names the engine that renders it")
+            (assert-equal #:expect '("v3" "v4")
+              #:got (map window-view (frame-windows (session-frame session)))
+              #:name "every pane has a fresh view from the new engine")
+            (assert-equal #:expect '("v1" "v2")
+              #:got old-views
+              #:name "the views that were replaced were the old engine's")
+            (assert-equal #:expect '("view.create" "view.create" "view.command"
+                                     "view.command" "view.command" "view.command"
+                                     "view.destroy" "view.destroy")
+              #:got methods
+              #:name "both views are ready before either old one is destroyed")
+            (assert-equal #:expect '("mock" "mock")
+              #:got (map (lambda (request) (assoc-ref (cdr request) "engine")) creates)
+              #:name "both creates name the engine the command was given")
+            (assert-equal #:expect '("v1" "v2")
+              #:got (map (lambda (request) (assoc-ref (cdr request) "view")) destroys)
+              #:name "the old views are the ones destroyed, in pane order")
+            (assert-equal #:expect '(("v3" (0 0 1280 400)) ("v4" (0 400 1280 400)))
+              #:got (shows conversation)
+              #:name "each replacement is shown in the rectangle its pane already had")
+            (assert-equal #:expect '(("v3" #t) ("v4" #f))
+              #:got (focuses conversation)
+              #:name "and focus stays on the pane that had it")
+            (assert-equal #:expect '(("v3" "navigate") ("v3" "zoom")
+                                     ("v4" "navigate") ("v4" "zoom"))
+              #:got (list-tail (conversation-commands conversation) commands-before)
+              #:name "each new view is navigated and given the buffer's zoom")
+            (assert-equal #:expect (list (cons "url" %url))
+              #:got (assoc-ref (cdr (car (filter
+                                          (lambda (request)
+                                            (equal? "view.command" (car request)))
+                                          requests)))
+                               "arguments")
+              #:name "the navigation is the URL the buffer already had")
+            (let ((next (length (conversation-requests conversation)))
+                  (views (map window-view (frame-windows (session-frame session)))))
+              (session-dispatch session 'switch-engine (list "mock"))
+              (assert-equal #:expect next
+                #:got (length (conversation-requests conversation))
+                #:name "switching to the engine already in use sends nothing")
+              (assert-equal #:expect views
+                #:got (map window-view (frame-windows (session-frame session)))
+                #:name "and leaves the panes on the views they have"))))))
+    (test "a malformed view handle during a switch destroys what it created"
+      ;; The create phase must clean up on any failure, not only a host refusal.
+      ;; The second create answers an empty handle, so `create-view!' raises a
+      ;; session-error; the first new view is destroyed and the buffer and both
+      ;; old panes are left exactly as they were.
+      (let* ((conversation (make-conversation))
+             (answer (conversation-request conversation))
+             (switching? #f)
+             (switch-creates 0)
+             (session
+              (make-session
+               #:request (lambda (method parameters)
+                           (let ((value (answer method parameters)))
+                             (if (equal? "view.create" method)
+                               (begin
+                                 (when switching?
+                                   (set! switch-creates (+ switch-creates 1)))
+                                 (if (and switching? (= switch-creates 2))
+                                   (list (cons "view" ""))
+                                   value))
+                               value)))
+               #:close (lambda () #t)
+               #:send (conversation-send conversation))))
+        (session-dispatch session 'open-url (list %url))
+        (press session (key-scheme 'emacs) "C-x 2")
+        (forget-sent! conversation)
+        (set! switching? #t)
+        (let ((before (length (conversation-requests conversation))))
+          (assert-matches #:pattern (make-regexp "not a view handle")
+            #:got (session-refusal-message
+                   (lambda () (session-dispatch session 'switch-engine (list "mock"))))
+            #:name "the malformed handle is the failure the command reports")
+          (let ((requests (list-tail (conversation-requests conversation) before)))
+            (assert-equal #:expect '("v3")
+              #:got (map (lambda (request) (assoc-ref (cdr request) "view"))
+                         (filter (lambda (request)
+                                   (equal? "view.destroy" (car request)))
+                                 requests))
+              #:name "the new view created before the failure is destroyed"))
+          (assert-equal #:expect "chromium"
+            #:got (buffer-engine (session-buffer session))
+            #:name "the buffer still names the engine it was using")
+          (assert-equal #:expect '("v1" "v2")
+            #:got (map window-view (frame-windows (session-frame session)))
+            #:name "and both panes still hold the views they had"))))
+    (test "switch-engine on an error page keeps the failure, not a retry"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (show-error-page session "v1" %url "connection refused")
+        (session-dispatch session 'switch-engine (list "mock"))
+        (let* ((buffer (session-buffer session))
+               (navigation (last (filter (lambda (request)
+                                           (equal? "view.command" (car request)))
+                                         (conversation-requests conversation))))
+               (params (cdr navigation)))
+          (assert-equal #:expect 'error
+            #:got (buffer-page buffer)
+            #:name "the buffer is still on the error page")
+          (assert-equal #:expect 'failed
+            #:got (buffer-load-state buffer)
+            #:name "and still records the failure, not a retry")
+          (assert-equal #:expect %url
+            #:got (buffer-url buffer)
+            #:name "the address that failed is still the buffer's address")
+          (assert-equal #:expect "failed"
+            #:got (assoc-ref (assoc-ref params "arguments") "displayState")
+            #:name "the new engine is told the address is still failed")
+          (assert-equal #:expect %url
+            #:got (assoc-ref (assoc-ref params "arguments") "display")
+            #:name "while its chrome names the address a person asked for"))))
+
+    (test "a host that cannot attach the engine refuses by name and changes nothing"
+      (let* ((run (switch-refusal-run))
+             (failure (assoc-ref run "failure")))
+        (assert-true (string? failure)
+          #:name "the host's refusal reaches the caller as the command's own refusal")
+        (assert-matches #:pattern (make-regexp "mock.*chromium")
+          #:got failure
+          #:name "the sentence names both the engine that is there and the one asked for")
+        (assert-matches #:pattern (make-regexp "\\(chromium\\)")
+          #:got failure
+          #:name "and keeps the host's reason, so the refusal is still named")
+        (assert-true (assoc-ref run "buffer")
+          #:name "the same buffer is still current")
+        (assert-equal #:expect "mock"
+          #:got (assoc-ref run "buffer-engine")
+          #:name "it still names the engine that really renders it")
+        (assert-equal #:expect %url
+          #:got (assoc-ref run "buffer-url")
+          #:name "its URL did not change")
+        (assert-equal #:expect 'started
+          #:got (assoc-ref run "buffer-load-state")
+          #:name "its load state did not change")
+        (assert-equal #:expect '("v1" "v2")
+          #:got (assoc-ref run "views")
+          #:name "every pane kept the view it had")
+        (assert-equal #:expect '("v1" "v2")
+          #:got (assoc-ref run "windows")
+          #:name "the windows still hold them")
+        (assert-equal #:expect '("view.create" "view.create" "view.destroy")
+          #:got (map (lambda (request) (assoc-ref request "method"))
+                     (assoc-ref run "requests"))
+          #:name "the one view the host attached before refusing was destroyed")
+        (assert-equal #:expect "v3"
+          #:got (assoc-ref (assoc-ref (list-ref (assoc-ref run "requests") 2) "params")
+                           "view")
+          #:name "and it is the handle the host minted, not the one it never gave")
+        (assert-equal #:expect '()
+          #:got (assoc-ref run "new-events")
+          #:name "nothing was shown or focused, because no pane was switched")))
+
+    (test "a host refusal after the creates rolls the switch back"
+      ;; The host accepts view.create and refuses the navigate, so the failure is
+      ;; after the new views exist and after the panes were pointed at them.  The
+      ;; command must restore the old handles, keep the old engine, and destroy the
+      ;; views it created; only then is the session safe to keep serving.
+      (let* ((run (navigate-refusal-run))
+             (failure (assoc-ref run "failure")))
+        (assert-true (string? failure)
+          #:name "the refusal reaches the caller as the command's own refusal")
+        (assert-matches #:pattern (make-regexp "navigate")
+          #:got failure
+          #:name "with the reason naming the operation that was refused")
+        (assert-equal #:expect "chromium"
+          #:got (assoc-ref run "buffer-engine")
+          #:name "the buffer still names the engine it was using")
+        (assert-equal #:expect '("v1")
+          #:got (assoc-ref run "windows")
+          #:name "the pane still holds the view it had")
+        (assert-equal #:expect '("view.create" "view.command" "view.destroy")
+          #:got (assoc-ref run "requests")
+          #:name "the new view was created, refused, and then destroyed")))
+
     (test "open-url in a split moves every pane, because the URL is the buffer's"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
@@ -1456,7 +1890,71 @@
           #:name "so the frame is left with the one pane it had")
         (assert-length #:expect 0
           #:got (conversation-requests conversation)
-          #:name "and the host was asked nothing")))))
+          #:name "and the host was asked nothing")))
+
+    (test "a split whose view.create is refused leaves the frame with one pane"
+      ;; The frame is split only after the new view exists.  A host refusal must
+      ;; leave one pane with its page, not two panes and an empty rectangle.
+      (let* ((conversation (make-conversation))
+             (creates 0)
+             (session
+              (refusing-session
+               conversation
+               (lambda (method parameters)
+                 (and (equal? "view.create" method)
+                   (begin
+                     (set! creates (+ creates 1))
+                     (= creates 2))))))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-sent! conversation)
+        (let ((failure (caught (lambda () (press session keymap "C-x 2")))))
+          (assert-true (ipc-error? failure)
+            #:name "the refusal reaches the caller as the transport failure it is")
+          (assert-length #:expect 1
+            #:got (frame-windows (session-frame session))
+            #:name "the frame still has the one pane it had")
+          (assert-equal #:expect '("v1")
+            #:got (map window-view (frame-windows (session-frame session)))
+            #:name "and that pane still shows its page")
+          (assert-length #:expect 0
+            #:got (conversation-events conversation "view.show")
+            #:name "nothing was shown for a pane that does not exist")
+          (assert-length #:expect 0
+            #:got (conversation-events conversation "view.focus")
+            #:name "and focus never moved"))))
+
+    (test "a failure after the switch commits is not rolled back"
+      ;; The old view is destroyed only after the buffer names the new engine.
+      ;; A refusal there is a transport failure on a switch that already
+      ;; happened: the core must keep the new engine and the new view, and it
+      ;; must not turn that refusal into the command's recoverable error.
+      (let* ((conversation (make-conversation))
+             (session
+              (refusing-session
+               conversation
+               (lambda (method parameters)
+                 (and (equal? "view.destroy" method)
+                   (equal? "v1" (assoc-ref parameters "view")))))))
+        (session-dispatch session 'open-url (list %url))
+        (let ((failure
+               (caught
+                (lambda ()
+                  (session-dispatch session 'switch-engine (list "mock"))))))
+          (assert-true (ipc-error? failure)
+            #:name "the destroy refusal stays the transport's ipc-error")
+          (assert-equal #:expect 'capability-missing
+            #:got (and failure (ipc-error-kind failure))
+            #:name "with the host's own kind")
+          (assert-equal #:expect "mock"
+            #:got (buffer-engine (session-buffer session))
+            #:name "the buffer keeps the engine the switch committed")
+          (assert-equal #:expect '("v2")
+            #:got (map window-view (frame-windows (session-frame session)))
+            #:name "the pane keeps the new view, because it is the live one")
+          (assert-equal #:expect #f
+            #:got (member "view.destroy" (conversation-methods conversation))
+            #:name "and the old view was not destroyed after the commit"))))))
 
 (define (spec)
   (veritas-run session-suite))

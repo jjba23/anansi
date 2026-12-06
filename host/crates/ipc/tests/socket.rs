@@ -492,7 +492,10 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
             .expect("the hello must arrive");
         assert!(matches!(hello, Message::Hello { .. }));
         connection
-            .send(&Message::HelloAck { protocol: 2 })
+            .send(&Message::HelloAck {
+                protocol: 2,
+                engine: None,
+            })
             .await
             .expect("the ack must be writable");
     });
@@ -998,7 +1001,8 @@ async fn handshaken_client(endpoint: &Endpoint) -> Connection {
         matches!(
             ack,
             Message::HelloAck {
-                protocol: navigisto_ipc::PROTOCOL_VERSION
+                protocol: navigisto_ipc::PROTOCOL_VERSION,
+                engine: _
             }
         ),
         "the host must agree to this protocol, got {ack:?}"

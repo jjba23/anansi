@@ -146,7 +146,7 @@
       }
     },
     "helloAck": {
-      "description": "The host's answer to hello: the protocol version it agreed to. This is the handshake's whole content, because the agreement is the only thing the core needs to proceed; an optional name and version would be diagnostics the host already prints, so v0 leaves them out and a later version may add them, which every peer will ignore.",
+      "description": "The host's answer to hello: the protocol version it agreed to and, when it drives one, the engine adapter it will try to attach views from. The agreement is what the core needs to proceed, and the engine is what lets it start a buffer on the engine that is actually there instead of guessing the default; a build that names an engine but has no adapter for it reports that absence at view.create, because the ack is a handshake and not a promise of a working renderer. The field is optional: a host with no engine can still complete the handshake, and a peer that does not read it keeps its own default, which is the same tolerance an unknown field gets everywhere else. When present it must be one of $defs.engine; a value outside that enum is a malformed handshake, not an engine the core could record.",
       "type": "object",
       "required": ["hello-ack"],
       "properties": {
@@ -154,7 +154,8 @@
           "type": "object",
           "required": ["protocol"],
           "properties": {
-            "protocol": { "$ref": "#/$defs/protocolVersion" }
+            "protocol": { "$ref": "#/$defs/protocolVersion" },
+            "engine": { "$ref": "#/$defs/engine" }
           }
         }
       }
@@ -267,7 +268,7 @@
     "methods": {
       "description": "The method table: every method a request may name, keyed by its name in request.method, with the schema of its params and the schema of its result. This table is the protocol, not a copy of it: the request envelope validates params against it, both processes read it to know what a call means, and a test asserts that its keys are exactly navigisto_ipc::METHODS. A name that is not a key here is an unknown-method error.",
       "view.create": {
-        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The host chooses the rendering backend (native, texture or frame, README.org, Section 3.3) and the engine adapter, and answers with the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
+        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The host chooses the presentation backend (native, texture or frame, README.org, Section 3.3) and must attach the engine named here or answer capability-missing naming the engine it cannot serve: it does not substitute one adapter for another. The engine it can serve is the one it named in hello-ack. The answer carries the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
         "params": {
           "type": "object",
           "required": ["buffer", "engine"],

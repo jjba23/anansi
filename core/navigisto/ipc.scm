@@ -64,16 +64,27 @@
   #:use-module (ice-9 rdelim)
   #:use-module (json)
   #:use-module (navigisto api)
+  #:use-module ((navigisto engines) #:select (engine-names engine-name?))
+  #:use-module ((navigisto failures)
+                #:select (make-ipc-error
+                          ipc-error?
+                          ipc-error-kind
+                          ipc-error-message
+                          ipc-error-reason))
   #:export (ipc-connect
             ipc-request
             ipc-next-event
             ipc-send
             ipc-close
             ipc-connection?
-            ipc-error?
-            ipc-error-kind
-            ipc-error-message
-            ipc-error-reason))
+            ipc-host-engine)
+  ;; The failure accessors are the failures module's; this module re-exports them
+  ;; because a caller that catches `ipc-error' imports its vocabulary from the
+  ;; transport that raised it.
+  #:re-export (ipc-error?
+               ipc-error-kind
+               ipc-error-message
+               ipc-error-reason))
 
 ;; ====== The protocol this module speaks ======
 
@@ -137,22 +148,15 @@
     (format #f "~a did not arrive within ~a milliseconds" what budget)
     (format #f "~a did not arrive" what)))
 
-;; ====== The two records ======
+;; ====== The connection ======
 
-;; One failure, as a value rather than a string.  KIND is a symbol the caller
-;; switches on, MESSAGE is one sentence for a human, and REASON is the detail
-;; behind it or `#f' when the failing side had none to give (Section 3.6: an
-;; unsupported thing fails with a named reason, never a silent no-op).
-(define-record-type <ipc-error>
-  (%make-ipc-error kind message reason)
-  %ipc-error?
-  (kind %ipc-error-kind)
-  (message %ipc-error-message)
-  (reason %ipc-error-reason))
-
+;; One failure is `(navigisto failures)'s record, re-exported below; it lives
+;; there so a command can recognise one without importing this transport.
+;;
 ;; One connection to the host: the socket, the poll set that waits on it, the
 ;; events nobody has read yet, the next id to mint, the ids whose caller gave up
-;; at its deadline, and the two flags that say the conversation is over and why.
+;; at its deadline, the engine the host said it drives (or `#f' when it said
+;; nothing), and the two flags that say the conversation is over and why.
 ;;
 ;; ABANDONED holds the ids of requests that timed out, so that a late answer to
 ;; one of them is dropped instead of being mistaken for the answer to the
@@ -160,13 +164,14 @@
 ;; that timed out will not be answered in an hour either, and a core that has
 ;; been up for a week must not remember every timeout it ever had.
 (define-record-type <ipc-connection>
-  (%make-connection socket poll-set abandoned events next-id closed fault)
+  (%make-connection socket poll-set abandoned events next-id host-engine closed fault)
   %ipc-connection?
   (socket connection-socket)
   (poll-set connection-poll-set)
   (abandoned connection-abandoned set-connection-abandoned!)
   (events connection-events)
   (next-id connection-next-id set-connection-next-id!)
+  (host-engine connection-host-engine set-connection-host-engine!)
   (closed connection-closed set-connection-closed!)
   (fault connection-fault set-connection-fault!))
 
@@ -187,7 +192,7 @@
 ;; way to hand a typed value to a caller without inventing a condition type for
 ;; four fields.
 (define (raise-error kind message reason)
-  (throw 'ipc-error (%make-ipc-error kind message reason)))
+  (throw 'ipc-error (make-ipc-error kind message reason)))
 
 ;; Record a permanent protocol fault and raise it.  A line that is not a message
 ;; means the two sides no longer agree about what they are saying, and there is
@@ -195,7 +200,7 @@
 ;; next message starts; so the fault is remembered and every later call on this
 ;; connection reports it, instead of skipping the line and hoping.
 (define (report-fault connection kind message reason)
-  (let ((error (%make-ipc-error kind message reason)))
+  (let ((error (make-ipc-error kind message reason)))
     (set-connection-fault! connection error)
     (throw 'ipc-error error)))
 
@@ -406,8 +411,17 @@
 ;; speak is `unsupported-version' -- the failure the schema defines for exactly
 ;; this moment -- because the alternative is to proceed and misread every line
 ;; that follows.
+;;
+;; The ack may also name the engine the host drives (M1-05).  It is optional: a
+;; host with no engine, or one written before the field existed, still completes
+;; the handshake and the core keeps its own default.  A value that is present but
+;; is not one of `engine-names' is malformed, for the same reason every other
+;; field is: a core that guessed what `"engine": "foo"' meant would be guessing
+;; later too.
 (define (check-agreement connection message)
-  (let ((agreed (agreed-protocol message)))
+  (let* ((ack (field message "hello-ack"))
+         (agreed (agreed-protocol message))
+         (engine (and (list? ack) (field ack "engine"))))
     (cond
       [(not (integer? agreed))
        (report-fault connection
@@ -421,7 +435,16 @@
                              agreed
                              %protocol-version)
                      #f)]
-      [else #t])))
+      [(and engine (not (engine-name? engine)))
+       (report-fault connection
+                     'malformed
+                     (format #f
+                             "the host's hello-ack names an engine that is not one of ~s"
+                             engine-names)
+                     #f)]
+      [else
+        (when engine (set-connection-host-engine! connection engine))
+        #t])))
 
 ;; Send hello and wait for hello-ack until DEADLINE.  An event that arrives
 ;; before the ack is queued rather than dropped: the handshake decides whether
@@ -585,6 +608,7 @@ the protocol and the launcher use"
                                        (make-q)
                                        1
                                        #f
+                                       #f
                                        #f)))
     (poll-set-add! (connection-poll-set connection) socket-port POLLIN)
     (catch #t
@@ -731,51 +755,24 @@ The return value is unspecified; a closed connection is not a result."
     (close-quietly! (connection-socket connection)))
   (values))
 
+(define (ipc-host-engine connection)
+  "Return the engine @var{connection}'s host said it drives, or @code{#f}.
+
+The host names its engine in @code{hello-ack} (M1-05): it is the adapter every
+view it attaches is served by, and the core starts its first buffer on it so
+that the buffer records the engine that is really there instead of the default.
+A host that drove no engine, or an older host, leaves the field out and this
+answers @code{#f}; the caller keeps its own default.
+
+@example
+(ipc-host-engine connection)
+@result{} \"mock\"
+@end example"
+  (connection-host-engine connection))
+
 (define (ipc-connection? value)
   "Return @code{#t} when @var{value} is a connection to the host.
 
 A connection is what @code{ipc-connect} returns and what every other procedure
 in this module that talks to the host takes; nothing else in the core is one."
   (%ipc-connection? value))
-
-(define (ipc-error? value)
-  "Return @code{#t} when @var{value} is an @code{ipc-error}.
-
-This is the predicate to write in a handler, and its companions
-@code{ipc-error-kind}, @code{ipc-error-message} and @code{ipc-error-reason} are
-how a caller decides what to do about it.  Every failure this module raises is
-one of these: a named kind, one sentence, and the detail behind it when the
-failing side had any."
-  (%ipc-error? value))
-
-(define (ipc-error-kind error)
-  "Return the kind of @var{error} as a symbol.
-
-The kind is a member of the closed vocabulary of
-@code{protocol/schema.json}'s @code{$defs.errorKind} when the host named it
-(@code{unknown-method}, @code{malformed}, @code{timeout},
-@code{unsupported-version}, @code{capability-missing}), and
-@code{(string->symbol ...)} of whatever the host did name otherwise, so that a
-kind added to a newer schema reaches the core as a value instead of breaking the
-reader.  The one kind this module adds on its own is @code{closed}: the socket
-went away, which never travels on the wire because a closed socket is how the
-host says it."
-  (%ipc-error-kind error))
-
-(define (ipc-error-message error)
-  "Return the one-sentence message of @var{error}, as a string.
-
-It is written for a human and shown in @code{*Messages*} and in the core's
-diagnostics, so it says what failed in plain English and never a stack trace or
-a bare code."
-  (%ipc-error-message error))
-
-(define (ipc-error-reason error)
-  "Return the detail behind @var{error}, or @code{#f} when there is none.
-
-The reason is the underlying fact: the operating system's error text, the
-capability the engine was missing, or the line that was not JSON.  It is
-optional in the schema and optional here, because whether there is anything more
-to say is the failing side's decision (Section 6.5), and inventing a reason
-would be worse than reporting none."
-  (%ipc-error-reason error))

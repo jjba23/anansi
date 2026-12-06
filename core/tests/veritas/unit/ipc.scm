@@ -30,6 +30,7 @@
 (define-module (veritas unit ipc)
   #:use-module (veritas veritas)
   #:use-module (navigisto ipc)
+  #:use-module ((navigisto engines) #:select (engine-names))
   #:use-module (json)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
@@ -189,8 +190,10 @@
 ;; starting looks like and what proves the handshake has a deadline of its own.
 ;;
 ;; PROTOCOL is the version the ack names, so that one scenario can disagree with
-;; the core on purpose.
-(define (run-host listener accepted-token protocol serve log)
+;; the core on purpose.  ENGINE is the engine the ack names, or `#f' for a host
+;; that leaves the field out; the default is the mock, because that is what a
+;; host driving the double would say.
+(define (run-host listener accepted-token protocol engine serve log)
   (let ((port (car (accept listener))))
     (dynamic-wind
       (lambda () #t)
@@ -202,7 +205,11 @@
             [(not (equal? accepted-token (token-of hello))) (close-port port)]
             [else
               (write-message port
-                             (list (cons "hello-ack" (list (cons "protocol" protocol)))))
+                             (list (cons "hello-ack"
+                                         (append (list (cons "protocol" protocol))
+                                                 (if engine
+                                                   (list (cons "engine" engine))
+                                                   '())))))
               (serve port log)])))
       (lambda ()
         (catch #t
@@ -229,7 +236,8 @@
 ;; and really left, which is what a bracketing helper inside a fiber needs; the
 ;; cleanup a failing assertion needs is unchanged, because a raise leaves the
 ;; extent for real.
-(define* (call-with-host accepted-token serve thunk #:key (protocol 1))
+(define* (call-with-host accepted-token serve thunk #:key (protocol 1)
+                         (engine "mock"))
   (let* ((path (fresh-socket-path))
          (listener (listen-at path))
          (log (make-log)))
@@ -245,7 +253,7 @@
        (lambda ()
          (set! host-thread
                (call-with-new-thread
-                (lambda () (run-host listener accepted-token protocol serve log))))
+                (lambda () (run-host listener accepted-token protocol engine serve log))))
          (thunk path log))
        (lambda ()
          (when host-thread
@@ -648,10 +656,48 @@
                                        (ipc-next-event connection
                                                        #:timeout %deadline))))))))))
 
+;; The engine a host named in its handshake, or `#f' when it left the field out.
+(define (host-engine-run engine)
+  (call-with-host %token
+                  serve-answers
+                  (lambda (path log)
+                    (call-with-connection
+                     path
+                     (lambda (connection)
+                       (list (cons "engine" (ipc-host-engine connection))))))
+                  #:engine engine))
+
 ;; ====== The suite ======
 
 (define ipc-suite
   (suite "the core's connection to the host"
+    (test "the core's engine vocabulary is the schema's"
+      ;; The same list decides what a buffer may record, what the engine kind
+      ;; accepts and what a hello-ack may announce; a schema change that did not
+      ;; reach it would be a protocol the core speaks only partly.
+      (let* ((document (call-with-input-file "protocol/schema.json" json->scm))
+             (declared (assoc-ref (assoc-ref (assoc-ref document "$defs") "engine") "enum")))
+        (assert-equal #:expect (vector->list declared)
+          #:got engine-names
+          #:name "$defs.engine and the core's list are the same names, in the same order")))
+    (test "the host's engine in hello-ack is readable, and optional"
+      (assert-equal #:expect "mock"
+        #:got (assoc-ref (host-engine-run "mock") "engine")
+        #:name "a host that names its engine is read as that engine")
+      (assert-equal #:expect #f
+        #:got (assoc-ref (host-engine-run #f) "engine")
+        #:name "an older host that names none leaves the core's default alone")
+      ;; A name outside the schema's enum is a malformed handshake, not a session
+      ;; error later: the connection never becomes usable with an engine no
+      ;; `view.create' could ask for.
+      (let ((failure (caught (lambda () (host-engine-run "foo")))))
+        (assert-true (ipc-error? failure)
+          #:name "an engine outside the protocol's vocabulary fails the handshake")
+        (assert-equal #:expect 'malformed
+          #:got (and failure (ipc-error-kind failure))
+          #:name "as the malformed handshake it is")
+        (assert-true (and (string-contains (ipc-error-message failure) "engine") #t)
+          #:name "the sentence says which field was wrong")))
     (test "a request returns the host's value, with the id and parameters the core sent"
       (let ((run (round-trip-run)))
         (assert-equal #:expect "v7"

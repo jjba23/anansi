@@ -474,6 +474,26 @@ impl Listener {
     /// connected.  A caller that only wants the socket reads `accepted.connection`
     /// and ignores the rest.
     pub async fn accept(&self, handshake_timeout: Duration) -> Result<Accepted, HandshakeError> {
+        self.accept_with_engine(handshake_timeout, None).await
+    }
+
+    /// Accept the core's connection, and tell it which engine this host drives.
+    ///
+    /// The engine travels in `hello-ack` because it is a fact about the host that
+    /// the core needs before its first `view.create`: the core names the engine it
+    /// wants in every view, and a host that quietly attached another one would be
+    /// the silent approximation the project refuses.  A host with no engine passes
+    /// `None`, and the core keeps its own default.
+    ///
+    /// # Errors
+    ///
+    /// The same failures as [`Listener::accept`]: a bad token, a version this host
+    /// does not speak, a timeout, or a socket error.
+    pub async fn accept_with_engine(
+        &self,
+        handshake_timeout: Duration,
+        engine: Option<&str>,
+    ) -> Result<Accepted, HandshakeError> {
         let mut connection = self.accept_raw().await.map_err(HandshakeError::Io)?;
         let hello = connection.recv(Deadline::after(handshake_timeout)).await?;
         let (protocol, name, version, token) = match hello {
@@ -501,6 +521,7 @@ impl Listener {
         connection
             .send(&Message::HelloAck {
                 protocol: PROTOCOL_VERSION,
+                engine: engine.map(str::to_owned),
             })
             .await
             .map_err(HandshakeError::Io)?;
@@ -853,8 +874,11 @@ pub async fn connect_as(
         .await
         .map_err(HandshakeError::Io)?;
     match connection.recv(deadline).await? {
-        Message::HelloAck { protocol } if protocol == PROTOCOL_VERSION => Ok(connection),
-        Message::HelloAck { protocol } => Err(HandshakeError::UnsupportedVersion {
+        Message::HelloAck {
+            protocol,
+            engine: _,
+        } if protocol == PROTOCOL_VERSION => Ok(connection),
+        Message::HelloAck { protocol, .. } => Err(HandshakeError::UnsupportedVersion {
             got: protocol,
             expected: PROTOCOL_VERSION,
         }),

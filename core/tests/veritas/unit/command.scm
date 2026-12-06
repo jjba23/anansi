@@ -188,15 +188,18 @@
           #:got (command-registry-commands registry)
           #:name "and none of the four was half-registered")))
     (test "the kinds name a question and check its answer"
-      (assert-equal #:expect '(url number)
+      (assert-equal #:expect '(url number engine)
         #:got (argument-kinds)
-        #:name "url and number are the kinds the core's own commands need")
+        #:name "url, number and engine are the kinds the core's own commands need")
       (assert-equal #:expect "URL"
         #:got (argument-kind-prompt 'url)
         #:name "the prompt's words for a url are spelled once, here")
       (assert-equal #:expect "Number"
         #:got (argument-kind-prompt 'number)
         #:name "and a number's words are spelled once too")
+      (assert-equal #:expect "Engine"
+        #:got (argument-kind-prompt 'engine)
+        #:name "and an engine is asked for by its own word")
       (assert-true (argument-value-valid? 'url "https://example.org/")
         #:name "a url answer is a non-empty string")
       (assert-equal #:expect #f
@@ -205,6 +208,17 @@
       (assert-equal #:expect #f
         #:got (argument-value-valid? 'url 42)
         #:name "and neither is a number")
+      (assert-true (argument-value-valid? 'engine "chromium")
+        #:name "an engine answer is a non-empty token")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'engine "two words")
+        #:name "an engine name with whitespace is refused")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'engine "")
+        #:name "and so is an empty one")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'engine "foo")
+        #:name "a name outside the protocol's engine vocabulary is refused locally")
       (assert-matches #:pattern (make-regexp "not an argument kind")
         #:got (refusal-message (lambda () (argument-kind-prompt 'text)))
         #:name "a kind nobody knows is refused, not guessed at")

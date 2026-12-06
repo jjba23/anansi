@@ -207,6 +207,22 @@ the page to 100%.  The core refuses a factor outside the range rather than
 clamping a request nobody made.  Zoom is how the page is drawn, not what the page is: it changes no URL and
 no load state.
 
+=switch-engine= takes an engine name and recreates every pane showing the
+focused buffer on that engine.  The name is one of =chromium=, =webkit=,
+=servo= and =mock=, the schema's engine vocabulary; any other name is refused
+before a request is written, because a =view.create= naming it would not be a
+valid message.  A Scheme caller can run it today; =M-x= runs it once M2 brings
+the prompt that asks for the name, because this core has no prompt yet.  The buffer is the same buffer -- same id, URL, title, load
+state, page and variables (where zoom and, later, modes live), and the same
+visit cursor (where history will live) -- and only its engine and its panes'
+view handles change; every new view is created
+before any old one is destroyed, then placed, focused, navigated to the page the
+buffer is on and given the buffer's zoom.  The running host drives one adapter
+(the one it named in its handshake), so asking it for another is a
+=capability-missing= refusal whose reason names the engine: the browser keeps the
+buffer and its views exactly as they were and reports the refusal, rather than
+pretending the switch happened.  There is no key bound to it yet.
+
 A load that fails does not leave the pane blank.  The core navigates that view to
 an error page rendered from SXML, which names the address, repeats the engine's
 reason when there is one, and tells you to press =g= to try again; the buffer

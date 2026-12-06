@@ -70,7 +70,16 @@ documentation map in the README says which file holds which section.
   demand it.
 - Version handshake at connect: =hello= (protocol version, the sender's name and
   version, and the launcher's token) answered by =hello-ack= (the protocol
-  version agreed to).  The handshake is its own envelope rather than a request,
+  version agreed to, and the engine adapter the host was asked to drive).  The
+  engine is how the core starts a buffer on the adapter that is really attached
+  instead of guessing the default; it is optional, so a host with no engine still
+  completes the handshake, and when present it must be one of
+  =protocol/schema.json= =$defs.engine=, because a name outside that enum is a
+  malformed handshake rather than an engine the core could record.  The ack is a
+  handshake, not a promise that the build has that adapter: a host with no
+  Chromium still names the requested engine and reports the absence at the first
+  =view.create=, which is the same refusal a build without the adapter has always
+  given.  The handshake is its own envelope rather than a request,
   because it happens before any request may be sent, and a refused handshake is
   not answered at all: there is no id to answer, so the socket is closed and the
   refusing side reports =unsupported-version= (or a bad token) locally.  Unknown
@@ -104,7 +113,7 @@ documentation map in the README says which file holds which section.
 
 #+begin_example
 core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0","token":"9f2a…"}}
-host -> core   {"hello-ack":{"protocol":1}}
+host -> core   {"hello-ack":{"protocol":1,"engine":"chromium"}}
 core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
 host -> core   {"event":"view.load-changed","view":"v7","state":"finished","url":"..."}
@@ -119,6 +128,17 @@ core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
 #+end_example
+
+The engine named in =hello-ack= is the one =view.create= accepts, when the host
+has its adapter.  A request naming another engine is answered
+=capability-missing=, with both engines in the sentence and the requested one in
+the reason: the host owns the adapter it attaches, but it never substitutes one
+silently, because the core records the engine in the buffer and a buffer that
+names an engine which is not rendering it is the silent approximation Section
+3.6 refuses.  A name outside the engine enum is =malformed= before any adapter
+is considered, because it is not an engine this protocol can record at all.  Switching a buffer to an engine the running
+host does not drive is therefore a named refusal that leaves the buffer and its
+views untouched (M1-05); a host that gains a second adapter answers by switching.
 
 Two shapes in that transcript are worth reading twice.  A command's own
 parameters travel under =arguments= -- =navigate= takes ={"url"}=, =reload= and

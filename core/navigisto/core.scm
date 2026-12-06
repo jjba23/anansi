@@ -174,11 +174,19 @@
 ;; `ipc-send' writes one event with no answer to wait for (which is what
 ;; `view.show' and `view.focus' are), and `ipc-close' is safe to call twice, which
 ;; `quit-session' relies on.
+;;
+;; The engine is the one the host named in `hello-ack' when it named one, so the
+;; first buffer starts on the adapter that is really attached.  A host that said
+;; nothing leaves the default in place, which is what an older host and a core
+;; without an engine both expect.  `make-session' checks the name against the
+;; protocol's vocabulary, so a host cannot make the core record an engine the
+;; schema does not define.
 (define (connection-session connection)
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
    #:send (lambda (message) (ipc-send connection message))
-   #:close (lambda () (ipc-close connection))))
+   #:close (lambda () (ipc-close connection))
+   #:engine (or (ipc-host-engine connection) "chromium")))
 
 ;; ====== The transcript, and what an event does to a buffer ======
 
@@ -217,6 +225,15 @@
 ;; It can still be stale after a redefinition; that is a `command-error', reported
 ;; as a trace line and a `#f' rather than a dead core, because a refused command is
 ;; a command the user can run again and a core that exited is a browser that did not.
+;;
+;; The host's own refusal is the second kind of answer a command can get, and it
+;; is caught for the one command that rolls back before raising it:
+;; `switch-engine' (M1-05).  Its refusal leaves the buffer and every pane exactly
+;; as they were, so the core can report the named reason and keep serving.  Every
+;; other command's transport failure -- a closed socket, a timeout, a malformed
+;; line, a capability it did not prepare for -- propagates: a global catch would
+;; leave a half-applied command alive, and a core that went on after a host went
+;; away would be pretending it was there.
 (define (apply-command! session event)
   (let ((command (assoc-ref event "command")))
     (if (string? command)
@@ -226,12 +243,18 @@
                (lambda ()
                  ;; A key runs a command the way `M-x' does: the command's own
                  ;; interactive spec decides what it needs.  reload, stop and quit
-                 ;; need nothing; open-url needs a prompt that M2 brings, and its refusal
-                 ;; is caught below rather than killing the core.
+                 ;; need nothing; a command that needs a prompt refuses when this
+                 ;; core has none, and that refusal is caught below rather than
+                 ;; killing the core.  A host refusal that the command rolled back
+                 ;; reaches this point as the command's own `command-error'; a
+                 ;; transport failure after a switch committed is an `ipc-error'
+                 ;; and ends the session, as any dead host does.
                  (call-interactively session (string->symbol command))
                  #f)
-               (lambda (key . arguments)
-                 (trace "command ~a was refused" command)
+               (lambda (key procedure message arguments data)
+                 (trace "command ~a was refused: ~a"
+                        command
+                        (apply format #f message arguments))
                  #f)))
       #f)))
 

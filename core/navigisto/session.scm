@@ -58,8 +58,8 @@
 ;; buffer (M2-01 owns it; M1-02 added the capability), no tabs (M1-09 owns the
 ;; forest a frame is one of) and no visit tree (M1-08).  Nothing here is on a timer
 ;; and nothing here reads input: a command runs when somebody calls it, and
-;; `open-url', `reload', `stop' and the three layout commands are the ones that
-;; produce the message sequences the milestones ask for.
+;; `open-url', `reload', `stop', `switch-engine' and the three layout commands
+;; are the ones that produce the message sequences the milestones ask for.
 ;;
 ;; Nothing here names an OS, a path or an environment variable, and nothing here
 ;; opens a socket: the session is browser policy, and the transport is somebody
@@ -70,6 +70,12 @@
   #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-1)
   #:use-module (navigisto buffer)
+  #:use-module ((navigisto engines) #:select (engine-name?))
+  #:use-module ((navigisto failures)
+                #:select (ipc-error?
+                          ipc-error-kind
+                          ipc-error-message
+                          ipc-error-reason))
   #:use-module (navigisto window)
   #:use-module (navigisto frame)
   #:use-module (navigisto command)
@@ -91,6 +97,7 @@
             reload
             stop
             zoom
+            switch-engine
             show-start-page
             show-error-page
             quit-session
@@ -99,10 +106,11 @@
             other-window
             resize-frame!))
 
-;; The engine every buffer of M0-07 asks for.  It is the schema's enum member
-;; (`$defs.engine') and it is one constant on purpose: the core has no engine
-;; branch (Section 3.2), and the command that switches a buffer's engine is
-;; M1-05.
+;; The engine a session starts on when its caller names none.  It is the schema's
+;; required engine (`$defs.engine') and one constant on purpose: the core has no
+;; engine branch (Section 3.2).  A real host names the adapter it drives in
+;; `hello-ack' and `make-session' starts there instead; `switch-engine' changes
+;; the choice for a buffer, and a new buffer inherits it.
 (define %engine
   "chromium")
 
@@ -115,6 +123,9 @@
 
 (define %view-command
   "view.command")
+
+(define %view-destroy
+  "view.destroy")
 
 ;; The two events the core *sends* (Section 5.3).  They are here, next to the
 ;; methods, for the same reason: one spelling each, in the closed vocabulary of
@@ -192,7 +203,8 @@
 
 ;; ====== Building one ======
 
-(define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f))
+(define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
+                       (engine %engine))
   "Return a session, with the commands of the core registered in it.
 
 @var{request} is the procedure the session asks the host through: it is called
@@ -222,14 +234,21 @@ over a procedure that answers from a list.  @code{#f} -- the default -- means
 this core has no prompt, so a command that asks for an argument cannot run
 here yet, and `call-interactively' says so by name instead of guessing.
 
+@var{engine} is the engine the session asks the host for: every view it creates
+names it (Section 5.3), and a buffer that is created later inherits the current
+buffer's engine, so a switch with `switch-engine' (M1-05) also decides what the
+next buffer starts on.  It defaults to @code{\"chromium\"}, the required engine;
+`main' passes the engine the host named in @code{hello-ack} instead, so a host
+driving the mock double gets a first buffer that records the mock.
+
 The session starts with the start buffer -- the page M1-04 renders from SXML --
 shown in one frame holding one focused window, which is the pane the first URL
 opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data URL
 the engine will load, but the view is created when `show-start-page' is called:
 `make-session' holds the state, and the program with a connection is what tells
 the host about it.  It is filled with @code{open-url}, @code{reload},
-@code{stop}, @code{zoom}, @code{quit} and the three layout commands, and the next
-buffer id is at 2 because the start buffer is b1.
+@code{stop}, @code{zoom}, @code{switch-engine}, @code{quit} and the three layout
+commands, and the next buffer id is at 2 because the start buffer is b1.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
@@ -241,9 +260,13 @@ buffer id is at 2 because the start buffer is b1.
   (check-procedure 'make-session 'close close)
   (when prompt (check-procedure 'make-session 'prompt prompt))
   (when send (check-procedure 'make-session 'send send))
+  (unless (engine-name? engine)
+    (refuse-session 'make-session
+                    "the session's engine is one of the protocol's engine names, not ~s"
+                    engine))
   (let* ((buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
-                              #:engine %engine))
+                              #:engine engine))
          (session (%make-session request close prompt send
                                  (make-command-registry) buffer
                                  (make-frame #:window (make-window #:buffer buffer))
@@ -281,6 +304,10 @@ buffer id is at 2 because the start buffer is b1.
                     "Zoom the focused page, where 1.0 is the page's own size."
                     zoom
                     #:interactive '(number))
+    (define-command registry 'switch-engine '(engine)
+                    "Recreate the focused buffer's views on another rendering engine."
+                    switch-engine
+                    #:interactive '(engine))
     (define-command registry 'quit '()
                     "Ask the host to shut down and close the connection."
                     quit-session
@@ -347,8 +374,9 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{reload}, @code{stop}, @code{zoom}, @code{quit}, @code{split-window-below},
-@code{split-window-right} and @code{other-window} -- and nothing else."
+@code{reload}, @code{stop}, @code{zoom}, @code{switch-engine}, @code{quit},
+@code{split-window-below}, @code{split-window-right} and @code{other-window} --
+and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -539,8 +567,13 @@ both \"no spec\".
 ;; buffer, and a buffer nobody shows has no mode line and no view until that
 ;; happens.
 (define (new-buffer! session)
-  (let ((buffer (make-buffer #:id (mint-buffer-id (%session-next-id session))
-                             #:engine %engine)))
+  ;; A buffer starts on the engine the current buffer uses: the session's engine
+  ;; is a policy the last switch set, not a constant, and a new page should not
+  ;; silently send a person back to the default adapter.
+  (let* ((current (%session-buffer session))
+         (engine (if current (buffer-engine current) %engine))
+         (buffer (make-buffer #:id (mint-buffer-id (%session-next-id session))
+                              #:engine engine)))
     (%set-session-next-id! session (+ 1 (%session-next-id session)))
     (%set-session-buffer! session buffer)
     buffer))
@@ -552,17 +585,29 @@ both \"no spec\".
 ;; two rectangles.  A window that already has a handle reuses it -- the same page
 ;; in the same pane keeps the view it was given -- and a view the host lost in an
 ;; engine crash is replaced when the window is told to forget it (Section 6.5).
+;; Ask the host for one view of BUFFER on ENGINE, and return its handle.
+;;
+;; It does not put the handle in a window: `ensure-window-view!' owns the pane
+;; and `switch-engine' has to create every pane's replacement *before* any of
+;; them is shown, so that a host which refuses the engine leaves every pane on the
+;; view it already had.  The answer is checked here because a handle that is not a
+;; string is the host's mistake in the one place every caller would otherwise
+;; repeat the check.
+(define (create-view! session procedure buffer engine)
+  (let* ((value (ask session
+                     %view-create
+                     (list (cons "buffer" (buffer-id buffer))
+                           (cons "engine" engine))))
+         (view (and (list? value) (assoc-ref value "view"))))
+    (unless (and (string? view) (> (string-length view) 0))
+      (refuse-session procedure
+                      "view.create answered ~s, which is not a view handle"
+                      value))
+    view))
+
 (define (ensure-window-view! session procedure window buffer)
   (or (window-view window)
-    (let* ((value (ask session
-                       %view-create
-                       (list (cons "buffer" (buffer-id buffer))
-                             (cons "engine" (buffer-engine buffer)))))
-           (view (and (list? value) (assoc-ref value "view"))))
-      (unless (and (string? view) (> (string-length view) 0))
-        (refuse-session procedure
-                        "view.create answered ~s, which is not a view handle"
-                        value))
+    (let ((view (create-view! session procedure buffer (buffer-engine buffer))))
       (set-window-view! window view)
       view)))
 
@@ -1029,6 +1074,166 @@ the host has not created says so too, because there is no engine view to zoom."
         (set-buffer-zoom! buffer checked)
         buffer))))
 
+;; ====== Switching engines (M1-05) ======
+
+;; Every window showing BUFFER, in frame order.  A window is the pane: it holds
+;; the old view (which may be `#f' in a session a test built) and receives the new
+;; one in the same place, and the old view is destroyed only after the replacement
+;; has been shown.
+(define (panes-showing session buffer)
+  (filter (lambda (window) (eq? (window-buffer window) buffer))
+          (frame-windows (session-frame session))))
+
+;; Destroy the views a failed switch created.  Some may have been shown while the
+;; switch was being prepared; the caller has already restored the old views, and
+;; destroying these is what removes the new ones.  Each destroy is best-effort
+;; because the failure being handled may be the host having gone away, and the
+;; original failure is the one the caller must see.
+(define (destroy-views-quietly! session views)
+  (for-each (lambda (view)
+              (catch #t
+                     (lambda ()
+                       (ask session %view-destroy (list (cons "view" view))))
+                     (lambda ignored #f)))
+            views)
+  (values))
+
+(define (switch-engine session engine)
+  "Recreate the focused buffer's views on @var{engine}, and return its buffer.
+
+This is the @code{switch-engine} command (M1-05).  The buffer is the same buffer
+-- same id, URL, title, load state, page and variables -- and only two things
+change: its engine slot, and the view handle in every pane that shows it.  Modes
+and history are the two other things the milestone asks to keep; they live in the
+buffer's variables and in the visit tree (M1-08), so this command writes neither.
+
+A view belongs to a pane, so every pane showing the buffer gets a new view from
+the new engine.  The whole switch is prepared before it is committed: every new
+view is created, placed, focused and navigated to `buffer-address' (with the
+buffer's zoom, through `navigate-view!') while the panes still hold their old
+views and the buffer still names the old engine.  Only after all of that has
+succeeded do the pane handles and the buffer's engine change; then the old views
+are destroyed.  A host that refuses any part of the preparation -- a
+\"capability-missing\" answer, or a malformed handle -- leaves every pane showing
+exactly the view it had, and the buffer still naming the engine it was using;
+the new views are destroyed and the refusal is raised as a `command-error'
+carrying the host's sentence and reason, because it is a refusal of *this
+command* and not a dead host.  A transport failure that is not a refusal rolls
+the same state back and propagates as the transport's `ipc-error', because a
+host that stopped answering ends the session.
+
+Switching to the engine the buffer already uses is a no-op and sends nothing:
+recreating identical views would flicker the page to say nothing changed.
+
+A core with no @code{#:send} refuses before it creates a view, because it could
+not place or focus the new ones.  A failure after the commit -- destroying an
+old view, say -- is not undone: the switch has happened, so it propagates as
+the transport failure it is and ends the session."
+  (unless (argument-value-valid? 'engine engine)
+    (refuse-command
+     'switch-engine
+     "the command switch-engine needs one of the protocol's engine names, not ~s"
+     engine))
+  (require-send session 'command-error 'switch-engine %view-show)
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'switch-engine
+       (string-append "the command switch-engine has nothing to switch: the "
+                      "focused window is not showing a buffer")))
+    (if (equal? engine (buffer-engine buffer))
+      buffer
+      (let ((created '())
+            (swapped '())
+            (switched? #f))
+        (catch #t
+               (lambda ()
+                 ;; Prepare every replacement first.  Nothing observable by the
+                 ;; user has changed yet: the panes still hold the old views and
+                 ;; the buffer still names the old engine.
+                 (for-each
+                  (lambda (pane)
+                    (let ((view (create-view! session 'switch-engine buffer engine)))
+                      (set! created (cons (cons pane view) created))))
+                  (panes-showing session buffer))
+                 (set! swapped
+                       (map (lambda (pair)
+                              (list (car pair)
+                                    (cdr pair)
+                                    (window-view (car pair))))
+                            (reverse created)))
+                 ;; The new handles go into the panes only so the show and focus
+                 ;; messages name them; the buffer's engine is still the old one,
+                 ;; so a failure here can be undone completely.
+                 (for-each (lambda (entry)
+                             (set-window-view! (car entry) (cadr entry)))
+                           swapped)
+                 (for-each
+                  (lambda (entry)
+                    (let* ((pane (car entry))
+                           (view (cadr entry)))
+                      (show-window! session 'command-error 'switch-engine pane)
+                      (focus-window! session
+                                     'command-error
+                                     'switch-engine
+                                     pane
+                                     (window-focus? pane))
+                      (when (buffer-address buffer)
+                        (navigate-view! session buffer view (buffer-address buffer)))))
+                  swapped)
+                 ;; Every new view is ready; now the switch is committed.
+                 (set-buffer-engine! buffer engine)
+                 (set! switched? #t)
+                 ;; The old views go only after every replacement has been shown
+                 ;; and navigated, so no pane ever has a moment with no page.
+                 (for-each
+                  (lambda (entry)
+                    (let ((old (caddr entry)))
+                      (when old
+                        (ask session %view-destroy (list (cons "view" old))))))
+                  swapped))
+               (lambda (key . arguments)
+                 (let ((failure (and (eq? key 'ipc-error) (car arguments))))
+                   (unless switched?
+                     ;; Put every pane and the host back on the old views, then
+                     ;; destroy the new ones.  Each restore is best-effort so the
+                     ;; original failure is the one the caller sees.
+                     (for-each
+                      (lambda (entry)
+                        (let ((pane (car entry))
+                              (old (caddr entry)))
+                          (set-window-view! pane old)
+                          (when old
+                            (catch #t
+                                   (lambda ()
+                                     (show-window! session 'command-error 'switch-engine pane)
+                                     (focus-window! session
+                                                    'command-error
+                                                    'switch-engine
+                                                    pane
+                                                    (window-focus? pane)))
+                                   (lambda ignored #f)))))
+                      swapped)
+                     (destroy-views-quietly! session (map cdr created)))
+                   (if (and (not switched?)
+                         failure
+                         (eq? (ipc-error-kind failure) 'capability-missing))
+                     (let ((reason (ipc-error-reason failure)))
+                       (refuse-command
+                        'switch-engine
+                        "the host refused the switch: ~a~a"
+                        (ipc-error-message failure)
+                        (if reason (format #f " (~a)" reason) "")))
+                     (apply throw key arguments)))))
+        ;; An internal page is not a load the user asked for again: the error
+        ;; page stays failed and the start page stays settled.  An ordinary URL
+        ;; is loading in the new engine, which is exactly what `open-url'
+        ;; records.
+        (when (and (buffer-address buffer) (not (buffer-page buffer)))
+          (set-buffer-load-state! buffer 'started))
+        buffer))))
+
 ;; ====== Splitting a frame (M1-01) ======
 
 ;; The two split commands differ in one word, so they share one body: check that
@@ -1038,8 +1243,10 @@ the host has not created says so too, because there is no engine view to zoom."
 ;;
 ;; The order is the point, and a test asserts it.  The capability is asked for
 ;; first, so a core that cannot show a split says that rather than talking about
-;; buffers.  The `view.create' for the new pane comes before any rectangle,
-;; because a rectangle names a view.  Both `view.show' events come before both
+;; buffers.  The `view.create' for the new pane comes before the frame is split,
+;; so a host that refuses it leaves the frame exactly as it was; it also comes
+;; before any rectangle, because a rectangle names a view.  Both `view.show'
+;; events come before both
 ;; `view.focus' events, because the host places the panes it has and then decides
 ;; which one the keyboard is in.  A pane that shows a buffer *shows the page the
 ;; buffer is on*, so a new view of a buffer that already has a URL is navigated to
@@ -1057,27 +1264,30 @@ the host has not created says so too, because there is no engine view to zoom."
        (string-append "the command ~s has nothing to split yet: the focused "
                       "window is not showing a buffer")
        command))
-    (let ((new (split! frame)))
-      (ensure-window-view! session command new buffer)
-      (for-each (lambda (leaf) (show-window! session 'command-error command leaf))
-                (frame-windows frame))
-      (when (buffer-address buffer)
-        ;; `navigate-view!' also sends the buffer's zoom, so the new pane draws
-        ;; the page at the size the other panes use.
-        (navigate-view! session buffer (window-view new) (buffer-address buffer))
-        ;; The error page is the buffer's whole state, and its document loading in
-        ;; the new pane does not make the failed address a retry.  Every other page
-        ;; is loading in the new view.
-        (unless (eq? (buffer-page buffer) 'error)
-          (set-buffer-load-state! buffer 'started)))
-      (for-each (lambda (leaf)
-                  (focus-window! session
-                                 'command-error
-                                 command
-                                 leaf
-                                 (eq? leaf window)))
-                (frame-windows frame))
-      new)))
+    ;; Create the view before the split: `split!' mutates the frame, and a host
+    ;; refusal from `view.create' must not leave a second pane with no page in it.
+    (let ((view (create-view! session command buffer (buffer-engine buffer))))
+      (let ((new (split! frame)))
+        (set-window-view! new view)
+        (for-each (lambda (leaf) (show-window! session 'command-error command leaf))
+                  (frame-windows frame))
+        (when (buffer-address buffer)
+          ;; `navigate-view!' also sends the buffer's zoom, so the new pane draws
+          ;; the page at the size the other panes use.
+          (navigate-view! session buffer (window-view new) (buffer-address buffer))
+          ;; The error page is the buffer's whole state, and its document loading in
+          ;; the new pane does not make the failed address a retry.  Every other page
+          ;; is loading in the new view.
+          (unless (eq? (buffer-page buffer) 'error)
+            (set-buffer-load-state! buffer 'started)))
+        (for-each (lambda (leaf)
+                    (focus-window! session
+                                   'command-error
+                                   command
+                                   leaf
+                                   (eq? leaf window)))
+                  (frame-windows frame))
+        new))))
 
 (define (split-window-below session)
   "Split the focused pane, showing its buffer below it.

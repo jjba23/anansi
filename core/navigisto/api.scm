@@ -60,6 +60,13 @@
 ;;          progress, and `zoom', which sets the focused page's zoom factor.  The
 ;;          start buffer and the error page are values the core builds from SXML,
 ;;          and `show-start-page' is what a browser calls before the first URL.
+;;   M1-05  `switch-engine', which recreates every pane's view on another engine
+;;          and keeps the buffer -- its URL, title, load state, page and
+;;          variables -- exactly where it was.  It is a command like the rest:
+;;          `M-x' lists it, its one argument is an engine kind, and its docstring
+;;          says what a refusal leaves alone.  The buffer's engine slot itself
+;;          stays unexported: commands change state, and a setter in the public
+;;          surface would be a second way to change it that no command wrote.
 ;;          The visit-tree commands (back and forward) wait for M1-08, because
 ;;          the browser's history is a tree and not an engine list.
 ;;
@@ -165,6 +172,7 @@
                reload
                stop
                zoom
+               switch-engine
                show-start-page
                quit-session
                split-window-below

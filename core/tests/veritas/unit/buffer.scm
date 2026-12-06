@@ -164,7 +164,30 @@
         (assert-matches #:pattern (make-regexp "alist")
           #:got (refusal-message
                  (lambda () (set-buffer-variables! buffer 'zoom)))
-          #:name "a setter refuses variables that are not an alist")))
+          #:name "a setter refuses variables that are not an alist")
+        (assert-true (eq? buffer (set-buffer-engine! buffer "mock"))
+          #:name "set-buffer-engine! answers the buffer it wrote")
+        (assert-equal #:expect "mock"
+          #:got (buffer-engine buffer)
+          #:name "it writes the engine name the switch chose")
+        (assert-equal #:expect "https://example.org/"
+          #:got (buffer-url buffer)
+          #:name "and leaves the URL exactly where it was")
+        (assert-equal #:expect "Example"
+          #:got (buffer-title buffer)
+          #:name "with the title")
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state buffer)
+          #:name "the load state")
+        (assert-equal #:expect '((read-mode . #t))
+          #:got (buffer-variables buffer)
+          #:name "and the variables, which is where modes and zoom live")
+        (assert-matches #:pattern (make-regexp "engine is one of")
+          #:got (refusal-message (lambda () (set-buffer-engine! buffer "")))
+          #:name "an empty engine name is refused, not written")
+        (assert-matches #:pattern (make-regexp "engine is one of")
+          #:got (refusal-message (lambda () (set-buffer-engine! buffer "foo")))
+          #:name "a name the protocol does not define is refused too")))
     (test "the internal page and the engine's document move together"
       (let ((buffer (make-buffer #:id "b1")))
         (assert-equal #:expect #f

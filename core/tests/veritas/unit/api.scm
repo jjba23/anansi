@@ -110,7 +110,7 @@ the set, not the walk."
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
     session-command session-dispatch call-interactively open-url reload stop zoom
-    quit-session show-start-page
+    switch-engine quit-session show-start-page
     split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.

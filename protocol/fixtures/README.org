@@ -33,7 +33,9 @@ side by side.
 
 * valid-m1.jsonl
 
-The M1 conversation: the handshake, the =keymap.changed= event the core pushes
+The M1 conversation: the handshake (its =hello-ack= names the engine the host
+drives, the field M1-05 added; =valid-m0.jsonl= keeps the older ack without it,
+so the optional field is covered both ways), the =keymap.changed= event the core pushes
 before its first request, a =view.create=, a =view.command= =navigate= with the
 four events its load produces, a =command= event routing =g= to =reload=, a
 =view.command= =reload= with an empty =arguments= object and the started and title

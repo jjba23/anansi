@@ -185,8 +185,8 @@ async fn the_demo_opens_a_page_reports_its_title_and_quits() {
     //    M0-08 will draw.
     let mode_line = expect_line(&mut lines, &mut seen, "navigisto: mode-line").await;
     assert!(
-        mode_line.contains("finished") && mode_line.contains(URL),
-        "the mode line carries the state and the URL, got {mode_line:?}"
+        mode_line.contains("finished") && mode_line.contains(URL) && mode_line.contains("mock"),
+        "the mode line carries the state, the URL and the engine hello-ack announced, got {mode_line:?}"
     );
 
     // 6. The session ended by itself: the core quit through the `quit` command, and

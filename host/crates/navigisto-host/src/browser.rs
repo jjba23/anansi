@@ -113,6 +113,12 @@ fn window_scale() -> Scale {
     Scale::new(1.0).expect("1.0 is a scale")
 }
 
+/// The engine names `protocol/schema.json` `$defs.engine` declares, in its order.
+/// The host may announce only one of these in `hello-ack`; a name outside the
+/// protocol belongs in `from_name`'s absent reason, never on the wire.  A test
+/// reads the schema and compares it with this list, so the two cannot drift.
+const ENGINE_NAMES: &[&str] = &["chromium", "webkit", "servo", "mock"];
+
 /// Which engine this host was asked to drive.
 #[derive(Clone, Debug)]
 pub enum Engines {
@@ -164,11 +170,36 @@ impl Engines {
     /// picked a different one would be answering a question nobody asked.
     #[must_use]
     pub fn from_environment() -> Self {
-        let name = std::env::var(ENGINE_VARIABLE)
+        Self::from_name(&Self::requested_name())
+    }
+
+    /// The engine name the environment asks for, without building it.
+    ///
+    /// The handshake has to tell the core which engine the host drives *before*
+    /// the engine is built, because the ack is the transport's and the browser is
+    /// constructed after the connection is accepted.  This is the same decision
+    /// [`Engines::from_environment`] makes, read one step earlier: the variable,
+    /// or `chromium` when it is unset or empty.
+    #[must_use]
+    pub fn requested_name() -> String {
+        std::env::var(ENGINE_VARIABLE)
             .ok()
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| DEFAULT_ENGINE.to_owned());
-        Self::from_name(&name)
+            .unwrap_or_else(|| DEFAULT_ENGINE.to_owned())
+    }
+
+    /// The name to put in `hello-ack`: the requested engine when the schema names
+    /// it, and nothing when the variable held something else.
+    ///
+    /// The ack's `engine` field is the schema's engine enum, so announcing an
+    /// unknown word would be a host writing a message its own contract refuses.  A
+    /// host configured with an unknown name still reports the reason later, from
+    /// `view.create`'s `capability-missing`; the core keeps its default in the
+    /// meantime, which is the same answer an older host gets.
+    #[must_use]
+    pub fn announced_name() -> Option<String> {
+        let name = Self::requested_name();
+        ENGINE_NAMES.contains(&name.as_str()).then_some(name)
     }
 
     /// The same decision, from a name: the table the environment is read through.
@@ -236,8 +267,8 @@ impl Engines {
 
 /// The engine of a view the host refused to create.
 ///
-/// It cannot be reached -- `Browser::create` answers `capability-missing` before it
-/// builds one -- and it exists so that the engine table's absent case has a value
+/// It cannot be reached -- `Browser::create_for` answers `capability-missing` before
+/// it builds one -- and it exists so that the engine table's absent case has a value
 /// that refuses rather than a panic in a library that a test could trip.
 #[derive(Debug)]
 struct NoEngine;
@@ -673,20 +704,73 @@ impl Browser {
         }
     }
 
-    /// Answer `view.create`.
+    /// Attach a view of the host's own engine, for this crate's tests.
     ///
-    /// The core asks for an engine and the *host* decides what serves that request
-    /// (Section 5.3: "The host chooses the rendering backend and the engine adapter"),
-    /// so the engine named in the parameters is not checked against the one this host
-    /// drives -- that check is `--engines`, which is where a user asks what exists.
-    /// What is checked is that this build has something to attach at all, which is
-    /// what an absent engine is.
+    /// It takes no engine name and is compiled only for tests, so no production
+    /// caller can create a view without the check in [`Browser::create_for`].  A
+    /// request from the core always goes through `create_from`, which reads the
+    /// name the core asked for.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Browser::create_for`], without the engine-name check.
+    #[cfg(test)]
+    pub(crate) fn create(&mut self) -> Result<Value, ErrorBody> {
+        self.create_for(None)
+    }
+
+    /// Answer `view.create` from its parameters: read the engine the core asked
+    /// for and hand it to [`Browser::create_for`].
+    ///
+    /// The method's shape belongs to the browser, which owns views, rather than to
+    /// the serving loop, so a second caller of the same method cannot forget to
+    /// check the engine.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] when the parameters name no engine, and the same
+    /// refusals as [`Browser::create_for`] otherwise.
+    pub fn create_from(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let engine = text(params, "engine", "view.create")?;
+        // `$defs.engine` is a closed enum, so a word outside it is not an engine
+        // this host lacks: it is not an engine at all, and the request is malformed
+        // before any adapter is considered.  `create_for` answers a real name this
+        // host does not drive with `capability-missing`, which is a different fact.
+        if !ENGINE_NAMES.contains(&engine.as_str()) {
+            return Err(ErrorBody::new(
+                ErrorKind::Malformed,
+                format!(
+                    "{engine} is not an engine name in the protocol; view.create needs one of {}",
+                    ENGINE_NAMES.join(", ")
+                ),
+            )
+            .with_reason("engine"));
+        }
+        self.create_for(Some(&engine))
+    }
+
+    /// Answer `view.create`, refusing an engine this host does not drive.
+    ///
+    /// The host chooses the rendering backend and the engine adapter, but it does
+    /// not silently substitute one for another: the core records the engine in the
+    /// buffer, and a buffer that says `chromium` while a mock renders it is the
+    /// silent approximation Section 3.6 refuses.  A request naming another engine
+    /// is a capability this host does not have, so it is answered with
+    /// `capability-missing` naming both engines and the requested one in the
+    /// reason, and the core can leave the buffer and its views exactly as they were.
+    ///
+    /// A host that gains a second adapter answers this method by switching engines
+    /// instead; the check is here so that day is a change to one function and not a
+    /// change to the core.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::CapabilityMissing`] when this build has no engine to attach, with
-    /// the reason the environment gave.
-    pub fn create(&mut self) -> Result<Value, ErrorBody> {
+    /// the reason the environment gave, or when `engine` names another engine than
+    /// the one this host drives.
+    pub fn create_for(&mut self, engine: Option<&str>) -> Result<Value, ErrorBody> {
+        // Absence first: a host with nothing attached should say what is missing,
+        // not describe a mismatch with an engine it never had.
         if let Some(reason) = self.engine.reason() {
             return Err(ErrorBody::new(
                 ErrorKind::CapabilityMissing,
@@ -695,6 +779,18 @@ impl Browser {
                 ),
             )
             .with_reason("create-view"));
+        }
+        if let Some(requested) = engine
+            && requested != self.engine.name()
+        {
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!(
+                    "this host drives the {} engine and cannot attach a {requested} view; switching engines across adapters is not a capability it has",
+                    self.engine.name()
+                ),
+            )
+            .with_reason(requested));
         }
         self.next += 1;
         let handle = format!("v{}", self.next);
@@ -1743,7 +1839,7 @@ mod tests {
         WheelEvent,
     };
 
-    use super::{Browser, Engines, set_engine_url, window_rect};
+    use super::{Browser, ENGINE_NAMES, Engines, set_engine_url, window_rect};
 
     /// The double this host drives, as a handle a test can read beside the browser.
     fn double() -> MockEngine {
@@ -1753,6 +1849,96 @@ mod tests {
     /// A host driving the scripted double, with no view open.
     fn mock() -> Browser {
         Browser::with_sink(Engines::Mock(double()), None, None)
+    }
+
+    #[test]
+    fn every_engine_name_the_host_announces_is_in_the_schema() {
+        // The schema is the protocol, the const is what the host is willing to put
+        // in hello-ack, and a name in one but not the other would make the handshake
+        // a message the core has to reject.
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/schema.json"))
+                .expect("the schema is valid JSON");
+        let declared: Vec<&str> = schema["$defs"]["engine"]["enum"]
+            .as_array()
+            .expect("$defs.engine is a closed enum")
+            .iter()
+            .map(|value| value.as_str().expect("an engine name is a string"))
+            .collect();
+        assert_eq!(declared, ENGINE_NAMES);
+    }
+
+    #[test]
+    fn view_create_refuses_an_engine_this_host_does_not_drive() {
+        // The core asks for an engine by name in every view.create.  A host that
+        // quietly attached its own adapter would make the buffer name an engine that
+        // is not rendering it, so the mismatch is a capability this host lacks and
+        // the sentence names both sides of it.
+        let mut browser = mock();
+        // The browser owns the method's shape too: a request that names no engine is
+        // malformed before any adapter is considered.
+        let malformed = browser
+            .create_from(&json!({ "buffer": "b1" }))
+            .expect_err("view.create requires an engine");
+        assert_eq!(malformed.kind, ErrorKind::Malformed);
+        assert_eq!(malformed.reason.as_deref(), Some("engine"));
+        let unknown = browser
+            .create_from(&json!({ "buffer": "b1", "engine": "foo" }))
+            .expect_err("foo is not an engine name in the protocol");
+        assert_eq!(unknown.kind, ErrorKind::Malformed);
+        assert_eq!(unknown.reason.as_deref(), Some("engine"));
+        let refusal = browser
+            .create_for(Some("chromium"))
+            .expect_err("the mock host cannot attach a chromium view");
+        assert_eq!(refusal.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refusal.reason.as_deref(), Some("chromium"));
+        assert!(
+            refusal.message.contains("mock") && refusal.message.contains("chromium"),
+            "the sentence must name both engines, got {:?}",
+            refusal.message
+        );
+        assert_eq!(browser.view_rect("v1"), None, "a refusal creates no view");
+
+        // The engine the host does drive is accepted, with the name it announced.
+        assert_eq!(
+            browser
+                .create_for(Some("mock"))
+                .expect("the mock host can attach a mock view"),
+            json!({ "view": "v1" })
+        );
+
+        // An absent engine still says why it is absent when the core asks for it by
+        // name; that reason is the one M0's `--engines` prints.
+        let mut absent = Browser::with_sink(
+            Engines::Absent {
+                name: "chromium".to_owned(),
+                reason: "this build has no CEF".to_owned(),
+            },
+            None,
+            None,
+        );
+        let refusal = absent
+            .create_for(Some("chromium"))
+            .expect_err("there is no engine to attach");
+        assert_eq!(refusal.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refusal.reason.as_deref(), Some("create-view"));
+        assert!(
+            refusal.message.contains("no CEF"),
+            "the absent engine's reason must reach the core, got {:?}",
+            refusal.message
+        );
+        // A different name on an absent host is still an absence, not a mismatch:
+        // the host has no adapter to prefer, and saying it "drives" one would be a
+        // sentence about an engine that is not there.
+        let refusal = absent
+            .create_for(Some("mock"))
+            .expect_err("an absent host cannot attach another engine either");
+        assert_eq!(refusal.reason.as_deref(), Some("create-view"));
+        assert!(
+            refusal.message.contains("no CEF"),
+            "absence is reported before a mismatch, got {:?}",
+            refusal.message
+        );
     }
 
     /// The rectangle the named view's *attachment* is at, which is what the presented

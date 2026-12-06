@@ -125,7 +125,13 @@ Exit criteria:
    fake-host test and a keybinding that =C-h k= reports.
 5. *M1-05 Engine switch per buffer* and the first capability error path.
    Done when switching engines keeps buffer, modes and history, and an
-   unsupported capability returns a named reason.
+   unsupported capability returns a named reason.  Modes (M2) and the visit tree
+   (M1-08) do not exist yet, so M1-05 preserves the state they will live in -- the
+   buffer's id, URL, title, page, load state, variables (zoom is already there)
+   and visit cursor -- and writes neither.  The host names its engine in
+   =hello-ack= and refuses a =view.create= for another one with
+   =capability-missing=, so the core leaves the buffer and its views untouched
+   instead of substituting an adapter.
 6. *M1-06 Fake renderer and Chromium conformance suite v0.*  Done when the
    core suite runs with no engine and the Chromium suite runs in CI.
 7. *M1-07 Crash recovery.*  Buffer shows a crash page, =R= restarts the view,

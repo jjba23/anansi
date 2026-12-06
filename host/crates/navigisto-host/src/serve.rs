@@ -89,7 +89,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::oneshot;
 
 use crate::NAME;
-use crate::browser::Browser;
+use crate::browser::{Browser, Engines};
 
 /// How long the core has to complete the handshake.
 ///
@@ -211,7 +211,13 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
     // One block for the whole session, so a handshake that fails still reaches the
     // cleanup below instead of leaving its socket behind.
     let outcome = async {
-        let accepted = listener.accept(HANDSHAKE_TIMEOUT).await?;
+        // The engine's name is what the ack carries, so it is read before the
+        // engine is built; the browser itself still attaches after the handshake, and
+        // the session's lines keep their order: the socket, the core, the engine.
+        let engine = Engines::announced_name();
+        let accepted = listener
+            .accept_with_engine(HANDSHAKE_TIMEOUT, engine.as_deref())
+            .await?;
         announce(&format!("core connected ({})", accepted.peer));
         // The browser is built once a core is here to use it, so the engine attaches
         // after the handshake and the session's lines tell their story in that order:
@@ -270,8 +276,9 @@ pub async fn run_windowed(
     let outcome = async {
         // The window can be closed before a core ever connects, and that is a session
         // nobody can see: it ends at once, handshake or not.
+        let engine = Engines::announced_name();
         let accepted = tokio::select! {
-            accepted = listener.accept(HANDSHAKE_TIMEOUT) => accepted?,
+            accepted = listener.accept_with_engine(HANDSHAKE_TIMEOUT, engine.as_deref()) => accepted?,
             _ = &mut closed => return Ok(Ended::Window),
         };
         announce(&format!("core connected ({})", accepted.peer));
@@ -563,7 +570,7 @@ fn answer(
 ) -> Result<Value, ErrorBody> {
     match method {
         Method::Quit => Ok(json!({})),
-        Method::ViewCreate => browser.create(),
+        Method::ViewCreate => browser.create_from(&params),
         Method::ViewCommand => browser.command(&params, events),
         Method::ViewDestroy => browser.destroy(&params),
     }
@@ -672,7 +679,7 @@ mod tests {
                 .send(&Message::Request {
                     id: 1,
                     method: Method::ViewCreate,
-                    params: json!({}),
+                    params: json!({ "buffer": "b1", "engine": "mock" }),
                 })
                 .await
                 .expect("view.create must be writable");
@@ -778,7 +785,11 @@ mod tests {
                     .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             let created = client
-                .request(Method::ViewCreate, json!({}), HANDSHAKE_TIMEOUT)
+                .request(
+                    Method::ViewCreate,
+                    json!({ "buffer": "b1", "engine": "mock" }),
+                    HANDSHAKE_TIMEOUT,
+                )
                 .await
                 .expect("view.create must be answered");
             let handle = created["view"]
@@ -913,7 +924,11 @@ mod tests {
                     .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             client
-                .request(Method::ViewCreate, json!({}), HANDSHAKE_TIMEOUT)
+                .request(
+                    Method::ViewCreate,
+                    json!({ "buffer": "b1", "engine": "mock" }),
+                    HANDSHAKE_TIMEOUT,
+                )
                 .await
                 .expect("view.create must be answered");
             for number in 0..100 {

@@ -38,13 +38,13 @@
 ;; *M1-02 adds a second list: the interactive spec.*  Where the argument spec is
 ;; what the implementation takes, the interactive spec is what a user is *asked*
 ;; for when the command is reached from `M-x' or from a key binding (Section
-;; 5.4).  Its entries are kinds -- `url' today, because `open-url' is the one
-;; command that has to ask for something -- and the two lists have the same
-;; length, because the Nth kind is the question whose answer becomes the Nth
-;; argument.  A kind is a way to ask and a way to check an answer, and not a
-;; prompt: the words of the question and the reading of the answer belong to
-;; whoever owns the prompt buffer (M2-01), and this module only says which kinds
-;; exist and what a good answer to one looks like.
+;; 5.4).  Its entries are kinds -- `url' for `open-url', `number' for `zoom' and
+;; `engine' for `switch-engine' -- and the two lists have the same length,
+;; because the Nth kind is the question whose answer becomes the Nth argument.
+;; A kind is a way to ask and a way to check an answer, and not a prompt: the
+;; words of the question and the reading of the answer belong to whoever owns
+;; the prompt buffer (M2-01), and this module only says which kinds exist and
+;; what a good answer to one looks like.
 ;;
 ;; `#f` and `'()` are two different answers, and the difference is the point.
 ;; `#f` -- the default -- means the command has no interactive spec and cannot be
@@ -70,6 +70,7 @@
   #:declarative? #t
   #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-1)
+  #:use-module ((navigisto engines) #:select (engine-name?))
   #:use-module (srfi srfi-13)
   #:export (make-command-registry
             command-registry?
@@ -130,28 +131,29 @@
 
 ;; ====== The kinds a question can be ======
 
-;; The kinds an interactive spec may name.  `url' is what `open-url' asks for and
-;; `number' is what `zoom' asks for (M1-04); a list of kinds nobody uses would be
-;; a shape the task that first needs it would have to change.  Adding a kind is
-;; adding a line to `argument-kind-prompt' and `argument-value-valid?' -- both
-;; are `case' forms with no arm that guesses, so a kind named in this list and
-;; answered nowhere is a loud failure rather than an empty question.
+;; The kinds an interactive spec may name.  `url' is what `open-url' asks for,
+;; `number' is what `zoom' asks for (M1-04) and `engine' is what `switch-engine'
+;; asks for (M1-05); a list of kinds nobody uses would be a shape the task that
+;; first needs it would have to change.  Adding a kind is adding a line to
+;; `argument-kind-prompt' and `argument-value-valid?' -- both are `case' forms
+;; with no arm that guesses, so a kind named in this list and answered nowhere is
+;; a loud failure rather than an empty question.
 (define %argument-kinds
-  '(url number))
+  '(url number engine))
 
 (define (argument-kinds)
   "Return the kinds an interactive spec may name, as a list of symbols.
 
 A kind is both the way an argument is asked for and the way its answer is
 checked, so this list is what a mode author reads before writing
-@code{#:interactive}.  It holds @code{url} and @code{number}: @code{open-url}
-asks for an address and @code{zoom} asks for a zoom factor, and a vocabulary of
-kinds nobody uses is a
-shape later work would have to undo.
+@code{#:interactive}.  It holds @code{url}, @code{number} and @code{engine}:
+@code{open-url} asks for an address, @code{zoom} asks for a zoom factor and
+@code{switch-engine} asks for an engine name, and a vocabulary of kinds nobody
+uses is a shape later work would have to undo.
 
 @example
 (argument-kinds)
-@result{} (url number)
+@result{} (url number engine)
 @end example"
   %argument-kinds)
 
@@ -176,6 +178,7 @@ a bug in the command that asked it.
   (case kind
     [(url) "URL"]
     [(number) "Number"]
+    [(engine) "Engine"]
     [else (refuse 'argument-kind-prompt
                   "~s is not an argument kind; the kinds are ~s"
                   kind
@@ -191,7 +194,12 @@ deeper, with a sentence about a URL instead of a sentence about the question.
 scheme-versus-search decision are araneola's and Section 4.5's, not this
 predicate's.  @code{number} is a real number, or a string that `string->number'
 reads as one: a prompt returns text, and the command that asked for a number is
-where its range is checked.
+where its range is checked.  @code{engine} is one of the names
+@code{protocol/schema.json} @code{$defs.engine} declares
+(@code{chromium}, @code{webkit}, @code{servo}, @code{mock}): a name outside
+that vocabulary would make the @code{view.create} that follows an invalid
+message, so it is refused before anything is sent.  Which of the names the
+running host can actually serve is a different question, answered by the host.
 
 @example
 (argument-value-valid? 'url \"https://example.org/\")
@@ -205,6 +213,7 @@ where its range is checked.
     [(url) (and (string? value) (> (string-length value) 0))]
     [(number) (or (and (number? value) (real? value))
                 (and (string? value) (string->number value) #t))]
+    [(engine) (engine-name? value)]
     [else (refuse 'argument-value-valid?
                   "~s is not an argument kind; the kinds are ~s"
                   kind
