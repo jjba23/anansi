@@ -186,6 +186,7 @@
         (assert-equal #:expect '(("C-g" . stop)
                                  ("C-x 2" . split-window-below)
                                  ("C-x 3" . split-window-right)
+                                 ("C-x C-+" . zoom)
                                  ("C-x C-c" . quit)
                                  ("C-x C-f" . open-url)
                                  ("C-x o" . other-window)
@@ -193,8 +194,8 @@
                                  ("g" . reload))
           #:got (keymap-bindings emacs)
           #:name "emacs puts every command the core has behind C-x, plus C-g, g and F5")
-        (assert-equal #:expect '(("C-g" . stop) ("C-o" . open-url) ("C-q" . quit)
-                                 ("F5" . reload))
+        (assert-equal #:expect '(("C-+" . zoom) ("C-g" . stop) ("C-o" . open-url)
+                                 ("C-q" . quit) ("F5" . reload))
           #:got (keymap-bindings cua)
           #:name "cua binds them with no prefix at all, plus C-g and F5")
         (assert-equal #:expect '("C-z")
@@ -239,11 +240,16 @@
                         "Stop the load in the focused window."
                         (lambda (session) #t)
                         #:interactive '())
+        (define-command registry 'zoom '(factor)
+                        "Zoom the focused page by factor."
+                        (lambda (session factor) factor)
+                        #:interactive '(number))
         (let ((bound (describe-key registry emacs "C-x C-f"))
               (split (describe-key registry emacs "C-x 2"))
               (focus (describe-key registry emacs "C-x o"))
               (reload-key (describe-key registry emacs "g"))
               (stop-key (describe-key registry emacs "C-g"))
+              (zoom-key (describe-key registry emacs "C-x C-+"))
               (prefix (describe-key registry emacs "C-x"))
               (passed (describe-key registry emacs "C-z"))
               (unbound (describe-key registry emacs "C-x z")))
@@ -265,6 +271,12 @@
           (assert-matches #:pattern (make-regexp "^g runs reload\\.")
             #:got reload-key
             #:name "g is the reload binding C-h k reports")
+          (assert-matches #:pattern (make-regexp "^C-x C-\\+ runs zoom\\.")
+            #:got zoom-key
+            #:name "C-x C-+ is reported as zoom")
+          (assert-matches #:pattern (make-regexp "asks for Number \\(factor\\)")
+            #:got zoom-key
+            #:name "and says it asks for the number the command takes")
           (assert-matches #:pattern (make-regexp "^C-g runs stop\\.")
             #:got stop-key
             #:name "C-g is the stop binding C-h k reports")
@@ -300,6 +312,7 @@
         (assert-equal #:expect '(("C-g" . "stop")
                                  ("C-x 2" . "split-window-below")
                                  ("C-x 3" . "split-window-right")
+                                 ("C-x C-+" . "zoom")
                                  ("C-x C-c" . "quit")
                                  ("C-x C-f" . "open-url")
                                  ("C-x o" . "other-window")

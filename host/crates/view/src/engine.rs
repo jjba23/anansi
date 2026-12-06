@@ -32,8 +32,8 @@
 //!
 //! The engine is a process plus an adapter (README.org, Section 6).  This trait is the
 //! seam the *view* layer needs and nothing more: navigating, reloading, stopping,
-//! evaluating script and reporting events are here because a view cannot be driven
-//! without them, while find, zoom, downloads, permissions, cookies, print and
+//! zooming, evaluating script and reporting events are here because a view cannot be
+//! driven without them, while find, downloads, permissions, cookies, print and
 //! devtools belong to the control
 //! plane (Section 3.1) and the engine's own richer trait, which the engine adapters own
 //! (M0-06 onwards).
@@ -61,6 +61,8 @@ pub enum EngineCapability {
     Reload,
     /// The engine can stop a load that is in progress.
     Stop,
+    /// The engine can zoom the page in its view.
+    Zoom,
     /// The engine can run a script in the page and answer with a value.
     Evaluate,
     /// The engine accepts forwarded pointer, wheel, key, text, IME and scroll input.
@@ -75,10 +77,11 @@ pub enum EngineCapability {
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Navigate,
         Self::Reload,
         Self::Stop,
+        Self::Zoom,
         Self::Evaluate,
         Self::ForwardedInput,
         Self::Frames,
@@ -93,6 +96,7 @@ impl EngineCapability {
             Self::Navigate => "navigate",
             Self::Reload => "reload",
             Self::Stop => "stop",
+            Self::Zoom => "zoom",
             Self::Evaluate => "evaluate",
             Self::ForwardedInput => "forwarded-input",
             Self::Frames => "frames",
@@ -107,11 +111,12 @@ impl EngineCapability {
             Self::Navigate => 0,
             Self::Reload => 1,
             Self::Stop => 2,
-            Self::Evaluate => 3,
-            Self::ForwardedInput => 4,
-            Self::Frames => 5,
-            Self::Video => 6,
-            Self::AccessibilityTree => 7,
+            Self::Zoom => 3,
+            Self::Evaluate => 4,
+            Self::ForwardedInput => 5,
+            Self::Frames => 6,
+            Self::Video => 7,
+            Self::AccessibilityTree => 8,
         }
     }
 }
@@ -434,6 +439,16 @@ pub trait Engine: fmt::Debug {
     /// painted, and reports the load as ended.  Stopping a view with nothing loading is
     /// not an error -- there is simply nothing to cancel.
     fn stop(&mut self, view: ViewId) -> Result<(), EngineError>;
+
+    /// Set `view`'s page zoom to `factor`, where `1.0` is the page's own size.
+    ///
+    /// This is page zoom, not the view's device scale: the page's layout changes as it
+    /// does in a browser's zoom control, and the frame the engine paints is still the
+    /// view's rectangle at the display's scale.  `factor` must be finite and greater
+    /// than zero; the caller owns the policy range (the core accepts 0.25 through 5.0)
+    /// and an adapter that cannot zoom refuses with [`EngineError::Unsupported`] rather
+    /// than silently doing nothing.
+    fn set_zoom(&mut self, view: ViewId, factor: f64) -> Result<(), EngineError>;
 
     /// Run `script` in `view`'s page and answer with the result, as text.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError>;

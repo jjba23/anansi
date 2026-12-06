@@ -317,7 +317,21 @@
       [(not (wait-readable connection deadline))
        (raise-error 'timeout (timeout-message budget what) #f)]
       [else
-        (let ((line (read-line (connection-socket connection))))
+        ;; The socket can be closed between the poll and the read -- by a
+        ;; concurrent `ipc-close' in another thread or fiber.  Guile then raises
+        ;; its own port error, which is not this transport's vocabulary; a
+        ;; caller that catches `ipc-error' would miss it.  The close is the
+        ;; fact to report, so every failure to read an open-at-poll socket is
+        ;; the named `closed' above.
+        (let ((line (catch #t
+                           (lambda () (read-line (connection-socket connection)))
+                           (lambda (key . arguments)
+                             (unless (connection-closed connection)
+                               (set-connection-closed! connection #t))
+                             (raise-error
+                              'closed
+                              "the host's socket could not be read"
+                              (system-error-detail arguments))))))
           (cond
             [(eof-object? line)
              (set-connection-closed! connection #t)
@@ -347,7 +361,7 @@
                         'malformed
                         "the message handed to the core is not representable as JSON"
                         #f)))))
-    (catch 'system-error
+    (catch #t
            (lambda ()
              (display line (connection-socket connection))
              (newline (connection-socket connection))
@@ -357,7 +371,9 @@
              (raise-error
               'closed
               "the host's socket refused the message"
-              (system-error-detail arguments))))))
+              (if (eq? key 'system-error)
+                (system-error-detail arguments)
+                #f))))))
 
 ;; ====== Events ======
 

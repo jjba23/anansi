@@ -1,1 +1,1 @@
-{"mode":"normal","bindings":{"C-g":"stop","C-x 2":"split-window-below","C-x 3":"split-window-right","C-x C-c":"quit","C-x C-f":"open-url","C-x o":"other-window","F5":"reload","g":"reload"},"prefixes":["C-x"],"passthrough":["C-z"],"leader":"ESC"}
+{"mode":"normal","bindings":{"C-g":"stop","C-x 2":"split-window-below","C-x 3":"split-window-right","C-x C-+":"zoom","C-x C-c":"quit","C-x C-f":"open-url","C-x o":"other-window","F5":"reload","g":"reload"},"prefixes":["C-x"],"passthrough":["C-z"],"leader":"ESC"}

@@ -1203,6 +1203,7 @@ async fn a_routed_command_reaches_the_core_between_requests() {
                 |_peer, _method, _params, _events| Ok(json!({})),
                 |_name, _payload| Ok(()),
                 Some(command_events),
+                None,
             )
             .await
     });

@@ -118,10 +118,11 @@ Exit criteria:
    prefixes, mode-aware routing, =describe-key=.  Done when a routing test
    table (Section 5.4) passes for every row.
 4. *M1-04 Navigation commands.*  =open-url=, =reload=, =stop=, =back=,
-   =forward=, =zoom=, =quit=, plus the start buffer and error/crash pages
-   rendered from SXML.  Back and forward are a cursor over a path in the
-   in-memory visit tree, not a linear list.  Done when each command has a
-   docstring, a fake-host test and a keybinding that =C-h k= reports.
+   =forward=, =zoom=, =quit=, plus the start buffer and the error page rendered
+   from SXML (the crash page and =R= are M1-07's).  Back and forward are a
+   cursor over a path in the in-memory visit tree, not a linear list; they wait
+   for the tree M1-08 builds.  Done when each command has a docstring, a
+   fake-host test and a keybinding that =C-h k= reports.
 5. *M1-05 Engine switch per buffer* and the first capability error path.
    Done when switching engines keeps buffer, modes and history, and an
    unsupported capability returns a named reason.

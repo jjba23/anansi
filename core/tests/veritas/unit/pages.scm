@@ -1,0 +1,146 @@
+;; navigisto -- the pages the browser shows about itself, spec for
+;; `(navigisto pages)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The spec of M1-04's start page and error page.  Both are SXML values, and both
+;; reach an engine through one adapter: `page->html' renders the tree and
+;; `page->data-url' percent-encodes it into a URL.  The properties below are
+;; about the three things that can go wrong in that path without an engine: a
+;; document that is not an HTML resource, text that becomes markup, and an error
+;; page that forgets which address failed or hides the engine's reason.
+;;
+;; Nothing here needs a socket or an engine: these are values and strings, and a
+;; test that had to start Chromium to read a page navigisto itself writes would
+;; be testing the engine's HTML parser, not the page.
+
+(define-module (veritas unit pages)
+  #:use-module (veritas veritas)
+  #:use-module (navigisto pages)
+  #:export (spec))
+
+;; ====== Tools ======
+
+;; The first position of NEEDLE in HAYSTACK, or #f.  Written as a small wrapper
+;; so a property reads as a claim about the document rather than a Guile call.
+(define (contains? haystack needle)
+  (and (string? haystack) (string? needle) (string-contains haystack needle) #t))
+
+;; ====== The suite ======
+
+(define pages-suite
+  (suite "the pages navigisto shows about itself are SXML values"
+    (test "page->html writes an HTML document and escapes its text"
+      (let ((html (page->html '(html (body (p "a < b & c"))))))
+        (assert-true (contains? html "<!DOCTYPE html>")
+          #:name "the document starts with the HTML5 doctype")
+        (assert-true (contains? html "<html><body><p>")
+          #:name "the tree is rendered as elements")
+        (assert-true (contains? html "a &lt; b &amp; c")
+          #:name "text that looks like markup is escaped, not injected")
+        (assert-equal #:expect #f
+          #:got (contains? html "< b")
+          #:name "and the raw characters are not in the document")))
+
+    (test "page->data-url is the one adapter from SXML to an engine"
+      (let ((url (page->data-url '(html (body (p "Hi" " & bye"))))))
+        (assert-true (contains? url "data:text/html;charset=utf-8,")
+          #:name "the media type names HTML and UTF-8")
+        (assert-true (contains? url "%3Chtml%3E")
+          #:name "the document is percent-encoded, so it can travel in a URL")
+        (assert-equal #:expect #f
+          #:got (contains? url "<html>")
+          #:name "and no raw markup ends the data URL early")))
+
+    (test "the start page names the keys the core binds"
+      (let ((page (start-page)))
+        (assert-true (list? page)
+          #:name "the start page is an SXML tree, not a string")
+        (assert-equal #:expect 'html
+          #:got (car page)
+          #:name "whose document element is html")
+        (assert-true (contains? (page->html page) ">g</kbd>")
+          #:name "the page names the retry binding that works today")
+        (assert-equal #:expect #f
+          #:got (contains? (page->html page) "C-x C-+")
+          #:name "and leaves out the zoom binding, which waits for the M2 prompt")
+        (assert-equal #:expect #f
+          #:got (contains? (page->html page) "C-x C-f")
+          #:name "as well as open-url, which waits for the same prompt")
+        (assert-true (contains? (page->html page) "<title>navigisto</title>")
+          #:name "and its title is the name the mode line shows")
+        (assert-equal #:expect "navigisto:start"
+          #:got (start-page-address)
+          #:name "start-page-address is that address")
+        (assert-equal #:expect "data:text/html;charset=utf-8,"
+          #:got (substring (start-page-url) 0 29)
+          #:name "start-page-url is the document's data URL")))
+
+    (test "the error page names the URL, the reason, and the way out"
+      (let ((page (error-page "https://example.org/a?b=1" "connection refused"))
+            (html (page->html (error-page "https://example.org/a?b=1" "connection refused"))))
+        (assert-true (contains? html "https://example.org/a?b=1")
+          #:name "the address that failed is repeated for the user")
+        (assert-true (contains? html "connection refused")
+          #:name "and the engine's own reason is shown")
+        (assert-true (contains? html ">g</kbd>")
+          #:name "the page names the working key that retries the failed address")
+        (assert-true (contains? html "to try again")
+          #:name "with the recovery the core can actually perform")
+        (assert-equal #:expect #f
+          #:got (contains? html "C-x C-f")
+          #:name "and does not offer open-url before the M2 prompt exists")
+        (assert-equal #:expect 'html
+          #:got (car page)
+          #:name "the page is an SXML document like the start page")))
+
+    (test "an error reason cannot become markup"
+      (let ((html (page->html (error-page "https://example.org/"
+                                          "<script>alert(1)</script>"))))
+        (assert-equal #:expect #f
+          #:got (contains? html "<script>")
+          #:name "the reason is escaped, so an engine sentence cannot inject a script")
+        (assert-true (contains? html "&lt;script&gt;")
+          #:name "and it is still readable as the sentence it was")))
+
+    (test "an error without a reason leaves the detail paragraph out"
+      (let ((html (page->html (error-page "https://example.org/" #f))))
+        (assert-equal #:expect #f
+          #:got (contains? html "class=\"detail\"")
+          #:name "there is no empty detail line when the engine gave no reason")
+        (assert-true (contains? html "This page could not be loaded")
+          #:name "while the page still says what happened")))
+
+    (test "a long failed URL is abbreviated so the error page stays a URL"
+      (let* ((url (string-append "https://example.org/" (make-string 8000 #\a)))
+             (data-url (error-page-url url "connection refused")))
+        (assert-true (and (< (string-length data-url) 8192) #t)
+          #:name "the data URL fits the protocol's URL limit")
+        (assert-true (and (string-contains data-url "%E2%80%A6") #t)
+          #:name "and the page marks the address it shortened")))
+
+    (test "the worst characters cannot push the error page past the URL limit"
+      ;; Escaping happens twice -- HTML first, then percent-encoding -- so a
+      ;; character count is not a bound on the finished URL.  A page of quotes,
+      ;; ampersands and CJK is the shape that caught the fixed 512 limit; the
+      ;; builder has to shorten the text until the encoded document fits.
+      (let* ((quotes (make-string 600 #\"))
+             (ampersands (make-string 600 #\&))
+             (cjk (make-string 600 #\中))
+             (worst (error-page-url quotes ampersands))
+             (wide (error-page-url cjk cjk)))
+        (assert-true (and (< (string-length worst) 8192) #t)
+          #:name "quotes and ampersands still fit the protocol's URL limit")
+        (assert-true (and (< (string-length wide) 8192) #t)
+          #:name "and so does non-ASCII text, which encodes three bytes a character")
+        (assert-true (and (string-contains worst "%E2%80%A6") #t)
+          #:name "the page still marks that it abbreviated")))
+
+    (test "error-page-url is exactly the data URL of the error page"
+      (assert-equal #:expect (page->data-url (error-page "https://example.org/" "boom"))
+        #:got (error-page-url "https://example.org/" "boom")
+        #:name "the session asks for the page and the adapter asks for the URL"))))
+
+(define (spec)
+  (veritas-run pages-suite))

@@ -211,9 +211,9 @@
 
 ;; Bind a socket, run a fake host on it in a thread, and call THUNK with the path
 ;; and the log.  Everything is cleaned up whatever THUNK did, and the thread is
-;; deliberately not joined: joining would be a second way for the suite to hang,
-;; and every fake host here ends when the core closes the connection, which each
-;; scenario does in its own unwind.
+;; joined before the next scenario: every fake host here ends when the core closes
+;; the connection, and a host still writing after its test has finished is how a
+;; closed port shows up in another suite's output.
 ;;
 ;; The wind is `dynamic-wind*' rather than `dynamic-wind', and that distinction is
 ;; the whole of what makes this fixture deterministic.  `veritas-run' runs the
@@ -239,17 +239,23 @@
     ;; checked here rather than assumed.
     (unless (file-exists? path)
       (error "the fake host bound a socket that is not there" path))
-    (dynamic-wind*
-     (lambda () #t)
-     (lambda ()
-       (call-with-new-thread
-        (lambda () (run-host listener accepted-token protocol serve log)))
-       (thunk path log))
-     (lambda ()
-       (catch #t
-              (lambda () (close-port listener))
-              (lambda (key . arguments) #f))
-       (when (file-exists? path) (delete-file path))))))
+    (let ((host-thread #f))
+      (dynamic-wind*
+       (lambda () #t)
+       (lambda ()
+         (set! host-thread
+               (call-with-new-thread
+                (lambda () (run-host listener accepted-token protocol serve log))))
+         (thunk path log))
+       (lambda ()
+         (when host-thread
+           (catch #t
+                  (lambda () (join-thread host-thread))
+                  (lambda (key . arguments) #f)))
+         (catch #t
+                (lambda () (close-port listener))
+                (lambda (key . arguments) #f))
+         (when (file-exists? path) (delete-file path)))))))
 
 ;; A host connection, closed however the body ends, and the body's value.  Every
 ;; scenario is one of these, which is what keeps a failed assertion from leaving
@@ -631,7 +637,16 @@
                                        (ipc-request connection
                                                     "quit"
                                                     '()
-                                                    #:timeout %deadline))))))))))
+                                                    #:timeout %deadline))))
+                              ;; Reading is the other half of the contract: a
+                              ;; closed connection must say so through the
+                              ;; transport's own vocabulary, not through a raw
+                              ;; port error from Guile.
+                              (cons "after-close-event"
+                                    (caught
+                                     (lambda ()
+                                       (ipc-next-event connection
+                                                       #:timeout %deadline))))))))))
 
 ;; ====== The suite ======
 
@@ -788,7 +803,10 @@
           #:name "closing a closed connection is not an error")
         (assert-equal #:expect 'closed
           #:got (ipc-error-kind (assoc-ref run "after-close"))
-          #:name "a request on a closed connection names it closed")))
+          #:name "a request on a closed connection names it closed")
+        (assert-equal #:expect 'closed
+          #:got (ipc-error-kind (assoc-ref run "after-close-event"))
+          #:name "reading a closed connection names it closed, not a port error")))
     (test "events are delivered in order, and an idle connection times out"
       (let ((run (two-events-run)))
         (assert-equal #:expect "view.title-changed"

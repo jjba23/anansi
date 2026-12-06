@@ -15,6 +15,8 @@
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
+;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
+;;   maak cef-stop  the stop-only probe, or a named skip when CEF is absent
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -46,7 +48,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench browse build cef ci demo docs fmt fmt-check lint unit window)
+  #:export (bakeoff bench browse build cef cef-stop ci demo docs fmt fmt-check lint unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -433,63 +435,90 @@ load `(json)'."
        #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter)))
        #:verbose? #t))
 
+(define (build-cef-probe root)
+  (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
+             "--bin" "cef-probe" "-p" "navigisto-engine-chromium-cef")
+       #:env (list (string-append "CEF_PATH=" root))
+       #:verbose? #t))
+
+(define (cef-run-env root)
+  (list (string-append "NAVIGISTO_CEF=" root)
+        (string-append "CEF_PATH=" root)
+        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+        (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")))
+
 (define (cef)
   "Run the real Chromium adapter against a real browser, through the engine contract.
 
 This is M0-06's probe: it builds @code{navigisto-engine-chromium-cef} with its
 @code{cef-runtime} feature and runs @code{cef-probe}, which attaches a windowless
 view, loads a @code{data:} URL, checks the three @code{view.*} facts it reports,
-evaluates a script, waits for a frame and types into a field.
+evaluates a script, waits for a frame, types into a field, and holds a page open
+with a local server, stops the load and requires a terminal load event.  The
+stop-only command is @code{cef-stop}.
 
 Not part of @code{ci}: CEF is a pinned 340 MB runtime and a checkout without one
 must still be able to run the gate (ADR-041).  What makes it runnable is
 @code{NAVIGISTO_CEF}, the cache root the bindings find their distribution under;
-without it this task says so and fails, because a browser that is not there is not
-a passing test."
+without it this task says so and skips with a named reason, because a browser that
+is not there is not a passing test."
+  (let* ((root (getenv "NAVIGISTO_CEF"))
+         (video (string-append (getcwd) "/reports/cef/video.webm"))
+         (probe-env (and root
+                         (append (cef-run-env root)
+                                 (list (string-append "NAVIGISTO_VIDEO=" video))))))
+    (if root
+        (begin
+          (build-cef-probe root)
+          ;; A one-second video fixture, so the probe can play something.  Generated
+          ;; rather than committed, and skipped with a sentence when `ffmpeg` is not on
+          ;; the machine (README.org, Section 9).
+          (if (zero? (status:exit-val
+                      (system* "ffmpeg" "-hide_banner" "-loglevel" "error"
+                               "-f" "lavfi" "-i" "testsrc=size=160x120:rate=10"
+                               "-t" "1" "-c:v" "libvpx" "-b:v" "60k" "-an" "-y" video)))
+              (log-info "video fixture: ~a" video)
+              (log-info "no video fixture (ffmpeg failed), so playback is skipped"))
+          (run (list "target/debug/cef-probe") #:env probe-env #:verbose? #t)
+          ;; The whole pipeline, with the real engine: the launcher starts the real host
+          ;; and the real core, the core opens a page through its command registry, the
+          ;; host drives Chromium, and the three `view.*` events come back as the mode
+          ;; line.  This is M0-06's *done when* minus video.
+          (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
+                     "--bins" "-p" "navigisto-host")
+               #:env (list (string-append "CEF_PATH=" root))
+               #:verbose? #t)
+          (run (list "target/debug/navigisto")
+               #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
+                           "NAVIGISTO_CORE_DIR=core"
+                           "NAVIGISTO_ENGINE=chromium"
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")
+                           (string-append "NAVIGISTO_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
+                           (string-append "NAVIGISTO_OPEN_URL=" %cef-demo-url))
+               #:verbose? #t))
+      (log-info "skipped: NAVIGISTO_CEF is not set, so there is no pinned CEF distribution to drive (ADR-041)~%"))))
+
+(define (cef-stop)
+  "Run the stop-only CEF probe, or skip it with a named reason.
+
+@code{cef-stop-probe} is plain @code{std}: it checks @code{NAVIGISTO_CEF} before
+CEF's libraries are loaded, prints the skip README.org, Section 9 asks for, and
+exits successfully.  With a distribution it builds @code{cef-probe} and runs
+@code{cef-probe --stop-only}, which holds a local page open, stops the load and
+requires a terminal load event.
+
+This task is the command-level way to reach the skip without a CEF runtime;
+@code{maak cef} also skips, but this task runs only the stop proof."
   (let ((root (getenv "NAVIGISTO_CEF")))
-    (unless root
-      (task-error "NAVIGISTO_CEF is not set, so there is no pinned CEF distribution to drive"
-                  #:hint "Set NAVIGISTO_CEF to a cache root; the bindings fetch and verify the distribution they pin there (ADR-041)."))
-    (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
-               "--bins" "-p" "navigisto-engine-chromium-cef")
-         #:env (list (string-append "CEF_PATH=" root))
+    ;; The wrapper has no CEF dependency, so this build works on every checkout.
+    (run (list "cargo" "build" "--locked" "--bin" "cef-stop-probe")
          #:verbose? #t)
-    ;; A one-second video fixture, so the probe can play something.  Generated
-    ;; rather than committed, and skipped with a sentence when `ffmpeg` is not on
-    ;; the machine (README.org, Section 9).
-    (define video (string-append (getcwd) "/reports/cef/video.webm"))
-    (if (zero? (status:exit-val
-                (system* "ffmpeg" "-hide_banner" "-loglevel" "error"
-                         "-f" "lavfi" "-i" "testsrc=size=160x120:rate=10"
-                         "-t" "1" "-c:v" "libvpx" "-b:v" "60k" "-an" "-y" video)))
-        (log-info "video fixture: ~a" video)
-        (log-warning "no video fixture (ffmpeg failed), so playback is skipped"))
-    ;; CEF finds its runtime files beside the binary, and `cef-dll-sys` puts them
-    ;; in the target directory; the profile goes under `reports/', which git
-    ;; ignores, so a run leaves nothing behind in the tree.
-    (run (list "target/debug/cef-probe")
-         #:env (list (string-append "CEF_PATH=" root)
-                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")
-                     (string-append "NAVIGISTO_VIDEO=" video))
-         #:verbose? #t)
-    ;; The whole pipeline, with the real engine: the launcher starts the real host
-    ;; and the real core, the core opens a page through its command registry, the
-    ;; host drives Chromium, and the three `view.*` events come back as the mode
-    ;; line.  This is M0-06's *done when* minus video.
-    (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
-               "--bins" "-p" "navigisto-host")
-         #:env (list (string-append "CEF_PATH=" root))
-         #:verbose? #t)
-    (run (list "target/debug/navigisto")
-         #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
-                     "NAVIGISTO_CORE_DIR=core"
-                     "NAVIGISTO_ENGINE=chromium"
-                     (string-append "CEF_PATH=" root)
-                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")
-                     (string-append "NAVIGISTO_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
-                     (string-append "NAVIGISTO_OPEN_URL=" %cef-demo-url))
+    (when root
+      (build-cef-probe root))
+    (run (list "target/debug/cef-stop-probe")
+         #:env (if root (cef-run-env root) '())
          #:verbose? #t)))
 
 (define (bakeoff)

@@ -52,16 +52,17 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_five_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's eight bindings, as the core compiles them: the two that were
-    // there first, M1-01's three window commands, and M1-04's stop and reload under
-    // both the emacs and CUA spellings.  A `BTreeMap` is sorted by the chord's
-    // spelling, which is why `C-g` comes before the `C-x` ones and `g` comes last.
+    // The emacs scheme's nine bindings, as the core compiles them: the two that
+    // were there first, M1-01's three window commands, and M1-04's stop, reload
+    // and zoom.  A `BTreeMap` is sorted by the chord's spelling, which is why
+    // `C-g` comes before the `C-x` ones and `g` comes last.
     assert_eq!(
         snapshot.bindings,
         [
             ("C-g".to_owned(), "stop".to_owned()),
             ("C-x 2".to_owned(), "split-window-below".to_owned()),
             ("C-x 3".to_owned(), "split-window-right".to_owned()),
+            ("C-x C-+".to_owned(), "zoom".to_owned()),
             ("C-x C-c".to_owned(), "quit".to_owned()),
             ("C-x C-f".to_owned(), "open-url".to_owned()),
             ("C-x o".to_owned(), "other-window".to_owned()),

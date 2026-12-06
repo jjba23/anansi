@@ -106,9 +106,20 @@ maak cef
 It runs two things.  First =cef-probe=, which checks the adapter against a real
 browser: the view attaches, a =data:= URL loads, its title and URL arrive, a
 script is evaluated, a frame of the view's size is painted, pointer/key/text/IME
-input reaches a field (read back to prove it), and a generated one-second video
-plays.  Then the whole pipeline runs with Chromium, and the core prints its mode
-line from the events.
+input reaches a field (read back to prove it), a generated one-second video
+plays, and a page held open by a local server is stopped and must report a
+terminal load event.  Then the whole pipeline runs with Chromium, and the core
+prints its mode line from the events.
+
+For the stop proof alone:
+
+#+begin_src shell
+maak cef-stop
+#+end_src
+
+=maak cef-stop= is the skip-safe entry point: with =NAVIGISTO_CEF= unset it
+prints the named skip and exits successfully, before CEF's loader can fail.
+=maak cef= itself also prints that skip; =cef-stop= runs only the stop proof.
 
 ** =maak browse= — a page of your choosing
 
@@ -130,7 +141,10 @@ NAVIGISTO_URL=https://example.org maak window
 
 The same page, in a window: the frame the core laid out -- the pane it placed and
 the focus it stated -- and the chrome bar under it, whose mode line is the
-engine's live report.  Close the window or type =C-x C-c= in it, and the session
+engine's live report.  With no URL to open, the window starts on the browser's own
+start page, which the core renders from SXML into a data URL, so the first thing
+you see names the keys rather than showing an empty pane.  Close the window or
+type =C-x C-c= in it, and the session
 ends the way every session ends: the host closes the socket, the core stops
 through its =closed= path, and the launcher stops the other processes.
 
@@ -168,6 +182,7 @@ page changes while you type shows up in the mode line at once.
 | =C-x C-f= | =C-o= | =open-url= | ask for a URL and open it in the focused pane |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =C-g= | =C-g= | =stop= | stop the load in the focused pane |
+| =C-x C-+= | =C-+= | =zoom= | ask for a factor and zoom the page, 0.25 to 5.0 |
 
 =reload= asks the engine to reload the page the focused pane is showing.  The
 engine keeps the page's own history, form state and scroll position as it defines
@@ -176,17 +191,38 @@ browser's history remains the visit tree (M1-08), not the engine's back/forward
 list.  The engine reports the URL, title and load state it always does.
 
 =stop= cancels the load the engine is already running and leaves the page's URL,
-title and painted pixels alone until the engine reports the load's end.  Stopping
-a pane that is not loading is not an error; a pane with no view says so by name.
+title and painted pixels alone.  The engine ends a cancelled load with its
+=failed= state; that is the end of a request you made, not a page error, so the
+core does not replace the page with the error page and the mode line says the
+load failed rather than pretending it finished.  Stopping a pane that is not
+loading is not an error; a pane with no view says so by name.
 =C-g= is the Emacs =keyboard-quit= reflex, and it is not the leader (=ESC=), so
 an insert mode still uses =ESC= to leave the page.
 
+=zoom= asks for a factor, where =1.0= is the page's own size, =1.5= is 150% and
+=0.5= is half, and accepts 0.25 through 5.0.  The factor is kept in the buffer's
+variables, so every pane showing that buffer shows it at the same size, and it is
+applied again to each document the buffer loads, so a navigation does not reset
+the page to 100%.  The core refuses a factor outside the range rather than
+clamping a request nobody made.  Zoom is how the page is drawn, not what the page is: it changes no URL and
+no load state.
+
+A load that fails does not leave the pane blank.  The core navigates that view to
+an error page rendered from SXML, which names the address, repeats the engine's
+reason when there is one, and tells you to press =g= to try again; the buffer
+keeps the failed URL, so =g= retries that URL instead of reloading the
+explanation.  Opening another address waits for =C-x C-f= and the prompt M2
+brings, so the error page does not offer it yet.  The start page and the error page are documents in
+=(navigisto pages)=, encoded as data URLs before they reach the engine, so neither
+needs a file, a local server or a private scheme.  The crash page and =R= are
+M1-07's.
+
 The live window routes these bindings through the compiled keymap (ADR-048), so
-=g= and =F5= reload the focused pane, and =C-g= stops it.  =C-x C-f= is compiled
-too, but =open-url= asks for its argument through the prompt that M2 brings: until
-then the core traces the refusal and opens no page.  The other no-argument
-bindings -- the splits, =other-window=, =stop= and =quit= -- run as they do from
-the core.
+=g= and =F5= reload the focused pane and =C-g= stops it.  =C-x C-f= and =C-x C-+=
+are compiled too, but =open-url= and =zoom= ask for their arguments through the
+prompt that M2 brings: until then the core traces the refusal and changes
+nothing.  The no-argument bindings -- the splits, =other-window=, =stop= and
+=quit= -- run as they do from the core.
 
 * Windows and splits
 

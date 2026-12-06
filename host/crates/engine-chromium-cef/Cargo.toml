@@ -33,3 +33,11 @@ name = "cef-probe"
 path = "src/bin/cef-probe.rs"
 required-features = ["cef-runtime"]
 doc = false
+
+[[bin]]
+# The skip-safe stop probe.  It uses only std, so it runs (and prints its named
+# skip) on a machine with no CEF libraries at all; with a distribution it starts
+# `cef-probe --stop-only` in the target directory.  `maak cef-stop` runs it.
+name = "cef-stop-probe"
+path = "src/bin/cef-stop-probe.rs"
+doc = false

@@ -73,11 +73,16 @@
   #:use-module (navigisto window)
   #:use-module (navigisto frame)
   #:use-module (navigisto command)
+  #:use-module ((navigisto pages)
+                #:select (start-page-address start-page-url error-page-url))
   #:export (make-session
             session?
             session-buffer
             session-window
             session-frame
+            session-buffer-for-view
+            apply-buffer-zoom!
+            note-view-load!
             session-registry
             session-command
             session-dispatch
@@ -85,6 +90,9 @@
             open-url
             reload
             stop
+            zoom
+            show-start-page
+            show-error-page
             quit-session
             split-window-below
             split-window-right
@@ -148,7 +156,7 @@
 ;; the session. A `(navigisto buffer)' that counted ids in a module-level variable
 ;; would make every test's ids depend on the tests that ran before it.
 (define-record-type <session>
-  (%make-session request close prompt send registry buffer frame next-id)
+  (%make-session request close prompt send registry buffer frame next-id stopping)
   %session?
   (request %session-request)
   (close %session-close)
@@ -157,7 +165,11 @@
   (registry %session-registry)
   (buffer %session-buffer %set-session-buffer!)
   (frame %session-frame)
-  (next-id %session-next-id %set-session-next-id!))
+  (next-id %session-next-id %set-session-next-id!)
+  ;; Views whose current load the user asked to stop.  The engine ends such a
+  ;; load with `failed' -- its word for a load that did not finish -- and that is
+  ;; not a failure the error page should explain.
+  (stopping %session-stopping %set-session-stopping!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -210,11 +222,14 @@ over a procedure that answers from a list.  @code{#f} -- the default -- means
 this core has no prompt, so a command that asks for an argument cannot run
 here yet, and `call-interactively' says so by name instead of guessing.
 
-The session starts with no buffer -- a core that has not navigated yet has
-nothing to show -- and with one frame holding one empty window, which is the pane
-the first URL opens in.  It is filled with @code{open-url}, @code{reload},
-@code{stop}, @code{quit} and the three layout commands, and the next buffer id is
-at 1.  The start buffer, with its own URL and title, is M1-04's.
+The session starts with the start buffer -- the page M1-04 renders from SXML --
+shown in one frame holding one focused window, which is the pane the first URL
+opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data URL
+the engine will load, but the view is created when `show-start-page' is called:
+`make-session' holds the state, and the program with a connection is what tells
+the host about it.  It is filled with @code{open-url}, @code{reload},
+@code{stop}, @code{zoom}, @code{quit} and the three layout commands, and the next
+buffer id is at 2 because the start buffer is b1.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
@@ -226,10 +241,14 @@ at 1.  The start buffer, with its own URL and title, is M1-04's.
   (check-procedure 'make-session 'close close)
   (when prompt (check-procedure 'make-session 'prompt prompt))
   (when send (check-procedure 'make-session 'send send))
-  (let ((session (%make-session request close prompt send
-                                (make-command-registry) #f
-                                (make-frame #:window (make-window))
-                                1)))
+  (let* ((buffer (make-buffer #:id (mint-buffer-id 1)
+                              #:url (start-page-address)
+                              #:engine %engine))
+         (session (%make-session request close prompt send
+                                 (make-command-registry) buffer
+                                 (make-frame #:window (make-window #:buffer buffer))
+                                 2 '())))
+    (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     session))
 
@@ -239,10 +258,11 @@ at 1.  The start buffer, with its own URL and title, is M1-04's.
 ;; `define-command' a mode will use, so neither the docs rule nor the
 ;; interactive rule has an exception for the core's own commands.
 ;;
-;; `open-url' asks for a URL, and `reload', `stop' and the three layout commands
-;; ask for nothing, which is exactly what their interactive specs say; they still
-;; carry `#:interactive '()` and not the default, because the difference is
-;; whether `M-x' can reach them at all (Section 4.9, item 4).
+;; `open-url' asks for a URL, `zoom' asks for a factor, and `reload', `stop' and
+;; the three layout commands ask for nothing, which is exactly what their
+;; interactive specs say; they still carry `#:interactive '()` and not the
+;; default, because the difference is whether `M-x' can reach them at all
+;; (Section 4.9, item 4).
 (define (register-built-in-commands! session)
   (let ((registry (session-registry session)))
     (define-command registry 'open-url '(url)
@@ -257,6 +277,10 @@ at 1.  The start buffer, with its own URL and title, is M1-04's.
                     "Stop the load in the focused window, if it is loading."
                     stop
                     #:interactive '())
+    (define-command registry 'zoom '(factor)
+                    "Zoom the focused page, where 1.0 is the page's own size."
+                    zoom
+                    #:interactive '(number))
     (define-command registry 'quit '()
                     "Ask the host to shut down and close the connection."
                     quit-session
@@ -285,19 +309,20 @@ module takes; nothing else in the core is one."
 (define (session-buffer session)
   "Return the buffer @var{session} is currently showing, or @code{#f}.
 
-@code{#f} is a core that has not navigated yet: the session starts empty and
-`open-url' is what creates the first buffer.  The current buffer is the one
-commands apply to and the one M0-08's mode line will describe."
+A fresh session answers its start buffer, not @code{#f}: M1-04 gives the browser
+something to show before the first URL, and `open-url' reuses that buffer rather
+than creating a second one.  The current buffer is the one commands apply to and
+the one the mode line describes."
   (%session-buffer session))
 
 (define (session-window session)
   "Return the focused window of @var{session}'s frame.
 
-A session always has a window: it starts with one frame holding one empty window,
-and a split adds panes to that frame rather than replacing it.  So the answer is
-never @code{#f} for a session `make-session' built -- the window shows @code{#f}
-until the first URL is opened -- and this is the pane `open-url' points at and the
-pane a command applies to, because it is the focused one.
+A session always has a window: it starts with one frame holding one window showing
+the start buffer, and a split adds panes to that frame rather than replacing it.
+So the answer is never @code{#f} for a session `make-session' built, and this is
+the pane `open-url' points at and the pane a command applies to, because it is the
+focused one.
 
 @example
 (window-buffer (session-window session))
@@ -322,7 +347,7 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{reload}, @code{stop}, @code{quit}, @code{split-window-below},
+@code{reload}, @code{stop}, @code{zoom}, @code{quit}, @code{split-window-below},
 @code{split-window-right} and @code{other-window} -- and nothing else."
   (%session-registry session))
 
@@ -541,6 +566,169 @@ both \"no spec\".
       (set-window-view! window view)
       view)))
 
+;; ====== The start page and the error page (M1-04) ======
+
+;; The address a view should be sent to show BUFFER: the data URL when the buffer
+;; is on an internal page, and its ordinary URL otherwise.  A split or a second
+;; pane needs this because it navigates a new view to what the buffer is showing,
+;; and `navigisto:start' is a name for people, not a document an engine can load.
+(define (buffer-address buffer)
+  (or (buffer-page-url buffer) (buffer-url buffer)))
+
+;; The arguments of a navigate command.  The engine is given URL; when BUFFER is
+;; on an internal page, the host is also given the readable address to put in
+;; its chrome, so a person reads `navigisto:start' or the URL that failed rather
+;; than a percent-encoded document.  A normal navigation has one address and
+;; needs no second field.
+(define (navigate-arguments buffer url)
+  (if (buffer-page buffer)
+    (append (list (cons "url" url) (cons "display" (buffer-url buffer)))
+            (if (eq? (buffer-page buffer) 'error)
+              (list (cons "displayState" "failed"))
+              '()))
+    (list (cons "url" url))))
+
+;; The buffer a view is showing, or #f when the view is not in any window.
+;;
+;; The event loop uses this rather than the focused buffer: a title or load event
+;; names a view, and with more than one pane the focused pane is not necessarily
+;; the one the engine is reporting about.
+(define (session-buffer-for-view session view)
+  (let ((window (window-for-view session view)))
+    (and window (window-buffer window))))
+
+;; Every view showing BUFFER, in frame order.  A page belongs to its buffer, so
+;; an operation that changes the page -- zoom, showing an error page, retrying
+;; one -- applies to all of them instead of only the pane that happened to have
+;; the keyboard.
+(define (views-showing session buffer)
+  (filter-map window-view
+              (filter (lambda (window)
+                        (eq? (window-buffer window) buffer))
+                      (frame-windows (session-frame session)))))
+
+;; Navigate one VIEW of BUFFER to URL.  All three navigation sites -- an ordinary
+;; open, the error page replacing a failed document, and a split telling its new
+;; pane what it shows -- go through here, so the request's shape and the zoom
+;; that follows it are the same in each.
+;;
+;; The buffer's zoom is sent after the navigate and again when the engine reports
+;; the new document (the core's `view.url-changed' path).  An engine keeps zoom
+;; per site, so a page on another host would otherwise open at 100% while the
+;; buffer still records the person's factor; the report-time application is the
+;; one that lands after the new site is current.
+(define (navigate-view! session buffer view url)
+  ;; A new navigation supersedes a stop: the mark belongs to the load it was
+  ;; asked for, and a failure of this new document must not be swallowed.
+  (clear-view-stopping! session view)
+  (ask session
+       %view-command
+       (list (cons "view" view)
+             (cons "command" "navigate")
+             (cons "arguments" (navigate-arguments buffer url))))
+  (apply-buffer-zoom! session buffer view))
+
+;; Navigate every pane of BUFFER to URL and record that a load was asked for.
+;; The URL belongs to the buffer, not to the pane that had focus, so a split must
+;; not keep showing the old page while the mode line names the new one.  The
+;; caller has already created or placed the view it is acting from.
+(define (navigate-buffer! session buffer url)
+  (for-each (lambda (pane-view)
+              (navigate-view! session buffer pane-view url))
+            (views-showing session buffer))
+  (set-buffer-load-state! buffer 'started))
+
+(define (reload-buffer! session buffer)
+  "Ask every pane of @var{buffer} to reload the page it already shows."
+  (for-each
+   (lambda (pane-view)
+     (ask session
+          %view-command
+          (list (cons "view" pane-view)
+                (cons "command" "reload")
+                (cons "arguments" '()))))
+   (views-showing session buffer))
+  (set-buffer-load-state! buffer 'started))
+
+(define (window-for-view session view)
+  "Return the window of @var{session} whose view is @var{view}, or @code{#f}.
+
+An event names a view and the core has to find the pane that holds it before it
+can change the buffer the pane shows.  A view that no window holds is a view this
+session already forgot -- the host can report a load that lost the race with a
+destroy -- and @code{#f} is the honest answer."
+  (find (lambda (window) (equal? (window-view window) view))
+        (frame-windows (session-frame session))))
+
+(define (show-start-page session)
+  "Show the start page in the focused window and return its buffer.
+
+This is what a browser does before the first URL: the session already holds the
+start buffer and its SXML document, and this procedure asks the host for the
+pane's view, places and focuses it, and sends @code{view.command} @code{navigate}
+with the data URL `start-page-url' built.  The buffer's readable URL stays
+@code{navigisto:start}, so the mode line and the future visit tree name a place a
+person recognises.
+
+A core with no @code{#:send} refuses before it creates a view, the same way
+`open-url' does: a view nobody can place is a request that bought nothing."
+  (require-send session 'command-error 'show-start-page %view-show)
+  (let* ((window (session-window session))
+         (buffer (or (session-buffer session) (new-buffer! session)))
+         ;; A fresh session already holds the start page's document; reuse it
+         ;; instead of encoding the same SXML a second time.
+         (page-url (or (and (eq? (buffer-page buffer) 'start)
+                         (buffer-page-url buffer))
+                     (start-page-url))))
+    (set-window-buffer! window buffer)
+    (set-buffer-url! buffer (start-page-address))
+    (set-buffer-title! buffer #f)
+    (set-buffer-page! buffer 'start page-url)
+    (ensure-window-view! session 'show-start-page window buffer)
+    (show-window! session 'command-error 'show-start-page window)
+    (focus-window! session
+                   'command-error
+                   'show-start-page
+                   window
+                   (window-focus? window))
+    (navigate-buffer! session buffer page-url)
+    buffer))
+
+(define (show-error-page session view url reason)
+  "Show the error page for @var{url} in every pane showing @var{view}'s buffer.
+
+The event loop calls this after a @code{view.load-changed} event says a load
+failed.  The buffer keeps the URL that failed -- that is the place the user asked
+for and the place `reload' retries -- while the engine is sent the SXML error
+page's data URL, and the page marker records that this pane is showing an
+internal page.  The buffer's title becomes the page's title at once, so the mode
+line printed on the same event says what happened rather than the old page's
+name, and every pane of that buffer is navigated so a split cannot keep showing
+the page that failed.
+
+@code{#f} is answered when there is no buffer for the view, when the view has
+already gone, or when the buffer is already showing the error page: a second
+failure page would replace the first one's reason with a failure to display it.
+A load event about the error page itself must not start that loop."
+  (let* ((window (window-for-view session view))
+         (buffer (and window (window-buffer window))))
+    (and buffer
+      (not (eq? (buffer-page buffer) 'error))
+      (string? url)
+      (> (string-length url) 0)
+      (let ((page-url (error-page-url url reason)))
+        (set-buffer-page! buffer 'error page-url)
+        (set-buffer-title! buffer "Page could not be loaded")
+        ;; The error document may be loading, but the thing the buffer stands for
+        ;; is the address that failed.  A mode line that said `started' would
+        ;; claim a retry nobody asked for, and the window would have no honest
+        ;; state to show until the explanation itself finished.
+        (set-buffer-load-state! buffer 'failed)
+        (for-each (lambda (pane-view)
+                    (navigate-view! session buffer pane-view page-url))
+                  (views-showing session buffer))
+        buffer))))
+
 ;; ====== Opening a URL ======
 
 (define (open-url session url)
@@ -583,20 +771,17 @@ is a request that bought nothing."
   (let ((buffer (or (session-buffer session) (new-buffer! session)))
         (window (session-window session)))
     (set-buffer-url! buffer url)
+    (set-buffer-title! buffer #f)
+    (set-buffer-page! buffer #f #f)
     (set-window-buffer! window buffer)
-    (let ((view (ensure-window-view! session 'open-url window buffer)))
-      (show-window! session 'command-error 'open-url window)
-      (focus-window! session
-                     'command-error
-                     'open-url
-                     window
-                     (window-focus? window))
-      (ask session
-           %view-command
-           (list (cons "view" view)
-                 (cons "command" "navigate")
-                 (cons "arguments" (list (cons "url" url))))))
-    (set-buffer-load-state! buffer 'started)
+    (ensure-window-view! session 'open-url window buffer)
+    (show-window! session 'command-error 'open-url window)
+    (focus-window! session
+                   'command-error
+                   'open-url
+                   window
+                   (window-focus? window))
+    (navigate-buffer! session buffer url)
     buffer))
 
 ;; ====== Reloading the page (M1-04) ======
@@ -612,10 +797,13 @@ buffer's URL is still checked because a window with no page has nothing to
 reload, and the browser's history remains its visit tree (M1-08), not the
 engine's back/forward list.
 
-A session that has never opened a page has nothing to reload, a window whose
-buffer has no URL says so by name instead of asking the engine to reload
-@code{#f}, and a window whose view is gone says so rather than creating one
-without placing it.  The buffer is returned, as @code{open-url} returns it."
+A buffer showing the error page is the one exception: its engine view holds the
+error document, so reloading it would show the same failure again.  The command
+navigates to the URL that failed instead, which is what `g' after an error should
+mean.  A session whose buffer has no URL says so by name instead of asking the
+engine to reload @code{#f}, and a window whose view is gone says so rather than
+creating one without placing it.  The buffer is returned, as @code{open-url}
+returns it."
   (let* ((window (session-window session))
          (buffer (window-buffer window)))
     (unless buffer
@@ -635,25 +823,55 @@ without placing it.  The buffer is returned, as @code{open-url} returns it."
            'reload
            (string-append "the command reload has nothing to reload: the focused "
                           "window has no view")))
-        (ask session
-             %view-command
-             (list (cons "view" view)
-                   (cons "command" "reload")
-                   (cons "arguments" '())))
-        (set-buffer-load-state! buffer 'started)
+        ;; An error page is not the page the user asked for: reloading the data
+        ;; URL would show the same failure again, so `g' retries the URL that
+        ;; failed by navigating to it.  Every other page, including the start
+        ;; page, is reloaded by the engine as it stands.
+        (if (eq? (buffer-page buffer) 'error)
+          (begin
+            (set-buffer-page! buffer #f #f)
+            (set-buffer-title! buffer #f)
+            (navigate-buffer! session buffer url))
+          (reload-buffer! session buffer))
         buffer))))
 
 ;; ====== Stopping a load (M1-04) ======
+
+;; Remember that VIEW's current load is being stopped, or forget that it was.
+(define (mark-view-stopping! session view)
+  (unless (member view (%session-stopping session))
+    (%set-session-stopping! session (cons view (%session-stopping session)))))
+
+(define (clear-view-stopping! session view)
+  ;; `delete', not `delq': the view handle arrives as a fresh JSON string on
+  ;; every event, and two equal strings are not necessarily the same object.
+  (%set-session-stopping! session (delete view (%session-stopping session))))
+
+(define (note-view-load! session view state)
+  "Record @var{view}'s load event and say whether it is a stop's own end.
+
+The engine ends a cancelled load with `failed', which is also the word for a
+page that could not be loaded.  A failed load the user stopped is not a failure
+to explain -- the page on screen is still the page they were reading -- so the
+caller must not show the error page for it.  The answer is @code{#t} for exactly
+that event: it consumes the mark the `stop' command left.  Every other event
+clears the mark, because it is about a load the user did not stop, and a later
+genuine failure must still be reported."
+  (let ((marked? (and (member view (%session-stopping session)) #t)))
+    (clear-view-stopping! session view)
+    (and marked? (equal? state "failed"))))
 
 (define (stop session)
   "Stop the load in the focused window, if one is running.
 
 This is the @code{stop} command.  It sends @code{view.command} @code{stop} for
-the focused window's view; the engine cancels the load it is already running and
-reports the load's end as it always does.  The command sends no URL and keeps the
-buffer's URL and title: whatever the engine has painted is still the page, and
-the browser's history remains the visit tree (M1-08), not the engine's own
-back/forward list.
+every pane showing the buffer; the engine cancels the load it is already running
+and ends it with a terminal @code{failed}, which is its word for a load that did
+not finish.  That failure is the end of a request the user made, not a page
+error: the core keeps what the engine painted, records that the load ended, and
+does not show the error page.  The command sends no URL and keeps the buffer's
+URL and title, and the browser's history remains the visit tree (M1-08), not the
+engine's own back/forward list.
 
 Stopping a view that is not loading is not an error -- there is simply nothing to
 cancel -- but a window with no buffer or no view says so by name, because there is
@@ -672,12 +890,144 @@ no engine view to address the command to.  The buffer is returned, as
          'stop
          (string-append "the command stop has nothing to stop: the focused "
                         "window has no view")))
+      (let ((views (views-showing session buffer)))
+        ;; Mark before asking: the engine's `failed' event is the answer to the
+        ;; stop, and it must find the mark already there.  A request that fails
+        ;; leaves no mark behind, so a later real failure is not swallowed.
+        (for-each (lambda (pane-view) (mark-view-stopping! session pane-view)) views)
+        (catch #t
+               (lambda ()
+                 (for-each
+                  (lambda (pane-view)
+                    (ask session
+                         %view-command
+                         (list (cons "view" pane-view)
+                               (cons "command" "stop")
+                               (cons "arguments" '()))))
+                  views))
+               (lambda (key . arguments)
+                 (for-each (lambda (pane-view) (clear-view-stopping! session pane-view))
+                           views)
+                 (apply throw key arguments))))
+      buffer)))
+
+;; ====== Zooming the page (M1-04) ======
+
+;; The range a zoom factor may take: a quarter size through five times.  The
+;; bounds are the core's policy -- an engine could accept any positive double --
+;; and they are named here so the refusal and the documentation cannot disagree.
+(define %zoom-min
+  0.25)
+
+(define %zoom-max
+  5.0)
+
+(define %zoom-variable
+  'zoom)
+
+(define (buffer-zoom buffer)
+  "Return @var{buffer}'s zoom factor, as a positive real number.
+
+The factor lives in the buffer's variables under @code{zoom}, because zoom is a
+property of the page rather than of the pane: two windows showing one buffer show
+it at the same size, and opening another URL in the same buffer keeps the
+person's choice.  A buffer that has never been zoomed answers @code{1.0}."
+  (let ((entry (assq %zoom-variable (buffer-variables buffer))))
+    (if entry (cdr entry) 1.0)))
+
+(define (apply-buffer-zoom! session buffer view)
+  "Tell @var{view} the zoom @var{buffer} records, when it is not the default.
+
+A view that was just created or navigated starts at the engine's own 100%, so a
+buffer whose zoom is 1.5 must say so again; at 1.0 there is nothing to send, and
+the command is skipped to keep the normal path free of a request that changes
+nothing."
+  (let ((factor (buffer-zoom buffer)))
+    (unless (= factor 1.0)
       (ask session
            %view-command
            (list (cons "view" view)
-                 (cons "command" "stop")
-                 (cons "arguments" '())))
-      buffer)))
+                 (cons "command" "zoom")
+                 (cons "arguments" (list (cons "factor" factor))))))
+    (values)))
+
+(define (set-buffer-zoom! buffer factor)
+  "Set @var{buffer}'s zoom factor to @var{factor} and return @var{buffer}.
+
+The whole variable list is replaced, as `set-buffer-variables!' requires: one
+writer per state, and nothing has to know whether the old list was shared."
+  (set-buffer-variables!
+   buffer
+   (cons (cons %zoom-variable factor)
+         (filter (lambda (entry) (not (eq? (car entry) %zoom-variable)))
+                 (buffer-variables buffer))))
+  buffer)
+
+;; The factor a command was given, as a number the engine can take.  A prompt
+;; returns a string; a caller from Scheme or a test may hand over a number.  The
+;; range is checked here rather than in the engine, because 25%-500% is this
+;; browser's policy and an engine that accepted 10000% would be obeying a
+;; request nobody meant.
+(define (check-zoom-factor value)
+  (let ((number (cond
+                  [(number? value) value]
+                  [(string? value) (string->number value)]
+                  [else #f])))
+    (unless (and number (real? number) (finite? number))
+      (refuse-command 'zoom
+                      "the command zoom needs a number for its factor, not ~s"
+                      value))
+    (let ((factor (exact->inexact number)))
+      (unless (and (>= factor %zoom-min) (<= factor %zoom-max))
+        (refuse-command 'zoom
+                        "the command zoom takes a factor from ~a to ~a, not ~a"
+                        %zoom-min
+                        %zoom-max
+                        factor))
+      factor)))
+
+(define (zoom session factor)
+  "Zoom the focused window's buffer to @var{factor}, and return its buffer.
+
+This is the @code{zoom} command.  @var{factor} is a positive number -- @code{1.0}
+is the page's own size, @code{1.5} is 150%, @code{0.5} is half -- and the core
+accepts 0.25 through 5.0.  A prompt answers with a string, so a numeric string is
+accepted too; the command checks the range and refuses a factor outside it by
+name rather than clamping a request nobody made.
+
+The command sends @code{view.command} @code{zoom} with the factor as its
+@code{factor} argument to every pane showing the buffer, then records the factor
+in the buffer's variables; a split made later applies it to the new pane too.  It
+does not touch the load state or the URL: zoom is how the page is drawn, not what
+the page is.  A window with no page says so before it sends anything, and a view
+the host has not created says so too, because there is no engine view to zoom."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'zoom
+       (string-append "the command zoom has nothing to zoom: the focused window "
+                      "is not showing a page")))
+    (let ((view (window-view window)))
+      (unless view
+        (refuse-command
+         'zoom
+         (string-append "the command zoom has nothing to zoom: the focused window "
+                        "has no view")))
+      (let ((checked (check-zoom-factor factor))
+            (views (views-showing session buffer)))
+        ;; A buffer can be shown in more than one pane after a split.  Zoom is the
+        ;; page's scale, so every pane showing it is told; otherwise the same
+        ;; buffer would have two sizes depending on which pane the key was pressed.
+        (for-each (lambda (pane-view)
+                    (ask session
+                         %view-command
+                         (list (cons "view" pane-view)
+                               (cons "command" "zoom")
+                               (cons "arguments" (list (cons "factor" checked))))))
+                  views)
+        (set-buffer-zoom! buffer checked)
+        buffer))))
 
 ;; ====== Splitting a frame (M1-01) ======
 
@@ -711,13 +1061,15 @@ no engine view to address the command to.  The buffer is returned, as
       (ensure-window-view! session command new buffer)
       (for-each (lambda (leaf) (show-window! session 'command-error command leaf))
                 (frame-windows frame))
-      (when (buffer-url buffer)
-        (ask session
-             %view-command
-             (list (cons "view" (window-view new))
-                   (cons "command" "navigate")
-                   (cons "arguments" (list (cons "url" (buffer-url buffer))))))
-        (set-buffer-load-state! buffer 'started))
+      (when (buffer-address buffer)
+        ;; `navigate-view!' also sends the buffer's zoom, so the new pane draws
+        ;; the page at the size the other panes use.
+        (navigate-view! session buffer (window-view new) (buffer-address buffer))
+        ;; The error page is the buffer's whole state, and its document loading in
+        ;; the new pane does not make the failed address a retry.  Every other page
+        ;; is loading in the new view.
+        (unless (eq? (buffer-page buffer) 'error)
+          (set-buffer-load-state! buffer 'started)))
       (for-each (lambda (leaf)
                   (focus-window! session
                                  'command-error

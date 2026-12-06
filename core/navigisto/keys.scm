@@ -437,8 +437,10 @@ below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
 picks a scheme (Section 4.4), so binding both advertised reload keys keeps the
 CUA reflex working with the emacs default.  `C-g' stops the load in progress,
 the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
-is not the key an insert mode uses to leave the page.  `C-z' is passed through
-to the page, so a site that binds it keeps it -- Section 5.4's `passthrough' row.
+is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
+spelled as Emacs spells text scale; it asks for the factor through the prompt,
+because there is no numeric prefix argument yet.  `C-z' is passed through to the
+page, so a site that binds it keeps it -- Section 5.4's `passthrough' row.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
@@ -451,6 +453,7 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "g" 'reload)
     (define-key keymap "F5" 'reload)
     (define-key keymap "C-g" 'stop)
+    (define-key keymap "C-x C-+" 'zoom)
     (define-passthrough keymap "C-z")
     keymap))
 
@@ -459,13 +462,15 @@ a mode that bound a key into the shared map would change every later session."
 
 The chords a user of a common-user-access application already knows: `C-o' opens,
 `F5' reloads, `C-g' stops the load, `C-q' quits, and `C-z' goes to the page as
-it does in the emacs scheme.  There is no prefix, so a user of this scheme never
-waits for a second chord -- which is the difference the two schemes exist to
-show."
+it does in the emacs scheme.  `C-+' zooms, the same gesture the emacs scheme
+spells with its prefix, because a CUA user expects the zoom shortcut without a
+prefix.  There is no prefix, so a user of this scheme never waits for a second
+chord -- which is the difference the two schemes exist to show."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "C-o" 'open-url)
     (define-key keymap "F5" 'reload)
     (define-key keymap "C-g" 'stop)
+    (define-key keymap "C-+" 'zoom)
     (define-key keymap "C-q" 'quit)
     (define-passthrough keymap "C-z")
     keymap))

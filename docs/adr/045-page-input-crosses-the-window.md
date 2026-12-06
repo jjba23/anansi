@@ -112,9 +112,14 @@ control plane.
 - **The engine's events arrive on that clock too.** A page changes its title while
   it is typed into, and the mode line is drawn from the host's view facts, so the
   ticker drains the engine's events as well as taking its frames. The serving loop
-  sends them to the core on that same clock, oldest first, at most 64 queued a view:
-  the window reads the facts at once, the core learns a load it did not ask about yet,
-  and a page that renames itself every frame cannot grow the host without limit.
+  sends them to the core on that same clock through a bounded outbox: oldest first,
+  except that a newer title or URL for the same view replaces the older one and moves to
+  the back, and every load transition keeps its order. The outbox holds at most 64
+  reports, the bounded channel beside the socket another 64, and at most one is being
+  written, so a core that stops reading leaves a bounded handoff (plus the per-view
+  pending lists) rather than a growing channel. The window reads the facts at once, the core learns a load it did not
+  ask about yet, and a page that renames itself every frame cannot grow the host without
+  limit.
 - **The adapter maps the contract to CEF without inventing keystrokes.** `key()`
   sends `RAWKEYDOWN` or `KEYUP` and never `CHAR`; `text()` sends `CHAR` and never a
   raw key event. A shifted punctuation key is therefore one keydown (when the key

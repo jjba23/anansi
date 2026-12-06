@@ -326,6 +326,30 @@ fn stopping_a_view_with_no_page_is_a_no_op() {
 }
 
 #[test]
+fn a_zoom_is_recorded_and_changes_no_page_state() {
+    let (_engine, control) = attached();
+    control
+        .clone()
+        .set_zoom(view(), 1.5)
+        .expect("a positive factor is a zoom the double can record");
+    assert!(
+        control.record().entries().contains(&Received::Zoomed {
+            view: view(),
+            factor: 1.5,
+        }),
+        "the factor arrived as a zoom, got {:?}",
+        control.record()
+    );
+    assert!(
+        control.record().entries().iter().all(|entry| !matches!(
+            entry,
+            Received::Navigated { .. } | Received::Reloaded { .. }
+        )),
+        "a zoom is not a navigation or a reload"
+    );
+}
+
+#[test]
 fn a_url_the_script_does_not_know_fails_rather_than_reaching_a_network() {
     let (mut engine, control) = attached();
     control
@@ -509,6 +533,7 @@ fn attach_rectangle_changes_and_focus_are_recorded() {
             Received::Navigated { .. } => "navigated".to_owned(),
             Received::Reloaded { .. } => "reloaded".to_owned(),
             Received::Stopped { .. } => "stopped".to_owned(),
+            Received::Zoomed { .. } => "zoomed".to_owned(),
             Received::Evaluated { .. } => "evaluated".to_owned(),
             Received::Input { .. } => "input".to_owned(),
         })
@@ -568,6 +593,7 @@ fn the_default_capability_set_is_the_doubles_own() {
         EngineCapability::Navigate,
         EngineCapability::Reload,
         EngineCapability::Stop,
+        EngineCapability::Zoom,
         EngineCapability::Evaluate,
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,

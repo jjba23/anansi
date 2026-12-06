@@ -8,9 +8,18 @@
 //! It is a binary, not a `#[test]`: CEF must own the thread that initialised it,
 //! and libtest runs tests on worker threads.  `maak cef` runs it when
 //! `NAVIGISTO_CEF` names a distribution, and says so when it does not, which is
-//! README.org Section 9's "skipped with a named reason".
+//! README.org Section 9's "skipped with a named reason".  A direct run of this
+//! binary still needs the distribution's shared libraries, so the skip-safe
+//! entry point is `cef-stop-probe`: plain `std`, it checks `NAVIGISTO_CEF` before
+//! loading CEF and then runs this binary with `--stop-only`.
+//!
+//! `--stop-only` keeps the load-already-in-progress proof separate from the
+//! M0-06 checks, so the stop probe can be run and read on its own.
 
 use std::time::{Duration, Instant};
+
+#[path = "cef-probe/stop.rs"]
+mod stop;
 
 use navigisto_engine_chromium_cef::{
     ChromiumEngine, EXAMPLE_ANSWER, EXAMPLE_SCRIPT, EXAMPLE_URL, bootstrap,
@@ -21,6 +30,18 @@ use navigisto_view::{
 };
 
 fn main() {
+    // The same gate `maak cef` applies, repeated here for a direct run.  It is
+    // before bootstrap because a machine without a distribution has nothing to
+    // initialise; the line is the named skip README.org, Section 9 asks for.
+    if std::env::var_os("NAVIGISTO_CEF").is_none() {
+        println!(
+            "skipped: NAVIGISTO_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the CEF-runtime probe is not on this run's menu)"
+        );
+        return;
+    }
+    let stop_only = std::env::args()
+        .skip(1)
+        .any(|argument| argument == "--stop-only");
     // A child process CEF spawned to be its renderer, GPU or utility process:
     // `bootstrap` answers with the exit code this process owes CEF.
     match bootstrap() {
@@ -31,7 +52,7 @@ fn main() {
             std::process::exit(1);
         }
     }
-    std::process::exit(run());
+    std::process::exit(run(stop_only));
 }
 
 /// Every check, with the reason each one failed.
@@ -40,18 +61,70 @@ struct Report {
 }
 
 impl Report {
-    fn check(&mut self, name: &'static str, outcome: Result<(), String>) {
+    /// Report one check and say whether it passed, for the few callers that
+    /// must not continue into a wait after a setup failure.
+    fn check(&mut self, name: &'static str, outcome: Result<(), String>) -> bool {
         match outcome {
-            Ok(()) => println!("pass: {name}"),
+            Ok(()) => {
+                println!("pass: {name}");
+                true
+            }
             Err(reason) => {
                 println!("FAIL: {name} -- {reason}");
                 self.failures.push(name);
+                false
             }
+        }
+    }
+
+    fn finish(self, success: &str) -> i32 {
+        if self.failures.is_empty() {
+            println!("{success}");
+            0
+        } else {
+            println!(
+                "{} check(s) failed: {}",
+                self.failures.len(),
+                self.failures.join(", ")
+            );
+            1
         }
     }
 }
 
-fn run() -> i32 {
+/// Wait until the page's `window.innerWidth` satisfies PREDICATE, and say what
+/// it last was when it never does.
+///
+/// `set_zoom_level` changes the page's layout scale, not its pixels: at 150% the
+/// same view is about two thirds as many CSS pixels wide.  CEF applies the level
+/// on its own thread, so the first evaluation after the call can still see the
+/// old width; polling the page is the engine-visible proof the probe needs.
+fn wait_for_inner_width(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    predicate: impl Fn(f64) -> bool,
+    what: &str,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let width = engine
+            .evaluate(view, "window.innerWidth")
+            .map_err(|error| error.to_string())?
+            .parse::<f64>()
+            .map_err(|error| format!("innerWidth was not a number: {error}"))?;
+        if predicate(width) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{what} never reached the expected width (last {width})"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn run(stop_only: bool) -> i32 {
     let mut report = Report {
         failures: Vec::new(),
     };
@@ -67,6 +140,10 @@ fn run() -> i32 {
         }
     };
 
+    if stop_only {
+        return run_stop_only(&mut engine);
+    }
+
     let capabilities = engine.capabilities();
     report.check(
         "the engine says who it is",
@@ -78,6 +155,7 @@ fn run() -> i32 {
         EngineCapability::Navigate,
         EngineCapability::Reload,
         EngineCapability::Stop,
+        EngineCapability::Zoom,
         EngineCapability::Evaluate,
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,
@@ -91,25 +169,7 @@ fn run() -> i32 {
         );
     }
 
-    let view = ViewId::new(1);
-    let rect = Rect::from_size(Size::new(800, 600));
-    let scale = Scale::new(1.0).expect("1.0 is a scale");
-    report.check(
-        "a view attaches",
-        engine
-            .attach(view, rect, scale)
-            .map_err(|error| error.to_string()),
-    );
-    report.check(
-        "the view is told its rectangle",
-        engine
-            .set_view_rect(view, rect, scale)
-            .map_err(|error| error.to_string()),
-    );
-    report.check(
-        "the view takes focus",
-        engine.focus(view, true).map_err(|error| error.to_string()),
-    );
+    let (view, rect, scale) = open_view(&mut report, &mut engine);
     let navigation_started = Instant::now();
     report.check(
         "a real page is asked for",
@@ -127,6 +187,17 @@ fn run() -> i32 {
     report.check(
         "the load finished",
         has_load_state(&events, LoadState::Finished),
+    );
+    report.check(
+        "every load event names a URL",
+        events
+            .iter()
+            .all(|event| match event {
+                ViewEvent::LoadChanged { url, .. } => !url.is_empty(),
+                ViewEvent::UrlChanged { .. } | ViewEvent::TitleChanged { .. } => true,
+            })
+            .then_some(())
+            .ok_or_else(|| format!("a load event had an empty URL in {events:?}")),
     );
     report.check(
         "the page's title came through",
@@ -154,6 +225,39 @@ fn run() -> i32 {
                 (answer == EXAMPLE_ANSWER)
                     .then_some(())
                     .ok_or_else(|| format!("the page answered {answer:?}"))
+            }),
+    );
+
+    report.check(
+        "the page can be zoomed and Chromium lays it out smaller",
+        engine
+            .set_zoom(view, 1.5)
+            .map_err(|error| error.to_string())
+            .and_then(|()| {
+                wait_for_inner_width(&mut engine, view, |width| width < 700.0, "a zoomed page")
+            }),
+    );
+    report.check(
+        "the page still evaluates after a zoom",
+        engine
+            .evaluate(view, "1 + 1")
+            .map_err(|error| error.to_string())
+            .and_then(|answer| {
+                (answer == "2")
+                    .then_some(())
+                    .ok_or_else(|| format!("the page answered {answer:?}"))
+            }),
+    );
+    // The rest of the probe sends input at the view's own size, so the page is
+    // put back where it started: a check that changed the state for the checks
+    // after it would make their failures mean the wrong thing.
+    report.check(
+        "zooming back restores the page's own size",
+        engine
+            .set_zoom(view, 1.0)
+            .map_err(|error| error.to_string())
+            .and_then(|()| {
+                wait_for_inner_width(&mut engine, view, |width| width > 700.0, "a page at 100%")
             }),
     );
 
@@ -274,6 +378,8 @@ fn run() -> i32 {
         }
     }
 
+    stop::check(&mut report, &mut engine, view);
+
     report.check(
         "the view is destroyed",
         engine.destroy(view).map_err(|error| error.to_string()),
@@ -288,16 +394,77 @@ fn run() -> i32 {
         timing(video.map(|(_, wall)| wall))
     );
 
-    if report.failures.is_empty() {
-        println!("the Chromium adapter passed every check");
-        0
-    } else {
-        println!(
-            "{} check(s) failed: {}",
-            report.failures.len(),
-            report.failures.join(", ")
-        );
-        1
+    report.finish("the Chromium adapter passed every check")
+}
+
+/// Attach the probe's one view and give it its rectangle and focus.
+fn open_view(report: &mut Report, engine: &mut ChromiumEngine) -> (ViewId, Rect, Scale) {
+    let view = ViewId::new(1);
+    let rect = Rect::from_size(Size::new(800, 600));
+    let scale = Scale::new(1.0).expect("1.0 is a scale");
+    report.check(
+        "a view attaches",
+        engine
+            .attach(view, rect, scale)
+            .map_err(|error| error.to_string()),
+    );
+    report.check(
+        "the view is told its rectangle",
+        engine
+            .set_view_rect(view, rect, scale)
+            .map_err(|error| error.to_string()),
+    );
+    report.check(
+        "the view takes focus",
+        engine.focus(view, true).map_err(|error| error.to_string()),
+    );
+    (view, rect, scale)
+}
+
+/// The stop-only run: attach a view and prove an in-progress load ends.
+fn run_stop_only(engine: &mut ChromiumEngine) -> i32 {
+    let mut report = Report {
+        failures: Vec::new(),
+    };
+    let (view, _, _) = open_view(&mut report, engine);
+    // CEF creates its browser asynchronously behind the first navigation.  Load
+    // one page and drain it so the stop check starts from the same state as the
+    // full probe, rather than racing browser creation with an HTTP request.
+    report.check(
+        "the probe's starting page is asked for",
+        engine
+            .navigate(view, EXAMPLE_URL)
+            .map_err(|error| error.to_string()),
+    );
+    let started = wait_for_load(engine);
+    report.check(
+        "the probe's starting page loads",
+        has_load_state(&started, LoadState::Finished),
+    );
+    let _ = drain_events(engine);
+    stop::check(&mut report, engine, view);
+    report.check(
+        "the view is destroyed",
+        engine.destroy(view).map_err(|error| error.to_string()),
+    );
+    report.finish("the CEF-runtime stop probe passed every check")
+}
+
+fn drain_events(engine: &mut ChromiumEngine) -> Vec<ViewEvent> {
+    let mut events = Vec::new();
+    engine.drain_events(&mut events);
+    events
+}
+
+fn terminal_load(event: &ViewEvent) -> Option<LoadState> {
+    match event {
+        ViewEvent::LoadChanged {
+            state: state @ (LoadState::Finished | LoadState::Failed),
+            ..
+        } => Some(*state),
+        ViewEvent::LoadChanged { .. }
+        | ViewEvent::UrlChanged { .. }
+        | ViewEvent::TitleChanged { .. } => None,
     }
 }
 
@@ -377,10 +544,10 @@ fn wait_for_playback(engine: &mut ChromiumEngine, view: ViewId) -> Option<f64> {
         let reported = engine
             .evaluate(view, "document.getElementById('v').currentTime")
             .ok()?;
-        if let Ok(seconds) = reported.parse::<f64>() {
-            if seconds > 0.2 {
-                return Some(seconds);
-            }
+        if let Ok(seconds) = reported.parse::<f64>()
+            && seconds > 0.2
+        {
+            return Some(seconds);
         }
         std::thread::sleep(Duration::from_millis(200));
     }

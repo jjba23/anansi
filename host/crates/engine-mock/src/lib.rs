@@ -37,9 +37,9 @@
 //!
 //! # Its capability set
 //!
-//! The double navigates, reloads, stops, evaluates, accepts forwarded input and produces
-//! frames, so those are `yes`.  It plays no video and exports no accessibility tree, because it renders
-//! nothing and has no page to describe: reporting those as `yes` would let a test believe
+//! The double navigates, reloads, stops, zooms, evaluates, accepts forwarded input and
+//! produces frames, so those are `yes`.  It plays no video and exports no accessibility
+//! tree, because it renders nothing and has no page to describe: reporting those as `yes` would let a test believe
 //! a negotiation had happened when it had not.  [`without`] takes one capability away, so
 //! a test can drive the "the engine cannot do X" path a real engine adapter will also have.
 
@@ -437,6 +437,21 @@ impl Engine for MockEngine {
         Ok(())
     }
 
+    fn set_zoom(&mut self, view: ViewId, factor: f64) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Zoom)?;
+        state.require(view)?;
+        if !factor.is_finite() || factor <= 0.0 {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "the mock refuses the zoom factor {factor}: it must be finite and greater than zero"
+                ),
+            });
+        }
+        state.record.push(Received::Zoomed { view, factor });
+        Ok(())
+    }
+
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
         let mut state = self.state.borrow_mut();
         state.require(view)?;
@@ -518,6 +533,7 @@ pub fn capability(capability: EngineCapability) -> Support {
         EngineCapability::Navigate => Support::Yes,
         EngineCapability::Reload => Support::Yes,
         EngineCapability::Stop => Support::Yes,
+        EngineCapability::Zoom => Support::Yes,
         EngineCapability::Evaluate => Support::Yes,
         EngineCapability::ForwardedInput => Support::Yes,
         EngineCapability::Frames => Support::Yes,

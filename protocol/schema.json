@@ -69,10 +69,10 @@
       "enum": ["started", "finished", "failed"]
     },
     "viewCommand": {
-      "description": "A command addressed to one view. v0 declares the four the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, and \"evaluate\" runs a script in the page. Every other engine operation (back, forward, find, zoom) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
+      "description": "A command addressed to one view. v0 declares the five the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, and \"evaluate\" runs a script in the page. Every other engine operation (back, forward, find) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
       "type": "string",
       "minLength": 1,
-      "enum": ["navigate", "reload", "stop", "evaluate"]
+      "enum": ["navigate", "reload", "stop", "zoom", "evaluate"]
     },
     "errorKind": {
       "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). A failure that is none of these is a schema change, made in this file first.",
@@ -287,7 +287,7 @@
         }
       },
       "view.command": {
-        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares four commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, and \"evaluate\" runs a script in the page and answers with its result.",
+        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares five commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, and \"evaluate\" runs a script in the page and answers with its result.",
         "params": {
           "type": "object",
           "required": ["view", "command", "arguments"],
@@ -296,7 +296,7 @@
             "command": { "$ref": "#/$defs/viewCommand" },
             "arguments": {
               "type": "object",
-              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...}, reload and stop take {}, and evaluate takes {\"script\": ...}. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
+              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload and stop take {}, zoom takes {\"factor\": ...}, and evaluate takes {\"script\": ...}. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
             }
           },
           "allOf": [
@@ -310,8 +310,18 @@
                   "arguments": {
                     "type": "object",
                     "required": ["url"],
-                    "properties": { "url": { "$ref": "#/$defs/url" } },
-                    "description": "The one argument of navigate: the URL to load in this view."
+                    "properties": {
+                      "url": { "$ref": "#/$defs/url" },
+                      "display": {
+                        "$ref": "#/$defs/url",
+                        "description": "An optional readable address for the page, for the host's chrome. Internal pages are data: documents whose URL is not meant for a person, so the core names the address the window should show while the engine loads url. A navigation without display shows url."
+                      },
+                      "displayState": {
+                        "$ref": "#/$defs/loadState",
+                        "description": "An optional load state for the chrome to show with display. It is the core's state for the page the address names, which can differ from the internal document's own load: an error page finishes loading while the address it explains remains failed."
+                      }
+                    },
+                    "description": "The arguments of navigate: url is the document to load, display is the optional address the chrome should show for it, and displayState is the optional state to show with that address."
                   }
                 }
               }
@@ -349,6 +359,28 @@
             {
               "if": {
                 "required": ["command"],
+                "properties": { "command": { "const": "zoom" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["factor"],
+                    "properties": {
+                      "factor": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "The zoom factor, where 1.0 is the page's own size. The protocol requires a positive finite number; the core's 0.25-to-5.0 policy is the core's, not the wire's."
+                      }
+                    },
+                    "description": "The one argument of zoom: the factor to apply to this view's page."
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": ["command"],
                 "properties": { "command": { "const": "evaluate" } }
               },
               "then": {
@@ -377,7 +409,7 @@
               "description": "For evaluate, the script's result when it can be represented as JSON; absent when the result was undefined, a function or otherwise not representable. The schema deliberately does not constrain this value: what a page returns is the page's business."
             }
           },
-          "description": "navigate, reload and stop answer with an empty object once the host has accepted the command.  A load's progress and final state travel as view.load-changed events on the host's own clock, not in the answer, so a stop can be handled while the load is still running.  stop returns as soon as the engine accepted the cancellation.  evaluate answers with the script's result under \"value\"."
+          "description": "navigate, reload, stop and zoom answer with an empty object once the host has accepted the command.  A load's progress and final state travel as view.load-changed events on the host's own clock, not in the answer, so a stop can be handled while the load is still running.  stop returns as soon as the engine accepted the cancellation.  evaluate answers with the script's result under \"value\"."
         }
       },
       "view.destroy": {

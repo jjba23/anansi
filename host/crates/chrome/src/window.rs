@@ -647,7 +647,9 @@ fn watch(
 /// writes `ready` when the window is on screen, `closed` when the user closed it, and an
 /// `error …` line when it cannot start; anything the host should know is on that pipe, and
 /// everything a person should know is in the window.
-#[must_use]
+///
+/// No `#[must_use]`: `ExitCode` already carries it, and clippy's
+/// `double_must_use` is denied in the gate.
 pub fn run_window_process() -> ExitCode {
     let outbox = Rc::new(Outbox::new());
     let pages = page_directory(std::env::args().skip(1));

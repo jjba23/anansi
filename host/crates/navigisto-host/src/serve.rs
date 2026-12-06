@@ -74,16 +74,18 @@
 //! of them that could drift.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
 use navigisto_chrome::{ChromeWindow, PageInput};
 use navigisto_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use navigisto_ipc::{
-    Accepted, BindError, Endpoint, EndpointError, ErrorBody, HandshakeError, Listener, Method,
-    Outgoing, ServeError, Served, Value,
+    Accepted, BindError, Endpoint, EndpointError, ErrorBody, EventName, HandshakeError, Listener,
+    Method, Outgoing, ServeError, Served, Value,
 };
 use serde_json::json;
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::oneshot;
 
 use crate::NAME;
@@ -107,6 +109,19 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// no paint is a few message-loop turns), and leaves each turn the milliseconds CEF's
 /// compositor asks for between frames.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// How many view events may wait at each stage of the handoff.
+///
+/// It bounds each half: the bounded channel beside the socket and the [`Outbox`] the
+/// frame clock fills, so a stalled core leaves at most 129 reports in this handoff --
+/// 64 in the channel, 64 in the outbox, and one the serving loop took out and is blocked
+/// writing -- plus the browser's own per-view pending lists.  A page that renames itself
+/// every frame cannot make either half grow.  At the limit the oldest report is
+/// dropped, which may be a distinct view's only one; that is the price of a hard bound,
+/// and the next title or URL from that view replaces it if the engine reports again.
+/// Commands travel on the separate unbounded channel because a keystroke is reliable
+/// and may not be dropped.
+const OUTGOING_EVENTS: usize = 64;
 
 /// The variable that asks this host for a chrome window, and what it must say.
 ///
@@ -204,11 +219,13 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
         let browser = RefCell::new(Browser::new());
         // The headless session has no window to route keys or draw frames, but the
         // engine's events still have to reach the core while it is idle: the pump is
-        // the same one the windowed session runs, with no input channel.
-        let (outgoing, outgoing_events) = tokio::sync::mpsc::unbounded_channel();
-        let pump = pump(&browser, &outgoing, None);
+        // the same one the windowed session runs, with no input channel and no routed
+        // commands.  The event channel is bounded; the pump's outbox is the second,
+        // coalescing bound.
+        let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &reports, None);
         tokio::select! {
-            served = serve(accepted, &browser, Some(outgoing_events)) => served,
+            served = serve(accepted, &browser, None, Some(report_events)) => served,
             () = pump => unreachable!("the frame pump is an endless clock"),
         }
     }
@@ -259,19 +276,25 @@ pub async fn run_windowed(
         };
         announce(&format!("core connected ({})", accepted.peer));
         // One browser, reached from both halves of the loop: the requests answer through
-        // it, the frame ticker pumps the engines it holds (ADR-044), and the channel
-        // carries both the key commands the window routed and the view events the
-        // ticker drained, so the core hears either while it is waiting.  A `RefCell` and
-        // not two browsers, because two would be two engines and two sets of views --
-        // and because `select!` polls both futures on this one thread, a borrow never
+        // it, the frame ticker pumps the engines it holds (ADR-044), and the two
+        // channels carry what the core hears while it is waiting -- reliable routed
+        // keys on one, coalesced view reports on a bounded other.  A `RefCell` and not
+        // two browsers, because two would be two engines and two sets of views -- and
+        // because `select!` polls both futures on this one thread, a borrow never
         // crosses an await.
-        let (outgoing, outgoing_events) = tokio::sync::mpsc::unbounded_channel();
+        let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
+        let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
         let mut browser = Browser::windowed(window);
-        browser.set_command_sink(outgoing.clone());
+        browser.set_command_sink(commands);
         let browser = RefCell::new(browser);
-        let ticker = pump(&browser, &outgoing, Some(inputs));
+        let ticker = pump(&browser, &reports, Some(inputs));
         tokio::select! {
-            served = serve(accepted, &browser, Some(outgoing_events)) => served.map(Ended::Core),
+            served = serve(
+                accepted,
+                &browser,
+                Some(command_events),
+                Some(report_events),
+            ) => served.map(Ended::Core),
             // The ticker has no way to finish: it is a frame clock, and the session is
             // what ends it.  Naming that here keeps the `select!` exhaustive without a
             // `_` arm that would swallow a future nobody meant to end.
@@ -287,7 +310,109 @@ pub async fn run_windowed(
     outcome
 }
 
-/// Pump the browser on the frame clock, and send the core every event it queued.
+/// The view reports waiting for the core, coalesced and bounded.
+///
+/// A title or URL is a *fact*, not a log line: only its newest value is meaningful, and
+/// the protocol says so (`coalescible: true`).  A newer title or URL for the same view
+/// therefore replaces the one already waiting and moves to the back, because its
+/// arrival is what the queue is ordering; a different kind or a different view keeps
+/// its own place.  A load state is coalescible too, but this outbox keeps every load
+/// transition: a load that starts and finishes inside one frame still tells the core it
+/// began, and the queue's bound limits a flood even without replacing those reports.
+///
+/// The queue is bounded: if a session has more live reports than slots, the oldest is
+/// dropped, and losing one old fact is exactly what coalescing permits.
+///
+/// The outbox is drained into a bounded channel when the core has room.  A core that
+/// stops reading leaves the channel full and the outbox at its limit, not a growing
+/// allocation; the next tick replaces the newest title or URL and tries again.  Commands
+/// do not live here: a routed key is reliable and travels on its own unbounded channel.
+#[derive(Debug)]
+struct Outbox {
+    queue: VecDeque<Outgoing>,
+    limit: usize,
+}
+
+impl Outbox {
+    /// An empty outbox that holds at most `limit` reports.
+    fn new(limit: usize) -> Self {
+        Self {
+            queue: VecDeque::new(),
+            limit,
+        }
+    }
+
+    /// Add one report, replacing an older title or URL for the same view.
+    fn push(&mut self, event: Outgoing) {
+        if self.limit == 0 {
+            return;
+        }
+        let key = report_key(&event);
+        if let Some((name, view)) = key
+            && let Some(index) = self
+                .queue
+                .iter()
+                .position(|queued| report_key(queued) == Some((name, view)))
+        {
+            self.queue.remove(index);
+        }
+        if self.queue.len() >= self.limit {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(event);
+    }
+
+    /// Send as many reports as the bounded channel accepts, newest last.
+    ///
+    /// A full channel leaves the rest in the outbox for the next tick.  A channel whose
+    /// receiver is gone means the session is ending; dropping the queue is the only
+    /// useful answer, and the serving loop is about to return anyway.
+    fn flush(&mut self, sender: &tokio::sync::mpsc::Sender<Outgoing>) {
+        while let Some(event) = self.queue.pop_front() {
+            match sender.try_send(event) {
+                Ok(()) => {}
+                Err(TrySendError::Full(event)) => {
+                    self.queue.push_front(event);
+                    break;
+                }
+                Err(TrySendError::Closed(_)) => {
+                    self.queue.clear();
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The reports still waiting, oldest first, for a test.
+    #[cfg(test)]
+    fn drain(&mut self) -> Vec<Outgoing> {
+        self.queue.drain(..).collect()
+    }
+}
+
+/// The `(kind, view)` a report coalesces with, or `None` for a report this outbox keeps
+/// as its own entry.
+///
+/// Only title and URL coalesce.  The schema permits coalescing a load state too, but a
+/// load that starts and finishes within one frame would then reach the core only as
+/// "finished"; keeping both transitions is worth a few of the outbox's slots, and the
+/// bound still applies.
+fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
+    match event.name {
+        EventName::ViewTitleChanged | EventName::ViewUrlChanged => Some((
+            event.name,
+            event.payload.get("view").and_then(Value::as_str)?,
+        )),
+        EventName::ViewLoadChanged
+        | EventName::Command
+        | EventName::ViewShow
+        | EventName::ViewFocus
+        | EventName::KeymapChanged => None,
+    }
+}
+
+/// Pump the browser on the frame clock, coalescing the view reports it queued and
+/// sending the core what it has room for.
 ///
 /// This is the other half of the serving loop: requests are answered as they arrive, and
 /// this future is what makes a load's progress reach the core while the core is waiting
@@ -297,27 +422,24 @@ pub async fn run_windowed(
 /// windowed session also feeds this clock the page input the window collected, because
 /// the engine's frames and its input are the same wall-clock work (ADR-044, ADR-045).
 ///
-/// The channel is unbounded because a routed key is reliable and a load event a dropped
-/// one would make the core's page state a lie.  The browser's 64-event `pending` list
-/// bounds one view between two ticks, not this channel; a core that stops reading its
-/// socket for a long time is a core the launcher has to investigate, and a later
-/// revision can coalesce the view reports at this boundary once a prompt can block the
-/// core for long enough to make that necessary.
+/// The browser's own 64-event `pending` list bounds one view between two ticks; this
+/// pump coalesces what it takes into [`Outbox`] and hands it to the core through a
+/// bounded channel, so a core that stops reading cannot grow the host's memory.
 async fn pump(
     browser: &RefCell<Browser>,
-    outgoing: &tokio::sync::mpsc::UnboundedSender<Outgoing>,
+    outgoing: &tokio::sync::mpsc::Sender<Outgoing>,
     mut inputs: Option<tokio::sync::mpsc::UnboundedReceiver<PageInput>>,
 ) {
+    let mut outbox = Outbox::new(OUTGOING_EVENTS);
     let mut interval = tokio::time::interval(FRAME_INTERVAL);
     loop {
         interval.tick().await;
         let mut browser = browser.borrow_mut();
         browser.tick();
         for event in browser.take_events() {
-            // The serving loop owns the connection; if it is gone, the session is over
-            // and the next frame has nowhere to go either.
-            let _ = outgoing.send(event);
+            outbox.push(event);
         }
+        outbox.flush(outgoing);
         // The same clock as the frames, and for the same reason: both are things
         // the window did between two requests, and a page that is being typed
         // into deserves the latency a frame gets (ADR-045).  A view that is gone
@@ -340,6 +462,7 @@ async fn serve(
     accepted: Accepted,
     browser: &RefCell<Browser>,
     commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
+    reports: Option<tokio::sync::mpsc::Receiver<Outgoing>>,
 ) -> Result<Served, HostError> {
     // The browser belongs to the caller, which is what lets a windowed session's frame
     // ticker reach it between requests ([`run_windowed`]).  Neither borrow outlives its
@@ -356,6 +479,7 @@ async fn serve(
             },
             |name, payload| browser.borrow_mut().apply_event(name, &payload),
             commands,
+            reports,
         )
         .await
         .map_err(HostError::Serve)
@@ -453,18 +577,19 @@ use crate::browser::announce;
 mod tests {
     use std::cell::RefCell;
     use std::path::PathBuf;
+    use std::time::Duration;
 
     use navigisto_engine_mock::{MockEngine, Received, Script};
     use navigisto_ipc::transport::{Listener, connect_as};
     use navigisto_ipc::{
-        Client, Connection, Deadline, Endpoint, EventName, Message, Method, PROTOCOL_VERSION,
-        Served,
+        Client, Connection, Deadline, Endpoint, EventName, Message, Method, Outgoing,
+        PROTOCOL_VERSION, Served,
     };
-    use navigisto_view::{KeyEvent, Modifiers, ViewId};
+    use navigisto_view::{Engine as _, KeyEvent, Modifiers, ViewId};
     use serde_json::json;
     use tokio::net::UnixStream;
 
-    use super::{HANDSHAKE_TIMEOUT, pump, serve};
+    use super::{HANDSHAKE_TIMEOUT, OUTGOING_EVENTS, Outbox, pump, serve};
     use crate::browser::{Browser, Engines};
     use navigisto_chrome::{PageEvent, PageInput};
 
@@ -503,7 +628,7 @@ mod tests {
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, Some(command_events)).await
+            serve(accepted, &browser, Some(command_events), None).await
         };
         let core = async {
             let mut connection = Connection::new(
@@ -628,16 +753,23 @@ mod tests {
                 }),
             )
             .expect("the test keymap is valid");
-        let (outgoing, outgoing_events) = tokio::sync::mpsc::unbounded_channel();
-        browser.borrow_mut().set_command_sink(outgoing.clone());
-        let pump = pump(&browser, &outgoing, None);
+        let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
+        browser.borrow_mut().set_command_sink(commands);
+        let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &reports, None);
 
         let server = async {
             let accepted = listener
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, Some(outgoing_events)).await
+            serve(
+                accepted,
+                &browser,
+                Some(command_events),
+                Some(report_events),
+            )
+            .await
         };
         let core = async {
             let connection =
@@ -750,5 +882,326 @@ mod tests {
             "the host must end on quit, got {served:?}"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_title_and_url_burst_crosses_the_serving_loop_coalesced() {
+        // The same burst as the pump test, one layer further: the real socket and the
+        // real serving loop.  The core must see only the newest title and URL for the
+        // view, in order, and the whole burst must fit the report handoff's bound.
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let engine = MockEngine::new(Script::new().answering_any_url());
+        let mut control = engine.clone();
+        let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
+        let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &reports, None);
+
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(accepted, &browser, None, Some(report_events)).await
+        };
+        let core = async {
+            let connection =
+                connect_as(&endpoint, "navigisto-core-test", "0.2.0", HANDSHAKE_TIMEOUT)
+                    .await
+                    .expect("the host must complete the handshake");
+            let mut client = Client::new(connection);
+            client
+                .request(Method::ViewCreate, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("view.create must be answered");
+            for number in 0..100 {
+                control
+                    .navigate(ViewId::new(1), &format!("https://example.org/{number}"))
+                    .expect("the mock engine must navigate its view");
+            }
+
+            let mut titles = 0;
+            let mut urls = 0;
+            let mut total = 0;
+            loop {
+                let (name, payload) = client
+                    .next_event(HANDSHAKE_TIMEOUT)
+                    .await
+                    .expect("the host must push the burst");
+                total += 1;
+                match name {
+                    EventName::ViewTitleChanged => {
+                        titles += 1;
+                        assert_eq!(payload["title"], json!("https://example.org/99"));
+                    }
+                    EventName::ViewUrlChanged => {
+                        urls += 1;
+                        assert_eq!(payload["url"], json!("https://example.org/99"));
+                    }
+                    EventName::ViewLoadChanged
+                        if payload["state"] == "finished"
+                            && payload["url"] == "https://example.org/99" =>
+                    {
+                        break;
+                    }
+                    _ => {}
+                }
+                assert!(
+                    total <= 2 * OUTGOING_EVENTS,
+                    "the burst must stay bounded, got {total} reports"
+                );
+            }
+            assert_eq!(titles, 1);
+            assert_eq!(urls, 1);
+            assert!(total <= OUTGOING_EVENTS, "the burst fit its bound: {total}");
+
+            client
+                .request(Method::Quit, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("quit must be answered");
+        };
+
+        let (served, ()) = tokio::select! {
+            result = async { tokio::join!(server, core) } => result,
+            () = pump => unreachable!("the frame pump is an endless clock"),
+        };
+        assert!(
+            matches!(served, Ok(Served::Quit)),
+            "the host must end on quit, got {served:?}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn load(view: &str, state: &str) -> Outgoing {
+        Outgoing::new(
+            EventName::ViewLoadChanged,
+            json!({ "view": view, "state": state, "url": "https://example.org/" }),
+        )
+    }
+
+    fn title(view: &str, number: usize) -> Outgoing {
+        Outgoing::new(
+            EventName::ViewTitleChanged,
+            json!({ "view": view, "title": format!("title-{number}") }),
+        )
+    }
+
+    fn url(view: &str, number: usize) -> Outgoing {
+        Outgoing::new(
+            EventName::ViewUrlChanged,
+            json!({ "view": view, "url": format!("https://example.org/{number}") }),
+        )
+    }
+
+    #[test]
+    fn load_transitions_keep_their_order_within_one_tick() {
+        // A load can start and finish between two frames.  Collapsing the two into
+        // "finished" would hide the beginning from the core, so the outbox keeps both
+        // and still bounds how many can wait.
+        let mut outbox = Outbox::new(8);
+        outbox.push(load("view", "started"));
+        outbox.push(load("view", "finished"));
+        let reports = outbox.drain();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].payload["state"], json!("started"));
+        assert_eq!(reports[1].payload["state"], json!("finished"));
+    }
+
+    #[tokio::test]
+    async fn the_pump_coalesces_a_title_and_url_burst_before_the_core_reads_it() {
+        // The production path, not only the outbox: a mock engine queues a hundred
+        // navigations, one browser tick takes the last 64 reports its per-view pending
+        // list holds, and the frame pump must coalesce their title and URL reports into
+        // one each while keeping the load transitions.  The core sees one latest title,
+        // one latest URL, ordered load endpoints, and a bounded total -- not the 400 the
+        // engine produced or the 64 the browser held.
+        let engine = MockEngine::new(Script::new().answering_any_url());
+        let mut control = engine.clone();
+        let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
+        browser
+            .borrow_mut()
+            .create()
+            .expect("the mock engine must attach a view");
+        for number in 0..100 {
+            control
+                .navigate(ViewId::new(1), &format!("https://example.org/{number}"))
+                .expect("the mock engine must navigate its view");
+        }
+        browser.borrow_mut().tick();
+
+        let (outgoing, mut received) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &outgoing, None);
+        let collect = async {
+            let mut reports = Vec::new();
+            loop {
+                reports.push(
+                    received
+                        .recv()
+                        .await
+                        .expect("the pump must send the coalesced burst"),
+                );
+                let latest = json!("https://example.org/99");
+                let seen_title = reports.iter().any(|report| {
+                    report.name == EventName::ViewTitleChanged && report.payload["title"] == latest
+                });
+                let seen_url = reports.iter().any(|report| {
+                    report.name == EventName::ViewUrlChanged && report.payload["url"] == latest
+                });
+                let seen_finished = reports.iter().any(|report| {
+                    report.name == EventName::ViewLoadChanged
+                        && report.payload["state"] == "finished"
+                        && report.payload["url"] == latest
+                });
+                if seen_title && seen_url && seen_finished {
+                    break;
+                }
+                assert!(
+                    reports.len() <= 2 * OUTGOING_EVENTS,
+                    "the burst must stay bounded, got {} reports",
+                    reports.len()
+                );
+            }
+            reports
+        };
+        let reports = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                () = pump => unreachable!("the frame pump is an endless clock"),
+                reports = collect => reports,
+            }
+        })
+        .await
+        .expect("the coalesced burst must reach the core in time");
+
+        assert!(reports.len() <= 2 * OUTGOING_EVENTS);
+        let titles: Vec<_> = reports
+            .iter()
+            .filter(|report| report.name == EventName::ViewTitleChanged)
+            .collect();
+        let urls: Vec<_> = reports
+            .iter()
+            .filter(|report| report.name == EventName::ViewUrlChanged)
+            .collect();
+        assert_eq!(titles.len(), 1);
+        assert_eq!(urls.len(), 1);
+        assert_eq!(titles[0].payload["title"], json!("https://example.org/99"));
+        assert_eq!(urls[0].payload["url"], json!("https://example.org/99"));
+        assert!(
+            reports
+                .iter()
+                .filter(|report| report.name == EventName::ViewLoadChanged)
+                .count()
+                >= 2
+        );
+        assert_eq!(reports[0].payload["state"], json!("started"));
+        assert_eq!(
+            reports.last().expect("the burst had a last report").payload["state"],
+            json!("finished")
+        );
+    }
+
+    #[test]
+    fn a_burst_of_title_and_url_reports_stays_ordered_and_bounded() {
+        // Two views rename themselves on every frame.  Each kind of report supersedes
+        // the one before it, so only the newest title and URL per view survive, in the
+        // order their newest versions arrived -- and the queue never outgrows its limit.
+        let mut outbox = Outbox::new(8);
+        for number in 0..1_000 {
+            outbox.push(title("view-a", number));
+            outbox.push(url("view-a", number));
+            outbox.push(title("view-b", number));
+            outbox.push(url("view-b", number));
+        }
+
+        assert_eq!(outbox.queue.len(), 4);
+        let reports = outbox.drain();
+        let names: Vec<_> = reports.iter().map(|report| report.name).collect();
+        assert_eq!(
+            names,
+            [
+                EventName::ViewTitleChanged,
+                EventName::ViewUrlChanged,
+                EventName::ViewTitleChanged,
+                EventName::ViewUrlChanged,
+            ]
+        );
+        let views: Vec<_> = reports
+            .iter()
+            .map(|report| report.payload["view"].as_str().expect("the view"))
+            .collect();
+        assert_eq!(views, ["view-a", "view-a", "view-b", "view-b"]);
+        assert_eq!(reports[0].payload["title"], json!("title-999"));
+        assert_eq!(reports[1].payload["url"], json!("https://example.org/999"));
+        assert_eq!(reports[2].payload["title"], json!("title-999"));
+        assert_eq!(reports[3].payload["url"], json!("https://example.org/999"));
+
+        // A bound smaller than the live reports: both coalescing and eviction happen
+        // together, and the latest title and URL still survive.
+        let mut tight = Outbox::new(4);
+        tight.push(title("view-a", 0));
+        tight.push(url("view-a", 0));
+        tight.push(title("view-b", 0));
+        tight.push(url("view-b", 0));
+        tight.push(title("view-a", 1));
+        tight.push(url("view-a", 1));
+        tight.push(title("view-c", 1));
+        tight.push(url("view-c", 1));
+        assert_eq!(tight.queue.len(), 4);
+        let reports = tight.drain();
+        let views: Vec<_> = reports
+            .iter()
+            .map(|report| report.payload["view"].as_str().expect("the view"))
+            .collect();
+        assert_eq!(views, ["view-a", "view-a", "view-c", "view-c"]);
+        assert_eq!(reports[0].payload["title"], json!("title-1"));
+        assert_eq!(reports[1].payload["url"], json!("https://example.org/1"));
+        assert_eq!(reports[2].payload["title"], json!("title-1"));
+        assert_eq!(reports[3].payload["url"], json!("https://example.org/1"));
+
+        // More distinct views than slots: the oldest report is the one the bound lets
+        // go, and the newest reports keep their order.
+        let mut wide = Outbox::new(4);
+        for number in 0..100 {
+            wide.push(title(&format!("view-{number}"), number));
+        }
+        assert_eq!(wide.queue.len(), 4);
+        let drained = wide.drain();
+        let views: Vec<_> = drained
+            .iter()
+            .map(|report| report.payload["view"].as_str().expect("the view"))
+            .collect();
+        assert_eq!(views, ["view-96", "view-97", "view-98", "view-99"]);
+    }
+
+    #[tokio::test]
+    async fn a_core_that_stops_reading_cannot_grow_the_outgoing_handoff() {
+        // The receiver stands in for a core that never reads: the channel fills to its
+        // capacity and the outbox keeps only the newest title and URL.  Both halves stay
+        // at their bounds no matter how long the burst runs, and the first reports the
+        // core does read are still in arrival order.
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let mut outbox = Outbox::new(OUTGOING_EVENTS);
+        for number in 0..1_000 {
+            outbox.push(title("view", number));
+            outbox.push(url("view", number));
+            outbox.flush(&sender);
+        }
+
+        assert_eq!(receiver.len(), OUTGOING_EVENTS);
+        assert_eq!(outbox.queue.len(), 2);
+        assert!(receiver.len() + outbox.queue.len() <= 2 * OUTGOING_EVENTS);
+
+        let first = receiver.try_recv().expect("the first report is waiting");
+        let second = receiver.try_recv().expect("the second report is waiting");
+        assert_eq!(first.name, EventName::ViewTitleChanged);
+        assert_eq!(first.payload["title"], json!("title-0"));
+        assert_eq!(second.name, EventName::ViewUrlChanged);
+        assert_eq!(second.payload["url"], json!("https://example.org/0"));
+
+        let waiting = outbox.drain();
+        assert_eq!(waiting.len(), 2);
+        assert_eq!(waiting[0].payload["title"], json!("title-999"));
+        assert_eq!(waiting[1].payload["url"], json!("https://example.org/999"));
     }
 }

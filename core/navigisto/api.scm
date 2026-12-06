@@ -56,10 +56,12 @@
 ;;          whose layout could not be described from Scheme would be one a mode
 ;;          could not change;
 ;;   M1-04  the first navigation commands: `reload', which asks the engine to
-;;          load the focused view's page again, and `stop', which cancels the
-;;          load in progress.  The visit-tree commands (back and forward) wait
-;;          for M1-08, because the browser's history is a tree
-;;          and not an engine list.
+;;          load the focused view's page again, `stop', which cancels the load in
+;;          progress, and `zoom', which sets the focused page's zoom factor.  The
+;;          start buffer and the error page are values the core builds from SXML,
+;;          and `show-start-page' is what a browser calls before the first URL.
+;;          The visit-tree commands (back and forward) wait for M1-08, because
+;;          the browser's history is a tree and not an engine list.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer, no
@@ -115,6 +117,8 @@
                buffer-engine
                buffer-variables
                buffer-visit-cursor
+               buffer-page
+               buffer-page-url
                make-window
                window?
                window-buffer
@@ -160,6 +164,8 @@
                open-url
                reload
                stop
+               zoom
+               show-start-page
                quit-session
                split-window-below
                split-window-right

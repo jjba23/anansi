@@ -115,6 +115,16 @@
 ;; Call THUNK with NAVIGISTO_WINDOW set to "1", and put the environment back
 ;; afterwards.  It is the one variable that tells this core a user is at a window,
 ;; and the test below is the rule that follows from it.
+;; Call THUNK with NAVIGISTO_OPEN_URL unset, so the core takes its no-URL path.
+(define (with-no-open-url thunk)
+  (let ((before (getenv %open-url-variable)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (unsetenv %open-url-variable)
+       (thunk))
+     (lambda () (set-unless-false %open-url-variable before)))))
+
 (define (with-window thunk)
   (let ((before (getenv %window-variable)))
     (dynamic-wind*
@@ -225,7 +235,7 @@
 ;; `view.command' that navigates -- and then states the facts of a load that
 ;; finished, which is the moment the demo's shortcut is about.  An answer has the
 ;; shape `navigisto ipc' defines: the request's id, `"ok": true', and the value.
-(define (host-with-a-page port)
+(define* (host-with-a-page port #:key (quit-event? #t) (noise? #f))
   (define (answer message value)
     (write-message port (list (cons "id" (assoc-ref message "id"))
                               (cons "ok" #t)
@@ -240,22 +250,42 @@
              (loop)]
             [(equal? method "view.command")
              (answer message '())
-             ;; The page: a title, then the load that ends.  The title comes first
-             ;; because the mode line is printed when the load settles, and a test
-             ;; that wants to read the title there has to have sent it by then.
-             (write-message port (list (cons "event" "view.title-changed")
-                                       (cons "view" "v1")
-                                       (cons "title" "Example Domain")))
-             (write-message port (list (cons "event" "view.load-changed")
-                                       (cons "view" "v1")
-                                       (cons "state" "finished")
-                                       (cons "url" "https://example.org/")
-                                       (cons "error" #f)))
-             ;; Then ask the core to quit.  A session with no window may already be
-             ;; quitting by itself (the settle runs the quit command), so the host
-             ;; stays to answer that request: a socket closed under a waiting core
-             ;; is a dropped connection, not the clean end this fixture is about.
-             (write-message port (list (cons "event" "quit")))
+             ;; The page: the load that ends, then a title.  A real engine can
+             ;; report the title just after the finished state, and the windowless
+             ;; demo has to read that last fact before it prints and quits.  The
+             ;; load reports the URL the core actually asked for, so this host can
+             ;; serve the start page's data URL as well as ordinary pages.
+             (let ((url (or (assoc-ref (assoc-ref (assoc-ref message "params") "arguments")
+                                       "url")
+                          "https://example.org/")))
+               ;; CEF reports `about:blank' at the start of a navigation, before
+               ;; it knows where the navigation is going.  The start page keeps
+               ;; its readable address only if the core ignores that report.
+               (when noise?
+                 (write-message port (list (cons "event" "view.url-changed")
+                                           (cons "view" "v1")
+                                           (cons "url" "about:blank")))
+                 (write-message port (list (cons "event" "view.load-changed")
+                                           (cons "view" "v1")
+                                           (cons "state" "started")
+                                           (cons "url" "about:blank")
+                                           (cons "error" #f))))
+               (write-message port (list (cons "event" "view.load-changed")
+                                         (cons "view" "v1")
+                                         (cons "state" "finished")
+                                         (cons "url" url)
+                                         (cons "error" #f)))
+               (write-message port (list (cons "event" "view.title-changed")
+                                         (cons "view" "v1")
+                                         (cons "title" "Example Domain"))))
+             ;; A windowed session needs the host to ask it to stop; a windowless
+             ;; one quits on the settle itself, and the request it sends is what
+             ;; this host answers.  Sending a quit event after the settle as well
+             ;; would leave that event unread when the core closes, which is how a
+             ;; clean socket turns into a reset under the next test.
+             (if quit-event?
+               (write-message port (list (cons "event" "quit")))
+               #t)
              (let drain ()
                (let ((next (read-message port)))
                  (when next
@@ -263,6 +293,81 @@
                    (drain))))
              (close-port port)]
             [else (loop)])))))
+  (close-port port))
+
+;; What the failed-load host saw: the URL of the error page the core navigated to
+;; after the engine said the page failed.  One test reads it; the host runs on its
+;; own thread.
+(define %error-page-url #f)
+
+;; A host that serves one page whose load fails, then answers the navigate the core
+;; makes to the error page, and finally the quit a windowless session asks for on
+;; the settle.  After the error navigate it reports the old page once more: an
+;; engine can finish draining the failed document after the error page is on
+;; screen, and a windowed core must not let those late events rewrite it.  It
+;; proves the automatic error path at the real socket: the core, not a key,
+;; decides to replace the failed page, and the buffer keeps the address that
+;; failed.
+(define* (host-with-a-failed-page port #:key late?)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (let loop ((failed? #f))
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop failed?)]
+            [(equal? method "view.command")
+             (answer message '())
+             (if failed?
+               (begin
+                 (set! %error-page-url
+                       (assoc-ref (assoc-ref (assoc-ref message "params")
+                                             "arguments")
+                                  "url"))
+                 ;; A windowed session would wait for these; a windowless one quits
+                 ;; on the settle, so this path is only the late-report test.
+                 (if late?
+                   (begin
+                     ;; The old page's last reports, after the error page loaded.
+                     (write-message port (list (cons "event" "view.url-changed")
+                                               (cons "view" "v1")
+                                               (cons "url" "https://example.org/")))
+                     (write-message port (list (cons "event" "view.title-changed")
+                                               (cons "view" "v1")
+                                               (cons "title" "Example Domain")))
+                     (write-message port (list (cons "event" "view.load-changed")
+                                               (cons "view" "v1")
+                                               (cons "state" "finished")
+                                               (cons "url" "https://example.org/")))
+                     (write-message port (list (cons "event" "quit")))
+                     (let drain ()
+                       (let ((next (read-message port)))
+                         (when next
+                           (answer next '())
+                           (drain))))
+                     (close-port port))
+                   (loop #t)))
+               (begin
+                 (write-message port
+                                (list (cons "event" "view.load-changed")
+                                      (cons "view" "v1")
+                                      (cons "state" "failed")
+                                      (cons "url" "https://example.org/")
+                                      (cons "error" "connection refused")))
+                 (loop #t)))]
+            [(equal? method "quit")
+             (answer message '())
+             ;; Wait for the core to close its side.  Closing first with an unread
+             ;; event still in the socket turns the core's last read into a reset.
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else (loop failed?)])))))
   (close-port port))
 
 ;; What the keyboard host below saw: the keymap the core pushed and whether the
@@ -327,14 +432,78 @@
                  [else (loop)]))]
             [(equal? method "quit")
              (answer message '())
+             ;; Wait for the core to close its side.  Closing first with an unread
+             ;; event still in the socket turns the core's last read into a reset.
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else (loop)])))))
+  (close-port port))
+
+;; A host that starts a load, routes the `C-g' command event, and then reports the
+;; `failed' a real engine reports for a cancelled load.  It is the regression for
+;; the stop command: that failure is the end of a request the user made, so the
+;; core must keep the page it painted rather than replace it with the error page.
+(define (host-stopping-a-load port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop)]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command"))
+                    (arguments (assoc-ref params "arguments"))
+                    (url (or (and arguments (assoc-ref arguments "url"))
+                           "https://example.org/")))
+               (answer message '())
+               (cond
+                 [(equal? command "navigate")
+                  (write-message port (list (cons "event" "view.load-changed")
+                                            (cons "view" "v1")
+                                            (cons "state" "started")
+                                            (cons "url" url)
+                                            (cons "error" #f)))
+                  ;; What the window's router sends when the user presses C-g.
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "stop")
+                                            (cons "sequence" "C-g")))
+                  (loop)]
+                 [(equal? command "stop")
+                  ;; A real engine ends a cancelled load with `failed'.
+                  (write-message port (list (cons "event" "view.load-changed")
+                                            (cons "view" "v1")
+                                            (cons "state" "failed")
+                                            (cons "url" url)
+                                            (cons "error" "cancelled")))
+                  (write-message port (list (cons "event" "quit")))
+                  (let drain ()
+                    (let ((next (read-message port)))
+                      (when next
+                        (answer next '())
+                        (drain))))
+                  (close-port port)]
+                 [else (loop)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
              (close-port port)]
             [else (loop)])))))
   (close-port port))
 
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
-;; the path, and clean up whatever THUNK did.  The thread is not joined: every
-;; host here ends when the core closes the connection, and a join would be a
-;; second way for the suite to hang.
+;; the path, join that thread, and clean up whatever THUNK did.  Every host here
+;; ends when the core closes the connection; joining before the next test keeps
+;; that host from reading a fixture variable or the environment after its test
+;; has stopped.
 ;;
 ;; `dynamic-wind*' rather than `dynamic-wind', because the guard here unlinks the
 ;; path and closes the listener: under a plain `dynamic-wind' it would run every
@@ -343,23 +512,36 @@
 ;; core's `connect'.  See the same helper in the IPC spec for the full story.
 (define (call-with-host host thunk)
   (let* ((path (fresh-socket-path))
-         (listener (listen-at path)))
+         (listener (listen-at path))
+         (host-thread #f))
     (dynamic-wind*
      (lambda () #t)
      (lambda ()
-       (call-with-new-thread
-        (lambda ()
-          (catch #t
-                 (lambda ()
-                   (let ((port (car (accept listener))))
-                     (greet port host)
-                     (close-port port)))
-                 (lambda (key . arguments) #f))))
+       (set! host-thread
+             (call-with-new-thread
+              (lambda ()
+                (catch #t
+                       (lambda ()
+                         (let ((port (car (accept listener))))
+                           (greet port host)
+                           (close-port port)))
+                       (lambda (key . arguments) #f)))))
        (thunk path))
      (lambda ()
+       ;; The core closes its side before it returns, so a well-behaved fixture
+       ;; reaches end of file here.  Joining keeps the next test from mutating the
+       ;; environment or reading a fixture variable while this host is still alive;
+       ;; the thread warnings and the seed-dependent socket failures came from that
+       ;; overlap.
+       ;; Closing the listener first unblocks a host still waiting in accept
+       ;; when the test failed before it connected; joining first would hang.
        (catch #t
               (lambda () (close-port listener))
               (lambda (key . arguments) #f))
+       (when host-thread
+         (catch #t
+                (lambda () (join-thread host-thread))
+                (lambda (key . arguments) #f)))
        (when (file-exists? path) (delete-file path))))))
 
 ;; ====== The scenarios ======
@@ -393,7 +575,12 @@
 ;; ====== The suite ======
 
 (define core-suite
+  ;; The tests here set process-wide environment variables and run the core in
+  ;; this process.  Veritas runs a suite's children as concurrent fibers by
+  ;; default, which would let one test's environment and socket stand while the
+  ;; next is starting; these are sequential on purpose.
   (suite "the core's own process"
+    #:concurrent? #f
     (test "without a socket variable the core stops with a sentence naming it"
       (let* ((run (missing-socket-run))
              (code (assoc-ref run "code"))
@@ -458,7 +645,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -475,7 +662,113 @@
       ;; The control: the same host and the same page, one variable missing, and the
       ;; line that says the demo quit is there.  Without this the test above would
       ;; pass for a core that never quit at all.
-      (let* ((run (call-with-host host-with-a-page
+      (let* ((run (call-with-host
+                   (lambda (port) (host-with-a-page port #:quit-event? #f))
+                   (lambda (path)
+                     (run-on path
+                             (with-environment
+                              path
+                              %token
+                              (lambda () (with-open-url run-main)))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the exit code is zero")
+        (assert-true (and (string-contains out "the page settled, so the demo quits") #t)
+          #:name "a session with no window still ends when the page settles")
+        (assert-true (and (string-contains out "[Example Domain]") #t)
+          #:name "and the title reported after the settle still reaches the mode line")))
+    (test "a window with no URL starts on the SXML start page"
+      ;; M1-04's other automatic page: the core, not a key, decides what a window
+      ;; with nothing to open shows.  The mode line is the proof that the buffer
+      ;; keeps the readable address while the engine loads a data URL.
+      (let* ((run (call-with-host (lambda (port) (host-with-a-page port #:noise? #t))
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-window
+                                                 (lambda ()
+                                                   (with-no-open-url run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the windowed session ends cleanly when the host asks it to")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "showing the start page is not a failure")
+        (assert-true (and (string-contains out "showing the start page") #t)
+          #:name "the core chose the start page before waiting")
+        (assert-true (and (string-contains out "navigisto:start") #t)
+          #:name "the mode line names the readable start address")
+        (assert-false (string-contains out "]  about:blank")
+          #:name "and CEF's about:blank report did not replace it")
+        (assert-true (and (string-contains out "mode-line b1") #t)
+          #:name "and the start page settles into a normal mode line")))
+    (test "a failed load automatically shows the SXML error page"
+      ;; The failure is an event, not a key: the core must replace what the pane
+      ;; shows, keep the failed address for `reload', and say `failed' rather than
+      ;; pretending a retry is loading.
+      (set! %error-page-url #f)
+      (let* ((run (call-with-host host-with-a-failed-page
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url run-main)))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the failed page settles the windowless session cleanly")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a failed load is reported in the mode line, not on stderr")
+        (assert-true (and (string? %error-page-url) #t)
+          #:name "the core navigated the view to an error page")
+        (assert-equal #:expect "data:text/html;charset=utf-8,"
+          #:got (substring %error-page-url 0 29)
+          #:name "whose URL is the encoded SXML document")
+        (assert-true (and (string-contains out "Page could not be loaded") #t)
+          #:name "the mode line names the failure")
+        (assert-true (and (string-contains out "]  https://example.org/") #t)
+          #:name "and keeps the address that failed, not the data document")))
+    (test "a late report from the failed page cannot rewrite the error page"
+      ;; The engine may still deliver the old document's URL, title and finished
+      ;; state after the core has navigated to the error page.  A windowed session
+      ;; applies every event, so the guards are what keep the mode line honest.
+      (set! %error-page-url #f)
+      (let* ((run (call-with-host
+                   (lambda (port) (host-with-a-failed-page port #:late? #t))
+                   (lambda (path)
+                     (run-on path
+                             (with-environment
+                              path
+                              %token
+                              (lambda ()
+                                (with-open-url
+                                  (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the windowed session ends cleanly when the host asks it to")
+        (assert-true (and (string? %error-page-url) #t)
+          #:name "the error page was navigated to")
+        (assert-true (and (string-contains
+                           out
+                           (string-append "Page could not be loaded]  "
+                                          "https://example.org/  failed"))
+                       #t)
+          #:name "the mode line still names the failure, not the old page")))
+    (test "a stopped load keeps its page instead of showing the error page"
+      (let* ((run (call-with-host host-stopping-a-load
                                   (lambda (path)
                                     (run-on path
                                             (with-environment
@@ -486,9 +779,13 @@
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
           #:got code
-          #:name "the exit code is zero")
-        (assert-true (and (string-contains out "the page settled, so the demo quits") #t)
-          #:name "a session with no window still ends when the page settles")))
+          #:name "the stopped session ends cleanly")
+        (assert-false (string-contains out "Page could not be loaded")
+          #:name "the error page does not replace a page the user stopped")
+        (assert-true (and (string-contains out "https://example.org/") #t)
+          #:name "the page's address is still in the mode line")
+        (assert-true (and (string-contains out "failed") #t)
+          #:name "and the load ended as failed, which is what a stop did")))
     (test "the core pushes a keymap and runs the commands the host routed"
       ;; M1-04's live path, at the real socket: the core sends keymap.changed
       ;; before its first request, then host-routed `g' and `C-x C-c' arrive as
@@ -503,7 +800,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))

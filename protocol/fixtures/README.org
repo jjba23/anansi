@@ -39,11 +39,12 @@ four events its load produces, a =command= event routing =g= to =reload=, a
 =view.command= =reload= with an empty =arguments= object and the started and title
 events its load reports on the host's frame clock, a =command= event routing =C-g=
 to =stop= while that load is still in progress, a =view.command= =stop= with an
-empty =arguments= object, the load-end event it causes, a =view.destroy= and a
-=quit=.
+empty =arguments= object, the load-end event it causes, a =view.command= =zoom=
+with ={"factor":1.5}=, a =view.destroy= and a =quit=.
 
-The keymap names both =g= and =F5= for =reload= and =C-g= for =stop=, because the
-window has one live snapshot until a settings file selects a scheme.  The
+The keymap names both =g= and =F5= for =reload=, =C-g= for =stop= and =C-x C-+=
+for =zoom=, because the window has one live snapshot until a settings file selects
+a scheme.  The
 =command= event carries the sequence for a diagnostic and the command name the
 core runs; it is reliable, so unlike the view reports it may not be coalesced.
 
@@ -55,8 +56,22 @@ redirect is the same URL, not a new one.
 
 =stop= takes ={}= for the same reason: it cancels the load the engine is already
 running, and a URL or any other argument would be a second source of truth.  The
-fixture ends with the engine reporting the load as finished, which is the event a
+fixture ends the load with the engine reporting it as finished, which is the event a
 real engine sends when its loader stops.
+
+A =navigate= may also carry a =display= string beside its =url=.  The engine
+still loads =url=; =display= is the readable address the host puts in its chrome
+when the two differ, as they do for the start and error pages, whose =url= is a
+percent-encoded =data:= document.  A navigation without =display= shows =url=,
+which is what the fixture's ordinary =example.org= navigation does.  A display
+may carry a =displayState= too, so an error page's chrome keeps saying =failed=
+after the explanation document itself has finished; =valid-m1-internal-page.jsonl=
+is the one-line corpus for both fields.
+
+=zoom= takes ={"factor":1.5}=: page zoom is a new value for the engine, not a
+navigation, so there is no URL and no load event.  The factor is a number rather
+than a percentage string because the engine's zoom API takes a number and the
+core's prompt is where text becomes one.
 
 * invalid-m0.jsonl
 

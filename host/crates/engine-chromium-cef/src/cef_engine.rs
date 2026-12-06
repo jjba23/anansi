@@ -40,6 +40,19 @@ const CEF_API_VERSION: i32 = 15800;
 /// How long a call that has to wait for the engine waits before it gives up.
 const DEADLINE: Duration = Duration::from_secs(20);
 
+/// Chromium's zoom factor for one CEF zoom level: a level of 1 is 1.2 times the
+/// page, so a caller's factor has to be turned into a logarithm before CEF sees it.
+const CEF_ZOOM_FACTOR_PER_LEVEL: f64 = 1.2;
+
+/// The CEF zoom level for a page zoom FACTOR, where 1.0 is the page's own size.
+///
+/// CEF takes a logarithmic level, not a factor: 0 is 100%, 1 is 120%, and
+/// `set_zoom_level(1.0)` would zoom by 20% when the caller asked for 1%.  The
+/// inverse is `ln(factor) / ln(1.2)`, which is Chromium's own mapping.
+fn zoom_level_for(factor: f64) -> f64 {
+    factor.ln() / CEF_ZOOM_FACTOR_PER_LEVEL.ln()
+}
+
 thread_local! {
     /// The command line and application CEF was started with, leaked so that CEF's
     /// pointers into them stay valid for the life of the process.
@@ -250,11 +263,19 @@ wrap_load_handler! {
             let view = self.view;
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
-                let url = state
+                let Some(url) = state
                     .views
                     .get(&view)
                     .map(|known| known.url.clone())
-                    .unwrap_or_default();
+                    .filter(|url| !url.is_empty())
+                else {
+                    // CEF reports a loading-state change before it has a URL for a
+                    // view that has just been created.  The protocol's load event
+                    // requires a URL, and an empty one would overwrite the readable
+                    // address of a page the core is already showing (the start
+                    // page), so it is not a report worth sending.
+                    return;
+                };
                 state.events.push(ViewEvent::LoadChanged {
                     view,
                     state: if is_loading == 1 {
@@ -281,7 +302,22 @@ wrap_load_handler! {
                 .map(ToString::to_string)
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| format!("error {}", error_code.get_raw()));
-            let url = failed_url.map(ToString::to_string).unwrap_or_default();
+            let known_url = STATE.with(|state| {
+                state
+                    .borrow()
+                    .views
+                    .get(&view)
+                    .map(|known| known.url.clone())
+            });
+            let url = failed_url
+                .map(ToString::to_string)
+                .filter(|url| !url.is_empty())
+                .or(known_url)
+                .unwrap_or_default();
+            if url.is_empty() {
+                // An error with no address is not a report the protocol can carry.
+                return;
+            }
             STATE.with(|state| {
                 state.borrow_mut().events.push(ViewEvent::LoadChanged {
                     view,
@@ -491,6 +527,7 @@ impl Engine for ChromiumEngine {
             EngineCapability::Navigate
             | EngineCapability::Reload
             | EngineCapability::Stop
+            | EngineCapability::Zoom
             | EngineCapability::Evaluate
             | EngineCapability::ForwardedInput
             | EngineCapability::Frames => Support::Yes,
@@ -632,6 +669,18 @@ impl Engine for ChromiumEngine {
 
     fn stop(&mut self, view: ViewId) -> Result<(), EngineError> {
         self.view(view)?.stop_load();
+        Ok(())
+    }
+
+    fn set_zoom(&mut self, view: ViewId, factor: f64) -> Result<(), EngineError> {
+        if !factor.is_finite() || factor <= 0.0 {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "CEF refuses the zoom factor {factor}: it must be finite and greater than zero"
+                ),
+            });
+        }
+        self.host(view)?.set_zoom_level(zoom_level_for(factor));
         Ok(())
     }
 
@@ -1027,7 +1076,7 @@ mod tests {
 
     use super::{
         NOTCH_PIXELS, button_flags, gesture_pixels, key_code, modifiers, native_key_code,
-        wheel_pixels,
+        wheel_pixels, zoom_level_for,
     };
 
     #[test]
@@ -1102,6 +1151,21 @@ mod tests {
         assert_eq!(gesture_pixels(12.4), -12);
         assert_eq!(gesture_pixels(-3.6), 4);
         assert_eq!(gesture_pixels(0.0), 0);
+    }
+
+    #[test]
+    fn a_page_factor_is_a_cef_logarithmic_level() {
+        assert!((zoom_level_for(1.0) - 0.0).abs() < f64::EPSILON);
+        assert!(
+            (zoom_level_for(1.2) - 1.0).abs() < 1e-9,
+            "one level is 120%"
+        );
+        assert!(
+            (zoom_level_for(1.44) - 2.0).abs() < 1e-9,
+            "two levels are 144%"
+        );
+        assert!(zoom_level_for(0.5) < 0.0, "half size is a negative level");
+        assert!(zoom_level_for(2.0) > 0.0, "double size is a positive level");
     }
 
     #[test]

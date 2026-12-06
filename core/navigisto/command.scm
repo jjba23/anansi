@@ -130,28 +130,28 @@
 
 ;; ====== The kinds a question can be ======
 
-;; The kinds an interactive spec may name.  One entry today, and that is
-;; deliberate: `open-url' is the only command of this milestone that has to ask a
-;; user for something, and a list of kinds nobody uses would be a shape the task
-;; that first needs it would have to change.  Adding a kind is adding a line to
-;; `argument-kind-prompt' and `argument-value-valid?' -- both are `case' forms
-;; with no arm that guesses, so a kind named in this list and answered nowhere is
-;; a loud failure rather than an empty question.
+;; The kinds an interactive spec may name.  `url' is what `open-url' asks for and
+;; `number' is what `zoom' asks for (M1-04); a list of kinds nobody uses would be
+;; a shape the task that first needs it would have to change.  Adding a kind is
+;; adding a line to `argument-kind-prompt' and `argument-value-valid?' -- both
+;; are `case' forms with no arm that guesses, so a kind named in this list and
+;; answered nowhere is a loud failure rather than an empty question.
 (define %argument-kinds
-  '(url))
+  '(url number))
 
 (define (argument-kinds)
   "Return the kinds an interactive spec may name, as a list of symbols.
 
 A kind is both the way an argument is asked for and the way its answer is
 checked, so this list is what a mode author reads before writing
-@code{#:interactive}.  It holds @code{url} today: the one command of M1 that has
-to ask a user for something is @code{open-url}, and a vocabulary of kinds nobody
-uses is a shape later work would have to undo.
+@code{#:interactive}.  It holds @code{url} and @code{number}: @code{open-url}
+asks for an address and @code{zoom} asks for a zoom factor, and a vocabulary of
+kinds nobody uses is a
+shape later work would have to undo.
 
 @example
 (argument-kinds)
-@result{} (url)
+@result{} (url number)
 @end example"
   %argument-kinds)
 
@@ -175,6 +175,7 @@ a bug in the command that asked it.
 @end example"
   (case kind
     [(url) "URL"]
+    [(number) "Number"]
     [else (refuse 'argument-kind-prompt
                   "~s is not an argument kind; the kinds are ~s"
                   kind
@@ -188,16 +189,22 @@ string somebody typed, and a command applied to an empty URL would fail a frame
 deeper, with a sentence about a URL instead of a sentence about the question.
 @code{url} is a non-empty string; canonicalisation and the
 scheme-versus-search decision are araneola's and Section 4.5's, not this
-predicate's.
+predicate's.  @code{number} is a real number, or a string that `string->number'
+reads as one: a prompt returns text, and the command that asked for a number is
+where its range is checked.
 
 @example
 (argument-value-valid? 'url \"https://example.org/\")
 @result{} #t
 (argument-value-valid? 'url \"\")
 @result{} #f
+(argument-value-valid? 'number \"1.5\")
+@result{} #t
 @end example"
   (case kind
     [(url) (and (string? value) (> (string-length value) 0))]
+    [(number) (or (and (number? value) (real? value))
+                (and (string? value) (string->number value) #t))]
     [else (refuse 'argument-value-valid?
                   "~s is not an argument kind; the kinds are ~s"
                   kind
@@ -529,30 +536,30 @@ useful answer.
                                 (command-name command)
                                 arguments))))
       (with-output-to-string
-       (lambda ()
-         (display signature)
-         (newline)
-         (newline)
-         (display (command-documentation command))
-         (newline)
-         (newline)
-         (cond
-           [(not interactive)
-            (display "It cannot be called from M-x: it has no interactive spec.")
-            (newline)]
-           [(null? interactive)
-            (display "Interactively it takes no arguments.")
-            (newline)]
-           [else
-             (display "Interactively it asks for ")
-             (let loop ((names arguments) (kinds interactive) (first? #t))
-               (unless (null? names)
-                 (unless first? (display ", "))
-                 (display (format #f "~a (~a)" (argument-kind-prompt (car kinds))
-                                  (car names)))
-                 (loop (cdr names) (cdr kinds) #f)))
-             (display ".")
-             (newline)]))))))
+        (lambda ()
+          (display signature)
+          (newline)
+          (newline)
+          (display (command-documentation command))
+          (newline)
+          (newline)
+          (cond
+            [(not interactive)
+             (display "It cannot be called from M-x: it has no interactive spec.")
+             (newline)]
+            [(null? interactive)
+             (display "Interactively it takes no arguments.")
+             (newline)]
+            [else
+              (display "Interactively it asks for ")
+              (let loop ((names arguments) (kinds interactive) (first? #t))
+                (unless (null? names)
+                  (unless first? (display ", "))
+                  (display (format #f "~a (~a)" (argument-kind-prompt (car kinds))
+                                   (car names)))
+                  (loop (cdr names) (cdr kinds) #f)))
+              (display ".")
+              (newline)]))))))
 
 ;; ====== Reading one command ======
 

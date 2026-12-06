@@ -66,7 +66,9 @@
   ;; them here, because the transport's `ipc-close' is what ends this
   ;; conversation.
   #:use-module ((navigisto session)
-                #:select (make-session call-interactively session-dispatch session-buffer))
+                #:select (make-session call-interactively session-dispatch session-buffer
+                                       session-buffer-for-view apply-buffer-zoom!
+                                       note-view-load! show-start-page show-error-page))
   #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
@@ -74,6 +76,8 @@
                           buffer-title
                           buffer-load-state
                           buffer-engine
+                          buffer-page
+                          buffer-page-url
                           set-buffer-url!
                           set-buffer-title!
                           set-buffer-load-state!))
@@ -91,8 +95,8 @@
 ;;
 ;; It is the one thing a browser needs that the IPC variables do not carry, and the
 ;; launcher passes whatever the user started the browser with.  Unset means a core
-;; that connects and waits, which is what a window with no page yet is: the start
-;; buffer is M1-04's, and until it exists "no URL" is honestly nothing to show.
+;; that connects and waits: a window shows the SXML start page (M1-04), and a
+;; headless session with nobody to show it to simply stays on the connection.
 (define %open-url-variable
   "NAVIGISTO_OPEN_URL")
 
@@ -244,7 +248,9 @@
 ;; and a core that died on an unknown event would be a browser an upgrade could brick.
 (define (apply-event! session event)
   (let ((name (assoc-ref event "event"))
-        (buffer (session-buffer session)))
+        (view (assoc-ref event "view"))
+        (buffer (and (assoc-ref event "view")
+                  (session-buffer-for-view session (assoc-ref event "view")))))
     (cond
       ;; A command is not about a buffer: `quit' must work before one is open, and
       ;; `reload' names the buffer the session already shows.
@@ -252,26 +258,130 @@
       [(not buffer) #f]
       [(equal? name "view.url-changed")
        (let ((url (assoc-ref event "url")))
-         (set-buffer-url! buffer url)
-         (trace "view.url-changed ~a ~a" (assoc-ref event "view") url)
+         ;; The protocol's URL is non-empty.  CEF used to report a blank one
+         ;; before it knew where it was going; dropping it here keeps an older
+         ;; engine from erasing a readable start page the core already has.
+         (cond
+           [(or (not (string? url)) (string=? url ""))
+            (trace "view.url-changed ~a (empty URL ignored)" view)]
+           ;; An internal page is the buffer's whole state.  The engine reports
+           ;; the document's data URL, and CEF reports `about:blank' before it;
+           ;; a late report from the page that failed or from the page the start
+           ;; page replaced is equally not about what the buffer shows.  Only the
+           ;; internal page's own URL is its address; everything else is a
+           ;; document nobody is looking at, and it must not overwrite the
+           ;; readable `navigisto:start' or the URL that failed.
+           [(buffer-page buffer)
+            (if (equal? url (buffer-page-url buffer))
+              (begin
+                ;; The internal document has committed, so this is the moment a
+                ;; zoom aimed at it can land.  A buffer keeps its factor across
+                ;; a failed load too.
+                (apply-buffer-zoom! session buffer view)
+                (trace "view.url-changed ~a ~a (internal page)" view url))
+              (trace "view.url-changed ~a ~a (not this internal page, ignored)"
+                     view
+                     url))]
+           ;; Every navigation starts at `about:blank` before the requested
+           ;; document.  It is not a place the buffer went, and writing it would
+           ;; flash in the mode line and give M1-08's visit tree a node nobody
+           ;; visited.  A buffer explicitly opened at about:blank still accepts it.
+           [(and (equal? url "about:blank")
+              (not (equal? (buffer-url buffer) "about:blank")))
+            (trace "view.url-changed ~a about:blank (blank, ignored)" view)]
+           [else
+             ;; The URL report is also when the engine has committed the new
+             ;; document, and therefore the first moment a zoom aimed at the
+             ;; document's site can land.  `navigate-buffer!' already sent the
+             ;; factor with the request; sending it again here is what makes it
+             ;; survive a navigation to another site.
+             (set-buffer-url! buffer url)
+             (apply-buffer-zoom! session buffer view)
+             (trace "view.url-changed ~a ~a" view url)])
          #f)]
       [(equal? name "view.title-changed")
        (let ((title (assoc-ref event "title")))
-         (set-buffer-title! buffer (or title ""))
-         (trace "view.title-changed ~a ~s" (assoc-ref event "view") title)
+         (if (eq? (buffer-page buffer) 'error)
+           ;; The error page's title is the one show-error-page put there; a late
+           ;; title from the failed page belongs to a document nobody is seeing.
+           (trace "view.title-changed ~a ~s (error page, ignored)" view title)
+           (begin
+             (set-buffer-title! buffer (or title ""))
+             (trace "view.title-changed ~a ~s" view title)))
          #f)]
       [(equal? name "view.load-changed")
        (let* ((state (assoc-ref event "state"))
               (url (assoc-ref event "url"))
-              (error (assoc-ref event "error")))
-         (set-buffer-url! buffer url)
-         (set-buffer-load-state! buffer (string->symbol state))
-         (trace "view.load-changed ~a ~a ~a~a"
-                (assoc-ref event "view")
-                state
-                url
-                (if error (format #f " (~a)" error) ""))
-         (or (equal? state "finished") (equal? state "failed")))]
+              (error (assoc-ref event "error"))
+              (page (buffer-page buffer))
+              (internal? (and page (equal? url (buffer-page-url buffer)))))
+         (cond
+           ;; A `stop' is a command, and the engine ends the cancelled load with
+           ;; `failed'.  That is not a page error: what the engine painted is
+           ;; still the page the user was reading, so the error page would be a
+           ;; lie about a load they chose to cancel.  The session's mark is
+           ;; one-shot, so a genuine failure after a stop is still an error.
+           [(note-view-load! session view state)
+            (set-buffer-load-state! buffer 'failed)
+            (trace "view.load-changed ~a ~a ~a (stopped by the user, no error page)"
+                   view
+                   state
+                   url)
+            #t]
+           [(or (not (string? url)) (string=? url ""))
+            (trace "view.load-changed ~a ~a (empty URL ignored)" view state)
+            #f]
+           ;; While an internal page is what the buffer shows, only its own
+           ;; document may settle it.  CEF reports `about:blank' at the start of
+           ;; a navigation and a failed page can finish draining after the error
+           ;; page replaced it; neither is this buffer's load.
+           [(and page (not internal?))
+            (trace "view.load-changed ~a ~a ~a (not this internal page, ignored)"
+                   view
+                   state
+                   url)
+            #f]
+           [internal?
+             ;; The engine is reporting the internal page's own load.  The start
+             ;; page settles like any page; the error page does not, because the
+             ;; buffer's honest state is the failure that produced it and its URL
+             ;; is the place that failed, not the document that explains it.
+             (begin
+               (unless (eq? page 'error)
+                 (set-buffer-load-state! buffer (string->symbol state)))
+               (apply-buffer-zoom! session buffer view)
+               (trace "view.load-changed ~a ~a ~a (internal page)"
+                      (assoc-ref event "view")
+                      state
+                      url)
+               (and (eq? page 'start)
+                 (or (equal? state "finished") (equal? state "failed"))))]
+           ;; The blank a navigation passes through before its document commits
+           ;; is not this buffer's load; the real report follows it.
+           [(and (equal? url "about:blank")
+              (not (equal? (buffer-url buffer) "about:blank")))
+            (trace "view.load-changed ~a ~a about:blank (blank, ignored)" view state)
+            #f]
+           [else
+             (begin
+               (set-buffer-url! buffer url)
+               (set-buffer-load-state! buffer (string->symbol state))
+               ;; A load that starts for an ordinary page is a second chance to
+               ;; put the factor on the new site, for engines that commit later
+               ;; than their URL report.
+               (when (equal? state "started")
+                 (apply-buffer-zoom! session buffer view))
+               (trace "view.load-changed ~a ~a ~a~a"
+                      view
+                      state
+                      url
+                      (if error (format #f " (~a)" error) ""))
+               ;; A failed load is the one event that changes what the pane shows:
+               ;; the error page is SXML the core builds, and the buffer keeps the
+               ;; URL that failed so `reload' can retry it.
+               (when (equal? state "failed")
+                 (show-error-page session view url error))
+               (or (equal? state "finished") (equal? state "failed")))]))]
       [else #f])))
 
 ;; Give the host the grammar it routes keys with.  The snapshot is the emacs scheme
@@ -311,6 +421,21 @@
 ;; line and the loop waits for the next event; the user closes the window, the host
 ;; closes the socket, and the `closed' branch below ends this process cleanly.  Saying so
 ;; here keeps the shortcut out of the code that has no shortcut to make.
+(define (settle-title! connection session)
+  "Apply the title event an engine may report just after a load finishes.
+
+The mode line has three facts -- state, title and URL -- and CEF can report the
+finished state before the title.  A windowed session would apply the title on its
+next turn, but the windowless demo quits on the settle, so it reads one more event
+before printing.  A timeout is normal: a page without a title has none to report."
+  (catch 'ipc-error
+         (lambda ()
+           (let ((event (ipc-next-event connection #:timeout 100)))
+             (when event (apply-event! session event))))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'timeout)
+             (throw key error)))))
+
 (define (serve connection session open? window?)
   (catch 'ipc-error
          (lambda ()
@@ -320,6 +445,9 @@
                  [(equal? %quit-event (assoc-ref event "event")) 0]
                  [else
                    (let ((settled (apply-event! session event)))
+                     (when (and settled open? (not window?)
+                             (not (buffer-title (session-buffer session))))
+                       (settle-title! connection session))
                      (when settled (print-mode-line session))
                      (if (and open? (not window?) settled)
                        (begin
@@ -344,13 +472,14 @@ a key binding now names in a @code{command} event -- and then applies every
 @code{view.*} event to
 the buffer until the page settles or the host goes away.
 
-With no URL it is a core that connects and waits, which is what a window with no
-page is until the start buffer of M1-04 exists.  With one and no window it is the
-demo: the page settles, the mode line is printed, and the process ends with
+With no URL it is a core that waits on the connection.  If a window is open
+(@code{NAVIGISTO_WINDOW=1}) it shows the start page first; a headless session with
+no URL has nobody to show it to and simply waits.  With a URL and no window it is
+the demo: the page settles, the mode line is printed, and the process ends with
 @code{0}, so that @code{maak demo} is a run and not a session to interrupt.  With a
-window (@code{NAVIGISTO_WINDOW=1}) it is a browser: the page settles, the mode line is
-printed, and the session waits for the user to close the window, which closes the
-socket and ends this process through the clean `closed' path.
+window it is a browser: the page settles, the mode line is printed, and the session
+waits for the user to close the window, which closes the socket and ends this
+process through the clean `closed' path.
 
 A failure returns a non-zero code and writes one sentence to
 @code{(current-error-port)} naming what failed:
@@ -387,14 +516,29 @@ it returned; the launcher is what turns the number into a process status."
                  (let ((connection (ipc-connect socket-path
                                                 token
                                                 #:timeout %handshake-timeout)))
-                   (dynamic-wind
-                     (lambda () #t)
-                     (lambda ()
-                       (let ((session (connection-session connection)))
-                         (send-keymap! connection)
-                         (when open-url
-                           (trace "opening ~a" open-url)
-                           (session-dispatch session 'open-url (list open-url)))
-                         (serve connection session (and open-url #t) window?)))
-                     (lambda () (ipc-close connection)))))
+                   ;; Close on every real exit without `dynamic-wind': a suite
+                   ;; runs this program inside a fiber, and a fiber suspends by
+                   ;; unwinding to the scheduler.  A plain wind would run its
+                   ;; after-guard -- closing the socket -- on every suspension,
+                   ;; so a read would resume against a closed port.  `catch'
+                   ;; runs its handler only on an exit, and `ipc-close' is safe
+                   ;; twice, so the normal and the failing path share it.
+                   (catch #t
+                          (lambda ()
+                            (let ((code
+                                   (let ((session (connection-session connection)))
+                                     (send-keymap! connection)
+                                     (cond
+                                       [open-url
+                                         (trace "opening ~a" open-url)
+                                         (session-dispatch session 'open-url (list open-url))]
+                                       [window?
+                                         (trace "showing the start page")
+                                         (show-start-page session)])
+                                     (serve connection session (and open-url #t) window?))))
+                              (ipc-close connection)
+                              code))
+                          (lambda (key . arguments)
+                            (ipc-close connection)
+                            (apply throw key arguments)))))
                (lambda (key error) (stop-with (failure-sentence error))))])))

@@ -165,6 +165,44 @@
           #:got (refusal-message
                  (lambda () (set-buffer-variables! buffer 'zoom)))
           #:name "a setter refuses variables that are not an alist")))
+    (test "the internal page and the engine's document move together"
+      (let ((buffer (make-buffer #:id "b1")))
+        (assert-equal #:expect #f
+          #:got (buffer-page buffer)
+          #:name "an ordinary buffer is on no internal page")
+        (assert-equal #:expect #f
+          #:got (buffer-page-url buffer)
+          #:name "and has no data URL for one")
+        (set-buffer-page! buffer 'start "data:text/html;charset=utf-8,start")
+        (assert-equal #:expect 'start
+          #:got (buffer-page buffer)
+          #:name "set-buffer-page! marks the start page")
+        (assert-equal #:expect "data:text/html;charset=utf-8,start"
+          #:got (buffer-page-url buffer)
+          #:name "and keeps the document the engine loads")
+        (set-buffer-page! buffer #f #f)
+        (assert-equal #:expect #f
+          #:got (buffer-page buffer)
+          #:name "clearing the page clears the marker")
+        (assert-equal #:expect #f
+          #:got (buffer-page-url buffer)
+          #:name "and the document with it")
+        (assert-matches #:pattern (make-regexp "#f, start or error")
+          #:got (refusal-message
+                 (lambda () (set-buffer-page! buffer 'blank #f)))
+          #:name "a page the core does not build is refused by name")
+        (assert-matches #:pattern (make-regexp "string or #f")
+          #:got (refusal-message
+                 (lambda () (set-buffer-page! buffer 'start 42)))
+          #:name "a document is text or #f, not a number")
+        (assert-matches #:pattern (make-regexp "written together")
+          #:got (refusal-message
+                 (lambda () (set-buffer-page! buffer 'start #f)))
+          #:name "a page without its document is refused")
+        (assert-matches #:pattern (make-regexp "written together")
+          #:got (refusal-message
+                 (lambda () (set-buffer-page! buffer #f "data:text/html,x")))
+          #:name "and so is a document without the page it belongs to")))
     (test "the engine view is the pane's, so the buffer has none of it"
       (assert-equal #:expect #f
         #:got (memq 'buffer-view (exported-names))

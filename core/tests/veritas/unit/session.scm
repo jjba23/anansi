@@ -263,8 +263,9 @@
 
 ;; Bind a socket, run a fake host on it in a thread, and call THUNK with the path
 ;; and the log.  Everything is cleaned up whatever THUNK did, and the thread is
-;; deliberately not joined: every host here ends when the core closes the
-;; connection, and a join would be a second way for the suite to hang.
+;; joined before the next test: every host here ends when the core closes the
+;; connection, and a host still writing after its test has finished is how a
+;; closed port shows up in the next file's output.
 ;;
 ;; `dynamic-wind*' rather than `dynamic-wind', for the reason in the file's
 ;; opening note: under a plain wind this guard would unlink the path every time
@@ -273,19 +274,27 @@
 (define (call-with-host serve thunk)
   (let* ((path (fresh-socket-path))
          (listener (listen-at path))
-         (log (make-log)))
+         (log (make-log))
+         (host-thread #f))
     (unless (file-exists? path)
       (error "the fake host bound a socket that is not there" path))
     (dynamic-wind*
      (lambda () #t)
      (lambda ()
-       (call-with-new-thread
-        (lambda () (run-host listener serve log)))
+       (set! host-thread
+             (call-with-new-thread
+              (lambda () (run-host listener serve log))))
        (thunk path log))
      (lambda ()
+       ;; Closing the listener first unblocks a host still waiting in accept
+       ;; when the test failed before it connected; joining first would hang.
        (catch #t
               (lambda () (close-port listener))
               (lambda (key . arguments) #f))
+       (when host-thread
+         (catch #t
+                (lambda () (join-thread host-thread))
+                (lambda (key . arguments) #f)))
        (when (file-exists? path) (delete-file path))))))
 
 ;; A real connection to the fake host, closed however the body ends, and the
@@ -864,13 +873,13 @@
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url reload stop quit split-window-below
+        (assert-equal #:expect '(open-url reload stop zoom quit split-window-below
                                           split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () () () () ())
+        (assert-equal #:expect '((url) () () (factor) () () () ())
           #:got (map command-arguments commands)
-          #:name "one takes a URL and the six navigation and layout commands take nothing")
+          #:name "one takes a URL, zoom takes a factor, and the rest take nothing")
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))
@@ -883,26 +892,38 @@
         (assert-true (eq? (session-command session 'quit)
                           (command-registry-ref (session-registry session) 'quit))
           #:name "the session's lookup is the registry's lookup")))
-    (test "a session starts with one frame holding one empty window"
-      (let ((session (quiet-session)))
+    (test "a session starts with one frame holding the start buffer"
+      (let* ((session (quiet-session))
+             (buffer (session-buffer session)))
         (assert-true (session? session)
           #:name "make-session returns a session")
-        (assert-equal #:expect #f
-          #:got (session-buffer session)
-          #:name "nothing has been opened yet")
+        (assert-true (buffer? buffer)
+          #:name "the session starts on the start page, not on nothing")
+        (assert-equal #:expect "b1"
+          #:got (buffer-id buffer)
+          #:name "the start buffer is b1, so the first URL opens in b2")
+        (assert-equal #:expect "navigisto:start"
+          #:got (buffer-url buffer)
+          #:name "its readable URL names the start page, not the encoded document")
+        (assert-equal #:expect 'start
+          #:got (buffer-page buffer)
+          #:name "and the buffer records which internal page it is on")
+        (assert-equal #:expect "data:text/html;charset=utf-8,"
+          #:got (substring (buffer-page-url buffer) 0 29)
+          #:name "its document is the data URL the engine will load")
         (assert-true (frame-record? (session-frame session))
           #:name "and a frame is what a session lays a page out in")
         (assert-length #:expect 1
           #:got (frame-windows (session-frame session))
           #:name "the frame starts with the one pane the first URL opens in")
-        (assert-equal #:expect #f
-          #:got (window-buffer (session-window session))
-          #:name "which is showing nothing yet")
+        (assert-true (eq? buffer (window-buffer (session-window session)))
+          #:name "which is showing the start buffer")
         (assert-true (eq? (frame-focus (session-frame session))
                           (session-window session))
           #:name "session-window is the frame's focused window, not a second copy")))
     (test "a command is reached by name, and the name and the arity are checked"
       (let ((session (quiet-session)))
+        (define start (session-buffer session))
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message
                  (lambda () (session-dispatch session 'frobnicate '())))
@@ -919,8 +940,7 @@
           #:got (refusal-message
                  (lambda () (session-dispatch session 'open-url (list ""))))
           #:name "an empty URL is refused before a buffer is created")
-        (assert-equal #:expect #f
-          #:got (session-buffer session)
+        (assert-true (eq? start (session-buffer session))
           #:name "and the refusals left the session untouched")))
     (test "M-x asks for the URL and the command that runs is open-url"
       (let* ((recorded (make-requests))
@@ -957,8 +977,8 @@
              (script (make-prompt-script '()))
              (session (scripted-session recorded script)))
         (define-command (session-registry session) 'helper '(url)
-                        "Open URL, from the REPL only."
-                        echo-url)
+          "Open URL, from the REPL only."
+          echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message (lambda () (call-interactively session 'frobnicate)))
           #:name "an unknown name is refused by name")
@@ -968,10 +988,15 @@
         (assert-length #:expect 0
           #:got (recorded-requests recorded)
           #:name "and neither refusal sent the host anything"))
-      (let ((session (quiet-session)))
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
         (assert-matches #:pattern (make-regexp "no prompt to ask with")
           #:got (refusal-message (lambda () (call-interactively session 'open-url)))
-          #:name "a core with no prompt says so instead of guessing an argument")))
+          #:name "a core with no prompt says so instead of guessing an argument")
+        (show-start-page session)
+        (assert-matches #:pattern (make-regexp "no prompt to ask with")
+          #:got (refusal-message (lambda () (call-interactively session 'zoom)))
+          #:name "and zoom waits for the same prompt rather than inventing a factor")))
     (test "M-x checks the answer against the kind of the question"
       (let* ((recorded (make-requests))
              (script (make-prompt-script (list "")))
@@ -1113,9 +1138,311 @@
         (assert-length #:expect 0
           #:got (recorded-requests recorded)
           #:name "nothing was asked of the host, because the refusal comes first")))
-    (test "a split with nothing to split is refused by name"
+    (test "show-start-page asks for one view, places it, and loads the data URL"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (show-start-page session))
+             (requests (conversation-requests conversation))
+             (params (cdr (last requests))))
+        (assert-equal #:expect '("view.create" "view.command")
+          #:got (map car requests)
+          #:name "the start page creates the pane's view and navigates it")
+        (assert-equal #:expect "v1"
+          #:got (assoc-ref params "view")
+          #:name "the navigation names the handle the host minted")
+        (assert-equal #:expect "navigate"
+          #:got (assoc-ref params "command")
+          #:name "the command is navigate")
+        (assert-equal #:expect "data:text/html;charset=utf-8,"
+          #:got (substring (assoc-ref (assoc-ref params "arguments") "url") 0 29)
+          #:name "the URL is the encoded SXML document, not a file name")
+        (assert-equal #:expect "navigisto:start"
+          #:got (assoc-ref (assoc-ref params "arguments") "display")
+          #:name "the host is also given the readable address for its chrome")
+        (assert-equal #:expect #f
+          #:got (assoc-ref (assoc-ref params "arguments") "displayState")
+          #:name "the start page's own finished state is enough")
+        (assert-equal #:expect "navigisto:start"
+          #:got (buffer-url buffer)
+          #:name "while the buffer keeps the readable address the mode line shows")
+        (assert-equal #:expect 'start
+          #:got (buffer-page buffer)
+          #:name "the buffer records that this is the start page")
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state buffer)
+          #:name "and that the engine has been asked to load it")
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "view.show")
+          #:name "the host is told where the view sits")
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "view.focus")
+          #:name "and that the keyboard belongs to it")))
+
+    (test "show-error-page keeps the failed URL and shows the reason instead"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (before (length (conversation-requests conversation))))
+        (let ((page (show-error-page session "v1" %url "connection refused")))
+          (assert-true (eq? buffer page)
+            #:name "the error page replaces the focused window's buffer")
+          (assert-equal #:expect 'error
+            #:got (buffer-page buffer)
+            #:name "the buffer records that it is on the error page")
+          (assert-equal #:expect %url
+            #:got (buffer-url buffer)
+            #:name "the URL the user asked for is kept, so reload can retry it")
+          (assert-equal #:expect "Page could not be loaded"
+            #:got (buffer-title buffer)
+            #:name "the mode line names what happened")
+          (assert-equal #:expect 'failed
+            #:got (buffer-load-state buffer)
+            #:name "the failure is what the buffer keeps showing")
+          (assert-equal #:expect (+ before 1)
+            #:got (length (conversation-requests conversation))
+            #:name "one navigate request, for the page that explains the failure")
+          (let ((params (cdr (last (conversation-requests conversation)))))
+            (assert-equal #:expect "navigate"
+              #:got (assoc-ref params "command")
+              #:name "and the command is navigate")
+            (assert-equal #:expect "data:text/html;charset=utf-8,"
+              #:got (substring (assoc-ref (assoc-ref params "arguments") "url") 0 29)
+              #:name "to the SXML error document's data URL")
+            (assert-equal #:expect %url
+              #:got (assoc-ref (assoc-ref params "arguments") "display")
+              #:name "while the chrome is told the address that failed")
+            (assert-equal #:expect "failed"
+              #:got (assoc-ref (assoc-ref params "arguments") "displayState")
+              #:name "and that the address is still failed, whatever its document does"))
+          (assert-equal #:expect #f
+            #:got (show-error-page session "v1" %url "again")
+            #:name "a second failure page is refused, so a failing page cannot loop")
+          (assert-equal #:expect (+ before 1)
+            #:got (length (conversation-requests conversation))
+            #:name "and it sent nothing"))))
+
+    (test "reload after an error page retries the address that failed"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url))))
+        (show-error-page session "v1" %url "connection refused")
+        (forget-sent! conversation)
+        (session-dispatch session 'reload '())
+        (let ((params (cdr (last (conversation-requests conversation)))))
+          (assert-equal #:expect "navigate"
+            #:got (assoc-ref params "command")
+            #:name "reload leaves the error page by navigating to the failed URL")
+          (assert-equal #:expect %url
+            #:got (assoc-ref (assoc-ref params "arguments") "url")
+            #:name "and the URL is the one the user asked for, not the explanation")
+          (assert-equal #:expect #f
+            #:got (assoc-ref (assoc-ref params "arguments") "display")
+            #:name "the chrome shows the URL it is loading again")
+          (assert-equal #:expect #f
+            #:got (buffer-page buffer)
+            #:name "the buffer is no longer marked as an internal page")
+          (assert-equal #:expect #f
+            #:got (buffer-title buffer)
+            #:name "the error title leaves with the error page")
+          (assert-equal #:expect 'started
+            #:got (buffer-load-state buffer)
+            #:name "and the retry is loading"))))
+
+    (test "zoom applies to every pane showing the buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let* ((before (length (conversation-requests conversation)))
+               (commands (conversation-commands conversation)))
+          (session-dispatch session 'zoom '(1.5))
+          (let ((requests (list-tail (conversation-requests conversation) before))
+                (zoom-commands (list-tail (conversation-commands conversation)
+                                          (length commands))))
+            (assert-equal #:expect '(("v1" "zoom") ("v2" "zoom"))
+              #:got zoom-commands
+              #:name "both engine views are told, because zoom is the page's scale")
+            (assert-equal #:expect '(1.5 1.5)
+              #:got (map (lambda (request)
+                           (assoc-ref (assoc-ref (cdr request) "arguments") "factor"))
+                         requests)
+              #:name "with the same factor")))))
+
+    (test "opening another URL re-applies the buffer's zoom"
+      ;; An engine keeps zoom per site, so a navigation to another host would
+      ;; otherwise draw the new page at the engine's 100% while the buffer still
+      ;; records the person's factor.  The navigate is followed by a zoom.
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (session-dispatch session 'zoom '(1.5))
+        (let ((before (length (conversation-commands conversation))))
+          (session-dispatch session 'open-url (list "https://example.org/next"))
+          (assert-equal #:expect '(("v1" "navigate") ("v1" "zoom"))
+            #:got (list-tail (conversation-commands conversation) before)
+            #:name "the navigation is followed by the page's zoom")
+          (assert-equal #:expect 1.5
+            #:got (assoc-ref
+                   (assoc-ref (cdr (car (reverse (conversation-requests conversation))))
+                              "arguments")
+                   "factor")
+            #:name "with the factor the buffer records"))))
+
+    (test "open-url in a split moves every pane, because the URL is the buffer's"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let ((before (length (conversation-commands conversation))))
+          (session-dispatch session 'open-url (list "https://example.org/second"))
+          (assert-equal #:expect '(("v1" "navigate") ("v2" "navigate"))
+            #:got (list-tail (conversation-commands conversation) before)
+            #:name "both views are told the buffer's new address"))
+        (assert-equal #:expect "https://example.org/second"
+          #:got (buffer-url (session-buffer session))
+          #:name "and the buffer keeps the address both panes are showing")))
+
+    (test "reload in a split refreshes every pane, not only the focused one"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 3")
+        (let ((before (length (conversation-commands conversation))))
+          (session-dispatch session 'reload '())
+          (assert-equal #:expect '(("v1" "reload") ("v2" "reload"))
+            #:got (list-tail (conversation-commands conversation) before)
+            #:name "both engine views reload the page the buffer is on"))
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state (session-buffer session))
+          #:name "and the shared buffer says a load was asked for")))
+
+    (test "a split of the error page keeps the failure, not a retry"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs))
+             (buffer (session-dispatch session 'open-url (list %url))))
+        (press session keymap "C-x 2")
+        (show-error-page session "v2" %url "connection refused")
+        (press session keymap "C-x 2")
+        (assert-equal #:expect 'error
+          #:got (buffer-page buffer)
+          #:name "the new pane shows the error document, like the other two")
+        (assert-equal #:expect 'failed
+          #:got (buffer-load-state buffer)
+          #:name "and the buffer still reports the failure, not a fresh load")))
+
+    (test "a split inherits the buffer's zoom"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (session-dispatch session 'zoom '(1.5))
+        (let* ((before (length (conversation-requests conversation)))
+               (commands (conversation-commands conversation)))
+          (press session keymap "C-x 2")
+          (let ((requests (list-tail (conversation-requests conversation) before))
+                (split-commands (list-tail (conversation-commands conversation)
+                                           (length commands))))
+            (assert-equal #:expect '(("v2" "navigate") ("v2" "zoom"))
+              #:got split-commands
+              #:name "the new view is loaded and then given the buffer's factor")
+            (assert-equal #:expect 1.5
+              #:got (assoc-ref (assoc-ref (cdr (last requests)) "arguments") "factor")
+              #:name "so the two panes do not show the same page at different sizes")))))
+
+    (test "an error page reaches every pane showing the buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs))
+             (buffer (session-dispatch session 'open-url (list %url))))
+        (press session keymap "C-x 2")
+        (let ((before (length (conversation-requests conversation))))
+          (show-error-page session "v2" %url "connection refused")
+          (let ((requests (list-tail (conversation-requests conversation) before)))
+            (assert-equal #:expect '(("v1" "navigate") ("v2" "navigate"))
+              #:got (map (lambda (request)
+                           (list (assoc-ref (cdr request) "view")
+                                 (assoc-ref (cdr request) "command")))
+                         requests)
+              #:name "both views are navigated to the error page")
+            (assert-equal #:expect 'error
+              #:got (buffer-page buffer)
+              #:name "and the buffer owns the internal page for both of them")))))
+
+    (test "zoom asks the engine for the factor and remembers it per buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (zoomed (session-dispatch session 'zoom '(1.5)))
+             (params (cdr (last (conversation-requests conversation)))))
+        (assert-true (eq? buffer zoomed)
+          #:name "zoom answers the buffer it zoomed")
+        (assert-equal #:expect "v1"
+          #:got (assoc-ref params "view")
+          #:name "it addresses the focused window's view")
+        (assert-equal #:expect "zoom"
+          #:got (assoc-ref params "command")
+          #:name "the engine's command is zoom")
+        (assert-equal #:expect 1.5
+          #:got (assoc-ref (assoc-ref params "arguments") "factor")
+          #:name "the factor travels in the command's own arguments")
+        (assert-equal #:expect 1.5
+          #:got (cdr (assq 'zoom (buffer-variables buffer)))
+          #:name "the buffer remembers the factor for the next pane")
+        (assert-equal #:expect %url
+          #:got (buffer-url buffer)
+          #:name "zoom is not navigation: the URL is untouched")
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state buffer)
+          #:name "and it is not a load: the state is untouched")))
+
+    (test "M-x zoom asks for a number and passes the parsed factor on"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script (list "1.25")))
+             (session (scripted-session recorded script)))
+        (show-start-page session)
+        (let ((buffer (call-interactively session 'zoom)))
+          (let ((params (cdr (last (recorded-requests recorded)))))
+            (assert-equal #:expect '((factor number "Number"))
+              #:got (prompt-questions script)
+              #:name "the question is named for the argument and uses the number kind")
+            (assert-equal #:expect 1.25
+              #:got (assoc-ref (assoc-ref params "arguments") "factor")
+              #:name "the numeric string the prompt returned is the number the engine gets")
+            (assert-equal #:expect 1.25
+              #:got (cdr (assq 'zoom (buffer-variables buffer)))
+              #:name "and the buffer records the parsed factor")))))
+
+    (test "zoom refuses a factor outside the core's range before it asks"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (before (length (conversation-requests conversation))))
+        (assert-matches #:pattern (make-regexp "0.25 to 5")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'zoom '(0.1))))
+          #:name "a factor below a quarter is refused by name")
+        (assert-matches #:pattern (make-regexp "0.25 to 5")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'zoom '(6))))
+          #:name "and so is one above five")
+        (assert-equal #:expect before
+          #:got (length (conversation-requests conversation))
+          #:name "no engine was asked to apply a factor the core refused")
+        (assert-equal #:expect %url
+          #:got (buffer-url buffer)
+          #:name "and the buffer keeps its URL")))
+
+    (test "a split with nothing to split is refused by name"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (window (session-window session)))
+        ;; The session starts with the start buffer, so empty the pane first:
+        ;; this property is about the refusal's own logic, not about startup.
+        (set-window-buffer! window #f)
         (assert-matches #:pattern (make-regexp "split-window-right")
           #:got (refusal-message
                  (lambda () (session-dispatch session 'split-window-right '())))

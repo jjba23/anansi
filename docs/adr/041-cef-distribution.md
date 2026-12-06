@@ -168,8 +168,15 @@ M0-06's four clauses now pass, on this machine and with the sandbox on: a real p
 loads (through the launcher, host, IPC and core), typed input reaches it
 (`cef-probe` types and reads the field back), video plays (a generated 1 s VP8 WebM
 reaches `readyState` 4 and advances past 0.2 s), and the page's title arrives as
-`view.title-changed`, which the core renders in its mode line.  `maak cef` runs all
-of it and `maak ci` still needs neither a browser nor a distribution.
+`view.title-changed`, which the core renders in its mode line.  `cef-probe` also
+serves a page whose body it never finishes, stops that load and requires a
+terminal load event.  The stop-only entry point is `cef-stop-probe`, plain `std`
+around `cef-probe --stop-only`, so it checks `NAVIGISTO_CEF` before CEF's
+libraries load and an unset variable prints a named skip instead of failing in
+the loader.  `maak cef-stop` is that entry point with its build; `maak cef` runs
+the adapter probe and the pipeline, or prints the same named skip when the
+variable is unset.  `maak ci` needs neither a browser nor a distribution, and
+its integration test checks the skip text.
 
 What M0-06 did not settle, and what M0 still needs: the conformance suite has no
 `ChromiumDriver` (it cannot run inside libtest for the thread reason above), and

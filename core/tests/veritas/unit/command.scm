@@ -188,12 +188,15 @@
           #:got (command-registry-commands registry)
           #:name "and none of the four was half-registered")))
     (test "the kinds name a question and check its answer"
-      (assert-equal #:expect '(url)
+      (assert-equal #:expect '(url number)
         #:got (argument-kinds)
-        #:name "url is the kind the core's own command needs, and the only one")
+        #:name "url and number are the kinds the core's own commands need")
       (assert-equal #:expect "URL"
         #:got (argument-kind-prompt 'url)
         #:name "the prompt's words for a url are spelled once, here")
+      (assert-equal #:expect "Number"
+        #:got (argument-kind-prompt 'number)
+        #:name "and a number's words are spelled once too")
       (assert-true (argument-value-valid? 'url "https://example.org/")
         #:name "a url answer is a non-empty string")
       (assert-equal #:expect #f

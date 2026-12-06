@@ -147,7 +147,7 @@ impl Server {
     }
 
     /// [`Server::serve_with_notifications`], plus the commands a window routed
-    /// between requests.
+    /// between requests and the coalescible view reports a frame clock collected.
     ///
     /// The accepting half of
     /// [`Accepted::serve_with_notifications_and_commands`]: a host that has nothing
@@ -157,6 +157,7 @@ impl Server {
         handler: H,
         on_event: N,
         commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
+        reports: Option<tokio::sync::mpsc::Receiver<Outgoing>>,
     ) -> Result<Served, ServeError>
     where
         H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
@@ -164,7 +165,7 @@ impl Server {
     {
         let accepted = self.listener.accept(self.handshake_timeout).await?;
         accepted
-            .serve_with_notifications_and_commands(handler, on_event, commands)
+            .serve_with_notifications_and_commands(handler, on_event, commands, reports)
             .await
     }
 }
@@ -189,10 +190,10 @@ impl Accepted {
     /// re-reading the hello.  The reference is the same value for every request,
     /// so a handler that ignores it pays nothing.
     ///
-    /// The handler cannot send events: request and answer are the whole of the v0
-    /// server, and the events the host will send (README.org, Section 5.3) arrive
-    /// with the task that first needs them, which will widen this signature
-    /// rather than invent a second one beside it.
+    /// The handler cannot send events: request and answer are the whole of this
+    /// method.  A host with events to send between requests uses
+    /// [`Accepted::serve_with_notifications_and_commands`] instead, which keeps this
+    /// request/answer path and adds the unsolicited ones beside it.
     pub async fn serve<H>(self, mut handler: H) -> Result<Served, ServeError>
     where
         H: FnMut(&Peer, Method, Value) -> Result<Value, ErrorBody>,
@@ -258,22 +259,28 @@ impl Accepted {
         H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
         N: FnMut(EventName, Value) -> Result<(), ErrorBody>,
     {
-        self.serve_with_notifications_and_commands(handler, on_event, None)
+        self.serve_with_notifications_and_commands(handler, on_event, None, None)
             .await
     }
 
-    /// Answer requests, act on core events, and deliver commands the host routed
+    /// Answer requests, act on core events, and deliver the events the host queued
     /// between requests.
     ///
-    /// This is [`Accepted::serve_with_notifications`] plus the other unsolicited
-    /// direction: a window's key router can decide a chord is the core's while the
-    /// core is waiting for an event, so the host sends that command without a request
-    /// to hang it on.  The receiver is drained beside the socket, and a command is
-    /// written as one event line before the loop waits again.
+    /// This is [`Accepted::serve_with_notifications`] plus the unsolicited traffic a
+    /// host can send between requests.  A window's key router can decide a chord is
+    /// the core's while the core is waiting for an event, so `commands` carries that
+    /// command without a request to hang it on; `reports` carries coalescible view
+    /// reports from the
+    /// frame clock, on a bounded channel.  The two are separate because a key is
+    /// reliable and must not be dropped, while a view report may be replaced by a
+    /// newer one.  Either receiver is drained beside the socket, and each event is
+    /// written as one line before the loop waits again.  The two channels are
+    /// independent: each preserves its own order, but a command has no defined order
+    /// relative to a report, so a caller that needs one must not rely on the other.
     ///
-    /// `None` is a host with no window keys to route; it behaves exactly like
-    /// [`Accepted::serve_with_notifications`].  A receiver that closes is forgotten,
-    /// because a sender that is gone is a window that is gone, not a reason to spin.
+    /// `None` for either is a host with nothing of that kind to send.  A receiver that
+    /// closes is forgotten, because a sender that is gone is a session that is ending,
+    /// not a reason to spin.
     ///
     /// # Errors
     ///
@@ -284,6 +291,7 @@ impl Accepted {
         mut handler: H,
         mut on_event: N,
         mut commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
+        mut reports: Option<tokio::sync::mpsc::Receiver<Outgoing>>,
     ) -> Result<Served, ServeError>
     where
         H: FnMut(&Peer, Method, Value, &mut Vec<Outgoing>) -> Result<Value, ErrorBody>,
@@ -303,6 +311,12 @@ impl Accepted {
                         None => std::future::pending().await,
                     }
                 } => Next::Command(command),
+                report = async {
+                    match reports.as_mut() {
+                        Some(receiver) => receiver.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => Next::Report(report),
             };
             let received = match next {
                 Next::Command(Some(event)) => {
@@ -317,6 +331,20 @@ impl Accepted {
                 }
                 Next::Command(None) => {
                     commands = None;
+                    continue;
+                }
+                Next::Report(Some(event)) => {
+                    connection
+                        .send(&Message::Event {
+                            name: event.name,
+                            payload: event.payload,
+                        })
+                        .await
+                        .map_err(ServeError::Io)?;
+                    continue;
+                }
+                Next::Report(None) => {
+                    reports = None;
                     continue;
                 }
                 Next::Received(received) => received,
@@ -401,13 +429,16 @@ impl Accepted {
     }
 }
 
-/// One thing the serving loop can act on: a line from the core, or a command the
-/// window routed while no request was in flight.
+/// One thing the serving loop can act on: a line from the core, a command the
+/// window routed, or a view report the frame clock collected while no request was in
+/// flight.
 enum Next {
     /// The next line, or the error that ended the wait.
     Received(Result<Message, RecvError>),
     /// A routed command, or `None` when its sender has gone away.
     Command(Option<Outgoing>),
+    /// A coalescible view report, or `None` when its sender has gone away.
+    Report(Option<Outgoing>),
 }
 
 /// One event a handler queues while it answers a request.

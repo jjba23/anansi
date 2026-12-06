@@ -89,7 +89,7 @@ the set, not the walk."
     ;; M0-07: what is being shown; M1-01 moved the engine view out of the buffer
     ;; and onto the window, because one buffer may be shown in several panes.
     make-buffer buffer? buffer-id buffer-url buffer-title buffer-load-state
-    buffer-engine buffer-variables buffer-visit-cursor
+    buffer-engine buffer-variables buffer-visit-cursor buffer-page buffer-page-url
     make-window window? window-buffer window-focus? window-scroll
     window-view set-window-view!
     ;; M1-01: the layout -- the frame, the windows it arranges, its focus, its
@@ -109,7 +109,8 @@ the set, not the walk."
     ;; M1-02: the M-x verb that asks for their arguments first; M1-01: the frame
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
-    session-command session-dispatch call-interactively open-url reload stop quit-session
+    session-command session-dispatch call-interactively open-url reload stop zoom
+    quit-session show-start-page
     split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.

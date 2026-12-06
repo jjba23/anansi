@@ -111,6 +111,13 @@ pub enum Received {
         /// The view.
         view: ViewId,
     },
+    /// The engine was asked to zoom the page.
+    Zoomed {
+        /// The view.
+        view: ViewId,
+        /// The zoom factor, where `1.0` is the page's own size.
+        factor: f64,
+    },
     /// The engine was asked to evaluate a script.
     Evaluated {
         /// The view.
@@ -139,6 +146,7 @@ impl Received {
             | Self::Navigated { view, .. }
             | Self::Reloaded { view }
             | Self::Stopped { view }
+            | Self::Zoomed { view, .. }
             | Self::Evaluated { view, .. }
             | Self::Input { view, .. } => *view,
         }
@@ -184,6 +192,7 @@ impl Record {
             | Received::Navigated { .. }
             | Received::Reloaded { .. }
             | Received::Stopped { .. }
+            | Received::Zoomed { .. }
             | Received::Evaluated { .. } => None,
         })
     }

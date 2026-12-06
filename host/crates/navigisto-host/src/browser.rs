@@ -78,10 +78,10 @@ use crate::NAME;
 
 /// How many engine events a view holds before the frame clock sends them to the core.
 ///
-/// The clock drains them every frame, and the serving loop sends the ones it took;
-/// sixty-four is more than a page's title and load changes between two ticks, and a
-/// bound is what keeps a page that renames itself every frame from growing the host
-/// without limit (ADR-045).
+/// The clock drains them every frame, and the serving loop coalesces the ones it took
+/// into its bounded outbox; sixty-four is more than a page's title and load changes
+/// between two ticks, and a bound is what keeps a page that renames itself every frame
+/// from growing the host without limit (ADR-045).
 const PENDING_EVENTS: usize = 64;
 
 /// The variable that names the engine this host drives.
@@ -253,6 +253,7 @@ impl navigisto_view::Engine for NoEngine {
                 navigisto_view::EngineCapability::Navigate
                 | navigisto_view::EngineCapability::Reload
                 | navigisto_view::EngineCapability::Stop
+                | navigisto_view::EngineCapability::Zoom
                 | navigisto_view::EngineCapability::Evaluate
                 | navigisto_view::EngineCapability::ForwardedInput
                 | navigisto_view::EngineCapability::Frames
@@ -301,6 +302,10 @@ impl navigisto_view::Engine for NoEngine {
     }
 
     fn stop(&mut self, view: ViewId) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn set_zoom(&mut self, view: ViewId, _factor: f64) -> Result<(), navigisto_view::EngineError> {
         Err(navigisto_view::EngineError::NoView { view })
     }
 
@@ -388,9 +393,18 @@ struct OpenView {
     rect: Rect,
     /// Whether the core has told this host that this view has the keyboard focus.
     focused: bool,
-    /// The URL the engine last reported, or the one the last navigation named: the
-    /// mode line's identifier, and `None` before the view has been anywhere.
+    /// The URL the engine last reported, or the one the last navigation named: what
+    /// the engine is showing, and `None` before the view has been anywhere.
     url: Option<String>,
+    /// The readable address for the URL the engine is showing, when a navigation
+    /// carried one.  Internal pages are `data:` documents whose URL is not meant for
+    /// a person, so the core names the address the mode line should say instead.  It
+    /// lasts until the engine reports a different URL.
+    display: Option<String>,
+    /// The load state to show with `display`, when the core sent one.  An error
+    /// page's document finishes loading while the address it explains is still
+    /// failed; without this the chrome would say `finished` over a failed address.
+    display_state: Option<LoadState>,
     /// The title the page last reported.  Empty is a title of length zero, not an
     /// absent one: the window draws what the page said (README.org, Section 5.3).
     title: String,
@@ -405,6 +419,27 @@ struct OpenView {
     /// every frame must not grow the host without limit, and the oldest events are the
     /// ones a later tick has least use for (ADR-045).
     pending: VecDeque<Outgoing>,
+}
+
+/// Take a URL the engine reported, when the chrome should show it as the address.
+///
+/// `display` is a readable name the core set for the document the view is loading:
+/// the start page's `navigisto:start`, or the address that failed.  While it is
+/// set, the engine's own reports are about the *document* (a data URL) and not
+/// about the place, and a late report from the document that was replaced is not
+/// a navigation either.  So the chrome keeps the core's address and state until
+/// the core navigates somewhere else, which clears `display` by sending a
+/// `navigate` with no readable address.
+fn set_engine_url(view: &mut OpenView, url: &str) {
+    // The protocol's URLs are non-empty.  An engine that reports a blank one has
+    // not told us where it is yet.
+    if url.is_empty() {
+        return;
+    }
+    if view.display.is_some() {
+        return;
+    }
+    view.url = Some(url.to_owned());
 }
 
 /// The views of one window, on one display backend, with the one engine this build
@@ -541,9 +576,14 @@ impl Browser {
             .or_else(|| self.views.first());
         let mode_line = match shown {
             Some(open) => match open.load {
-                Some(load) => {
-                    ModeLine::from_facts(open.url.as_deref().unwrap_or(""), &open.title, load)
-                }
+                Some(load) => ModeLine::from_facts(
+                    open.display
+                        .as_deref()
+                        .or(open.url.as_deref())
+                        .unwrap_or(""),
+                    &open.title,
+                    open.display_state.unwrap_or(load),
+                ),
                 None => ModeLine::empty(),
             },
             None => ModeLine::empty(),
@@ -676,6 +716,8 @@ impl Browser {
             rect: window_rect(),
             focused: false,
             url: None,
+            display: None,
+            display_state: None,
             title: String::new(),
             load: None,
             frame: None,
@@ -787,8 +829,8 @@ impl Browser {
         ));
     }
 
-    /// Answer `view.command`: `navigate`, `reload`, `stop` and `evaluate`, and the
-    /// events a command drains immediately.
+    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom` and `evaluate`,
+    /// and the events a command drains immediately.
     ///
     /// The events this call gathers are returned rather than sent, because sending is
     /// the IPC server's job; a load's own events are not gathered here at all -- the
@@ -834,13 +876,18 @@ impl Browser {
         match command.as_str() {
             "navigate" => {
                 let url = text(&arguments, "url", "navigate")?;
+                let display = optional_text(&arguments, "display", "navigate")?;
+                let display_state = optional_load_state(&arguments, "displayState", "navigate")?;
                 announce(&format!("view.command {handle} navigate {url}"));
                 // The window shows the navigation as it starts: this is the URL the
                 // engine was just told to load, and `started` is the state every engine
                 // reports first.  The old page's title is cleared -- a title belongs to
                 // the page that reported it, and keeping it would put another page's
-                // name over this URL until the new one arrives.
+                // name over this URL until the new one arrives.  `display`, when the
+                // core sent one, is the address a person should read instead.
                 view.url = Some(url.clone());
+                view.display = display;
+                view.display_state = display_state;
                 view.load = Some(LoadState::Started);
                 view.title.clear();
                 let (id, engine) = (view.id, &mut view.engine);
@@ -890,6 +937,24 @@ impl Browser {
                 engine.stop(id).map_err(|error| refused(&handle, &error))?;
                 Ok(json!({}))
             }
+            "zoom" => {
+                let factor = number(&arguments, "factor", "zoom")?;
+                if !factor.is_finite() || factor <= 0.0 {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!(
+                            "zoom needs a finite factor greater than zero, and this request has {factor}"
+                        ),
+                    )
+                    .with_reason("factor"));
+                }
+                announce(&format!("view.command {handle} zoom {factor}"));
+                let (id, engine) = (view.id, &mut view.engine);
+                engine
+                    .set_zoom(id, factor)
+                    .map_err(|error| refused(&handle, &error))?;
+                Ok(json!({}))
+            }
             "evaluate" => {
                 let script = text(&arguments, "script", "evaluate")?;
                 announce(&format!("view.command {handle} evaluate {script}"));
@@ -903,7 +968,7 @@ impl Browser {
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload, stop and evaluate"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom and evaluate"
                 ),
             )
             .with_reason("command")),
@@ -1183,10 +1248,10 @@ impl Browser {
 
     /// Take every event the ticker has queued for the core, oldest first.
     ///
-    /// The serving loop calls this after [`Browser::tick`] and sends the events down
-    /// the same channel a routed command travels on.  That is what makes a page's
-    /// load, title and URL changes reach the core while the core is waiting for one,
-    /// instead of only in the answer to a request the core had to make first.
+    /// The serving loop calls this after [`Browser::tick`] and sends the events through
+    /// its bounded, coalescing outbox.  That is what makes a page's load, title and URL
+    /// changes reach the core while the core is waiting for one, instead of only in the
+    /// answer to a request the core had to make first.
     pub fn take_events(&mut self) -> Vec<Outgoing> {
         let mut events = Vec::new();
         for view in &mut self.views {
@@ -1220,11 +1285,11 @@ impl Browser {
             let view = &mut self.views[index];
             match event {
                 ViewEvent::LoadChanged { state, url, .. } => {
-                    view.url = Some(url.clone());
+                    set_engine_url(view, url);
                     view.load = Some(*state);
                 }
                 ViewEvent::TitleChanged { title, .. } => view.title.clone_from(title),
-                ViewEvent::UrlChanged { url, .. } => view.url = Some(url.clone()),
+                ViewEvent::UrlChanged { url, .. } => set_engine_url(view, url),
             }
             let pending = &mut self.views[index].pending;
             if pending.len() == PENDING_EVENTS {
@@ -1415,6 +1480,48 @@ fn view_handle(view: ViewId) -> String {
     format!("v{}", view.get())
 }
 
+/// An optional text field of `object`, or the refusal naming which method wanted it.
+///
+/// `navigate` is the one method with an optional field today: `display` is the
+/// readable address for a page whose engine URL is not one, and a request that
+/// leaves it out asks for the URL to be shown.
+fn optional_text(object: &Value, field: &str, method: &str) -> Result<Option<String>, ErrorBody> {
+    match object.get(field) {
+        None => Ok(None),
+        Some(Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
+        Some(_) => Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{method} needs a {field} as text when it is present"),
+        )
+        .with_reason(field)),
+    }
+}
+
+/// An optional load-state field of `object`, spelled as the protocol spells it.
+///
+/// This is the state to show with a readable address, not an engine report: the
+/// core uses it when an internal document's own load state would describe the
+/// document rather than the page the address names.
+fn optional_load_state(
+    object: &Value,
+    field: &str,
+    method: &str,
+) -> Result<Option<LoadState>, ErrorBody> {
+    let Some(state) = optional_text(object, field, method)? else {
+        return Ok(None);
+    };
+    match state.as_str() {
+        "started" => Ok(Some(LoadState::Started)),
+        "finished" => Ok(Some(LoadState::Finished)),
+        "failed" => Ok(Some(LoadState::Failed)),
+        _ => Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{method} needs {field} to be started, finished or failed, not {state}"),
+        )
+        .with_reason(field)),
+    }
+}
+
 /// The a text field of `object`, or the refusal naming which method wanted it.
 ///
 /// The schema validates a shipping peer's *envelope* and leaves each method's
@@ -1433,6 +1540,22 @@ fn text(object: &Value, field: &str, method: &str) -> Result<String, ErrorBody> 
             )
             .with_reason(field)
         })
+}
+
+/// A numeric field of `object`, or the refusal naming which method wanted it.
+///
+/// JSON has one number type and this reader accepts both spellings a peer may use
+/// for a whole factor (`2`) and a fractional one (`1.5`): an engine cares about
+/// the number, not the JSON token.  The command checks the finite and positive
+/// rule, so this reader only says that a number was there.
+fn number(object: &Value, field: &str, method: &str) -> Result<f64, ErrorBody> {
+    object.get(field).and_then(Value::as_f64).ok_or_else(|| {
+        ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{method} needs a number for {field}, and this request has none"),
+        )
+        .with_reason(field)
+    })
 }
 
 /// Refuse a command that accepts no arguments only when `arguments` is not the empty
@@ -1620,7 +1743,7 @@ mod tests {
         WheelEvent,
     };
 
-    use super::{Browser, Engines, window_rect};
+    use super::{Browser, Engines, set_engine_url, window_rect};
 
     /// The double this host drives, as a handle a test can read beside the browser.
     fn double() -> MockEngine {
@@ -1751,6 +1874,116 @@ mod tests {
     }
 
     #[test]
+    fn navigate_can_give_the_chrome_a_readable_address_for_an_internal_page() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<navigisto_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(
+            Engines::Mock(engine),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        assert_eq!(
+            browser.create().expect("the double attaches a view"),
+            json!({ "view": "v1" })
+        );
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+        let mut events = Vec::new();
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": {
+                        "url": "data:text/html;charset=utf-8,error",
+                        "display": "https://example.org/",
+                        "displayState": "failed"
+                    }
+                }),
+                &mut events,
+            )
+            .expect("the double can navigate");
+        browser.tick();
+        let _ = browser.take_events();
+
+        assert!(
+            control.record().entries().contains(&Received::Navigated {
+                view: ViewId::new(1),
+                url: "data:text/html;charset=utf-8,error".to_owned()
+            }),
+            "the engine is given the document URL, got {:?}",
+            control.record()
+        );
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the navigation sent a state");
+        let mode_line: Vec<&str> = last
+            .chrome()
+            .mode_line_spans()
+            .iter()
+            .map(|span| span.text())
+            .collect();
+        assert_eq!(
+            mode_line.last(),
+            Some(&"https://example.org/"),
+            "the chrome's address is the readable one, got {mode_line:?}"
+        );
+        assert_eq!(
+            mode_line.first(),
+            Some(&"failed"),
+            "the chrome shows the core's state, not the internal document's, got {mode_line:?}"
+        );
+        set_engine_url(&mut browser.views[0], "");
+        assert_eq!(
+            browser.views[0].url.as_deref(),
+            Some("data:text/html;charset=utf-8,error"),
+            "an empty engine URL is not a place"
+        );
+        assert_eq!(
+            browser.views[0].display.as_deref(),
+            Some("https://example.org/"),
+            "and it does not erase the readable address"
+        );
+        set_engine_url(&mut browser.views[0], "about:blank");
+        assert_eq!(
+            browser.views[0].display.as_deref(),
+            Some("https://example.org/"),
+            "the blank CEF reports while tearing a failed load down is not a place"
+        );
+        assert_eq!(
+            browser.views[0].display_state,
+            Some(LoadState::Failed),
+            "and it does not turn the failed address into a finished blank"
+        );
+        // The failed document can also report its old address after the error page
+        // has replaced it.  That is stale too: the chrome must not show the address
+        // with the error page's state.
+        set_engine_url(&mut browser.views[0], "https://example.org/old");
+        assert_eq!(
+            browser.views[0].display.as_deref(),
+            Some("https://example.org/"),
+            "a late report from the failed document does not replace the readable address"
+        );
+        assert_eq!(
+            browser.views[0].url.as_deref(),
+            Some("data:text/html;charset=utf-8,error"),
+            "and the engine URL under it stays the document the core navigated to"
+        );
+    }
+
+    #[test]
     fn view_command_reload_asks_the_engine_for_the_page_again() {
         let engine = double();
         let control = engine.clone();
@@ -1826,6 +2059,111 @@ mod tests {
             refusal.message.contains("no arguments"),
             "the refusal says what reload does not take, got {:?}",
             refusal.message
+        );
+    }
+
+    #[test]
+    fn view_command_zoom_sets_the_page_zoom_without_navigating() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        browser.create().expect("the double can attach a view");
+        let mut events = Vec::new();
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect("the double can navigate");
+        browser.tick();
+        let _ = browser.take_events();
+        events.clear();
+
+        let answer = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "zoom",
+                    "arguments": { "factor": 1.5 }
+                }),
+                &mut events,
+            )
+            .expect("the double can zoom");
+        assert_eq!(answer, json!({}));
+        assert!(
+            control.record().entries().contains(&Received::Zoomed {
+                view: ViewId::new(1),
+                factor: 1.5,
+            }),
+            "the factor reached the engine as a zoom, got {:?}",
+            control.record()
+        );
+        assert_eq!(
+            browser.views[0].url.as_deref(),
+            Some("https://example.org/"),
+            "zoom is not navigation: the page's URL is untouched"
+        );
+        assert_eq!(
+            browser.views[0].load,
+            Some(LoadState::Finished),
+            "zoom is not a load: the page's state is untouched"
+        );
+
+        let refusal = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "zoom",
+                    "arguments": { "factor": 0 }
+                }),
+                &mut events,
+            )
+            .expect_err("zero is not a zoom factor");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("greater than zero"),
+            "the refusal says why zero is not a factor, got {:?}",
+            refusal.message
+        );
+    }
+
+    #[test]
+    fn a_refused_zoom_is_named_for_the_capability_it_needs() {
+        let engine = MockEngine::with_capabilities(
+            Script::new().answering_any_url(),
+            navigisto_engine_mock::without(navigisto_view::EngineCapability::Zoom),
+        );
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        browser.create().expect("the double attaches a view");
+        let mut events = Vec::new();
+        let refusal = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "zoom",
+                    "arguments": { "factor": 1.25 }
+                }),
+                &mut events,
+            )
+            .expect_err("an engine without zoom refuses the command");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("zoom"),
+            "the refusal names the missing capability, got {:?}",
+            refusal.message
+        );
+        assert!(
+            !control
+                .record()
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Received::Zoomed { .. })),
+            "a refused zoom leaves no record of one"
         );
     }
 

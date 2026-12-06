@@ -29,7 +29,16 @@
 ;;   visit       the cursor into the visit tree, *reserved and unused*: the tree
 ;;               is M1-08, and inventing its shape here would give M1-08
 ;;               something to delete.  There is no setter, so it cannot be
-;;               written by accident.
+;;               written by accident;
+;;   page        the internal page the buffer is showing, if any: `#f' for an
+;;               ordinary URL, `start' for the start page and `error' for the
+;;               page shown after a failed load (M1-04).  The page is the
+;;               buffer's, not the view's, because a second pane on the same
+;;               buffer shows the same page;
+;;   page-url    the data URL the engine is actually loading for that page.
+;;               It is kept beside the readable `url' because the mode line and
+;;               the visit tree name a place a person recognises, while the
+;;               engine needs the document itself.
 ;;
 ;; *The engine view is not a buffer slot (M1-01).*  It used to be: M0 had one
 ;; window, so "one buffer, one view" and "one buffer, one pane" were the same
@@ -66,10 +75,13 @@
             buffer-engine
             buffer-variables
             buffer-visit-cursor
+            buffer-page
+            buffer-page-url
             set-buffer-url!
             set-buffer-title!
             set-buffer-load-state!
-            set-buffer-variables!))
+            set-buffer-variables!
+            set-buffer-page!))
 
 ;; ====== The four load states ======
 
@@ -124,7 +136,7 @@ does own the counter -- is the one place that decides which id comes next.
 ;; module: it is M1-08's slot, reserved here so that the record's shape is not
 ;; changed by a task that has not been written yet.
 (define-record-type <buffer>
-  (%make-buffer id url title load-state engine variables visit-cursor)
+  (%make-buffer id url title load-state engine variables visit-cursor page page-url)
   %buffer?
   (id %buffer-id)
   (url %buffer-url %set-buffer-url!)
@@ -132,7 +144,9 @@ does own the counter -- is the one place that decides which id comes next.
   (load-state %buffer-load-state %set-buffer-load-state!)
   (engine %buffer-engine)
   (variables %buffer-variables %set-buffer-variables!)
-  (visit-cursor %buffer-visit-cursor))
+  (visit-cursor %buffer-visit-cursor)
+  (page %buffer-page %set-buffer-page!)
+  (page-url %buffer-page-url %set-buffer-page-url!))
 
 ;; ====== Building one ======
 
@@ -203,6 +217,8 @@ reserved for M1-08 and reads @code{#f}.
                 (check-load-state 'make-buffer load-state)
                 (check-engine 'make-buffer engine)
                 (check-variables 'make-buffer variables)
+                #f
+                #f
                 #f))
 
 ;; ====== Reading one ======
@@ -276,6 +292,23 @@ be a shape M1-08 has to delete.  There is no setter, so nothing can write it by
 accident before then."
   (%buffer-visit-cursor buffer))
 
+(define (buffer-page buffer)
+  "Return the internal page @var{buffer} is showing, or @code{#f}.
+
+@code{#f} is an ordinary page addressed by `buffer-url'; @code{start} is the
+start page (M1-04) and @code{error} is the page shown after a load failed.  The
+page is the buffer's state, not the pane's, because every pane showing this
+buffer shows the same page."
+  (%buffer-page buffer))
+
+(define (buffer-page-url buffer)
+  "Return the data URL the engine loads for @var{buffer}'s internal page.
+
+It is @code{#f} when the buffer is on an ordinary page.  The URL is kept apart
+from `buffer-url' so that a mode line names @code{navigisto:start} or the URL
+that failed rather than the percent-encoded document an engine is given."
+  (%buffer-page-url buffer))
+
 ;; ====== Writing one ======
 
 (define (set-buffer-url! buffer url)
@@ -317,4 +350,36 @@ wants the buffer to have, and nothing has to know whether the old list was
 shared."
   (check-variables 'set-buffer-variables! variables)
   (%set-buffer-variables! buffer variables)
+  buffer)
+
+(define (check-page page)
+  (unless (memq page '(#f start error))
+    (refuse 'set-buffer-page!
+            "a buffer's page is #f, start or error, not ~s"
+            page))
+  page)
+
+(define (set-buffer-page! buffer page page-url)
+  "Set the internal page @var{buffer} shows and return @var{buffer}.
+
+@var{page} is @code{#f} for an ordinary page, or @code{start} or @code{error}
+for the two pages the core renders from SXML (M1-04).  @var{page-url} is the
+data URL the engine loads for it, or @code{#f} when there is no internal page.
+The two are written together because one without the other is a buffer whose
+mode line and whose engine disagree about what is being shown.
+
+This is the core writing its own state: the session decides when a page is
+shown, and a command that opens a URL clears it in the same step."
+  (check-page page)
+  (unless (or (not page-url) (string? page-url))
+    (refuse 'set-buffer-page!
+            "a buffer's page URL is a string or #f, not ~s"
+            page-url))
+  (unless (eq? (and page #t) (and page-url #t))
+    (refuse 'set-buffer-page!
+            "a buffer's page and page URL are written together: ~s and ~s"
+            page
+            page-url))
+  (%set-buffer-page! buffer page)
+  (%set-buffer-page-url! buffer page-url)
   buffer)

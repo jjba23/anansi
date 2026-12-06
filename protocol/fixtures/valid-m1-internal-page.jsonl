@@ -1,0 +1,1 @@
+{"id":70,"method":"view.command","params":{"view":"v8","command":"navigate","arguments":{"url":"data:text/html;charset=utf-8,error","display":"https://example.org/","displayState":"failed"}}}

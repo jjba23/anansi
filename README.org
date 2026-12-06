@@ -218,8 +218,19 @@ maak cef
 #+end_src
 
 Two runs in one: the adapter's own probe (load, title, URL, evaluate, a frame,
-pointer/key/text/IME into a real field, and a generated video reaching
-=readyState= 4), then the whole pipeline with Chromium and a =data:= URL.
+pointer/key/text/IME into a real field, a generated video reaching =readyState=
+4, and a load held open by a local server that must report its end), then the
+whole pipeline with Chromium and a =data:= URL.
+
+For the stop proof alone, and for a named skip when there is no distribution:
+
+#+begin_src shell
+maak cef-stop
+#+end_src
+
+=maak cef-stop= is skip-safe because its entry point uses only =std= and checks
+=NAVIGISTO_CEF= before CEF's libraries are loaded.  =maak cef= itself also prints
+that named skip when the variable is unset; =cef-stop= is the stop-only run.
 
 ** 3. Visit a page (=maak browse=)
 
