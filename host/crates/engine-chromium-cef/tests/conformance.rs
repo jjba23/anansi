@@ -65,6 +65,9 @@ const UNLOADABLE: &str = "https://navigisto.invalid/conformance";
 /// refusal is the page's own sentence and not a timeout.
 const UNANSWERABLE: &str = "document.getElementById('navigisto-conformance-missing').textContent";
 
+/// A page whose own load finishes while a subframe in it fails.
+const FRAMED: &str = "data:text/html,<title>navigisto framed</title><h1>page</h1><iframe src='https://navigisto.invalid/frame'></iframe>";
+
 /// How long the harness waits for a load a check asked for.
 const LOAD_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -437,6 +440,83 @@ impl Engine for SettlingEngine {
     }
 }
 
+/// A failing subframe is not the page failing.
+///
+/// CEF reports an iframe's load error through the same handler as the page's; the
+/// adapter must not turn it into the view's `failed` state, because the loading state
+/// CEF sends afterwards ends the iframe's load and would suppress the page's own
+/// terminal `finished`.  This check is Chromium's, not the suite's: a scripted double
+/// has no frames to fail, so a page with a failing iframe is something only a real
+/// browser can be asked for.
+fn iframe_failure_is_not_the_page_failing(driver: &ChromiumDriver) -> Result<(), String> {
+    let mut engine = driver.engine.clone();
+    let id = ViewId::new(9);
+    engine
+        .attach(id, Rect::from_size(Size::new(320, 240)), Scale::ONE)
+        .map_err(|error| format!("attaching {id} failed: {error}"))?;
+    engine
+        .navigate(id, FRAMED)
+        .map_err(|error| format!("navigating to the framed page failed: {error}"))?;
+    let deadline = Instant::now() + LOAD_DEADLINE;
+    let mut events = Vec::new();
+    let finished = |events: &[ViewEvent]| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    state: LoadState::Finished,
+                    url,
+                    ..
+                } if url.as_str() == FRAMED
+            )
+        })
+    };
+    loop {
+        engine.drain_events(&mut events);
+        if finished(&events) || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The iframe's error can arrive after the page's finished; give it the moment the
+    // old behaviour needed to poison the terminal state.
+    let late = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < late {
+        std::thread::sleep(Duration::from_millis(20));
+        engine.drain_events(&mut events);
+    }
+    engine
+        .destroy(id)
+        .map_err(|error| format!("destroying {id} failed: {error}"))?;
+    let events: Vec<&ViewEvent> = events.iter().filter(|event| event.view() == id).collect();
+    if let Some(failed) = events.iter().find(|event| {
+        matches!(
+            event,
+            ViewEvent::LoadChanged {
+                state: LoadState::Failed,
+                ..
+            }
+        )
+    }) {
+        return Err(format!(
+            "the page with a failing iframe reported a failed load: {failed:?}"
+        ));
+    }
+    match events
+        .iter()
+        .rev()
+        .find(|event| matches!(event, ViewEvent::LoadChanged { url, .. } if url.as_str() == FRAMED))
+    {
+        Some(ViewEvent::LoadChanged {
+            state: LoadState::Finished,
+            ..
+        }) => Ok(()),
+        other => Err(format!(
+            "the page with a failing iframe ended in {other:?}; its own load finished"
+        )),
+    }
+}
+
 fn main() {
     if std::env::var_os("NAVIGISTO_CEF").is_none() {
         println!(
@@ -478,7 +558,14 @@ fn main() {
             unexpected.push(format!("{}: {:?}", check.name, check.outcome));
         }
     }
-    let failed = report.failures().len() + unexpected.len();
+    let mut failed = report.failures().len() + unexpected.len();
+    match iframe_failure_is_not_the_page_failing(&driver) {
+        Ok(()) => println!("the page with a failing iframe kept its own terminal state"),
+        Err(reason) => {
+            eprintln!("FAIL: {reason}");
+            failed += 1;
+        }
+    }
     if failed > 0 {
         for line in &unexpected {
             eprintln!("unexpected skip: {line}");

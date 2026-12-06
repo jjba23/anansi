@@ -175,10 +175,9 @@ around `cef-probe --stop-only`, so it checks `NAVIGISTO_CEF` before CEF's
 libraries load and an unset variable prints a named skip instead of failing in
 the loader.  `maak cef-stop` is that entry point with its build; `maak cef` runs
 the adapter probe and the pipeline, or prints the same named skip when the
-variable is unset.  `maak ci` needs neither a browser nor a distribution, and
-its integration test checks the skip text.
+variable is unset.  `maak ci` needs neither a browser nor a distribution.
 
-What M0-06 did not settle, and what M0 still needs: the conformance suite has no
+What M0-06 did not settle, and what M0 still needs: the conformance suite had no
 `ChromiumDriver` (it cannot run inside libtest for the thread reason above), and
 there is no `view.command` that forwards input end to end.  The serve loop's event
 tick and `stop` arrived with M1-04, below.  The view-backend
@@ -194,3 +193,19 @@ on the serving loop's channel.  A navigate or reload is therefore accepted at
 once instead of waiting for its load, which is what lets M1-04's `stop` cancel a
 load while it is running.  The answer no longer carries the load's events; the
 clock does, and the protocol always permitted that shape.
+
+## Update 2026-12-06: the conformance suite has a Chromium driver
+
+The open item above is closed.  `engine-chromium-cef/tests/conformance.rs` is the
+`harness = false` binary the thread reason asks for: it hands
+`navigisto-conformance` a `ChromiumDriver`, and `maak conformance-chromium` runs
+it.  The suite crate stays engine-neutral -- an adapter adds a driver, not a case
+-- and the engine-free half already runs in `maak ci`.
+
+A runner without a distribution has no Chromium half, so that task fails with a
+sentence naming what is missing rather than skipping: a CI job must not be green
+without the engine.  A direct run of the test binary still prints the named skip
+described above.  The adapter's own failures found while adding the driver (a
+failed load ending in a misleading `finished`, a page's exception read as a
+timeout, a subframe's error read as the page's) are fixed in the adapter, not in
+this decision.

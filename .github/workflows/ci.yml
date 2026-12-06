@@ -14,8 +14,8 @@
 # They are separate jobs because they need different machines: the gate must
 # run anywhere, while the conformance job needs the pinned CEF distribution
 # (NAVIGISTO_CEF, or the standard cache ADR-041 names) and a display.  A
-# conformance run that cannot find a distribution prints the named skip of
-# README.org, Section 9 rather than passing quietly.
+# conformance run that cannot find a distribution fails with the named reason
+# rather than passing quietly, so this job cannot go green without the engine.
 
 name: ci
 

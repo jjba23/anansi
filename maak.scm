@@ -349,7 +349,8 @@ workflow runs it as its own job beside the gate.
 
 @env{NAVIGISTO_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset.
-Without either, the task fails with that sentence instead of skipping: this is the
+Without either, the task fails with a sentence naming what is missing instead of
+skipping: this is the
 task a CI job runs to prove the engine, and a green job that never started a browser
 would prove nothing.  @code{maak conformance} is the half that needs no browser at
 all, and a direct run of the test binary still prints its named skip (README.org,
