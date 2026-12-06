@@ -1560,6 +1560,36 @@
             #:got (buffer-visit-cursor buffer)
             #:name "and its place in the visit tree is the one it had"))))
 
+    (test "R restarts every pane showing a crashed buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (keymap (key-scheme 'emacs)))
+        (press session keymap "C-x 2")
+        (show-crash-page session "v1" "the renderer process crashed")
+        (let ((before (length (conversation-requests conversation))))
+          (press session keymap "R")
+          (let* ((requests (list-tail (conversation-requests conversation) before))
+                 (navigations (filter (lambda (request)
+                                        (equal? "navigate"
+                                                (assoc-ref (cdr request) "command")))
+                                      requests)))
+            (assert-equal #:expect '("v1" "v2")
+              #:got (map (lambda (request) (assoc-ref (cdr request) "view")) navigations)
+              #:name "the restart reaches both panes, not only the one that died")
+            (assert-length #:expect 2
+              #:got navigations
+              #:name "one navigation for each pane")
+            (for-each
+             (lambda (request)
+               (assert-equal #:expect %url
+                 #:got (assoc-ref (assoc-ref (cdr request) "arguments") "url")
+                 #:name "each pane goes back to the address the buffer kept"))
+             navigations)))
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state buffer)
+          #:name "and the buffer is loading the page again")))
+
     (test "R restarts a crashed start page by loading the start document again"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))

@@ -327,8 +327,11 @@ pub async fn run_windowed(
 /// transition: a load that starts and finishes inside one frame still tells the core it
 /// began, and the queue's bound limits a flood even without replacing those reports.
 ///
-/// The queue is bounded: if a session has more live reports than slots, the oldest is
-/// dropped, and losing one old fact is exactly what coalescing permits.
+/// The queue is bounded: if a session has more live reports than slots, the oldest
+/// non-crash report is dropped first.  A crash is the one report whose loss leaves a
+/// dead view with no page and no way to tell the user recovery exists, so unrelated
+/// chatter must not evict it; only when every slot already holds a crash does the
+/// oldest crash go.
 ///
 /// The outbox is drained into a bounded channel when the core has room.  A core that
 /// stops reading leaves the channel full and the outbox at its limit, not a growing
@@ -364,7 +367,12 @@ impl Outbox {
             self.queue.remove(index);
         }
         if self.queue.len() >= self.limit {
-            self.queue.pop_front();
+            let victim = self
+                .queue
+                .iter()
+                .position(|queued| queued.name != EventName::ViewCrashed)
+                .unwrap_or(0);
+            self.queue.remove(victim);
         }
         self.queue.push_back(event);
     }
@@ -1017,6 +1025,48 @@ mod tests {
             EventName::ViewCrashed,
             json!({ "view": view, "reason": reason }),
         )
+    }
+
+    #[test]
+    fn a_crash_survives_a_full_queue_of_unrelated_page_chatter() {
+        // The crash report is the feature's only delivery path: if a burst of titles
+        // from another view could push it out, the core would never show the crash
+        // page.  A full outbox makes room by dropping the oldest non-crash report.
+        let mut outbox = Outbox::new(4);
+        outbox.push(crash("view-a", "the renderer process was killed"));
+        for number in 0..10 {
+            outbox.push(title("view-b", number));
+        }
+        let reports = outbox.drain();
+        // Ten titles for one view coalesce to one, so the queue holds the crash and
+        // that newest title, not one report per title.
+        assert_eq!(reports.len(), 2);
+        assert!(
+            reports
+                .iter()
+                .any(|report| report.name == EventName::ViewCrashed
+                    && report.payload["view"] == json!("view-a")),
+            "the crash must still be queued: {reports:?}"
+        );
+        assert_eq!(
+            reports.last().expect("the newest report").payload["title"],
+            json!("title-9")
+        );
+    }
+
+    #[test]
+    fn only_a_queue_full_of_crashes_evicts_a_crash() {
+        // With every slot taken by a different view's crash there is no non-crash
+        // report to drop; the oldest crash is the one that goes, so the newest still
+        // fits and the bound holds.
+        let mut outbox = Outbox::new(2);
+        outbox.push(crash("view-a", "first"));
+        outbox.push(crash("view-b", "second"));
+        outbox.push(crash("view-c", "third"));
+        let reports = outbox.drain();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].payload["view"], json!("view-b"));
+        assert_eq!(reports[1].payload["view"], json!("view-c"));
     }
 
     #[test]

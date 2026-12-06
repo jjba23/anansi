@@ -264,11 +264,11 @@ the buffer's id, variables and visit cursor are untouched.  When the buffer was
 on the start page, whose =navigisto:start= is a name and not a document, =R=
 loads the start document again.  Every pane showing the buffer gets the crash
 page, because the page belongs to the buffer and not to the pane that happened to
-die.  A late title or load report from the dead document cannot replace the
+die.  A late title, URL or load report from the dead document cannot replace the
 page; only a new navigation does.  On a page that has not crashed, =R= refuses by
-name and points at =g=, because silently reloading a healthy page would hide
-which report the user was answering.  =g= on the crash page recovers it the same
-way =R= does, rather than reloading the crash document.
+name and points at =g= (reload), because silently reloading a healthy page would
+hide which report the user was answering.  =g= on the crash page recovers it the
+same way =R= does, rather than reloading the crash document.
 
 The live window routes these bindings through the compiled keymap (ADR-048), so
 =g= and =F5= reload the focused pane, =R= restarts it after a crash, and =C-g=

@@ -252,8 +252,9 @@ opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data U
 the engine will load, but the view is created when `show-start-page' is called:
 `make-session' holds the state, and the program with a connection is what tells
 the host about it.  It is filled with @code{open-url}, @code{reload},
-@code{stop}, @code{zoom}, @code{switch-engine}, @code{quit} and the three layout
-commands, and the next buffer id is at 2 because the start buffer is b1.
+@code{stop}, @code{restart}, @code{zoom}, @code{switch-engine}, @code{quit} and
+the three layout commands, and the next buffer id is at 2 because the start
+buffer is b1.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
@@ -383,9 +384,9 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{reload}, @code{stop}, @code{zoom}, @code{switch-engine}, @code{quit},
-@code{split-window-below}, @code{split-window-right} and @code{other-window} --
-and nothing else."
+@code{reload}, @code{stop}, @code{restart}, @code{zoom}, @code{switch-engine},
+@code{quit}, @code{split-window-below}, @code{split-window-right} and
+@code{other-window} -- and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -962,7 +963,8 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
     (unless (eq? (buffer-page buffer) 'crash)
       (refuse-command
        'restart
-       "the command restart has nothing to restart: the buffer ~s has not crashed"
+       (string-append "the command restart has nothing to restart: the buffer ~s "
+                      "has not crashed; reload (g) is for a page that is there")
        (buffer-id buffer)))
     (let ((url (buffer-url buffer)))
       (unless (and (string? url) (> (string-length url) 0))
@@ -987,6 +989,9 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
   (let* ((url (buffer-url buffer))
          (start? (equal? url (start-page-address)))
          (page-url (if start? (start-page-url) url)))
+    ;; The start page is the internal page whose address is not a document an
+    ;; engine can load; a future internal page with the same shape must extend
+    ;; this, or a crash on it would be recovered by navigating an unloadable name.
     (if start?
       (set-buffer-page! buffer 'start page-url)
       (set-buffer-page! buffer #f #f))

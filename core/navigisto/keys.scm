@@ -45,9 +45,10 @@
 ;; keymaps built by `define-key', not special cases: a scheme is what a user's
 ;; `key-scheme` setting picks, and a mode adds to it with the same `define-key` a
 ;; user would (Section 4.2: "modes compose in priority order").  The bindings are
-;; the commands the core actually has -- `open-url`, `reload`, `stop`, `quit`, the two
-;; splits and `other-window` -- because a keymap that bound a command nobody had
-;; defined would be a snapshot the host could route to a name the core would refuse.
+;; the commands the core actually has -- `open-url`, `reload`, `stop`, `restart`,
+;; `zoom`, `quit`, the two splits and `other-window` -- because a keymap that bound
+;; a command nobody had defined would be a snapshot the host could route to a name
+;; the core would refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).

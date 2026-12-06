@@ -165,9 +165,10 @@ Exit criteria:
    document instead of the unloadable =navigisto:start=, and =g= on a crash page
    takes the same recovery path.  It refuses by name a buffer that has not
    crashed (that is =g='s job), a session with no page and a window with no view.
-   The buffer's identity, address, variables and visit cursor survive, so M1-08's
-   tree will see the restart as an ordinary navigation; the engine's own
-   back/forward list is not the browser's history and is not consulted.
+   The buffer's identity, address, variables and its reserved visit cursor (still
+   =#f= until M1-08) are untouched, so M1-08's tree will see the restart as an
+   ordinary navigation; the engine's own back/forward list is not the browser's
+   history and is not consulted.
    =maak conformance-chromium= loads a page, SIGKILLs its renderer (the check
    reads the test process's own =/proc= descendants and kills the leaf
    renderers), asserts =ViewEvent::Crashed= with a reason naming the kill, then
@@ -177,7 +178,11 @@ Exit criteria:
    navigation as =about:blank= without a termination callback, so the check kills
    the process the browser is drawing instead.  The host pump test drives the
    same =ViewEvent::Crashed= through =MockEngine::crash= to the wire event, so the
-   engine-to-core join is covered below Chromium too.
+   engine-to-core join is covered below Chromium too.  No test runs Chromium
+   through the host and core end to end: the Chromium e2e proves the engine event
+   and the same view's fresh load, the pump test proves the wire mapping, and the
+   core's fake-host test proves the crash page and =R=; together they cover the
+   path, in three pieces rather than one.
 8. *M1-08 Visit tree v0.*  =core/navigisto/tree.scm= and =history.scm=: node
    records with parent links, a per-buffer cursor, branch creation on
    navigation, =C-x h= rendering the subtree through the chrome.  Done when a
