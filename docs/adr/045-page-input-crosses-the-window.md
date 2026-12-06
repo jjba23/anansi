@@ -169,6 +169,22 @@ control plane.
   the pane is drawn at the page surface's size; a scaled pane (a future DPI path)
   would have to divide by the scale in the window, and the one place to change is
   `pane_at`.
+- **The paths are tested on a display, not only through their helpers.**
+  `host/crates/chrome/tests/windowed.rs` starts a private Xvfb, opens the real window,
+  and injects XTest motion, button and wheel events into it. It reads the resulting
+  `input` lines through the host's callback: two panes show that entering the second
+  pane leaves the first, a Ctrl+Shift press in the left pane is released after the
+  pointer crosses into the right pane and still reaches the left view with its point
+  clamped into that pane, a plain click lands in the right pane, and Ctrl+wheel over
+  it arrives as one wheel notch with control held. The two rectangles then swap under
+  the stationary pointer, with the keyboard staying on the view that moved away; the
+  wheel-up must find the pane now under the pointer. A narrower pair then leaves the
+  pointer in a gap, which a following state closes under it: the wheel must still use
+  the remembered pointer place, not the focused pane. A wheel is notches and a trackpad
+  is points, so the smooth branch is covered by `scroll_event`'s unit table: Xvfb has
+  a wheel, not a trackpad, and no synthetic event can honestly claim to be one. A
+  machine without Xvfb or ImageMagick skips the whole proof with a named reason; one
+  without XTest still runs the resize proof and names the input half as skipped.
 
 ## What this does not decide
 

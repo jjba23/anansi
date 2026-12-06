@@ -170,8 +170,10 @@ pub(crate) fn connect_controllers(
     window.add_controller(keys);
 
     // Where the pointer is, and which view it is over: wheel events have no coordinates of
-    // their own, so the page the wheel turns is the page the pointer last entered.
-    let hovered: Rc<RefCell<Option<(ViewId, Point)>>> = Rc::new(RefCell::new(None));
+    // their own, so the page the wheel turns is the page under the pointer.  The frame's
+    // point is kept as well as the view, because a state can replace the panes while the
+    // pointer stands still; a wheel re-runs the hit test against the panes that exist now.
+    let hovered: Rc<RefCell<Option<Hover>>> = Rc::new(RefCell::new(None));
     {
         let motion = gtk::EventControllerMotion::new();
         let motion_panes = Rc::clone(panes);
@@ -182,10 +184,16 @@ pub(crate) fn connect_controllers(
             let mut over = over.borrow_mut();
             match pane_at(&motion_panes.borrow(), x, y) {
                 Some((view, point)) => {
-                    if over.as_ref().map(|(seen, _)| *seen) != Some(view) {
-                        if let Some((old, old_point)) = over.take() {
+                    let seen = over
+                        .as_ref()
+                        .and_then(|hover| hover.view)
+                        .map(|(view, _)| view);
+                    if seen != Some(view) {
+                        if let Some((old_view, old_point)) =
+                            over.as_mut().and_then(|hover| hover.view.take())
+                        {
                             motion_outbox.input(&PageInput::new(
-                                old,
+                                old_view,
                                 PageEvent::Pointer(
                                     PointerEvent::left(old_point).with_modifiers(modifiers),
                                 ),
@@ -202,16 +210,38 @@ pub(crate) fn connect_controllers(
                         view,
                         PageEvent::Pointer(PointerEvent::moved(point).with_modifiers(modifiers)),
                     ));
-                    *over = Some((view, point));
+                    *over = Some(Hover {
+                        view: Some((view, point)),
+                        frame_x: x,
+                        frame_y: y,
+                    });
                 }
                 None => {
-                    if let Some((old, old_point)) = over.take() {
+                    if let Some((old_view, old_point)) =
+                        over.as_mut().and_then(|hover| hover.view.take())
+                    {
                         motion_outbox.input(&PageInput::new(
-                            old,
+                            old_view,
                             PageEvent::Pointer(
                                 PointerEvent::left(old_point).with_modifiers(modifiers),
                             ),
                         ));
+                    }
+                    // The pointer is still on the page area, perhaps over a gap or
+                    // outside every pane while a state is between layouts: keep its
+                    // frame position so a wheel can be hit-tested when panes arrive.
+                    match over.as_mut() {
+                        Some(hover) => {
+                            hover.frame_x = x;
+                            hover.frame_y = y;
+                        }
+                        None => {
+                            *over = Some(Hover {
+                                view: None,
+                                frame_x: x,
+                                frame_y: y,
+                            });
+                        }
                     }
                 }
             }
@@ -219,10 +249,10 @@ pub(crate) fn connect_controllers(
         let outbox = Rc::clone(outbox);
         let over = Rc::clone(&hovered);
         motion.connect_leave(move |_controller| {
-            if let Some((old, old_point)) = over.borrow_mut().take() {
+            if let Some((view, point)) = over.borrow_mut().take().and_then(|hover| hover.view) {
                 outbox.input(&PageInput::new(
-                    old,
-                    PageEvent::Pointer(PointerEvent::left(old_point)),
+                    view,
+                    PageEvent::Pointer(PointerEvent::left(point)),
                 ));
             }
         });
@@ -280,35 +310,19 @@ pub(crate) fn connect_controllers(
         let over = Rc::clone(&hovered);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         scroll.connect_scroll(move |controller, dx, dy| {
-            let Some(view) = over
-                .borrow()
-                .as_ref()
-                .map(|(view, _)| *view)
-                .or_else(|| focused_view(&panes.borrow()))
-            else {
+            let hovered = over.borrow().to_owned();
+            let Some(view) = scroll_target(hovered, &panes.borrow()) else {
                 return gtk::glib::Propagation::Proceed;
             };
             // A wheel turns in notches and a trackpad in points: the contract has one
             // event of each shape, and the toolkit says which one it reported (ADR-045).
-            match controller.unit() {
-                gtk::gdk::ScrollUnit::Wheel => {
-                    let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-                    if dx != 0 || dy != 0 {
-                        let modifiers = page_modifiers(controller.current_event_state());
-                        outbox.input(&PageInput::new(
-                            view,
-                            PageEvent::Wheel(WheelEvent::new(dx, dy).with_modifiers(modifiers)),
-                        ));
-                    }
-                }
-                _ => {
-                    if dx != 0.0 || dy != 0.0 {
-                        outbox.input(&PageInput::new(
-                            view,
-                            PageEvent::Scroll(ScrollEvent::changed(dx, dy)),
-                        ));
-                    }
-                }
+            if let Some(event) = scroll_event(
+                controller.unit(),
+                dx,
+                dy,
+                page_modifiers(controller.current_event_state()),
+            ) {
+                outbox.input(&PageInput::new(view, event));
             }
             gtk::glib::Propagation::Stop
         });
@@ -333,6 +347,61 @@ fn quit_sequence(prefix: &Cell<bool>, character: Option<char>, control: bool) ->
 /// The pane the core says has the keyboard, if it has said one.
 fn focused_view(panes: &[Pane]) -> Option<ViewId> {
     panes.iter().find(|pane| pane.focused()).map(Pane::view)
+}
+
+/// What the pointer last entered: the view and point the page was told, plus the point in
+/// the page area it was at.
+///
+/// The frame point is the one a later state change has to be checked against: a view id
+/// can survive a layout change while the rectangle under the pointer belongs to another
+/// pane.
+#[derive(Clone, Copy, Debug)]
+struct Hover {
+    /// The view the pointer is in, with the point in that view's coordinates, or `None`
+    /// while it is on the page area but not over a pane (a gap between panes).
+    view: Option<(ViewId, Point)>,
+    /// The point in the page area's coordinates.  It survives a move into a gap: a
+    /// state that puts a pane there can then be hit-tested without another motion.
+    frame_x: f64,
+    frame_y: f64,
+}
+
+/// Which pane a wheel or trackpad gesture turns: the pane now under the pointer, or the
+/// focused pane when the pointer is outside every pane or has never entered one.
+///
+/// Wheel events carry no coordinates of their own, so the remembered frame point is
+/// checked against the panes as they are now.  A state can remove, move or swap panes
+/// under a stationary pointer; the event goes to the pane that is there at the wheel, not
+/// to a closed view or the view that happened to be there before (ADR-045).
+fn scroll_target(hovered: Option<Hover>, panes: &[Pane]) -> Option<ViewId> {
+    hovered
+        .and_then(|hover| pane_at(panes, hover.frame_x, hover.frame_y))
+        .map(|(view, _)| view)
+        .or_else(|| focused_view(panes))
+}
+
+/// Turn one toolkit scroll into the page's event, if it moved at all.
+///
+/// A wheel is reported in notches and a trackpad in points: the toolkit's
+/// [`ScrollUnit`](gtk::gdk::ScrollUnit) says which, and the contract keeps them as two
+/// shapes instead of making one pretend to be the other (ADR-045).  A zero delta is
+/// a scroll report that moved nothing, so it is not an event a page receives.
+fn scroll_event(
+    unit: gtk::gdk::ScrollUnit,
+    delta_x: f64,
+    delta_y: f64,
+    modifiers: Modifiers,
+) -> Option<PageEvent> {
+    match unit {
+        gtk::gdk::ScrollUnit::Wheel => {
+            let (delta_x, delta_y) = (delta_x.round() as i32, delta_y.round() as i32);
+            (delta_x != 0 || delta_y != 0).then(|| {
+                PageEvent::Wheel(WheelEvent::new(delta_x, delta_y).with_modifiers(modifiers))
+            })
+        }
+        _ => (delta_x != 0.0 || delta_y != 0.0)
+            .then(|| PageEvent::Scroll(ScrollEvent::changed(delta_x, delta_y))),
+    }
 }
 
 /// The pane at `(x, y)` in the page area, and that point in the view's own coordinates.
@@ -601,11 +670,13 @@ mod tests {
     use std::cell::Cell;
 
     use gtk4::gdk;
-    use navigisto_view::{Modifiers, Point, PointerButton, Rect, Size, ViewId};
+    use navigisto_view::{
+        Modifiers, Point, PointerButton, Rect, ScrollEvent, Size, ViewId, WheelEvent,
+    };
 
     use super::{
-        held_index, key_pressed, key_target, page_key, page_modifiers, page_text, pane_at,
-        pane_point, pointer_button, quit_sequence,
+        Hover, held_index, key_pressed, key_target, page_key, page_modifiers, page_text, pane_at,
+        pane_point, pointer_button, quit_sequence, scroll_event, scroll_target,
     };
     use crate::page_input::PageEvent;
     use crate::window::Pane;
@@ -617,6 +688,100 @@ mod tests {
             Rect::new(x, y, Size::new(width, height)),
             true,
         )
+    }
+
+    #[test]
+    fn a_wheel_is_notches_and_a_trackpad_is_points() {
+        use gtk4::gdk::ScrollUnit;
+
+        let control = Modifiers::new().with_control();
+        assert_eq!(
+            scroll_event(ScrollUnit::Wheel, 1.4, -2.6, control),
+            Some(PageEvent::Wheel(
+                WheelEvent::new(1, -3).with_modifiers(control)
+            )),
+            "a wheel's notches are rounded and keep the modifiers that were held"
+        );
+        assert_eq!(
+            scroll_event(ScrollUnit::Wheel, 0.2, -0.2, Modifiers::NONE),
+            None,
+            "a wheel report that moved less than a notch moved nothing"
+        );
+        assert_eq!(
+            scroll_event(ScrollUnit::Surface, 12.5, -40.25, control),
+            Some(PageEvent::Scroll(ScrollEvent::changed(12.5, -40.25))),
+            "a trackpad's points stay fractional, and its contract has no modifiers"
+        );
+        assert_eq!(
+            scroll_event(ScrollUnit::Surface, 0.0, 0.0, control),
+            None,
+            "a trackpad report that moved no points is not an event"
+        );
+    }
+
+    #[test]
+    fn a_wheel_is_hit_tested_against_the_panes_that_exist_now() {
+        let focused = Pane::new(ViewId::new(1), Rect::new(0, 0, Size::new(640, 800)), true);
+        let other = Pane::new(
+            ViewId::new(2),
+            Rect::new(640, 0, Size::new(640, 800)),
+            false,
+        );
+        let hover = |view, x, y| Hover {
+            view: (view != 0).then(|| (ViewId::new(view), Point::new(10, 10))),
+            frame_x: x,
+            frame_y: y,
+        };
+        assert_eq!(
+            scroll_target(Some(hover(2, 700.0, 100.0)), &[focused, other]),
+            Some(ViewId::new(2)),
+            "the pane under the pointer wins over the one with the keyboard"
+        );
+        assert_eq!(
+            scroll_target(None, &[focused, other]),
+            Some(ViewId::new(1)),
+            "outside every pane the focused page still scrolls"
+        );
+        assert_eq!(
+            scroll_target(Some(hover(2, 700.0, 100.0)), &[focused]),
+            Some(ViewId::new(1)),
+            "a hover over a pane that has gone away falls back to the focused page"
+        );
+
+        // The same views with their rectangles swapped: the remembered view 2 still
+        // exists, but the pointer at (700, 100) is now over view 1, which must get the
+        // wheel even though view 2 has the keyboard.
+        let moved = [
+            Pane::new(
+                ViewId::new(1),
+                Rect::new(640, 0, Size::new(640, 800)),
+                false,
+            ),
+            Pane::new(ViewId::new(2), Rect::new(0, 0, Size::new(640, 800)), true),
+        ];
+        assert_eq!(
+            scroll_target(Some(hover(2, 700.0, 100.0)), &moved),
+            Some(ViewId::new(1)),
+            "a pane that moved out from under the pointer does not keep the wheel"
+        );
+
+        // The pointer stood in a gap between panes (no hovered view), then a state
+        // widened view 1 under it while view 2 kept the keyboard: the remembered frame
+        // point, not the focus fallback, decides the wheel.
+        let gap_resolved = [
+            Pane::new(ViewId::new(1), Rect::new(0, 0, Size::new(640, 800)), false),
+            Pane::new(ViewId::new(2), Rect::new(640, 0, Size::new(640, 800)), true),
+        ];
+        assert_eq!(
+            scroll_target(Some(hover(0, 600.0, 100.0)), &gap_resolved),
+            Some(ViewId::new(1)),
+            "a pointer in a gap keeps its place when the layout changes under it"
+        );
+        assert_eq!(
+            scroll_target(None, &[other]),
+            None,
+            "with no focused pane there is no page to scroll"
+        );
     }
 
     #[test]

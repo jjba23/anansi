@@ -48,6 +48,13 @@ gtk4 = { version = "0.11", features = ["v4_18"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+# `tests/windowed.rs` drives the real window's controllers with XTest.  Loading the
+# libraries at run time keeps them a test-only, display-only dependency: a build without
+# X11 (and a headless gate) still builds this crate, and the input half alone skips with
+# a named reason when XTest is absent.
+[dev-dependencies]
+libloading = "0.9"
+
 # The window process (ADR-043): GTK on its own main thread, in its own process, fed
 # the state the host composes.  The host starts the binary beside itself; nothing in
 # this crate starts it.
@@ -64,12 +71,13 @@ name = "native"
 path = "tests/native.rs"
 harness = false
 
-# The windowed resize race: a private Xvfb, the real `navigisto-window` process, and
-# the pixels it drew, so the page's header check is proved where a person would see
-# it and not only in the page surface's own tests.  A binary of its own for the same
-# reason as `native`: the display and the process tree are the test's subject.  It
-# skips with a named reason where `Xvfb` or ImageMagick is missing.  See
-# `tests/windowed.rs`.
+# The windowed proof: a private Xvfb, the real `navigisto-window` process, the pixels
+# it drew and the input lines it wrote.  The resize race, two-pane pointer movement,
+# a modifier-click whose release crosses panes, and wheel modifiers are proved where
+# a person would use them, not only in the helpers' own tests.  A binary of its own
+# for the same reason as `native`: the display and the process tree are the test's
+# subject.  It skips with a named reason where `Xvfb` or ImageMagick is missing; the
+# input half alone skips where XTest is absent.  See `tests/windowed.rs`.
 [[test]]
 name = "windowed"
 path = "tests/windowed.rs"

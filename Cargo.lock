@@ -1229,6 +1229,7 @@ name = "navigisto-chrome"
 version = "0.2.0"
 dependencies = [
  "gtk4",
+ "libloading",
  "navigisto-view",
  "serde",
  "serde_json",

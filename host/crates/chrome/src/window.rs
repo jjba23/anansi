@@ -870,13 +870,14 @@ mod tests {
     //! The window's values, without a display: what a state means, when it differs, what
     //! crosses the pipe, and what the reader keeps.
     //!
-    //! The drawing itself needs GTK and a frame, and is checked where a display exists (a
-    //! run of `maak window`, the screenshot that run leaves, and `tests/windowed.rs`, which
-    //! drives a real window through the resize race and reads its pixels); what is asserted
-    //! here is the part a test can hold still -- a pane keeps the view and rectangle the
-    //! core stated, two window states differ exactly when the chrome or a pane differs, a
-    //! state comes back from the wire as the state that was sent, and the reader leaves
-    //! the newest state and then the end.
+    //! The drawing and input paths need GTK and a frame, and are checked where a display
+    //! exists (a run of `maak window`, the screenshot that run leaves, and
+    //! `tests/windowed.rs`, which drives a real window through the resize race and the
+    //! pointer, click and wheel controllers, reading its pixels and its input lines); what
+    //! is asserted here is the part a test can hold still -- a pane keeps the view and
+    //! rectangle the core stated, two window states differ exactly when the chrome or a
+    //! pane differs, a state comes back from the wire as the state that was sent, and the
+    //! reader leaves the newest state and then the end.
 
     use std::path::PathBuf;
 

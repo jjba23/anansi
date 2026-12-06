@@ -7,12 +7,14 @@
 //! display: a state names one frame, the page holds a newer one, and the reader skips
 //! it.  Neither of them proves the *window* does that -- that the state crosses the
 //! pipe, the window reads the page at the moment a resize published over it, and the
-//! pane keeps the picture it had instead of drawing another frame's rows.
+//! pane keeps the picture it had instead of drawing another frame's rows.  The input
+//! controllers have the same gap: their helpers are unit-tested, but no test drives the
+//! real GTK event path they are connected to.
 //!
-//! This binary is that proof.  It opens the real `navigisto-window` program through the
+//! This binary is both proofs.  It opens the real `navigisto-window` program through the
 //! host's own [`ChromeWindow`] handle, writes real page files into the surface the host
-//! created, and sends real state lines over the pipe.  Then it reads the window's
-//! pixels off the display and asserts what a person would see:
+//! created, and sends real state lines over the pipe.  It reads the window's pixels off
+//! the display and asserts what a person would see:
 //!
 //! 1. frame 1 (200 by 100, red) is imported and drawn in a 200 by 100 pane;
 //! 2. the host paints frame 2 (400 by 50, blue) and then frame 3 (400 by 50, green)
@@ -23,6 +25,17 @@
 //!    scaled into the new 400 by 50 rectangle -- green would be the other picture's
 //!    rows, which is the bug ADR-046 closes;
 //! 4. the state that names frame 3 then arrives and the pane draws green.
+//!
+//! Then it shows two panes and drives the window's controllers with XTest events on the
+//! private display: a pointer enters the left pane, Ctrl+Shift-click presses there, the
+//! pointer moves into the right pane and releases (the release must stay with the left
+//! pane and be clamped into it), a plain click lands in the right pane, and Ctrl+wheel
+//! over it reaches that pane.  Finally the two rectangles swap under the stationary
+//! pointer: a wheel-up must follow the pane now under it, not the view it last entered
+//! or the one with the keyboard.  A final gap between narrower panes is then closed
+//! under the pointer, so the wheel must remember the pointer's place while it is over
+//! no pane.  Every event is read from the host's own `on_input` callback, so the
+//! assertion is about the lines the window actually wrote.
 //!
 //! # Why this has its own `main` (`harness = false`)
 //!
@@ -38,26 +51,35 @@
 //!
 //! # Skipping, never passing silently
 //!
-//! A machine with no `Xvfb` or no ImageMagick cannot run this proof, and this run says
-//! so by name and exits successfully, as README.org Section 9 asks.  A display that
-//! starts but a window that does not is a failure: that is the code, not the machine.
-//! The parent also keeps the child's stderr and fails on the window's own
+//! A machine with no `Xvfb` or ImageMagick cannot run either half; a machine without
+//! XTest still runs the resize proof and is told that only the input half is skipped.
+//! Each says so by name and exits successfully, as README.org Section 9 asks.  A display
+//! that starts but a window that does not is a failure: that is the code, not the
+//! machine.  The parent also keeps the child's stderr and fails on the window's own
 //! `navigisto: ...` error line: a page read that *errors* instead of skipping keeps the
 //! old picture too, so the pixels alone could not tell that regression from the skip
 //! this test is about.  The child says nothing on success; the parent prints the verdict
 //! only after that check, so a passing line never precedes a failure.
 
 use std::env;
+use std::ffi::{CString, c_char, c_int, c_uchar, c_uint, c_ulong, c_void};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Output, Stdio};
+use std::ptr;
+use std::sync::mpsc::{self, Receiver};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use libloading::Library;
 use navigisto_chrome::window::WINDOW_TITLE;
-use navigisto_chrome::{ChromeState, ChromeWindow, PageFrame, Pane, WindowState};
-use navigisto_view::{FrameSerial, LoadState, Rect, Size, ViewId};
+use navigisto_chrome::{
+    ChromeState, ChromeWindow, PageEvent, PageFrame, PageInput, Pane, WindowState,
+};
+use navigisto_view::{
+    FrameSerial, LoadState, Modifiers, Point, PointerAction, PointerButton, Rect, Size, ViewId,
+};
 
 /// The variable that tells a re-run of this binary that it is the window's host.
 const CHILD_MARKER: &str = "NAVIGISTO_WINDOWED_TEST_CHILD";
@@ -65,8 +87,17 @@ const CHILD_MARKER: &str = "NAVIGISTO_WINDOWED_TEST_CHILD";
 /// The argument that matches [`CHILD_MARKER`], so a person reading `ps` sees why.
 const CHILD_ARGUMENT: &str = "--windowed-child";
 
+/// Whether the child should drive the input controllers (the parent's XTest probe).
+///
+/// The resize proof runs whether or not XTest is available; only the input half is
+/// skipped on a machine without it.
+const INPUT_MARKER: &str = "NAVISTO_WINDOWED_TEST_INPUT";
+
 /// The only view this test paints.
 const VIEW: ViewId = ViewId::new(1);
+
+/// The second view the input proof paints beside it.
+const SECOND_VIEW: ViewId = ViewId::new(2);
 
 /// Frame 1: the picture the pane has before the resize.
 const FIRST: PageFrame = PageFrame::new(FrameSerial::new(1), Size::new(200, 100));
@@ -77,11 +108,52 @@ const SECOND: PageFrame = PageFrame::new(FrameSerial::new(2), Size::new(400, 50)
 /// Frame 3: the frame the resize published over frame 2, at the same byte count.
 const THIRD: PageFrame = PageFrame::new(FrameSerial::new(3), Size::new(400, 50));
 
+/// Frame 4: the right pane's picture in the input proof.
+const RIGHT_FRAME: PageFrame = PageFrame::new(FrameSerial::new(4), Size::new(640, 800));
+
 /// The pane before the resize.
 const FIRST_RECT: Rect = Rect::new(0, 0, Size::new(200, 100));
 
 /// The pane after it.
 const RESIZED_RECT: Rect = Rect::new(0, 0, Size::new(400, 50));
+
+/// The left pane in the input proof: view 1, with the keyboard.
+const LEFT_RECT: Rect = Rect::new(0, 0, Size::new(640, 800));
+
+/// The right pane: view 2, without it.
+const RIGHT_RECT: Rect = Rect::new(640, 0, Size::new(640, 800));
+
+/// The gap proof's narrower left pane.
+const GAP_LEFT_RECT: Rect = Rect::new(0, 0, Size::new(580, 800));
+
+/// The gap proof's right pane, with 40 points of background between them.
+const GAP_RIGHT_RECT: Rect = Rect::new(620, 0, Size::new(660, 800));
+
+/// How long the window may be quiet before the input lines it wrote are taken as all
+/// of them.
+///
+/// The controller writes each line through a flushed pipe as it sees the event; the
+/// quiet period is the margin for the last one still crossing it, not a deadline for
+/// the X server to answer.
+const INPUT_QUIET: Duration = Duration::from_millis(300);
+
+/// The longest the input proof will read a window that never stops writing.
+const INPUT_PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long the toolkit is given to react to one XTest event before the next one.
+///
+/// The events are delivered by the private X server, so this is a scheduling bound and
+/// not a frame budget; 120 ms is long enough for a loaded machine and still keeps the
+/// whole input proof under two seconds.
+const INPUT_SETTLE: Duration = Duration::from_millis(120);
+
+/// The keysyms for the two modifiers the modifier-click proof holds.
+const XK_CONTROL_L: c_ulong = 0xffe3;
+const XK_SHIFT_L: c_ulong = 0xffe1;
+
+/// The private display's size: the window is 1280 by 800, so this is outside it.
+const OUTSIDE_X: c_int = 1350;
+const OUTSIDE_Y: c_int = 950;
 
 /// How long a state may take to become a picture.
 ///
@@ -116,8 +188,8 @@ fn main() -> ExitCode {
 fn parent() -> ExitCode {
     if !screenshot_tools_are_present() {
         println!(
-            "windowed resize race skipped: ImageMagick's `import` and `convert` are \
-             not on PATH, so the window's pixels cannot be read"
+            "windowed resize race and input paths skipped: ImageMagick's `import` and \
+             `convert` are not on PATH, so the window's pixels cannot be read"
         );
         return ExitCode::SUCCESS;
     }
@@ -125,35 +197,40 @@ fn parent() -> ExitCode {
         Ok(Some(display)) => display,
         Ok(None) => {
             println!(
-                "windowed resize race skipped: `Xvfb` is not on PATH and this test \
-                 owns its display so the window's position is known"
+                "windowed resize race and input paths skipped: `Xvfb` is not on PATH and \
+                 this test owns its display so the window's position is known"
             );
             return ExitCode::SUCCESS;
         }
         Err(problem) => {
-            eprintln!("windowed resize race: {problem}");
+            eprintln!("windowed: {problem}");
             return ExitCode::FAILURE;
         }
     };
+    // The input proof needs the XTest extension, not only the libraries: ask the private
+    // display before telling the child to drive anything.  The resize proof runs either
+    // way, so a checkout without XTest still checks the pixels.
+    let inputs = XTest::open(Some(display.name())).is_ok();
     // The path is found before anything is staged: a failure here must not leave the
     // hard link behind.
     let current = match env::current_exe() {
         Ok(current) => current,
         Err(error) => {
-            eprintln!("windowed resize race: this binary cannot find itself: {error}");
+            eprintln!("windowed: this binary cannot find itself: {error}");
             return ExitCode::FAILURE;
         }
     };
     let staged = match stage_window_program() {
         Ok(staged) => staged,
         Err(problem) => {
-            eprintln!("windowed resize race: {problem}");
+            eprintln!("windowed: {problem}");
             return ExitCode::FAILURE;
         }
     };
     let child = Command::new(current)
         .arg(CHILD_ARGUMENT)
         .env(CHILD_MARKER, "1")
+        .env(INPUT_MARKER, if inputs { "1" } else { "0" })
         .env("DISPLAY", display.name())
         .env("GDK_BACKEND", "x11")
         .env("WAYLAND_DISPLAY", "")
@@ -164,7 +241,7 @@ fn parent() -> ExitCode {
         Ok(child) => child.wait_with_output(),
         Err(error) => {
             let _ = fs::remove_file(&staged);
-            eprintln!("windowed resize race: the window's host could not be started: {error}");
+            eprintln!("windowed: the window's host could not be started: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -172,7 +249,7 @@ fn parent() -> ExitCode {
     let output = match output {
         Ok(output) => output,
         Err(error) => {
-            eprintln!("windowed resize race: the window's host could not be waited for: {error}");
+            eprintln!("windowed: the window's host could not be waited for: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -187,19 +264,24 @@ fn parent() -> ExitCode {
         .collect();
     if !reported.is_empty() {
         eprintln!(
-            "windowed resize race: the window reported a failure:\n{}",
+            "windowed: the window reported a failure:\n{}",
             reported.join("\n")
         );
         return ExitCode::FAILURE;
     }
     if output.status.success() {
         println!("windowed resize race: ok");
+        if inputs {
+            println!("windowed input paths: ok");
+        } else {
+            println!(
+                "windowed input paths skipped: XTest is not available on the private \
+                 display, so the window's controllers cannot be driven"
+            );
+        }
         ExitCode::SUCCESS
     } else {
-        eprintln!(
-            "windowed resize race: the window's host ended {}",
-            output.status
-        );
+        eprintln!("windowed: the window's host ended {}", output.status);
         ExitCode::FAILURE
     }
 }
@@ -212,7 +294,7 @@ fn child() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
-            eprintln!("windowed resize race: {problem}");
+            eprintln!("windowed: {problem}");
             ExitCode::FAILURE
         }
     }
@@ -223,8 +305,17 @@ fn run() -> Result<(), String> {
     let root = TempRoot::create()?;
     // The host's handle starts the real `navigisto-window` beside this binary, waits
     // for its `ready`, and gives the pages and the state pipe the host actually uses.
-    let window = ChromeWindow::open(root.path(), || {}, |_| {})
-        .map_err(|error| format!("the window did not open: {error}"))?;
+    // Its input callback is the host's side of the pipe: every line the window writes
+    // is put on the channel the input proof reads, in the order the window saw them.
+    let (input_tx, inputs) = mpsc::channel();
+    let window = ChromeWindow::open(
+        root.path(),
+        || {},
+        move |input| {
+            let _ = input_tx.send(input);
+        },
+    )
+    .map_err(|error| format!("the window did not open: {error}"))?;
     let pages = window.pages();
     let screen = Screen::new(root.path());
 
@@ -282,7 +373,397 @@ fn run() -> Result<(), String> {
         return Err(format!("frame 3 did not arrive: {arrived:?}"));
     }
 
+    // 5. Two panes on the same window, then real X11 input through its controllers.
+    //    A machine without XTest still gets the resize proof above; the input half is
+    //    the only part it cannot run.
+    if env::var_os(INPUT_MARKER).is_some_and(|value| value.to_str() == Some("1")) {
+        pages
+            .store(SECOND_VIEW.get(), RIGHT_FRAME, &solid(0, 0, 255, 640, 800))
+            .map_err(|error| format!("the right pane's page could not be written: {error}"))?;
+        exercise_input(&window, &inputs, &screen)?;
+    }
+
     Ok(())
+}
+
+/// Show two panes and drive the window's pointer, click and wheel controllers with
+/// real XTest events on the private display.
+///
+/// The pointer starts outside the window, so the first move into the left pane is the
+/// one which enters it.  The pressed button is released after the pointer has crossed
+/// into the right pane: the release must go back to the view that received the press,
+/// clamped into that pane, while the hovered view is the other one.  The plain click
+/// and the Ctrl+wheel that follow land in the right pane.  The rectangles then swap
+/// while the pointer stands still, and later a gap closes under it: a handler which
+/// trusted the remembered view, forgot the pointer's place, or fell back to focus would
+/// send one of those wheels to the wrong pane.
+fn exercise_input(
+    window: &ChromeWindow,
+    inputs: &Receiver<PageInput>,
+    screen: &Screen,
+) -> Result<(), String> {
+    let input = XTest::open(None)?;
+    // Nothing is over a pane yet, and the window is the only client on the display.
+    input.motion(OUTSIDE_X, OUTSIDE_Y)?;
+
+    window.show(two_panes(THIRD));
+    wait_for(screen, 100, 400, "the left pane's green", Pixel::is_green)?;
+    wait_for(screen, 800, 400, "the right pane's blue", Pixel::is_blue)?;
+
+    // Enter the left pane, hold Ctrl+Shift, and press there.
+    input.motion(100, 100)?;
+    input.motion(120, 110)?;
+    input.key(XK_CONTROL_L, true)?;
+    input.key(XK_SHIFT_L, true)?;
+    input.button(1, true)?;
+
+    // Drag into the right pane and release: the left pane must still get the release.
+    input.motion(800, 100)?;
+    input.button(1, false)?;
+    input.key(XK_SHIFT_L, false)?;
+    input.key(XK_CONTROL_L, false)?;
+
+    // A plain click in the right pane, then Ctrl+wheel over it.
+    input.button(1, true)?;
+    input.button(1, false)?;
+    input.key(XK_CONTROL_L, true)?;
+    input.button(5, true)?;
+    input.button(5, false)?;
+    input.key(XK_CONTROL_L, false)?;
+
+    // Keep both views but swap their rectangles under the same stationary pointer.
+    // View 2 still exists, and still has the keyboard, but it is no longer under
+    // (800, 100); the wheel must follow the geometry, not the remembered view or the
+    // focused one.  A wheel-up notch keeps this event distinct from the down notches
+    // above without adding a key press that could move the hover.
+    window.show(swapped_panes(THIRD));
+    wait_for(
+        screen,
+        800,
+        400,
+        "view 1's green on the right",
+        Pixel::is_green,
+    )?;
+    wait_for(
+        screen,
+        100,
+        400,
+        "view 2's blue on the left",
+        Pixel::is_blue,
+    )?;
+    input.button(4, true)?;
+    input.button(4, false)?;
+
+    // Now stand the pointer in a gap between the panes, then widen view 1 under it while
+    // view 2 keeps the keyboard.  The gap cleared the hovered view but not the pointer's
+    // place, so the wheel must still find view 1; a handler which dropped the position,
+    // or which fell back to focus, would send it to view 2.
+    window.show(gap_panes(THIRD));
+    wait_for(screen, 100, 400, "the gap's left green", Pixel::is_green)?;
+    wait_for(screen, 900, 400, "the gap's right blue", Pixel::is_blue)?;
+    wait_for(
+        screen,
+        600,
+        400,
+        "the gap's background",
+        Pixel::is_background,
+    )?;
+    input.motion(600, 100)?;
+    window.show(gap_resolved_panes(THIRD));
+    wait_for(
+        screen,
+        300,
+        400,
+        "view 1 under the old gap",
+        Pixel::is_green,
+    )?;
+    wait_for(screen, 900, 400, "view 2 beside it", Pixel::is_blue)?;
+    input.button(4, true)?;
+    input.button(4, false)?;
+
+    // Leaving the window must tell the pane it left; the pointer's exit is one more
+    // way the page learns its hover ended.  It is in no pane here, so it has nothing
+    // left to tell.
+    input.motion(OUTSIDE_X, OUTSIDE_Y)?;
+
+    let events = collect(inputs, INPUT_QUIET)?;
+    prove_input(&events)
+}
+
+/// Assert the lines the window actually wrote, in the order it saw them.
+fn prove_input(events: &[PageInput]) -> Result<(), String> {
+    let both = Modifiers::new().with_control().with_shift();
+
+    let entered = find(
+        events,
+        0,
+        "the pointer entering view 1 at (100, 100)",
+        |input| {
+            input.view() == VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Entered
+                            && event.position == Point::new(100, 100)
+                            && event.modifiers == Modifiers::NONE
+                )
+        },
+    )?;
+    let pressed = find(
+        events,
+        entered + 1,
+        "view 1 pressed at (120, 110) with Ctrl+Shift",
+        |input| {
+            input.view() == VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Pressed
+                            && event.position == Point::new(120, 110)
+                            && event.button == Some(PointerButton::Primary)
+                            && event.modifiers == both
+                )
+        },
+    )?;
+    let left = find(
+        events,
+        pressed + 1,
+        "view 1 left as the pointer crossed into view 2",
+        |input| {
+            input.view() == VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Left
+                            && event.position == Point::new(120, 110)
+                            && event.modifiers == both
+                )
+        },
+    )?;
+    let entered_right = find(
+        events,
+        left + 1,
+        "the pointer entering view 2 at (160, 100)",
+        |input| {
+            input.view() == SECOND_VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Entered
+                            && event.position == Point::new(160, 100)
+                            && event.modifiers == both
+                )
+        },
+    )?;
+    let released = find(
+        events,
+        entered_right + 1,
+        "view 1's release clamped to its own last pixel",
+        |input| {
+            input.view() == VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Released
+                            && event.position == Point::new(639, 100)
+                            && event.button == Some(PointerButton::Primary)
+                            && event.modifiers == both
+                )
+        },
+    )?;
+    let pressed_right = find(
+        events,
+        released + 1,
+        "view 2 pressed at (160, 100) with no modifiers",
+        |input| {
+            input.view() == SECOND_VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Pressed
+                            && event.position == Point::new(160, 100)
+                            && event.button == Some(PointerButton::Primary)
+                            && event.modifiers == Modifiers::NONE
+                )
+        },
+    )?;
+    let released_right = find(
+        events,
+        pressed_right + 1,
+        "view 2 released at (160, 100)",
+        |input| {
+            input.view() == SECOND_VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Released
+                            && event.position == Point::new(160, 100)
+                            && event.button == Some(PointerButton::Primary)
+                            && event.modifiers == Modifiers::NONE
+                )
+        },
+    )?;
+    let wheel = find(
+        events,
+        released_right + 1,
+        "view 2's Ctrl+wheel notch down",
+        |input| {
+            input.view() == SECOND_VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Wheel(event)
+                        if event.delta_x == 0
+                            && event.delta_y == 1
+                            && event.modifiers.control
+                            && !event.modifiers.shift
+                )
+        },
+    )?;
+    let moved = find(
+        events,
+        wheel + 1,
+        "view 1's wheel up after the panes swapped under the pointer",
+        |input| {
+            input.view() == VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Wheel(event)
+                        if event.delta_x == 0
+                            && event.delta_y == -1
+                            && event.modifiers == Modifiers::NONE
+                )
+        },
+    )?;
+    let left_right = find(
+        events,
+        moved + 1,
+        "view 2 left when the pointer moved into the gap",
+        |input| {
+            input.view() == SECOND_VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Pointer(event)
+                        if event.action == PointerAction::Left
+                            && event.position == Point::new(160, 100)
+                            && event.modifiers == Modifiers::NONE
+                )
+        },
+    )?;
+    let _gap = find(
+        events,
+        left_right + 1,
+        "view 1's wheel after the gap closed under the pointer",
+        |input| {
+            input.view() == VIEW
+                && matches!(
+                    input.event(),
+                    PageEvent::Wheel(event)
+                        if event.delta_x == 0
+                            && event.delta_y == -1
+                            && event.modifiers == Modifiers::NONE
+                )
+        },
+    )?;
+
+    // A routing bug which addressed an event to both panes would still satisfy every
+    // `find` above, so each pane's gesture events are counted exactly.  `Moved` is
+    // excluded because the toolkit may coalesce motion and its count is not a routing
+    // claim; entered, pressed, released and left are one gesture each.  The cross-pane
+    // drag leaves view 1; view 2 is left once, when the pointer moves into the gap.
+    for view in [VIEW, SECOND_VIEW] {
+        for action in [
+            PointerAction::Entered,
+            PointerAction::Pressed,
+            PointerAction::Released,
+        ] {
+            let count = pointer_count(events, action, view);
+            if count != 1 {
+                return Err(format!(
+                    "view {} should have one {:?} pointer event, got {count}: {events:#?}",
+                    view.get(),
+                    action
+                ));
+            }
+        }
+    }
+    for view in [VIEW, SECOND_VIEW] {
+        let count = pointer_count(events, PointerAction::Left, view);
+        if count != 1 {
+            return Err(format!(
+                "view {} should have one left pointer event, got {count}: {events:#?}",
+                view.get()
+            ));
+        }
+    }
+
+    let wheels = events
+        .iter()
+        .filter(|input| matches!(input.event(), PageEvent::Wheel(_)))
+        .count();
+    if wheels != 3 {
+        return Err(format!(
+            "three wheel notches should be three wheel events, got {wheels}: {events:#?}"
+        ));
+    }
+    if events
+        .iter()
+        .any(|input| matches!(input.event(), PageEvent::Scroll(_)))
+    {
+        return Err(format!(
+            "an X11 wheel is notches, so it must not arrive as a trackpad gesture: {events:#?}"
+        ));
+    }
+    Ok(())
+}
+
+/// How many `action` pointer events the window wrote for `view`.
+fn pointer_count(events: &[PageInput], action: PointerAction, view: ViewId) -> usize {
+    events
+        .iter()
+        .filter(|input| {
+            input.view() == view
+                && matches!(input.event(), PageEvent::Pointer(event) if event.action == action)
+        })
+        .count()
+}
+
+/// Find the first event at or after `from` which `wanted` accepts.
+fn find(
+    events: &[PageInput],
+    from: usize,
+    wanted: &str,
+    predicate: impl Fn(&PageInput) -> bool,
+) -> Result<usize, String> {
+    events
+        .iter()
+        .enumerate()
+        .skip(from)
+        .find_map(|(index, input)| predicate(input).then_some(index))
+        .ok_or_else(|| format!("the window never wrote {wanted}; it wrote: {events:#?}"))
+}
+
+/// Read the input lines until the window has been quiet for one patience period.
+fn collect(inputs: &Receiver<PageInput>, patience: Duration) -> Result<Vec<PageInput>, String> {
+    let mut events = Vec::new();
+    let deadline = Instant::now() + INPUT_PATIENCE;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "the window kept writing input for more than {INPUT_PATIENCE:?}: {events:#?}"
+            ));
+        }
+        match inputs.recv_timeout(patience) {
+            Ok(input) => events.push(input),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(events),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return if events.is_empty() {
+                    Err("the window closed before writing any input".to_owned())
+                } else {
+                    Ok(events)
+                };
+            }
+        }
+    }
 }
 
 /// A window state with one focused pane showing `frame` at `rect`.
@@ -294,6 +775,69 @@ fn state(frame: PageFrame, rect: Rect) -> WindowState {
             LoadState::Finished,
         ),
         vec![Pane::new(VIEW, rect, true).showing(Some(frame))],
+    )
+}
+
+/// The input proof's frame: view 1 on the left with the keyboard, view 2 on the right.
+fn two_panes(left: PageFrame) -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the input paths",
+            LoadState::Finished,
+        ),
+        vec![
+            Pane::new(VIEW, LEFT_RECT, true).showing(Some(left)),
+            Pane::new(SECOND_VIEW, RIGHT_RECT, false).showing(Some(RIGHT_FRAME)),
+        ],
+    )
+}
+
+/// Two panes with a gap between them, view 1 focused.
+fn gap_panes(left: PageFrame) -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the input paths",
+            LoadState::Finished,
+        ),
+        vec![
+            Pane::new(VIEW, GAP_LEFT_RECT, true).showing(Some(left)),
+            Pane::new(SECOND_VIEW, GAP_RIGHT_RECT, false).showing(Some(RIGHT_FRAME)),
+        ],
+    )
+}
+
+/// The gap filled by widening view 1, with view 2 taking the keyboard.
+fn gap_resolved_panes(left: PageFrame) -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the input paths",
+            LoadState::Finished,
+        ),
+        vec![
+            Pane::new(VIEW, LEFT_RECT, false).showing(Some(left)),
+            Pane::new(SECOND_VIEW, RIGHT_RECT, true).showing(Some(RIGHT_FRAME)),
+        ],
+    )
+}
+
+/// The same two views with their rectangles swapped, and the keyboard moved with them.
+///
+/// The pointer stands at (800, 100) throughout: view 2 exists here, but it is no longer
+/// under that point, so a wheel must go to view 1.
+fn swapped_panes(left: PageFrame) -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the input paths",
+            LoadState::Finished,
+        ),
+        vec![
+            Pane::new(VIEW, RIGHT_RECT, false).showing(Some(left)),
+            Pane::new(SECOND_VIEW, LEFT_RECT, true).showing(Some(RIGHT_FRAME)),
+        ],
     )
 }
 
@@ -327,6 +871,11 @@ impl Pixel {
     /// Frame 3's green, under the same allowance.
     fn is_green(self) -> bool {
         self.green > 180 && self.red < 80 && self.blue < 80
+    }
+
+    /// The right pane's blue, under the same allowance.
+    fn is_blue(self) -> bool {
+        self.blue > 180 && self.red < 80 && self.green < 80
     }
 }
 
@@ -524,6 +1073,151 @@ fn wait_for(
     Err(format!(
         "({x}, {y}) never became {wanted}; the last capture was {last:?}"
     ))
+}
+
+/// XTest's pointer and keyboard injection, loaded from the display's own libraries.
+///
+/// The window is a process, so the test cannot call its controllers directly; it sends
+/// the events the toolkit would receive on a real display.  Loading the libraries at run
+/// time keeps X11 out of the crate's link line: without them the parent skips the input
+/// half with a named reason, and a headless build still builds this test binary.
+struct XTest {
+    display: *mut c_void,
+    keysym_to_keycode: unsafe extern "C" fn(*mut c_void, c_ulong) -> c_uchar,
+    fake_motion: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_ulong) -> c_int,
+    fake_button: unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int,
+    fake_key: unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int,
+    flush: unsafe extern "C" fn(*mut c_void) -> c_int,
+    close_display: unsafe extern "C" fn(*mut c_void) -> c_int,
+    // The libraries outlive every function pointer above; `Drop` closes the display
+    // before the libraries are unloaded.
+    _x11: Library,
+    _xtst: Library,
+}
+
+impl XTest {
+    /// Open a display with the two libraries and the XTEST extension.
+    ///
+    /// `display_name` is the parent's probe of its private Xvfb; the child passes
+    /// `None` and uses the `DISPLAY` the parent put in its environment.
+    fn open(display_name: Option<&str>) -> Result<Self, String> {
+        let x11 = unsafe { Library::new("libX11.so.6") }
+            .map_err(|error| format!("libX11 could not be loaded: {error}"))?;
+        let xtst = unsafe { Library::new("libXtst.so.6") }
+            .map_err(|error| format!("libXtst could not be loaded: {error}"))?;
+        let open: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+            symbol(&x11, b"XOpenDisplay")?;
+        let keysym_to_keycode = symbol(&x11, b"XKeysymToKeycode")?;
+        let close_display: unsafe extern "C" fn(*mut c_void) -> c_int =
+            symbol(&x11, b"XCloseDisplay")?;
+        let flush = symbol(&x11, b"XFlush")?;
+        let query_extension: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_int,
+            *mut c_int,
+            *mut c_int,
+            *mut c_int,
+        ) -> c_int = symbol(&xtst, b"XTestQueryExtension")?;
+        let fake_motion = symbol(&xtst, b"XTestFakeMotionEvent")?;
+        let fake_button = symbol(&xtst, b"XTestFakeButtonEvent")?;
+        let fake_key = symbol(&xtst, b"XTestFakeKeyEvent")?;
+        let name = match display_name {
+            Some(name) => Some(
+                CString::new(name)
+                    .map_err(|error| format!("the display name has a NUL in it: {error}"))?,
+            ),
+            None => None,
+        };
+        let display = unsafe { open(name.as_ref().map_or(ptr::null(), |name| name.as_ptr())) };
+        if display.is_null() {
+            return Err(
+                "XTest could not open this process's display; the parent sets DISPLAY \
+                 for the private Xvfb"
+                    .to_owned(),
+            );
+        }
+        let (mut event, mut error, mut major, mut minor) = (0, 0, 0, 0);
+        if unsafe { query_extension(display, &mut event, &mut error, &mut major, &mut minor) } == 0
+        {
+            unsafe { close_display(display) };
+            return Err(format!(
+                "the display {} does not offer the XTEST extension",
+                display_name.unwrap_or("named by DISPLAY")
+            ));
+        }
+        Ok(Self {
+            display,
+            keysym_to_keycode,
+            fake_motion,
+            fake_button,
+            fake_key,
+            flush,
+            close_display,
+            _x11: x11,
+            _xtst: xtst,
+        })
+    }
+
+    /// Move the pointer to `(x, y)` on the display.
+    fn motion(&self, x: c_int, y: c_int) -> Result<(), String> {
+        // -1 is the screen the pointer is on: the private display has one.
+        if unsafe { (self.fake_motion)(self.display, -1, x, y, 0) } == 0 {
+            return Err(format!("XTest could not move the pointer to ({x}, {y})"));
+        }
+        self.settle()
+    }
+
+    /// Press or release `button` at the pointer's current position.
+    fn button(&self, button: c_uint, pressed: bool) -> Result<(), String> {
+        if unsafe { (self.fake_button)(self.display, button, i32::from(pressed), 0) } == 0 {
+            return Err(format!(
+                "XTest could not {} button {button}",
+                if pressed { "press" } else { "release" }
+            ));
+        }
+        self.settle()
+    }
+
+    /// Press or release the key named by `keysym`.
+    fn key(&self, keysym: c_ulong, pressed: bool) -> Result<(), String> {
+        let code = unsafe { (self.keysym_to_keycode)(self.display, keysym) };
+        if code == 0 {
+            return Err(format!(
+                "the display has no key code for keysym {keysym:#x}"
+            ));
+        }
+        if unsafe { (self.fake_key)(self.display, c_uint::from(code), i32::from(pressed), 0) } == 0
+        {
+            return Err(format!(
+                "XTest could not {} keysym {keysym:#x}",
+                if pressed { "press" } else { "release" }
+            ));
+        }
+        self.settle()
+    }
+
+    /// Flush the request and let the toolkit's loop see it before the next event.
+    fn settle(&self) -> Result<(), String> {
+        unsafe { (self.flush)(self.display) };
+        sleep(INPUT_SETTLE);
+        Ok(())
+    }
+}
+
+impl Drop for XTest {
+    fn drop(&mut self) {
+        unsafe { (self.close_display)(self.display) };
+    }
+}
+
+/// Read one function from a library, with the name in the error when it is absent.
+fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T, String> {
+    let printable = String::from_utf8_lossy(name);
+    // SAFETY: the caller names the signature for each symbol; these are the X11 and
+    // XTest functions the display's ABI defines with those signatures.
+    unsafe { library.get::<T>(name) }
+        .map(|symbol| *symbol)
+        .map_err(|error| format!("the display library has no {printable}: {error}"))
 }
 
 /// A private X server, killed and waited for when the test ends.
