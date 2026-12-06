@@ -492,8 +492,21 @@
                   (loop 'crashed)]
                  [(and (eq? phase 'crashed) (equal? command "navigate"))
                   (set! %crash-navigation arguments)
-                  ;; A crashed view accepts a load report, but the core ignores it
-                  ;; while the crash page is up; this host sends none and routes R.
+                  ;; A crashed view can still report what the dead document was
+                  ;; doing.  The host sends those late reports before R, and the
+                  ;; core must ignore them: they belong to the document nobody is
+                  ;; seeing, not to the crash page or the recovered page.
+                  (write-message port (list (cons "event" "view.title-changed")
+                                            (cons "view" "v1")
+                                            (cons "title" "Late Title")))
+                  (write-message port (list (cons "event" "view.url-changed")
+                                            (cons "view" "v1")
+                                            (cons "url" "https://example.org/late")))
+                  (write-message port (list (cons "event" "view.load-changed")
+                                            (cons "view" "v1")
+                                            (cons "state" "failed")
+                                            (cons "url" "https://example.org/")
+                                            (cons "error" "late failure")))
                   (write-message port (list (cons "event" "command")
                                             (cons "command" "restart")
                                             (cons "sequence" "R")))
@@ -944,6 +957,14 @@
         (assert-equal #:expect #f
           #:got (assoc-ref %restart-navigation "displayState")
           #:name "and the address is no longer reported as failed")
+        (assert-true (and (string-contains out "Late Title") #t)
+          #:name "the host reported a late title from the dead document")
+        (assert-true (and (string-contains out "internal page, ignored") #t)
+          #:name "and the core ignored it while the crash page was up")
+        (assert-true (and (string-contains out "https://example.org/late") #t)
+          #:name "the host also reported a late URL from the dead document")
+        (assert-true (and (string-contains out "not this internal page, ignored") #t)
+          #:name "which the crash page did not take as its own")
         (assert-true (and (string-contains out "view.crashed") #t)
           #:name "the core reports the crash event it applied")
         (assert-true (and (string-contains out "command restart") #t)

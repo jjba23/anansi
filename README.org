@@ -80,8 +80,9 @@ while the tree is still moving; the plan towards =1.0.0= lives in the
   key through =C-h k=;
 - *crash recovery*: a renderer that ends is a =view.crashed= event; the buffer
   keeps its address and every pane shows an SXML crash page, and =R= navigates
-  the same view handle back to that address; the Chromium conformance run loads a
-  page, kills its renderer process and proves the crash event and the restart;
+  the views showing it back to that address (the start document for the start
+  page); the Chromium conformance run loads a page, kills its renderer process
+  and proves the crash event and a fresh load after the restart;
 - *windows, frames and splits as core state*: =C-x 2=, =C-x 3= and =C-x o= are
   commands with docstrings, a frame lays its panes out exactly, and the core
   tells the host where every view sits (=view.show=) and who has the keyboard

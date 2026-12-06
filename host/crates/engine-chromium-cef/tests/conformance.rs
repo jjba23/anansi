@@ -557,8 +557,9 @@ fn renderer_leaves() -> Vec<u32> {
 ///
 /// This is M1-07's *done when* against a real browser: the check kills the
 /// renderer process (SIGKILL), the adapter reports it as `ViewEvent::Crashed`
-/// with the termination reason, and a navigation on the same view creates a new
-/// renderer and finishes normally.  The suite's scripted double reports the same
+/// with the termination reason, and a navigation on the same view, with the
+/// journal cleared first, creates a new renderer and finishes normally.  The
+/// suite's scripted double reports the same
 /// event, but only Chromium can prove the process really died and that the handle
 /// survived it.  `chrome://crash` is not used here: on this CEF/OSR build the
 /// navigation's own recovery settles as `about:blank` without a termination
@@ -656,6 +657,10 @@ fn crash_and_restart(driver: &ChromiumDriver) -> Result<(), String> {
             "a live view's failure followed the crash event: {events:?}"
         ));
     }
+    // The restart has to be proven by a load that arrives after it, not by the
+    // Finished the first load left in the journal: drop that history first, or this
+    // check would pass even if the navigation after the crash never loaded.
+    events.clear();
     engine
         .navigate(id, URL)
         .map_err(|error| format!("restarting {id} after the crash failed: {error}"))?;

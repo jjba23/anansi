@@ -88,8 +88,8 @@ documentation map in the README says which file holds which section.
 - Requests carry ids and may time out; a method that takes no parameters still
   carries =params=, an empty object, so a peer never has to read an absent field
   as "defaults".  Events carry no id and are either coalescible (title, URL,
-  load progress, a view's rectangle or focus) or reliable (download,
-  permission, crash), and an event's *direction* is part of its declaration:
+  load progress, a crash, a view's rectangle or focus) or reliable (download,
+  permission, command), and an event's *direction* is part of its declaration:
   v0's event table holds the host -> core view events (=view.load-changed=,
   =view.title-changed=, =view.url-changed=, =view.crashed=), while the core -> host
   notifications (=tree.append=, =view.suspend=, =view.show=, =view.focus=) join

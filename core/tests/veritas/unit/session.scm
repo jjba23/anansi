@@ -1517,7 +1517,10 @@
              (keymap (key-scheme 'emacs)))
         (show-crash-page session "v1" "the renderer process crashed")
         (forget-sent! conversation)
-        (let ((view (window-view (session-window session))))
+        (let ((view (window-view (session-window session)))
+              (id (buffer-id buffer))
+              (variables (buffer-variables buffer))
+              (cursor (buffer-visit-cursor buffer)))
           (press session keymap "R")
           (let ((params (cdr (last (conversation-requests conversation)))))
             (assert-equal #:expect "navigate"
@@ -1546,7 +1549,71 @@
             #:name "and the page is loading again")
           (assert-equal #:expect %url
             #:got (buffer-url buffer)
-            #:name "the buffer's address is unchanged, so the visit is not new"))))
+            #:name "the buffer's address is unchanged, so the visit is not new")
+          (assert-equal #:expect id
+            #:got (buffer-id buffer)
+            #:name "nor is the buffer a new one")
+          (assert-equal #:expect variables
+            #:got (buffer-variables buffer)
+            #:name "its variables survive the crash and the restart")
+          (assert-equal #:expect cursor
+            #:got (buffer-visit-cursor buffer)
+            #:name "and its place in the visit tree is the one it had"))))
+
+    (test "R restarts a crashed start page by loading the start document again"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (show-start-page session))
+             (keymap (key-scheme 'emacs))
+             (start-url (assoc-ref (assoc-ref (cdr (last (conversation-requests conversation)))
+                                              "arguments")
+                                   "url")))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (forget-sent! conversation)
+        (press session keymap "R")
+        (let ((params (cdr (last (conversation-requests conversation)))))
+          (assert-equal #:expect "navigate"
+            #:got (assoc-ref params "command")
+            #:name "the crash of the start page is recovered by a navigation")
+          (assert-equal #:expect start-url
+            #:got (assoc-ref (assoc-ref params "arguments") "url")
+            #:name "to the start document, because navigisto:start is not loadable")
+          (assert-equal #:expect "navigisto:start"
+            #:got (assoc-ref (assoc-ref params "arguments") "display")
+            #:name "while the readable address stays navigisto:start"))
+        (assert-equal #:expect 'start
+          #:got (buffer-page buffer)
+          #:name "the buffer is on the start page again, not on the crash page")
+        (assert-equal #:expect "navigisto:start"
+          #:got (buffer-url buffer)
+          #:name "and its address is still the name people read")
+        (assert-equal #:expect #f
+          #:got (buffer-title buffer)
+          #:name "the crash title is gone")
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state buffer)
+          #:name "and the start document is loading")))
+
+    (test "g on a crash page recovers the kept page instead of the crash document"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url))))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (forget-sent! conversation)
+        (session-dispatch session 'reload '())
+        (let ((params (cdr (last (conversation-requests conversation)))))
+          (assert-equal #:expect "navigate"
+            #:got (assoc-ref params "command")
+            #:name "reload on a crash page navigates rather than reloading the crash doc")
+          (assert-equal #:expect %url
+            #:got (assoc-ref (assoc-ref params "arguments") "url")
+            #:name "to the address the buffer kept"))
+        (assert-equal #:expect #f
+          #:got (buffer-page buffer)
+          #:name "the crash marker leaves with the crash page")
+        (assert-equal #:expect 'started
+          #:got (buffer-load-state buffer)
+          #:name "and the recovered page is loading")))
 
     (test "restart refuses a page that has not crashed"
       (let* ((conversation (make-conversation))

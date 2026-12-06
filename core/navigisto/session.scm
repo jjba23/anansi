@@ -620,7 +620,7 @@ both \"no spec\".
       (set-window-view! window view)
       view)))
 
-;; ====== The start page and the error page (M1-04) ======
+;; ====== The start page, the error page and the crash page (M1-04, M1-07) ======
 
 ;; The address a view should be sent to show BUFFER: the data URL when the buffer
 ;; is on an internal page, and its ordinary URL otherwise.  A split or a second
@@ -888,13 +888,15 @@ buffer's URL is still checked because a window with no page has nothing to
 reload, and the browser's history remains its visit tree (M1-08), not the
 engine's back/forward list.
 
-A buffer showing the error page is the one exception: its engine view holds the
+A buffer showing the error page is one exception: its engine view holds the
 error document, so reloading it would show the same failure again.  The command
 navigates to the URL that failed instead, which is what `g' after an error should
-mean.  A session whose buffer has no URL says so by name instead of asking the
-engine to reload @code{#f}, and a window whose view is gone says so rather than
-creating one without placing it.  The buffer is returned, as @code{open-url}
-returns it."
+mean.  A crash page is the other: its document is the core's explanation, and
+`g' recovers the page the buffer kept, exactly as `R' does, rather than
+reloading the crash document.  A session whose buffer has no URL says so by name
+instead of asking the engine to reload @code{#f}, and a window whose view is gone
+says so rather than creating one without placing it.  The buffer is returned, as
+@code{open-url} returns it."
   (let* ((window (session-window session))
          (buffer (window-buffer window)))
     (unless buffer
@@ -916,14 +918,18 @@ returns it."
                           "window has no view")))
         ;; An error page is not the page the user asked for: reloading the data
         ;; URL would show the same failure again, so `g' retries the URL that
-        ;; failed by navigating to it.  Every other page, including the start
-        ;; page, is reloaded by the engine as it stands.
-        (if (eq? (buffer-page buffer) 'error)
-          (begin
-            (set-buffer-page! buffer #f #f)
-            (set-buffer-title! buffer #f)
-            (navigate-buffer! session buffer url))
-          (reload-buffer! session buffer))
+        ;; failed by navigating to it.  A crash page is the same kind of
+        ;; internal document, and `restart' is the recovery `R' advertises, so
+        ;; `g' takes the same path instead of reloading the crash document and
+        ;; leaving a load the core deliberately ignores.  Every other page,
+        ;; including the start page, is reloaded by the engine as it stands.
+        (cond
+          [(eq? (buffer-page buffer) 'crash) (recover-buffer! session buffer)]
+          [(eq? (buffer-page buffer) 'error)
+           (set-buffer-page! buffer #f #f)
+           (set-buffer-title! buffer #f)
+           (navigate-buffer! session buffer url)]
+          [else (reload-buffer! session buffer)])
         buffer))))
 
 ;; ====== Restarting after a crash (M1-07) ======
@@ -934,14 +940,18 @@ returns it."
 This is the @code{R} command.  A crash leaves the buffer and its address in place
 and shows the crash page, so restarting is a navigation back to the address the
 buffer already holds -- not a new visit, and not the engine's own reload of a dead
-renderer.  The page marker is cleared before the navigation, because the document
-the view is about to load is the ordinary page again, and the load state becomes
-@code{started} as it does for every navigation.
+renderer.  When that address is the start page's @code{navigisto:start}, the
+address is a name for people and not a document, so the command loads the start
+document from `start-page-url' and records the buffer as being on the start page
+again.  The page marker is otherwise cleared before the navigation, because the
+document the view is about to load is the ordinary page again, and the load state
+becomes @code{started} as it does for every navigation.
 
 A buffer that is not showing the crash page refuses by name: `reload' is the
 command for a page that is there, and a restart that silently reloaded a healthy
-page would hide which report the user was answering.  The buffer is returned, as
-@code{open-url} and @code{reload} return theirs."
+page would hide which report the user was answering.  A window whose view is
+gone also refuses rather than minting a view the crash check did not test, and
+the buffer is returned as @code{open-url} and @code{reload} return theirs."
   (let* ((window (session-window session))
          (buffer (window-buffer window)))
     (unless buffer
@@ -960,12 +970,29 @@ page would hide which report the user was answering.  The buffer is returned, as
          'restart
          "the command restart has nothing to restart: the buffer ~s has no address"
          (buffer-id buffer)))
-      (set-buffer-page! buffer #f #f)
-      (set-buffer-title! buffer #f)
-      (ensure-window-view! session 'restart window buffer)
-      (show-window! session 'command-error 'restart window)
-      (navigate-buffer! session buffer url)
-      buffer)))
+      (unless (window-view window)
+        (refuse-command
+         'restart
+         (string-append "the command restart has nothing to restart: the focused "
+                        "window has no view")))
+      (recover-buffer! session buffer))))
+
+;; Load the page BUFFER was on before its renderer ended.  The crash page is an
+;; internal document, so the buffer's readable address is still the place that
+;; crashed; the start page is the one whose address is not a document an engine
+;; can load, and its document is built again instead.  The buffer's id,
+;; variables and visit cursor are not touched, because recovery is the same visit
+;; and not a new one.
+(define (recover-buffer! session buffer)
+  (let* ((url (buffer-url buffer))
+         (start? (equal? url (start-page-address)))
+         (page-url (if start? (start-page-url) url)))
+    (if start?
+      (set-buffer-page! buffer 'start page-url)
+      (set-buffer-page! buffer #f #f))
+    (set-buffer-title! buffer #f)
+    (navigate-buffer! session buffer page-url)
+    buffer))
 
 ;; ====== Stopping a load (M1-04) ======
 

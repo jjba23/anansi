@@ -1055,6 +1055,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_renderer_crash_from_the_engine_crosses_the_pump_as_view_crashed() {
+        // The conformance suite proves Chromium reports a real renderer death; this
+        // test proves the next hop, which only the scripted double can drive without
+        // an engine: `MockEngine::crash' queues `ViewEvent::Crashed', one browser tick
+        // takes it, and the frame pump sends the core `view.crashed' with the reason.
+        let engine = MockEngine::new(Script::new().answering_any_url());
+        let control = engine.clone();
+        let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
+        browser
+            .borrow_mut()
+            .create()
+            .expect("the mock engine must attach a view");
+        control
+            .crash(ViewId::new(1), "the renderer process was killed")
+            .expect("the mock engine must crash its view");
+        browser.borrow_mut().tick();
+
+        let (outgoing, mut received) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &outgoing, None);
+        let collect = async {
+            loop {
+                let report = received
+                    .recv()
+                    .await
+                    .expect("the pump must send the crash report");
+                if report.name == EventName::ViewCrashed {
+                    break report;
+                }
+            }
+        };
+        let report = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                () = pump => unreachable!("the frame pump is an endless clock"),
+                report = collect => report,
+            }
+        })
+        .await
+        .expect("the crash must reach the core in time");
+
+        assert_eq!(
+            report.payload["reason"],
+            json!("the renderer process was killed")
+        );
+        assert!(
+            report.payload["view"].as_str().is_some(),
+            "the crash must name the view it belongs to: {report:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_pump_coalesces_a_title_and_url_burst_before_the_core_reads_it() {
         // The production path, not only the outbox: a mock engine queues a hundred
         // navigations, one browser tick takes the last 64 reports its per-view pending
