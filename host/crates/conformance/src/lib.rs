@@ -17,18 +17,39 @@
 //!   [`Outcome::Skip`] with a sentence, and the report prints it.  A skipped check is
 //!   visible in the output; a passed one is the suite's claim.
 //!
-//! # Two suites, one file
+//! # One suite, two drivers
 //!
 //! `tests/mock.rs` runs every check against the scripted double
 //! ([`navigisto-engine-mock`]), with no engine, no display, no network and no
 //! browser: that half is what makes the suite itself provable on any machine, and it
 //! is the "core suite runs with no engine" half of M1-06's *done when*.
-//! `tests/chromium.rs` is the other half: it looks for `NAVIGISTO_CEF` and either runs
-//! the same checks against Chromium or reports the named reason it cannot.  The
-//! adapter it would drive is M0-06's (ADR-041: the CEF distribution is a
-//! checksum-pinned artefact fetched by packaging, and the adapter is not built
-//! without it), so today the Chromium run *names what is missing* instead of passing
-//! quietly -- which is what Section 9 asks a suite to do in CI.
+//!
+//! The Chromium half is the adapter's own `tests/conformance.rs`
+//! (`host/crates/engine-chromium-cef`), a `harness = false` binary because CEF must
+//! own the thread that initialised it and libtest runs tests on threads it spawns.
+//! That file hands this module a [`Driver`] for `ChromiumEngine` and nothing else
+//! changes: an adapter adds a driver and no case.  `maak conformance-chromium` runs
+//! it, the CI workflow runs that task beside `maak ci`, and a machine without a CEF
+//! distribution fails the task with the named sentence (ADR-041) instead of skipping:
+//! a green job that never started a browser would prove nothing, so only a direct run
+//! of the test binary skips.
+//!
+//! # What v0 checks
+//!
+//! The load path (`load`, `load_failure`, `reload`), evaluation and its refusal,
+//! input, a frame at the presented size, and the two refusals every engine owes.  Not
+//! yet here: `stop` needs a driver that can hold a page open, so the CEF probe covers
+//! it today (M1-04), and find/download are not methods of this contract yet.  A suite
+//! that named them would be asserting an interface the tree does not have.
+//!
+//! # Waiting belongs to the driver
+//!
+//! The suite calls an engine synchronously, because the contract's calls return when
+//! the engine accepted them.  A real engine answers on its own message loop, so its
+//! driver settles the engine *where the suite asks for the answer* -- inside
+//! `drain_events` and `take_frame` -- and hands over what the engine reported.  That
+//! is the driver's business: a suite that slept would be testing a sleep, and a driver
+//! that reordered events would be inventing the report it is supposed to deliver.
 //!
 //! # Why a driver and not a fixture per engine
 //!
@@ -109,6 +130,12 @@ pub trait Driver {
     fn name(&self) -> &'static str;
 
     /// A handle to the engine under test.
+    ///
+    /// A driver for an engine that answers on its own clock may settle it inside
+    /// `drain_events` and `take_frame`: those are the two calls in which the suite
+    /// asks for what the engine reported, so they are where waiting is honest.  The
+    /// driver must hand over the engine's events unchanged -- in the order and with
+    /// the fields the engine produced -- or the suite would be checking the driver.
     fn engine(&self) -> Box<dyn Engine>;
 
     /// What the engine claims it can do.
@@ -301,12 +328,16 @@ pub fn run(driver: &dyn Driver) -> Report {
             outcome: lifecycle(driver),
         },
         Check {
-            name: "a load reports started, URL, title and the final state, in that order",
+            name: "a load reports started, its URL and title, and a final state",
             outcome: load(driver, &scenario),
         },
         Check {
             name: "a URL the engine has nothing to say about fails, and says why",
             outcome: load_failure(driver),
+        },
+        Check {
+            name: "a reload loads the page the view is on again",
+            outcome: reload(driver, &scenario),
         },
         Check {
             name: "evaluating a script answers with the page's value",
@@ -435,60 +466,112 @@ fn lifecycle(driver: &dyn Driver) -> Outcome {
     })())
 }
 
+/// The events one view reported, in the order the engine reported them.
+///
+/// A run drives several views -- one per check, so a check never depends on what an
+/// earlier one left attached -- and a real engine's queue can still hold an event for
+/// a view a previous check attached.  Filtering by view keeps "what this load
+/// reported" about the load the check made; it does not forgive a wrong event for the
+/// view, which is exactly what the checks compare.
+fn events_of_view(events: &[ViewEvent], view: ViewId) -> Vec<ViewEvent> {
+    events
+        .iter()
+        .filter(|event| event.view() == view)
+        .cloned()
+        .collect()
+}
+
+/// A load's reports, in the contract's shape.
+///
+/// Two orders are asserted because the contract promises them: the navigation's first
+/// report is `started`, and the URL's last *load state* is terminal (`finished` when
+/// the page loaded).  The URL and title are reports of their own -- separate events
+/// because a URL can change without a load starting and a load can start without the
+/// URL changing -- so they are required somewhere in the view's events and are not
+/// pinned after the terminal: a real engine reports the page's title when it has one,
+/// which can be after it says the load is done.
 fn load(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
     let mut engine = driver.engine();
     settle((|| {
         let id = attached(engine.as_mut(), 2)?;
+        // The engine attached at the page it creates (a real browser starts at
+        // `about:blank`); drain that page's reports before the load this check is
+        // about, so a late event for it cannot be read as part of the navigation.  A
+        // driver for an asynchronous engine settles the engine inside `drain_events`.
         events_of(engine.as_mut());
         engine.navigate(id, &scenario.url).map_err(|error| {
             format!("navigating to {} failed: {}", scenario.url, describe(error))
         })?;
         let events = events_of(engine.as_mut());
-        let finished = ViewEvent::LoadChanged {
-            view: id,
-            state: LoadState::Finished,
-            url: scenario.url.clone(),
-            error: None,
-        };
-        let expected: Vec<ViewEvent> = [
-            ViewEvent::LoadChanged {
-                view: id,
-                state: LoadState::Started,
-                url: scenario.url.clone(),
-                error: None,
-            },
-            ViewEvent::UrlChanged {
-                view: id,
-                url: scenario.url.clone(),
-            },
-        ]
-        .into_iter()
-        .chain(
-            scenario
-                .title
-                .clone()
-                .map(|title| ViewEvent::TitleChanged { view: id, title }),
-        )
-        .chain([finished])
-        .collect();
-        let names = |events: &[ViewEvent]| -> Vec<&'static str> {
-            events.iter().map(ViewEvent::name).collect()
-        };
-        let want = names(&expected);
-        let got = names(&events);
-        if want != got {
+        let events = events_of_view(&events, id);
+        let Some(first) = events.first() else {
             return Err(format!(
-                "the load of {} reported {got:?} and the contract's order is {want:?}",
+                "the load of {} reported no events at all",
+                scenario.url
+            ));
+        };
+        match first {
+            ViewEvent::LoadChanged {
+                state: LoadState::Started,
+                url,
+                error: None,
+                ..
+            } if *url == scenario.url => {}
+            other => {
+                return Err(format!(
+                    "the load of {} began with {other:?}; the contract's first report is started for that URL",
+                    scenario.url
+                ));
+            }
+        }
+        let Some(last_load) = events.iter().rev().find(
+            |event| matches!(event, ViewEvent::LoadChanged { url, .. } if *url == scenario.url),
+        ) else {
+            return Err(format!(
+                "the load of {} reported no load state at all",
+                scenario.url
+            ));
+        };
+        match last_load {
+            ViewEvent::LoadChanged {
+                state: LoadState::Finished,
+                error: None,
+                ..
+            } => {}
+            ViewEvent::LoadChanged {
+                state: LoadState::Failed,
+                error: Some(reason),
+                ..
+            } => {
+                return Err(format!(
+                    "the load of {} failed ({reason}) and this driver said the page loads",
+                    scenario.url
+                ));
+            }
+            other => {
+                return Err(format!(
+                    "the last load state of {} is {other:?}; a finished state for that URL is what the contract promises",
+                    scenario.url
+                ));
+            }
+        }
+        if !events
+            .iter()
+            .any(|event| matches!(event, ViewEvent::UrlChanged { url, .. } if *url == scenario.url))
+        {
+            return Err(format!(
+                "the load of {} never reported its URL, and the page's address is part of the contract",
                 scenario.url
             ));
         }
-        for (index, event) in events.iter().enumerate() {
-            if event != &expected[index] {
-                return Err(format!(
-                    "event {index} of the load of {} is {event:?} and {:?} is what the page reports",
-                    scenario.url, expected[index]
-                ));
-            }
+        if let Some(title) = &scenario.title
+            && !events.iter().any(
+                |event| matches!(event, ViewEvent::TitleChanged { title: reported, .. } if reported == title),
+            )
+        {
+            return Err(format!(
+                "the page's title is {title:?} and the engine never reported it: {events:?}"
+            ));
         }
         Ok(())
     })())
@@ -509,24 +592,20 @@ fn load_failure(driver: &dyn Driver) -> Outcome {
             .navigate(id, &url)
             .map_err(|error| format!("navigating to {url} failed: {}", describe(error)))?;
         let events = events_of(engine.as_mut());
-        let last = events.last().ok_or_else(|| {
-            format!("a load of {url} reported no events at all, so nothing says it failed")
-        })?;
-        match last {
+        let events = events_of_view(&events, id);
+        let Some(last_load) = events.iter().rev().find(
+            |event| matches!(event, ViewEvent::LoadChanged { url: reported, .. } if *reported == url),
+        ) else {
+            return Err(format!(
+                "a load of {url} reported no load state at all, so nothing says it failed"
+            ));
+        };
+        match last_load {
             ViewEvent::LoadChanged {
                 state: LoadState::Failed,
                 error: Some(reason),
-                url: reported,
                 ..
-            } if !reason.is_empty() => {
-                if *reported == url {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "the failed load named {reported:?} and it was asked for {url:?}"
-                    ))
-                }
-            }
+            } if !reason.is_empty() => Ok(()),
             ViewEvent::LoadChanged {
                 state: LoadState::Failed,
                 error: None,
@@ -535,8 +614,89 @@ fn load_failure(driver: &dyn Driver) -> Outcome {
                 "the load of {url} failed with no reason: an engine that fails without saying why still failed, and the report has to say so"
             )),
             other => Err(format!(
-                "the load of {url} ended with {} and a failure was asked for",
-                other.name()
+                "the last load state of {url} is {other:?} and a failure was asked for; the engine's own reason is part of the report"
+            )),
+        }
+    })())
+}
+
+/// A reload loads the page the view is already on again.
+///
+/// It is a load like any other on the wire, so it begins with `started` and ends in a
+/// terminal state for that URL; it changes no address, so a URL or title report is not
+/// required of it.  The page is loaded first, because a reload of a page that never
+/// loaded is not the contract's reload.
+fn reload(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
+    let mut engine = driver.engine();
+    settle((|| {
+        let id = attached(engine.as_mut(), 8)?;
+        events_of(engine.as_mut());
+        engine.navigate(id, &scenario.url).map_err(|error| {
+            format!("navigating to {} failed: {}", scenario.url, describe(error))
+        })?;
+        let first = events_of(engine.as_mut());
+        let first = events_of_view(&first, id);
+        if !first.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    state: LoadState::Finished,
+                    url,
+                    ..
+                } if *url == scenario.url
+            )
+        }) {
+            return Err(format!(
+                "{} never finished loading, so there was no page to reload: {first:?}",
+                scenario.url
+            ));
+        }
+        engine
+            .reload(id)
+            .map_err(|error| format!("reloading {} failed: {}", scenario.url, describe(error)))?;
+        let events = events_of(engine.as_mut());
+        let events = events_of_view(&events, id);
+        let states: Vec<&ViewEvent> = events
+            .iter()
+            .filter(
+                |event| matches!(event, ViewEvent::LoadChanged { url, .. } if *url == scenario.url),
+            )
+            .collect();
+        let Some(first_state) = states.first() else {
+            return Err(format!(
+                "a reload of {} reported no load state at all",
+                scenario.url
+            ));
+        };
+        match first_state {
+            ViewEvent::LoadChanged {
+                state: LoadState::Started,
+                ..
+            } => {}
+            other => {
+                return Err(format!(
+                    "the reload of {} began with {other:?}; a reload begins with started, like every load",
+                    scenario.url
+                ));
+            }
+        }
+        match states.last() {
+            Some(ViewEvent::LoadChanged {
+                state: LoadState::Finished,
+                error: None,
+                ..
+            }) => Ok(()),
+            Some(ViewEvent::LoadChanged {
+                state: LoadState::Failed,
+                error: Some(reason),
+                ..
+            }) => Err(format!(
+                "the reload of {} failed ({reason}) and this driver said the page loads",
+                scenario.url
+            )),
+            other => Err(format!(
+                "the reload of {} ended in {other:?}; a finished state is what a reload of a page that loads promises",
+                scenario.url
             )),
         }
     })())
@@ -552,6 +712,30 @@ fn evaluate(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
     let mut engine = driver.engine();
     settle((|| {
         let id = attached(engine.as_mut(), 4)?;
+        engine.navigate(id, &scenario.url).map_err(|error| {
+            format!("navigating to {} failed: {}", scenario.url, describe(error))
+        })?;
+        // A page's script is evaluated in the page, so the page has to be there.  The
+        // drain is what waits for the navigation's load to end (a driver for an
+        // asynchronous engine waits inside it), so the script runs on the page the
+        // scenario named rather than on the blank one before it.
+        let events = events_of(engine.as_mut());
+        let loaded = events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    state: LoadState::Finished,
+                    url,
+                    ..
+                } if *url == scenario.url
+            )
+        });
+        if !loaded {
+            return Err(format!(
+                "{} never finished loading, so there was no page for {:?} to answer in: {events:?}",
+                scenario.url, scenario.script
+            ));
+        }
         let got = engine.evaluate(id, &scenario.script).map_err(|error| {
             format!(
                 "evaluating {:?} failed: {}",
@@ -578,8 +762,16 @@ fn evaluate_failure(driver: &dyn Driver) -> Outcome {
         );
     };
     let mut engine = driver.engine();
+    let scenario = driver.scenario();
     settle((|| {
         let id = attached(engine.as_mut(), 5)?;
+        // A refusal is already reachable on the blank page, but navigating first
+        // keeps this check about a page that loaded: the same page the answering
+        // check uses, with a script that throws in it.
+        engine.navigate(id, &scenario.url).map_err(|error| {
+            format!("navigating to {} failed: {}", scenario.url, describe(error))
+        })?;
+        events_of(engine.as_mut());
         match engine.evaluate(id, &script) {
             Ok(answer) => Err(format!(
                 "{script:?} is not a script this engine can answer and it answered {answer:?}"
@@ -605,6 +797,10 @@ fn input(driver: &dyn Driver) -> Outcome {
     let mut engine = driver.engine();
     settle((|| {
         let id = attached(engine.as_mut(), 6)?;
+        // What the view reported while it was being attached (a real browser creates
+        // its first page) is not input's doing: drain it before the six events so the
+        // check is about what input produced.
+        events_of(engine.as_mut());
         let modifiers = Modifiers::new().with_shift();
         let deliver = |name: &'static str, result: Result<(), EngineError>| -> Attempt {
             result.map_err(|error| format!("{name} input was refused: {}", describe(error)))
@@ -637,11 +833,12 @@ fn input(driver: &dyn Driver) -> Outcome {
         )?;
         deliver("wheel", engine.wheel(id, &WheelEvent::new(0, 40)))?;
         let events = events_of(engine.as_mut());
+        let events = events_of_view(&events, id);
         if events.is_empty() {
             Ok(())
         } else {
             Err(format!(
-                "six input events produced {} page event(s); input travels to the page and an engine that reports events for it has invented them",
+                "six input events produced {} page event(s); input travels to the page and an engine that reports events for it has invented them: {events:?}",
                 events.len()
             ))
         }

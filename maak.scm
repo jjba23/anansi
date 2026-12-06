@@ -17,6 +17,8 @@
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
 ;;   maak cef-stop  the stop-only probe, or a named skip when CEF is absent
+;;   maak conformance  the engine conformance suite with no engine at all
+;;   maak conformance-chromium  the same suite against real Chromium, or a named skip
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -48,7 +50,8 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench browse build cef cef-stop ci demo docs fmt fmt-check lint unit window)
+  #:export (bakeoff bench browse build cef cef-stop ci conformance conformance-chromium
+           demo docs fmt fmt-check lint unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -298,6 +301,74 @@ disappeared is worse than one that is red."
          #:env (list "GUILE_LOAD_PATH=./core")
          #:verbose? #t))
   (show-socat-transcript))
+
+;; ====== The engine conformance suite ======
+
+;; Where a machine that did not name a distribution keeps the pinned CEF runtime:
+;; the place ADR-041 and the manual name, and the one a CI cache is expected to be.
+(define (standard-cef-root)
+  (string-append (or (getenv "HOME") "") "/.cache/navigisto/cef"))
+
+(define (program-on-path? program)
+  "Return #t when PROGRAM is a command this machine can run."
+  (zero? (status:exit-val
+          (system* "sh" "-c"
+                   (string-append "command -v " program " >/dev/null 2>&1")))))
+
+(define (conformance-display)
+  "The wrapper that gives a windowless browser a display, when this machine has none.
+
+CEF initialises an ozone platform even for an off-screen view, so a runner with no
+display refuses to start; that refusal is reported rather than hidden, because it is
+CEF's own sentence.  @code{xvfb-run -a} is the smallest answer and the one the display
+tests in this tree already use; a machine with a display gets no wrapper."
+  (if (or (getenv "DISPLAY") (getenv "WAYLAND_DISPLAY"))
+      '()
+      (if (program-on-path? "xvfb-run") (list "xvfb-run" "-a") '())))
+
+(define (conformance)
+  "Run the engine conformance suite with no engine at all.
+
+M1-06's first half: the suite -- a load and its failure, an evaluation and its
+refusal, input, frames, unknown views and missing capabilities -- against the
+scripted double, with no browser, no display, no network and no fixture page.
+@code{maak ci} already runs it as part of @code{cargo test --workspace}; this task
+names the half, so it can be run and read on its own."
+  (run (list "cargo" "test" "--locked" "-p" "navigisto-conformance")
+       #:verbose? #t))
+
+(define (conformance-chromium)
+  "Run the same conformance suite against real Chromium.
+
+The driver is @code{host/crates/engine-chromium-cef/tests/conformance.rs}, a
+@code{harness = false} binary because CEF owns the thread that bootstrapped it.  It is
+a task of its own and not a step of @code{ci} because it needs a 340 MB pinned runtime,
+a display and a profile, none of which the gate may need (ADR-041): @code{maak ci}
+runs on a machine with no browser, and this task runs where there is one.  The CI
+workflow runs it as its own job beside the gate.
+
+@env{NAVIGISTO_CEF} names the distribution, as it does for every CEF task; on a
+machine that keeps the pin in the standard cache the variable may be left unset.
+Without either, the task fails with that sentence instead of skipping: this is the
+task a CI job runs to prove the engine, and a green job that never started a browser
+would prove nothing.  @code{maak conformance} is the half that needs no browser at
+all, and a direct run of the test binary still prints its named skip (README.org,
+Section 9)."
+  (let* ((standard (standard-cef-root))
+         (root (or (getenv "NAVIGISTO_CEF")
+                   (and (file-exists? standard) standard))))
+    (if (not root)
+        (task-error "no pinned CEF distribution is named, so the Chromium conformance suite cannot run"
+                    #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their distribution in (ADR-041), or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
+        (run (append (conformance-display)
+                     (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                           "--test" "conformance" "-p" "navigisto-engine-chromium-cef"
+                           "--" "--nocapture"))
+             #:env (list (string-append "NAVIGISTO_CEF=" root)
+                         (string-append "CEF_PATH=" root)
+                         (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                         (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/conformance"))
+             #:verbose? #t))))
 
 (define (demo)
   "Run the whole pipeline once, with the scripted double, and print the session.

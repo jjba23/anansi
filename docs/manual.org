@@ -73,10 +73,12 @@ vendoring, no sandbox escape hatch — is [[file:adr/041-cef-distribution.md][AD
 | Task | What it does | Needs CEF? | Needs a display? |
 |------+--------------+------------+------------------|
 | =maak demo= | the whole pipeline with the scripted engine double | no | no |
-| =maak cef= | the adapter's probe, then the pipeline with real Chromium | yes | no (windowless OSR) |
-| =maak browse= | visits =NAVIGISTO_URL= (default Hacker News) in real Chromium | yes | no |
+| =maak cef= | the adapter's probe, then the pipeline with real Chromium | yes | yes (or =xvfb-run=) |
+| =maak browse= | visits =NAVIGISTO_URL= (default Hacker News) in real Chromium | yes | yes (or =xvfb-run=) |
 | =maak window= | the same visit, with the browser window, until you close it | yes | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
+| =maak conformance= | the engine conformance suite against the scripted double | no | no |
+| =maak conformance-chromium= | the same suite against real Chromium | yes | yes (or =xvfb-run=) |
 | =maak fmt= | writes the formatting the gate checks for | no | no |
 | =maak lint= | clippy, sift, and the portability lint | no | no |
 | =maak docs= | the docs gate: every command, every public export | no | no |
@@ -120,6 +122,25 @@ maak cef-stop
 =maak cef-stop= is the skip-safe entry point: with =NAVIGISTO_CEF= unset it
 prints the named skip and exits successfully, before CEF's loader can fail.
 =maak cef= itself also prints that skip; =cef-stop= runs only the stop proof.
+
+** =maak conformance= — the engine contract, with and without a browser
+
+#+begin_src shell
+maak conformance
+export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak conformance-chromium
+#+end_src
+
+The suite is one list of checks with a driver per engine.  =maak conformance=
+drives the scripted double, so it needs no browser, display or network, and it is
+what =maak ci= runs.  =maak conformance-chromium= drives real Chromium through the
+adapter: the load's URL, title and terminal state, a reload's own load, an
+evaluation and its refusal, input reaching the page, a frame of the presented size,
+and the named refusals for an unknown view and a missing capability.  Without a
+pinned distribution the task fails with the named sentence, because a green run of
+it must mean the browser ran; =maak conformance= is the half that needs none.  On a
+headless machine it runs under =xvfb-run= when that is available, because CEF
+initialises an ozone platform even for an off-screen view.
 
 ** =maak browse= — a page of your choosing
 

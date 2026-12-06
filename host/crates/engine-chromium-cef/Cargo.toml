@@ -25,6 +25,12 @@ cef-runtime = ["dep:cef"]
 navigisto-view = { path = "../view" }
 cef = { version = "158", optional = true }
 
+# The engine conformance suite, so this adapter is driven by the same checks the
+# scripted double passes (README.org, Section 9; task M1-06).  A test-only dependency:
+# the adapter does not know the suite, and the suite does not know this crate.
+[dev-dependencies]
+navigisto-conformance = { path = "../conformance" }
+
 [[bin]]
 # The real-browser probe.  It is a binary and not a `#[test]`, because CEF must
 # own the thread that initialised it and libtest runs tests on worker threads;
@@ -41,3 +47,13 @@ doc = false
 name = "cef-stop-probe"
 path = "src/bin/cef-stop-probe.rs"
 doc = false
+
+[[test]]
+# The engine conformance run (README.org, Section 9; task M1-06).  `harness = false`
+# because CEF owns the thread that bootstrapped it, and libtest runs tests on threads
+# it spawns.  The `required-features` line is what keeps `maak ci` offline: a build
+# without a distribution skips this target instead of downloading one (ADR-041).
+name = "conformance"
+path = "tests/conformance.rs"
+harness = false
+required-features = ["cef-runtime"]

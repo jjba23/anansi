@@ -151,7 +151,7 @@ fn a_wrong_expectation_fails_the_check_it_belongs_to() {
     );
     assert_eq!(
         report.failures()[0].name,
-        "a load reports started, URL, title and the final state, in that order",
+        "a load reports started, its URL and title, and a final state",
         "and the check that fails is the one about the load's events"
     );
 }
@@ -165,8 +165,11 @@ fn the_checks_the_suite_runs_are_the_milestones_contract() {
     for expected in [
         "the engine says who it is and what it can do",
         "a view can be attached, driven and destroyed",
-        "a load reports started, URL, title and the final state, in that order",
+        "a load reports started, its URL and title, and a final state",
+        "a URL the engine has nothing to say about fails, and says why",
+        "a reload loads the page the view is on again",
         "evaluating a script answers with the page's value",
+        "evaluating a script the engine cannot answer is refused, by name",
         "pointer, key, wheel, scroll, text and IME input reach the engine",
         "a view presented at a rectangle produces a frame of that size",
         "a call about a view the engine does not have is refused, naming it",
@@ -177,4 +180,52 @@ fn the_checks_the_suite_runs_are_the_milestones_contract() {
             "the suite no longer checks {expected:?}; it checks {names:?}"
         );
     }
+}
+
+#[test]
+fn the_suite_depends_on_the_contract_and_not_on_an_engine() {
+    // The Chromium half lives in the adapter crate (`engine-chromium-cef`'s
+    // `tests/conformance.rs`), and that is only honest while this crate stays
+    // engine-neutral: its only runtime dependency is the engine contract.  The double
+    // is a dev-dependency, which is the difference that makes the claim true -- a
+    // suite that depended on a test double would be a suite of the double.
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap_or_else(|error| panic!("{} is not readable: {error}", manifest.display()));
+    let dependencies = section(&text, "dependencies");
+    for forbidden in ["engine-", "cef", "chromium", "webkit", "servo"] {
+        assert!(
+            !dependencies.contains(forbidden),
+            "the suite's [dependencies] mentions {forbidden:?}, so it has stopped being engine-neutral:\n{dependencies}"
+        );
+    }
+    assert!(
+        dependencies.contains("navigisto-view"),
+        "the suite depends on the engine contract and on nothing else:\n{dependencies}"
+    );
+    let dev = section(&text, "dev-dependencies");
+    assert!(
+        dev.contains("engine-mock"),
+        "the double is what proves the suite can pass, and it is a test-only dependency:\n{dev}"
+    );
+}
+
+/// The lines of one manifest section, up to the next header.
+fn section(manifest: &str, name: &str) -> String {
+    let header = format!("[{name}]");
+    let mut lines = Vec::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        if line.trim_start().starts_with('[') {
+            if inside {
+                break;
+            }
+            inside = line.trim() == header;
+            continue;
+        }
+        if inside {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
 }

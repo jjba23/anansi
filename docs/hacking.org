@@ -48,6 +48,14 @@ judges.  =maak bench= is a measurement, not a gate, and =maak cef= / =maak brows
 are the real-engine tasks; none of them is part of =ci=, so the gate runs on a
 machine with no browser, no display and no network.
 
+The engine conformance suite has two halves and two tasks: =maak conformance=
+drives the scripted double (engine-free, and already part of =maak unit=), and
+=maak conformance-chromium= drives real Chromium through the adapter, failing
+with the named sentence when no pinned distribution is available (a direct run
+of its binary still skips).  CI runs =maak ci= and =maak conformance-chromium=
+as two jobs, because the first must pass anywhere and the second must not pass
+without a browser.
+
 * Conventions the gate enforces, and why
 
 - **Every user-visible behaviour is a command**, with a docstring, reachable by
@@ -104,7 +112,9 @@ a fixture to =protocol/fixtures/= in the same commit.
 2. A capability table that answers =yes=, =negotiated= or =no= *with a reason*
    for every capability.  A capability you have not probed is not a yes.
 3. The conformance suite, driven by a =Driver= for your engine, as a
-   =harness = false= binary if the engine owns its thread.
+   =harness = false= binary if the engine owns its thread.  =engine-chromium-cef=
+   does exactly that in =tests/conformance.rs=, and =maak conformance-chromium=
+   runs it; an adapter adds a driver, not a case.
 4. The distribution or library it needs, pinned and checksum-verified, with an
    ADR if the answer is not obvious.  [[file:adr/041-cef-distribution.md][ADR-041]]
    and [[file:adr/042-cef-thread-owns-the-main-loop.md][ADR-042]] are the two

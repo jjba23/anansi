@@ -84,6 +84,9 @@ struct View {
     painted: Option<Paint>,
     serial: FrameSerial,
     url: String,
+    /// Whether CEF reported a load error for this view's main-frame load.  The loading
+    /// state CEF sends after it ends the failed load; it is not a page that loaded.
+    failed: bool,
     /// The pixels of the last frame `take_frame` handed out, until its caller asks
     /// for them.  CEF's own buffer dies with the paint callback, so this copy is the
     /// frame's only life after it (ADR-044).
@@ -112,6 +115,10 @@ struct State {
     views: HashMap<ViewId, View>,
     events: Vec<ViewEvent>,
     answers: Vec<(String, String)>,
+    errors: Vec<(String, String)>,
+    /// How many evaluations this process has asked for.  It is the identity a page's
+    /// report carries back, so it only ever grows: two calls cannot share one.
+    markers: u64,
 }
 
 thread_local! {
@@ -232,15 +239,22 @@ wrap_display_handler! {
             _line: i32,
         ) -> i32 {
             let Some(message) = message else { return 0 };
-            // `execute_java_script` returns nothing, so an evaluated value comes
-            // back through the console with the marker the call minted.
+            // `execute_java_script` returns nothing, so an evaluated value -- or the
+            // exception the script threw -- comes back through the console under the
+            // marker the call minted.
+            let message = message.to_string();
             if let Some((marker, value)) = message
-                .to_string()
                 .strip_prefix("navigisto-answer:")
                 .and_then(|rest| rest.split_once(':'))
             {
                 let (marker, value) = (marker.to_owned(), value.to_owned());
                 STATE.with(|state| state.borrow_mut().answers.push((marker, value)));
+            } else if let Some((marker, reason)) = message
+                .strip_prefix("navigisto-error:")
+                .and_then(|rest| rest.split_once(':'))
+            {
+                let (marker, reason) = (marker.to_owned(), reason.to_owned());
+                STATE.with(|state| state.borrow_mut().errors.push((marker, reason)));
             }
             0
         }
@@ -263,19 +277,29 @@ wrap_load_handler! {
             let view = self.view;
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
-                let Some(url) = state
-                    .views
-                    .get(&view)
-                    .map(|known| known.url.clone())
-                    .filter(|url| !url.is_empty())
-                else {
-                    // CEF reports a loading-state change before it has a URL for a
-                    // view that has just been created.  The protocol's load event
-                    // requires a URL, and an empty one would overwrite the readable
-                    // address of a page the core is already showing (the start
-                    // page), so it is not a report worth sending.
+                let Some(known) = state.views.get_mut(&view) else {
                     return;
                 };
+                if is_loading == 0 && known.failed {
+                    // CEF reports the end of the loading state for a load it already
+                    // failed (`on_load_error` arrived first).  The failure is the
+                    // terminal state the contract promises; a `finished` after it
+                    // would tell the core a page it could not load ended well.
+                    known.failed = false;
+                    return;
+                }
+                if is_loading == 1 {
+                    known.failed = false;
+                }
+                // CEF reports a loading-state change before it has a URL for a view
+                // that has just been created.  The protocol's load event requires a
+                // URL, and an empty one would overwrite the readable address of a page
+                // the core is already showing (the start page), so it is not a report
+                // worth sending.
+                let url = known.url.clone();
+                if url.is_empty() {
+                    return;
+                }
                 state.events.push(ViewEvent::LoadChanged {
                     view,
                     state: if is_loading == 1 {
@@ -292,22 +316,30 @@ wrap_load_handler! {
         fn on_load_error(
             &self,
             browser: Option<&mut Browser>,
-            _frame: Option<&mut cef::Frame>,
+            frame: Option<&mut cef::Frame>,
             error_code: Errorcode,
             error_text: Option<&CefString>,
             failed_url: Option<&CefString>,
         ) {
+            // A load event is about the view's page, and a page is its main frame: an
+            // iframe that fails is not the page failing, and reporting it as one would
+            // make the mode line say a page it is showing did not load.
+            if frame.is_some_and(|frame| frame.is_main() == 0) {
+                return;
+            }
             let view = self.view;
             let reason = error_text
                 .map(ToString::to_string)
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| format!("error {}", error_code.get_raw()));
             let known_url = STATE.with(|state| {
-                state
-                    .borrow()
-                    .views
-                    .get(&view)
-                    .map(|known| known.url.clone())
+                let mut state = state.borrow_mut();
+                let known = state.views.get_mut(&view)?;
+                // The failure is this load's terminal state: the loading-state change
+                // CEF sends afterwards is the end of the failed load, not a page that
+                // loaded.
+                known.failed = true;
+                Some(known.url.clone())
             });
             let url = failed_url
                 .map(ToString::to_string)
@@ -398,13 +430,15 @@ pub fn bootstrap() -> Result<Option<i32>, &'static str> {
         .unwrap_or_else(|| std::env::temp_dir().join("navigisto-cef"))
         .join("chromium");
     let _ = std::fs::create_dir_all(&cache);
-    let mut settings = Settings::default();
-    settings.windowless_rendering_enabled = 1;
-    settings.external_message_pump = 1;
-    settings.log_severity = LogSeverity::INFO;
-    // The profile belongs to this browser and lives where the host's data
-    // directory is, never in CEF's own `$HOME/.config/cef_user_data`.
-    settings.root_cache_path = CefString::from(cache.to_string_lossy().as_ref());
+    let settings = Settings {
+        windowless_rendering_enabled: 1,
+        external_message_pump: 1,
+        log_severity: LogSeverity::INFO,
+        // The profile belongs to this browser and lives where the host's data
+        // directory is, never in CEF's own `$HOME/.config/cef_user_data`.
+        root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
+        ..Settings::default()
+    };
     let initialised = cef::initialize(
         Some(args.as_main_args()),
         Some(&settings),
@@ -554,8 +588,10 @@ impl Engine for ChromiumEngine {
             NavigatorLife::new(),
         );
         let window_info = WindowInfo::default().set_as_windowless(0);
-        let mut browser_settings = BrowserSettings::default();
-        browser_settings.windowless_frame_rate = 30;
+        let browser_settings = BrowserSettings {
+            windowless_frame_rate: 30,
+            ..BrowserSettings::default()
+        };
         let blank = CefString::from("about:blank");
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
@@ -580,6 +616,7 @@ impl Engine for ChromiumEngine {
                     painted: None,
                     serial: FrameSerial::new(0),
                     url: String::new(),
+                    failed: false,
                     bitmap: None,
                     pointer: navigisto_view::Point::ORIGIN,
                     pressed: None,
@@ -602,11 +639,10 @@ impl Engine for ChromiumEngine {
     fn destroy(&mut self, view: ViewId) -> Result<(), EngineError> {
         let known = {
             let mut state = self.state.borrow_mut();
-            let known = state
+            state
                 .views
                 .remove(&view)
-                .ok_or(EngineError::NoView { view })?;
-            known
+                .ok_or(EngineError::NoView { view })?
         };
         if let Some(host) = known.browser.host() {
             host.close_browser(1);
@@ -650,6 +686,7 @@ impl Engine for ChromiumEngine {
             let mut state = self.state.borrow_mut();
             if let Some(known) = state.views.get_mut(&view) {
                 known.url = url.to_owned();
+                known.failed = false;
             }
             state.events.push(ViewEvent::LoadChanged {
                 view,
@@ -684,14 +721,31 @@ impl Engine for ChromiumEngine {
         Ok(())
     }
 
+    /// Evaluate `script` in `view`'s page and answer with its value.
+    ///
+    /// A script that throws is the page's refusal, with the page's own sentence.  A
+    /// script that cannot be parsed is not: the wrapper has to parse around it to report
+    /// anything, so a syntax error is the only failure that reaches the caller as the
+    /// deadline's sentence.  That is a limit of answering through the console, and the
+    /// alternative -- an evaluation API that reports parse errors as values -- belongs
+    /// to the engine's richer control plane, not this seam.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
         let frame = self.view(view)?.main_frame().ok_or(EngineError::Refused {
             reason: "the browser has no main frame yet, so there is nothing to evaluate in"
                 .to_owned(),
         })?;
-        let marker = format!("{}", self.state.borrow().answers.len());
+        // The marker is the call's identity: `execute_java_script` answers nothing, so
+        // the page reports under a marker no other call can repeat, and the engine reads
+        // the report that carries it.  A script that throws reports the page's own
+        // sentence under a second marker, so a refusal says why instead of waiting for
+        // an answer that is never coming.
+        let marker = {
+            let mut state = self.state.borrow_mut();
+            state.markers += 1;
+            state.markers.to_string()
+        };
         let wrapped = format!(
-            "console.log('navigisto-answer:{marker}:' + String((function(){{ return ({script}); }})()))"
+            "console.log((function(){{ try {{ return 'navigisto-answer:{marker}:' + String((function(){{ return ({script}); }})()); }} catch (error) {{ return 'navigisto-error:{marker}:' + ((error && error.message) || String(error)); }} }})())"
         );
         frame.execute_java_script(
             Some(&CefString::from(wrapped.as_str())),
@@ -699,11 +753,9 @@ impl Engine for ChromiumEngine {
             0,
         );
         let answered = pump_until(|| {
-            self.state
-                .borrow()
-                .answers
-                .iter()
-                .any(|(answer, _)| answer == &marker)
+            let state = self.state.borrow();
+            state.answers.iter().any(|(answer, _)| answer == &marker)
+                || state.errors.iter().any(|(answer, _)| answer == &marker)
         });
         if !answered {
             return Err(EngineError::Refused {
@@ -714,14 +766,24 @@ impl Engine for ChromiumEngine {
             });
         }
         let mut state = self.state.borrow_mut();
-        let index = state
+        if let Some(index) = state
             .answers
             .iter()
             .position(|(answer, _)| answer == &marker)
-            .ok_or(EngineError::Refused {
-                reason: "the answer disappeared before it could be read".to_owned(),
-            })?;
-        Ok(state.answers.remove(index).1)
+        {
+            return Ok(state.answers.remove(index).1);
+        }
+        if let Some(index) = state
+            .errors
+            .iter()
+            .position(|(answer, _)| answer == &marker)
+        {
+            let reason = state.errors.remove(index).1;
+            return Err(EngineError::Refused { reason });
+        }
+        Err(EngineError::Refused {
+            reason: "the page's report disappeared before it could be read".to_owned(),
+        })
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
@@ -831,15 +893,17 @@ impl Engine for ChromiumEngine {
         let Some(code) = key_code(&event.key) else {
             return Ok(());
         };
-        let mut down = cef::KeyEvent::default();
-        down.type_ = if event.state == KeyState::Pressed {
-            KeyEventType::RAWKEYDOWN
-        } else {
-            KeyEventType::KEYUP
+        let down = cef::KeyEvent {
+            type_: if event.state == KeyState::Pressed {
+                KeyEventType::RAWKEYDOWN
+            } else {
+                KeyEventType::KEYUP
+            },
+            modifiers: modifiers(event.modifiers),
+            windows_key_code: code,
+            native_key_code: native_key_code(event),
+            ..cef::KeyEvent::default()
         };
-        down.modifiers = modifiers(event.modifiers);
-        down.windows_key_code = code;
-        down.native_key_code = native_key_code(event);
         host.send_key_event(Some(&down));
         Ok(())
     }
@@ -851,10 +915,12 @@ impl Engine for ChromiumEngine {
             // down that belongs to this text (or there is no key, as for a composed
             // character), and a second raw keydown here would be a second keystroke the
             // page never saw the user make (ADR-045).
-            let mut typed = cef::KeyEvent::default();
-            typed.type_ = KeyEventType::CHAR;
-            typed.character = character;
-            typed.unmodified_character = character;
+            let typed = cef::KeyEvent {
+                type_: KeyEventType::CHAR,
+                character,
+                unmodified_character: character,
+                ..cef::KeyEvent::default()
+            };
             host.send_key_event(Some(&typed));
         }
         // The events are queued on the message loop; two turns of it are what a

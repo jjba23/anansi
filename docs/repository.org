@@ -80,8 +80,10 @@ manifest.scm channels.scm   the Guix environment the tasks run in
 #+end_example
 
 Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
-and tests; =maak cef= runs the real Chromium adapter when =NAVIGISTO_CEF= names
-a distribution, and =maak browse= visits a page in it (=NAVIGISTO_URL=, default
+and tests; =maak conformance= runs the engine conformance suite against the
+scripted double and =maak conformance-chromium= against real Chromium; =maak cef=
+runs the real Chromium adapter when =NAVIGISTO_CEF= names a distribution, and
+=maak browse= visits a page in it (=NAVIGISTO_URL=, default
 Hacker News) from the tree's own shell --
 =guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell
 with the same tools; =maak bench= writes artifacts; =maak release= runs the ritual from

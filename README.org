@@ -425,6 +425,12 @@ described); the build; and both test suites (Rust, and Veritas for Scheme).  A
 failing step names what to fix, and =maak fmt= writes the formatting the gate
 wants.
 
+The engine conformance suite has two halves: =maak conformance= drives the
+scripted double with no engine at all, and =maak conformance-chromium= drives real
+Chromium through the adapter.  CI runs =maak ci= and =maak conformance-chromium=
+as two jobs, so a change is green only when both the engine-free gate and the
+real engine's contract hold.
+
 ** Good first tasks
 
 The [[file:docs/milestones.org][milestone list]] is the work queue, and every

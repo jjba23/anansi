@@ -1,0 +1,494 @@
+// navigisto-engine-chromium-cef -- the conformance suite, against real Chromium.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! *"The core suite runs with no engine and the Chromium suite runs in CI"* -- the
+//! second half of M1-06's *done when*.
+//!
+//! [`navigisto_conformance::run`] drives a [`Driver`], and this file is Chromium's:
+//! the same checks the scripted double passes, driven against a real browser.  It is
+//! a `harness = false` binary because CEF must own the thread that called
+//! [`bootstrap`] and libtest runs tests on threads it spawns.  It lives here, in the
+//! adapter's crate, and not in the suite's, so the suite stays engine-neutral:
+//! `navigisto-conformance` depends on the engine contract and on nothing else, and an
+//! adapter adds a driver rather than a case.
+//!
+//! # Waiting
+//!
+//! Chromium answers on its message loop; the suite calls an engine synchronously.
+//! [`SettlingEngine`] is the seam: it waits *where the suite asks for the answer*
+//! (inside `drain_events` and `take_frame`) and hands over what the engine reported.
+//! It never reorders an event, invents a title or skips a state -- a harness that did
+//! would be proving its own stub.  The one thing it discards is a frame painted at a
+//! size the suite did not present at, which is the rectangle before the resize rather
+//! than the presentation the check made.
+//!
+//! # Skip, not pass
+//!
+//! Run directly without `NAVIGISTO_CEF`, this binary prints the named reason and
+//! exits successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
+//! does not: it fails with the same sentence when there is no distribution, because
+//! the task is what CI runs, and a green job that never started a browser would prove
+//! nothing.  The binary links `libcef`, though, so a machine without the
+//! distribution's libraries cannot reach this `main` at all: the task looks for a
+//! distribution before it builds or runs anything.
+
+use std::time::{Duration, Instant};
+
+use navigisto_conformance::{Driver, Scenario, run};
+use navigisto_engine_chromium_cef::{ChromiumEngine, bootstrap};
+use navigisto_view::{
+    Engine, EngineCapabilities, EngineError, Frame, ImeEvent, KeyEvent, LoadState, PointerEvent,
+    Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent, device_size,
+};
+
+/// The page the suite loads: a `data:` URL, so a run needs no network, no server and
+/// no fixture file, and one whose title, URL and script answer are all known.
+const URL: &str =
+    "data:text/html,<title>navigisto conformance</title><h1 id=answer>conformance</h1>";
+
+/// The title [`URL`] gives its page.
+const TITLE: &str = "navigisto conformance";
+
+/// The script the suite evaluates in that page.
+const SCRIPT: &str = "document.getElementById('answer').textContent";
+
+/// What [`SCRIPT`] answers on [`URL`].
+const ANSWER: &str = "conformance";
+
+/// A URL this engine cannot load: RFC 2606 reserves `.invalid`, so no resolver can
+/// make it work, and the failure is the engine's own rather than the network's.
+const UNLOADABLE: &str = "https://navigisto.invalid/conformance";
+
+/// A script that throws on any page: it reaches a missing element's property, so the
+/// refusal is the page's own sentence and not a timeout.
+const UNANSWERABLE: &str = "document.getElementById('navigisto-conformance-missing').textContent";
+
+/// How long the harness waits for a load a check asked for.
+const LOAD_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How long it waits for a view's first page to be created, and for a frame.
+const SETTLE_DEADLINE: Duration = Duration::from_secs(2);
+const FRAME_DEADLINE: Duration = Duration::from_secs(20);
+
+/// Chromium, as the suite sees it.
+struct ChromiumDriver {
+    engine: ChromiumEngine,
+    scenario: Scenario,
+}
+
+impl ChromiumDriver {
+    /// The driver for a process [`bootstrap`] has initialised.
+    fn new() -> Result<Self, String> {
+        Ok(Self {
+            engine: ChromiumEngine::new().map_err(str::to_owned)?,
+            scenario: Scenario::new(URL, SCRIPT)
+                .with_title(TITLE)
+                .with_answer(ANSWER),
+        })
+    }
+}
+
+impl Driver for ChromiumDriver {
+    fn name(&self) -> &'static str {
+        navigisto_engine_chromium_cef::NAME
+    }
+
+    fn engine(&self) -> Box<dyn Engine> {
+        // A handle to the one process-wide engine: the suite attaches its own views,
+        // and a handle per check keeps one check's waiting from arming another's.
+        Box::new(SettlingEngine::new(
+            self.engine.clone(),
+            self.scenario.clone(),
+        ))
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        self.engine.capabilities()
+    }
+
+    fn scenario(&self) -> Scenario {
+        self.scenario.clone()
+    }
+
+    fn unloadable(&self) -> Option<String> {
+        Some(UNLOADABLE.to_owned())
+    }
+
+    fn unanswerable(&self) -> Option<String> {
+        Some(UNANSWERABLE.to_owned())
+    }
+
+    // `without` is left at its default: only a scripted double can be built without a
+    // capability on purpose, and the suite skips that check with a named reason.
+}
+
+/// Chromium with the wait the suite's synchronous calls need.
+///
+/// Every call is forwarded unchanged except the two that hand something over:
+/// `drain_events` waits for the load the driver was asked to start, and `take_frame`
+/// waits for the frame the suite presented for.  Nothing is buffered across a drain
+/// that the engine did not report: the wrapper's whole job is to let the engine's own
+/// clock run before the suite reads the answer.
+#[derive(Debug)]
+struct SettlingEngine {
+    inner: ChromiumEngine,
+    /// The page the suite expects, so the wait can include the title the scenario
+    /// names (an engine reports it when it has one, and it can arrive after the load's
+    /// terminal state).
+    scenario: Scenario,
+    /// What the engine reported and the suite has not been handed yet.
+    pending: Vec<ViewEvent>,
+    /// The load the suite is waiting for: its view and its URL.
+    load: Option<(ViewId, String)>,
+    /// The frame the suite is waiting for: its view and the size it presented at.
+    frame: Option<(ViewId, Size)>,
+    /// A view that was just attached, whose first page is still being created.
+    settle: Option<ViewId>,
+    /// The page this handle last navigated a view to, so a reload can wait for the
+    /// reload's own load.
+    last_url: Option<(ViewId, String)>,
+    /// The reload the suite is waiting for: its view and its URL.
+    reload: Option<(ViewId, String)>,
+}
+
+impl SettlingEngine {
+    /// A wrapper around one engine handle and the page the suite asked for.
+    fn new(inner: ChromiumEngine, scenario: Scenario) -> Self {
+        Self {
+            inner,
+            scenario,
+            pending: Vec::new(),
+            load: None,
+            frame: None,
+            settle: None,
+            last_url: None,
+            reload: None,
+        }
+    }
+
+    /// Turn the engine's loop until `done`, or until `limit` passes.
+    ///
+    /// It returns whether `done` held, which is what the deadline reports: the call
+    /// after it still hands over every event the engine produced, so a timeout is a
+    /// slower check and not a lost report.
+    fn pump_until(&mut self, mut done: impl FnMut(&[ViewEvent]) -> bool, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            self.inner.drain_events(&mut self.pending);
+            if done(&self.pending) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// Whether `view` has reported the end of its first load.
+fn settled(events: &[ViewEvent], view: ViewId) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            ViewEvent::LoadChanged {
+                view: reported,
+                state: LoadState::Finished | LoadState::Failed,
+                ..
+            } if *reported == view
+        )
+    })
+}
+
+/// Whether `view` has reported the load of `url` from start to terminal, and `title`
+/// when the scenario names one.
+///
+/// A terminal state only counts after the navigation's `started` and, unless it is a
+/// failure, after the URL arrived: CEF reports the end of the loading state for the
+/// page the view was attached at too, and a `finished` before the navigation's own URL
+/// is that older page, not this load.  The title is part of the wait because the
+/// suite reads a load's events in one drain, and Chromium may report the page's title
+/// after the load's terminal state -- a title the check needs, not a detail of this
+/// harness.
+fn loaded(events: &[ViewEvent], view: ViewId, url: &str, title: Option<&str>) -> bool {
+    let mut started = false;
+    let mut changed = false;
+    let titled = |events: &[ViewEvent]| {
+        title.is_none_or(|title| {
+            events
+                .iter()
+                .any(|event| matches!(event, ViewEvent::TitleChanged { title: reported, .. } if reported == title))
+        })
+    };
+    for event in events.iter().filter(|event| event.view() == view) {
+        match event {
+            ViewEvent::LoadChanged {
+                state: LoadState::Started,
+                url: reported,
+                ..
+            } if reported == url => started = true,
+            ViewEvent::UrlChanged { url: reported, .. } if reported == url => changed = true,
+            ViewEvent::LoadChanged {
+                state: state @ (LoadState::Finished | LoadState::Failed),
+                url: reported,
+                ..
+            } if reported == url && started && (changed || *state == LoadState::Failed) => {
+                return titled(events);
+            }
+            ViewEvent::LoadChanged { .. }
+            | ViewEvent::UrlChanged { .. }
+            | ViewEvent::TitleChanged { .. } => {}
+        }
+    }
+    false
+}
+
+/// Whether `view` has reported a reload of `url` from start to terminal.
+///
+/// A reload changes no address, so there is no URL-changed report to wait for -- the
+/// Started and the terminal for the same URL are the whole load.  A failure is also
+/// terminal: the check reports it now rather than waiting for the deadline.
+fn reloaded(events: &[ViewEvent], view: ViewId, url: &str) -> bool {
+    let mut started = false;
+    for event in events.iter().filter(|event| event.view() == view) {
+        match event {
+            ViewEvent::LoadChanged {
+                state: LoadState::Started,
+                url: reported,
+                ..
+            } if reported == url => started = true,
+            ViewEvent::LoadChanged {
+                state: LoadState::Finished | LoadState::Failed,
+                url: reported,
+                ..
+            } if reported == url && started => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+impl Engine for SettlingEngine {
+    fn name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn attach(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {
+        self.inner.attach(view, rect, scale)?;
+        // The first page of a windowless browser is created asynchronously; a drain
+        // after this attach waits for it, so the page's own events cannot be read as
+        // the navigation the next check makes.
+        self.settle = Some(view);
+        self.frame = Some((view, device_size(rect, scale)));
+        Ok(())
+    }
+
+    fn destroy(&mut self, view: ViewId) -> Result<(), EngineError> {
+        self.inner.destroy(view)?;
+        if self.frame.is_some_and(|(known, _)| known == view) {
+            self.frame = None;
+        }
+        if self.load.as_ref().is_some_and(|(known, _)| *known == view) {
+            self.load = None;
+        }
+        if self.settle == Some(view) {
+            self.settle = None;
+        }
+        if self
+            .last_url
+            .as_ref()
+            .is_some_and(|(known, _)| *known == view)
+        {
+            self.last_url = None;
+        }
+        if self
+            .reload
+            .as_ref()
+            .is_some_and(|(known, _)| *known == view)
+        {
+            self.reload = None;
+        }
+        Ok(())
+    }
+
+    fn focus(&mut self, view: ViewId, focused: bool) -> Result<(), EngineError> {
+        self.inner.focus(view, focused)
+    }
+
+    fn set_view_rect(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {
+        self.inner.set_view_rect(view, rect, scale)?;
+        self.frame = Some((view, device_size(rect, scale)));
+        Ok(())
+    }
+
+    fn navigate(&mut self, view: ViewId, url: &str) -> Result<(), EngineError> {
+        self.inner.navigate(view, url)?;
+        self.load = Some((view, url.to_owned()));
+        self.reload = None;
+        self.last_url = Some((view, url.to_owned()));
+        Ok(())
+    }
+
+    fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
+        self.inner.reload(view)?;
+        // A reload does not change the address, so it has no URL-changed report of
+        // its own: waiting for the same URL's terminal state is what makes the drain
+        // hand the suite the reload's reports instead of the page's earlier ones.
+        if let Some((known, url)) = self.last_url.clone()
+            && known == view
+        {
+            self.reload = Some((view, url));
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self, view: ViewId) -> Result<(), EngineError> {
+        self.inner.stop(view)
+    }
+
+    fn set_zoom(&mut self, view: ViewId, factor: f64) -> Result<(), EngineError> {
+        self.inner.set_zoom(view, factor)
+    }
+
+    fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
+        self.inner.evaluate(view, script)
+    }
+
+    fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
+        let Some((wanted, size)) = self.frame else {
+            return self.inner.take_frame(view);
+        };
+        if wanted != view {
+            return self.inner.take_frame(view);
+        }
+        let deadline = Instant::now() + FRAME_DEADLINE;
+        loop {
+            match self.inner.take_frame(view)? {
+                Some(frame) if frame.size() == size => {
+                    self.frame = None;
+                    return Ok(Some(frame));
+                }
+                // A paint of the rectangle before the resize: it was in flight when
+                // the suite presented at the new one, and it is not that presentation.
+                Some(_) => {}
+                None if Instant::now() >= deadline => {
+                    self.frame = None;
+                    return Ok(None);
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+    }
+
+    fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError> {
+        self.inner.pointer(view, event)
+    }
+
+    fn wheel(&mut self, view: ViewId, event: &WheelEvent) -> Result<(), EngineError> {
+        self.inner.wheel(view, event)
+    }
+
+    fn key(&mut self, view: ViewId, event: &KeyEvent) -> Result<(), EngineError> {
+        self.inner.key(view, event)
+    }
+
+    fn text(&mut self, view: ViewId, text: &str) -> Result<(), EngineError> {
+        self.inner.text(view, text)
+    }
+
+    fn ime(&mut self, view: ViewId, event: &ImeEvent) -> Result<(), EngineError> {
+        self.inner.ime(view, event)
+    }
+
+    fn scroll(&mut self, view: ViewId, event: &ScrollEvent) -> Result<(), EngineError> {
+        self.inner.scroll(view, event)
+    }
+
+    fn drain_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {
+        if let Some(view) = self.settle.take() {
+            self.pump_until(|events| settled(events, view), SETTLE_DEADLINE);
+        }
+        if let Some((view, url)) = self.reload.clone() {
+            self.pump_until(|events| reloaded(events, view, &url), LOAD_DEADLINE);
+            self.reload = None;
+        }
+        if let Some((view, url)) = self.load.clone() {
+            // The scenario's title is worth waiting for; a URL the driver named as
+            // unloadable has a browser error page whose title nobody wrote down.
+            let title = (url == self.scenario.url)
+                .then(|| self.scenario.title.clone())
+                .flatten();
+            self.pump_until(
+                |events| loaded(events, view, &url, title.as_deref()),
+                LOAD_DEADLINE,
+            );
+            self.load = None;
+        }
+        self.inner.drain_events(&mut self.pending);
+        let count = self.pending.len();
+        out.append(&mut self.pending);
+        count
+    }
+}
+
+fn main() {
+    if std::env::var_os("NAVIGISTO_CEF").is_none() {
+        println!(
+            "skipped: NAVIGISTO_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the Chromium conformance run is not on this machine's menu)"
+        );
+        return;
+    }
+    // A child process CEF spawned to be its renderer, GPU or utility process:
+    // `bootstrap` answers with the exit code this process owes CEF.
+    match bootstrap() {
+        Ok(Some(exit)) => std::process::exit(exit),
+        Ok(None) => {}
+        Err(reason) => {
+            eprintln!("FAIL: CEF did not start -- {reason}");
+            std::process::exit(1);
+        }
+    }
+    let driver = match ChromiumDriver::new() {
+        Ok(driver) => driver,
+        Err(reason) => {
+            eprintln!("FAIL: the Chromium engine did not start -- {reason}");
+            std::process::exit(1);
+        }
+    };
+    let report = run(&driver);
+    println!("{}", report.summary());
+    let mut unexpected = Vec::new();
+    if report.engine() != navigisto_engine_chromium_cef::NAME {
+        unexpected.push(format!(
+            "the report names the {:?} engine and this run drove Chromium",
+            report.engine()
+        ));
+    }
+    for check in report.skips() {
+        // The one variation Chromium cannot supply is an engine built without a
+        // capability: a real browser is not a stub, and Section 9 says so.  Any other
+        // skip is a gap this run did not fill, and the job is meant to notice it.
+        if check.name != "a capability the engine lacks is refused with the capability's name" {
+            unexpected.push(format!("{}: {:?}", check.name, check.outcome));
+        }
+    }
+    let failed = report.failures().len() + unexpected.len();
+    if failed > 0 {
+        for line in &unexpected {
+            eprintln!("unexpected skip: {line}");
+        }
+        eprintln!("{failed} conformance check(s) did not pass");
+        std::process::exit(1);
+    }
+    println!(
+        "the Chromium engine passed {} conformance check(s), {} skipped for a named reason",
+        report.passed(),
+        report.skips().len()
+    );
+}

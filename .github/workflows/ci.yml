@@ -1,0 +1,66 @@
+# navigisto -- a keyboard-driven browser whose policy is Guile Scheme and whose
+# rendering is a real engine
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# Two questions are asked here.  The first is whether the tree is worth
+# merging, which is what `maak ci` answers -- formatted, linted, documented,
+# built and tested in the environment channels.scm pins, on a machine with no
+# browser.  The second is whether the engine contract still holds for a real
+# engine, which is what `maak conformance-chromium` answers: the same suite the
+# scripted double passes, driven through the Chromium adapter.
+#
+# They are separate jobs because they need different machines: the gate must
+# run anywhere, while the conformance job needs the pinned CEF distribution
+# (NAVIGISTO_CEF, or the standard cache ADR-041 names) and a display.  A
+# conformance run that cannot find a distribution prints the named skip of
+# README.org, Section 9 rather than passing quietly.
+
+name: ci
+
+on:
+  push:
+    branches: [trunk]
+  pull_request:
+    branches: [trunk]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: 🧱 Gates
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      # Named rather than read off the run: the daemon keeps one clone per
+      # project, and a project it could not name is a clone it did not have.
+      project: navigisto
+      branch-name: trunk
+      clone-url: https://github.com/jjba23/navigisto.git
+      tasks: maak-ci
+      poll-limit: "450"
+    secrets: inherit
+
+  conformance:
+    name: 🧭 Chromium conformance
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      project: navigisto
+      branch-name: trunk
+      clone-url: https://github.com/jjba23/navigisto.git
+      # The daemon this runs on must name a CEF distribution, or keep the pinned
+      # one in the standard cache, and must have a display or `xvfb-run';
+      # otherwise the task fails with the named sentence, so this job cannot pass
+      # without running the engine.
+      tasks: maak-conformance-chromium
+      poll-limit: "900"
+      timeout-minutes: 120
+    secrets: inherit

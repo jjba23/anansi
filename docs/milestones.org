@@ -133,7 +133,21 @@ Exit criteria:
    =capability-missing=, so the core leaves the buffer and its views untouched
    instead of substituting an adapter.
 6. *M1-06 Fake renderer and Chromium conformance suite v0.*  Done when the
-   core suite runs with no engine and the Chromium suite runs in CI.
+   core suite runs with no engine and the Chromium suite runs in CI.  The
+   fake renderer is =engine-mock=, and =host/crates/conformance= is one scenario
+   suite with two drivers: the scripted double (no engine, no display, no
+   network, no fixture page) and =engine-chromium-cef='s =tests/conformance.rs=,
+   a =harness = false= binary because CEF owns the thread that bootstrapped it.
+   The suite asserts the contract's shape -- started first, a terminal load
+   state for the URL, the page's URL and title, a reload's own started/terminal
+   pair, the script's answer and its refusal, input reaching the page, a frame of
+   the presented size, an unknown view and a missing capability named -- and a
+   driver waits inside =drain_events=/=take_frame= instead of letting the suite
+   sleep.  =maak conformance= runs the engine-free half, =maak
+   conformance-chromium= the real one, and CI runs both =maak ci= and the Chromium
+   task; without a pinned distribution that task fails with the named sentence
+   (ADR-041) rather than passing, so the pipeline only goes green on a runner that
+   started the browser.
 7. *M1-07 Crash recovery.*  Buffer shows a crash page, =R= restarts the view,
    history survives.  Done when an e2e test kills a renderer process.
 8. *M1-08 Visit tree v0.*  =core/navigisto/tree.scm= and =history.scm=: node
