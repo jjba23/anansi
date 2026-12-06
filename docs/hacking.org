@@ -52,7 +52,10 @@ The engine conformance suite has two halves and two tasks: =maak conformance=
 drives the scripted double (engine-free, and already part of =maak unit=), and
 =maak conformance-chromium= drives real Chromium through the adapter, failing
 with the named sentence when no pinned distribution is available (a direct run
-of its binary still skips).  CI runs =maak ci= and =maak conformance-chromium=
+of its binary still skips).  Its crash check is the M1-07 end-to-end test: after
+the scenario checks it loads a page, kills the renderer processes that are left
+under the test's own =/proc= subtree, waits for =view.crashed= and reloads the
+same view; on a platform without that kill it prints a named skip.  CI runs =maak ci= and =maak conformance-chromium=
 as two jobs, because the first must pass anywhere and the second must not pass
 without a browser.
 

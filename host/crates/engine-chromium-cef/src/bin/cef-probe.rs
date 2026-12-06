@@ -194,7 +194,9 @@ fn run(stop_only: bool) -> i32 {
             .iter()
             .all(|event| match event {
                 ViewEvent::LoadChanged { url, .. } => !url.is_empty(),
-                ViewEvent::UrlChanged { .. } | ViewEvent::TitleChanged { .. } => true,
+                ViewEvent::UrlChanged { .. }
+                | ViewEvent::TitleChanged { .. }
+                | ViewEvent::Crashed { .. } => true,
             })
             .then_some(())
             .ok_or_else(|| format!("a load event had an empty URL in {events:?}")),
@@ -464,7 +466,8 @@ fn terminal_load(event: &ViewEvent) -> Option<LoadState> {
         } => Some(*state),
         ViewEvent::LoadChanged { .. }
         | ViewEvent::UrlChanged { .. }
-        | ViewEvent::TitleChanged { .. } => None,
+        | ViewEvent::TitleChanged { .. }
+        | ViewEvent::Crashed { .. } => None,
     }
 }
 

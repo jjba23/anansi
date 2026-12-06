@@ -109,7 +109,7 @@ the set, not the walk."
     ;; M1-02: the M-x verb that asks for their arguments first; M1-01: the frame
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
-    session-command session-dispatch call-interactively open-url reload stop zoom
+    session-command session-dispatch call-interactively open-url reload stop restart zoom
     switch-engine quit-session show-start-page
     split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
@@ -236,7 +236,7 @@ no such key."
       (let ((names (published-names)))
         (assert-length #:expect (length %expected-exports)
           #:got names
-          #:name "the module exports the number of names M0-07 and M1-02 promised")
+          #:name "the module exports the number of names the milestones promise")
         (assert-equal #:expect (sorted-list %expected-exports)
           #:got names
           #:name "and they are exactly those names, with nothing added quietly")))))

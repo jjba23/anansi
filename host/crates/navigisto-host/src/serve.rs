@@ -400,13 +400,15 @@ impl Outbox {
 /// The `(kind, view)` a report coalesces with, or `None` for a report this outbox keeps
 /// as its own entry.
 ///
-/// Only title and URL coalesce.  The schema permits coalescing a load state too, but a
-/// load that starts and finishes within one frame would then reach the core only as
-/// "finished"; keeping both transitions is worth a few of the outbox's slots, and the
-/// bound still applies.
+/// Title, URL and crash coalesce, because each is a fact with one newest value: a later
+/// title or URL replaces the one waiting, and a later crash for the same view replaces
+/// an undelivered earlier one while keeping its own place against other views.  The
+/// schema permits coalescing a load state too, but a load that starts and finishes
+/// within one frame would then reach the core only as "finished"; keeping both
+/// transitions is worth a few of the outbox's slots, and the bound still applies.
 fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
     match event.name {
-        EventName::ViewTitleChanged | EventName::ViewUrlChanged => Some((
+        EventName::ViewTitleChanged | EventName::ViewUrlChanged | EventName::ViewCrashed => Some((
             event.name,
             event.payload.get("view").and_then(Value::as_str)?,
         )),
@@ -1008,6 +1010,34 @@ mod tests {
             EventName::ViewUrlChanged,
             json!({ "view": view, "url": format!("https://example.org/{number}") }),
         )
+    }
+
+    fn crash(view: &str, reason: &str) -> Outgoing {
+        Outgoing::new(
+            EventName::ViewCrashed,
+            json!({ "view": view, "reason": reason }),
+        )
+    }
+
+    #[test]
+    fn a_later_crash_supersedes_an_undelivered_one_for_the_same_view() {
+        // The core needs to know a view ended and the newest reason; a second crash
+        // for that view before the first was delivered makes the first's reason stale.
+        // A different view's crash is its own report and keeps its place.
+        let mut outbox = Outbox::new(8);
+        outbox.push(crash("view-a", "the first termination"));
+        outbox.push(crash("view-b", "another view"));
+        outbox.push(crash("view-a", "the second termination"));
+        let reports = outbox.drain();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].name, EventName::ViewCrashed);
+        assert_eq!(reports[0].payload["view"], json!("view-b"));
+        assert_eq!(reports[1].name, EventName::ViewCrashed);
+        assert_eq!(reports[1].payload["view"], json!("view-a"));
+        assert_eq!(
+            reports[1].payload["reason"],
+            json!("the second termination")
+        );
     }
 
     #[test]

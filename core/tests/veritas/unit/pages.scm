@@ -140,7 +140,54 @@
     (test "error-page-url is exactly the data URL of the error page"
       (assert-equal #:expect (page->data-url (error-page "https://example.org/" "boom"))
         #:got (error-page-url "https://example.org/" "boom")
-        #:name "the session asks for the page and the adapter asks for the URL"))))
+        #:name "the session asks for the page and the adapter asks for the URL"))
+
+    (test "the crash page names the address, the reason, and the way back"
+      (let ((page (crash-page "https://example.org/a?b=1"
+                              "the renderer process crashed"))
+            (html (page->html (crash-page "https://example.org/a?b=1"
+                                          "the renderer process crashed"))))
+        (assert-true (contains? html "https://example.org/a?b=1")
+          #:name "the address the buffer keeps is shown to the user")
+        (assert-true (contains? html "the renderer process crashed")
+          #:name "and so is the engine's own sentence about the end")
+        (assert-true (contains? html ">R</kbd>")
+          #:name "the page names the working key that restarts it")
+        (assert-true (contains? html "to restart the page")
+          #:name "with the recovery the core can actually perform")
+        (assert-true (contains? html "address is kept")
+          #:name "and says the address survives, so R is not a new visit")
+        (assert-equal #:expect #f
+          #:got (contains? html "C-x C-f")
+          #:name "and does not offer open-url before the M2 prompt exists")
+        (assert-equal #:expect 'html
+          #:got (car page)
+          #:name "the page is an SXML document like the start and error pages")))
+
+    (test "a crash page without a reason still says what happened"
+      (let ((html (page->html (crash-page "https://example.org/" #f))))
+        (assert-true (contains? html "renderer stopped")
+          #:name "the page does not depend on the engine to explain the crash")
+        (assert-equal #:expect #f
+          #:got (contains? html "<p class=\"detail\">")
+          #:name "and shows no empty detail line when the engine gave no sentence")))
+
+    (test "crash-page-url is exactly the data URL of the crash page"
+      (assert-equal #:expect
+        (page->data-url (crash-page "https://example.org/" "boom"))
+        #:got (crash-page-url "https://example.org/" "boom")
+        #:name "the session asks for the page and the adapter asks for the URL"))
+
+    (test "a long crash reason is abbreviated so the crash page stays a URL"
+      ;; The crash page has the error page's budget: a termination status is
+      ;; engine text and can be long, so it is shortened until the finished URL
+      ;; fits what the protocol can send.
+      (let* ((reason (make-string 8000 #\a))
+             (data-url (crash-page-url "https://example.org/" reason)))
+        (assert-true (and (< (string-length data-url) 8192) #t)
+          #:name "the data URL fits the protocol's URL limit")
+        (assert-true (and (string-contains data-url "%E2%80%A6") #t)
+          #:name "and the page marks the sentence it shortened")))))
 
 (define (spec)
   (veritas-run pages-suite))

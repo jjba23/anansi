@@ -149,7 +149,27 @@ Exit criteria:
    (ADR-041) rather than passing, so the pipeline only goes green on a runner that
    started the browser.
 7. *M1-07 Crash recovery.*  Buffer shows a crash page, =R= restarts the view,
-   history survives.  Done when an e2e test kills a renderer process.
+   history survives.  Done when an e2e test kills a renderer process.  The
+   protocol grew =view.crashed= (host -> core, carrying the view and the engine's
+   optional reason), the mock can queue it, and CEF reports it from
+   =RequestHandler::on_render_process_terminated= with the termination status as
+   the reason.  The core's answer is the crash page in =pages.scm=: an SXML
+   document encoded as a data URL under the same budget as the error page, naming
+   the address, repeating the reason and saying that =R= restarts it.  The buffer
+   keeps its id, address, page marker (=crash=), variables and visit cursor, and
+   every pane showing it gets the page; a late title or load report from the dead
+   document cannot replace it.  =R= is =restart= in both key schemes: it
+   navigates the same view handle back to the kept address, clears the marker and
+   leaves the load state =started=.  It refuses by name a buffer that has not
+   crashed (that is =g='s job) and a session with no page.  History survives
+   because nothing the buffer holds moves; M1-08's tree will see the restart as an
+   ordinary navigation.  =maak conformance-chromium= loads a page, SIGKILLs its
+   renderer (the check reads the test process's own =/proc= descendants and kills
+   the leaf renderers), asserts =ViewEvent::Crashed= with a reason naming the
+   kill, and proves the same view loads the page again; other platforms print a
+   named skip for that check.  =chrome://crash= was tried first: this CEF/OSR
+   build settles its navigation as =about:blank= without a termination callback,
+   so the check kills the process the browser is drawing instead.
 8. *M1-08 Visit tree v0.*  =core/navigisto/tree.scm= and =history.scm=: node
    records with parent links, a per-buffer cursor, branch creation on
    navigation, =C-x h= rendering the subtree through the chrome.  Done when a

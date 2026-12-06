@@ -440,6 +440,82 @@
             [else (loop)])))))
   (close-port port))
 
+;; What the crash host saw: the arguments of the navigation to the crash page and
+;; of the restart back to the page.  The host runs on its own thread, and these
+;; two variables are how the test reads its observations.
+(define %crash-navigation #f)
+(define %restart-navigation #f)
+
+;; A host that serves a page, reports the renderer's end, records the crash page
+;; the core navigates to, routes the `R' restart, records the navigation back, and
+;; then quits.  It is M1-07's *done when* at the protocol level: a real crash event
+;; (the shape CEF sends) reaches `apply-event!', the core shows its own crash page
+;; without a key, and the restart key navigates the same view back to the address
+;; the buffer kept.
+(define (host-with-a-crash port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished url)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" url)
+                              (cons "error" #f))))
+  ;; The keymap is the first line after the handshake, before any request.
+  (set! %keymap (read-message port))
+  (let loop ((phase 'page))
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop phase)]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command"))
+                    (arguments (assoc-ref params "arguments")))
+               (answer message '())
+               (cond
+                 [(and (eq? phase 'page) (equal? command "navigate"))
+                  (page-finished "https://example.org/")
+                  ;; What CEF's `on_render_process_terminated' reports.
+                  (write-message port (list (cons "event" "view.crashed")
+                                            (cons "view" "v1")
+                                            (cons "reason"
+                                                  "the renderer process crashed (status 1)")))
+                  (loop 'crashed)]
+                 [(and (eq? phase 'crashed) (equal? command "navigate"))
+                  (set! %crash-navigation arguments)
+                  ;; A crashed view accepts a load report, but the core ignores it
+                  ;; while the crash page is up; this host sends none and routes R.
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "restart")
+                                            (cons "sequence" "R")))
+                  (loop 'restarting)]
+                 [(and (eq? phase 'restarting) (equal? command "navigate"))
+                  (set! %restart-navigation arguments)
+                  (page-finished (assoc-ref arguments "url"))
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "quit")
+                                            (cons "sequence" "C-x C-c")))
+                  (loop 'quitting)]
+                 [else (loop phase)]))]
+            [(equal? method "quit")
+             (answer message '())
+             ;; Wait for the core to close its side, so the last read is not a
+             ;; reset caused by an unread event still in the socket.
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else (loop phase)])))))
+  (close-port port))
+
 ;; A host that starts a load, routes the `C-g' command event, and then reports the
 ;; `failed' a real engine reports for a cancelled load.  It is the regression for
 ;; the stop command: that failure is the end of a request the user made, so the
@@ -824,6 +900,57 @@
           #:name "the core reports the reload command it was given")
         (assert-true (and (string-contains out "command quit") #t)
           #:name "the core reports the quit command it was given")))
+    (test "a renderer crash shows the crash page, and R navigates back to the address"
+      ;; M1-07's *done when*, over the real protocol: the host reports a crash the
+      ;; way CEF does, the core shows its crash page without being asked, and the
+      ;; routed `R' turns into a navigate to the address the buffer kept.
+      (set! %keymap #f)
+      (set! %crash-navigation #f)
+      (set! %restart-navigation #f)
+      (let* ((run (call-with-host host-with-a-crash
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                 (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout"))
+             (bindings (and %keymap (assoc-ref %keymap "bindings"))))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the restart and quit")
+        (assert-equal #:expect "restart"
+          #:got (and bindings (assoc-ref bindings "R"))
+          #:name "the snapshot the host routes carries R as restart")
+        (assert-true (and %crash-navigation #t)
+          #:name "the core navigated a view to its crash page when the renderer ended")
+        (assert-equal #:expect "data:text/html;charset=utf-8,"
+          #:got (substring (assoc-ref %crash-navigation "url") 0 29)
+          #:name "the crash page is the core's own SXML document")
+        (assert-equal #:expect "https://example.org/"
+          #:got (assoc-ref %crash-navigation "display")
+          #:name "while the chrome is still told the address that crashed")
+        (assert-equal #:expect "failed"
+          #:got (assoc-ref %crash-navigation "displayState")
+          #:name "and that the address is still failed")
+        (assert-true (and %restart-navigation #t)
+          #:name "R sent a navigation back to the page")
+        (assert-equal #:expect "https://example.org/"
+          #:got (assoc-ref %restart-navigation "url")
+          #:name "to the address the buffer kept, not the crash document")
+        (assert-equal #:expect #f
+          #:got (assoc-ref %restart-navigation "displayState")
+          #:name "and the address is no longer reported as failed")
+        (assert-true (and (string-contains out "view.crashed") #t)
+          #:name "the core reports the crash event it applied")
+        (assert-true (and (string-contains out "command restart") #t)
+          #:name "and the restart command the host routed")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a crash is reported to the user, not as a program failure")))
     (test "a host that closes the socket ends the core cleanly"
       (let* ((run (hang-up-run))
              (code (assoc-ref run "code")))

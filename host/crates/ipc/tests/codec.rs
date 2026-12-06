@@ -210,6 +210,7 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewLoadChanged,
             EventName::ViewTitleChanged,
             EventName::ViewUrlChanged,
+            EventName::ViewCrashed,
             EventName::Command
         ]
     );

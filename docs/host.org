@@ -91,7 +91,7 @@ documentation map in the README says which file holds which section.
   load progress, a view's rectangle or focus) or reliable (download,
   permission, crash), and an event's *direction* is part of its declaration:
   v0's event table holds the host -> core view events (=view.load-changed=,
-  =view.title-changed=, =view.url-changed=), while the core -> host
+  =view.title-changed=, =view.url-changed=, =view.crashed=), while the core -> host
   notifications (=tree.append=, =view.suspend=, =view.show=, =view.focus=) join
   the same table with the task that first sends them.  A receiver refuses an
   event sent the wrong way instead of applying it backwards.
@@ -117,6 +117,7 @@ host -> core   {"hello-ack":{"protocol":1,"engine":"chromium"}}
 core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
 host -> core   {"event":"view.load-changed","view":"v7","state":"finished","url":"..."}
+host -> core   {"event":"view.crashed","view":"v7","reason":"the renderer process crashed (status 1)"}
 core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
 core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]}
 core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
@@ -148,7 +149,12 @@ instead of against a bag of fields, and a command that grows an argument does
 not grow the envelope.  And =view.load-changed= carries =state= (=started=,
 =finished= or =failed=) plus the URL, with the engine's own reason in an
 optional =error= when it failed: an engine that fails without saying why still
-failed, and inventing a reason would be worse than reporting none.
+failed, and inventing a reason would be worse than reporting none.  A
+=view.crashed= is not a load state: it says the renderer ended and carries the
+engine's optional sentence about how.  The view handle stays valid -- the host
+accepts a navigation on it and creates a new renderer -- and the adapter
+suppresses the dead document's trailing load reports until that navigation, so a
+sad tab cannot overwrite the core's crash page.
 
 *The two processes find each other through the environment the launcher sets.*
 =NAVIGISTO_IPC_SOCKET= is the socket the host binds and the core connects to;

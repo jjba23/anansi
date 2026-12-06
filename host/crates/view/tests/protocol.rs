@@ -9,7 +9,7 @@
 //! It matters because the host's only job with a [`ViewEvent`] is to put it in a `view.*`
 //! message: a name that drifted by one character would be an unknown event name to the
 //! core, which the protocol answers with an error rather than skipping.  The schema is the
-//! truth and this crate is a mirror of three of its entries, so the mirror is checked --
+//! truth and this crate is a mirror of four of its entries, so the mirror is checked --
 //! through `navigisto_ipc`, which embeds the schema and already mirrors its method and
 //! event tables, so there is still one schema and two checks rather than two schemas.
 //!
@@ -20,7 +20,7 @@
 use navigisto_view::{EVENT_NAMES, LoadState, ViewEvent, ViewId};
 
 /// Every event this crate can produce, one of each, which is what makes the loop below a
-/// check of all three names rather than of the ones a test remembered.
+/// check of all four names rather than of the ones a test remembered.
 fn events() -> Vec<ViewEvent> {
     let view = ViewId::new(1);
     vec![
@@ -37,6 +37,10 @@ fn events() -> Vec<ViewEvent> {
             state: LoadState::Failed,
             url: "https://example.org/".to_owned(),
             error: Some("the engine's own reason".to_owned()),
+        },
+        ViewEvent::Crashed {
+            view,
+            reason: Some("the renderer process crashed".to_owned()),
         },
     ]
 }

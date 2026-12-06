@@ -87,6 +87,10 @@ struct View {
     /// Whether CEF reported a load error for this view's main-frame load.  The loading
     /// state CEF sends after it ends the failed load; it is not a page that loaded.
     failed: bool,
+    /// Whether CEF ended this view's renderer.  The crash is the terminal report
+    /// until the view is asked for another document: the loading state and load
+    /// error that can follow say the dead process stopped, not that a page loaded.
+    crashed: bool,
     /// The pixels of the last frame `take_frame` handed out, until its caller asks
     /// for them.  CEF's own buffer dies with the paint callback, so this copy is the
     /// frame's only life after it (ADR-044).
@@ -280,6 +284,12 @@ wrap_load_handler! {
                 let Some(known) = state.views.get_mut(&view) else {
                     return;
                 };
+                if is_loading == 0 && known.crashed {
+                    // The renderer died; the end of its loading state is the dead
+                    // process stopping, not a page that loaded.  The crash stays the
+                    // terminal report until a navigation or reload clears it.
+                    return;
+                }
                 if is_loading == 0 && known.failed {
                     // CEF reports the end of the loading state for a load it already
                     // failed (`on_load_error` arrived first).  The failure is the
@@ -290,6 +300,7 @@ wrap_load_handler! {
                 }
                 if is_loading == 1 {
                     known.failed = false;
+                    known.crashed = false;
                 }
                 // CEF reports a loading-state change before it has a URL for a view
                 // that has just been created.  The protocol's load event requires a
@@ -335,6 +346,11 @@ wrap_load_handler! {
             let known_url = STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 let known = state.views.get_mut(&view)?;
+                if known.crashed {
+                    // A load error after the renderer died is the dead process
+                    // stopping, not a page that failed; the crash is the report.
+                    return None;
+                }
                 // The failure is this load's terminal state: the loading-state change
                 // CEF sends afterwards is the end of the failed load, not a page that
                 // loaded.
@@ -368,12 +384,60 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {}
 }
 
+wrap_request_handler! {
+    struct NavigatorRequest {
+        view: ViewId,
+    }
+
+    impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: i32,
+            error_string: Option<&CefString>,
+        ) {
+            let view = self.view;
+            let how = if status == TerminationStatus::PROCESS_CRASHED {
+                "crashed"
+            } else if status == TerminationStatus::PROCESS_OOM {
+                "ran out of memory"
+            } else if status == TerminationStatus::PROCESS_WAS_KILLED {
+                "was killed"
+            } else if status == TerminationStatus::LAUNCH_FAILED {
+                "failed to launch"
+            } else {
+                "ended abnormally"
+            };
+            let reason = error_string
+                .map(ToString::to_string)
+                .filter(|text| !text.is_empty())
+                .map(|text| format!("the renderer process {how}: {text}"))
+                .unwrap_or_else(|| format!("the renderer process {how} (error {error_code})"));
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let Some(known) = state.views.get_mut(&view) else {
+                    // A view this engine already destroyed has nobody to tell.
+                    return;
+                };
+                known.crashed = true;
+                known.failed = false;
+                state.events.push(ViewEvent::Crashed {
+                    view,
+                    reason: Some(reason),
+                });
+            });
+        }
+    }
+}
+
 wrap_client! {
     struct NavigatorClient {
         render: RenderHandler,
         display: DisplayHandler,
         load: LoadHandler,
         life: LifeSpanHandler,
+        request: RequestHandler,
     }
 
     impl Client {
@@ -391,6 +455,10 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(self.life.clone())
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(self.request.clone())
         }
     }
 }
@@ -586,6 +654,7 @@ impl Engine for ChromiumEngine {
             NavigatorDisplay::new(view),
             NavigatorLoad::new(view),
             NavigatorLife::new(),
+            NavigatorRequest::new(view),
         );
         let window_info = WindowInfo::default().set_as_windowless(0);
         let browser_settings = BrowserSettings {
@@ -617,6 +686,7 @@ impl Engine for ChromiumEngine {
                     serial: FrameSerial::new(0),
                     url: String::new(),
                     failed: false,
+                    crashed: false,
                     bitmap: None,
                     pointer: navigisto_view::Point::ORIGIN,
                     pressed: None,
@@ -687,6 +757,7 @@ impl Engine for ChromiumEngine {
             if let Some(known) = state.views.get_mut(&view) {
                 known.url = url.to_owned();
                 known.failed = false;
+                known.crashed = false;
             }
             state.events.push(ViewEvent::LoadChanged {
                 view,
@@ -700,7 +771,17 @@ impl Engine for ChromiumEngine {
     }
 
     fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
-        self.view(view)?.reload();
+        let browser = self.view(view)?;
+        {
+            let mut state = self.state.borrow_mut();
+            if let Some(known) = state.views.get_mut(&view) {
+                // A reload is how a crashed renderer is replaced, so it starts a
+                // new load and clears the terminal report like a navigation does.
+                known.failed = false;
+                known.crashed = false;
+            }
+        }
+        browser.reload();
         Ok(())
     }
 

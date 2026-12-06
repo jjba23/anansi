@@ -253,7 +253,7 @@ impl fmt::Display for LoadState {
 
 /// Something that happened in a view, for the host to pass to the core.
 ///
-/// The three variants are the protocol's three view events (README.org, Section 5.3)
+/// The four variants are the protocol's four view events (README.org, Section 5.3)
 /// and their fields are the schema's, spelled the same way, because the host's whole
 /// job with one of these is to put it in a `view.*` message.  They are events and not
 /// return values: an engine reports them when it learns them, which is not when a
@@ -293,6 +293,21 @@ pub enum ViewEvent {
         /// would be worse than reporting none.
         error: Option<String>,
     },
+    /// The renderer behind the view ended, so the page it was showing is gone.
+    ///
+    /// The view handle stays valid: a renderer is the engine's process, not the
+    /// view's identity, and asking the same view for a document is how a browser
+    /// recovers (README.org, Section 6.5).  A crash is not a load state: the load
+    /// that was in progress may have ended, but the page on screen did not become
+    /// an ordinary failed load, and the core shows a crash page rather than the
+    /// error page it builds for one.
+    Crashed {
+        /// The view that reported it.
+        view: ViewId,
+        /// The engine's own sentence about the end, for example its termination
+        /// status, when it has one.
+        reason: Option<String>,
+    },
 }
 
 impl ViewEvent {
@@ -303,6 +318,7 @@ impl ViewEvent {
             Self::UrlChanged { .. } => "view.url-changed",
             Self::TitleChanged { .. } => "view.title-changed",
             Self::LoadChanged { .. } => "view.load-changed",
+            Self::Crashed { .. } => "view.crashed",
         }
     }
 
@@ -312,7 +328,8 @@ impl ViewEvent {
         match self {
             Self::UrlChanged { view, .. }
             | Self::TitleChanged { view, .. }
-            | Self::LoadChanged { view, .. } => *view,
+            | Self::LoadChanged { view, .. }
+            | Self::Crashed { view, .. } => *view,
         }
     }
 }
@@ -321,11 +338,12 @@ impl ViewEvent {
 ///
 /// The host puts these strings in a `view.*` message, so they are part of the contract
 /// and not an implementation detail; `tests/protocol.rs` asserts that this list and
-/// `protocol/schema.json`'s event table are the same three strings.
-pub const EVENT_NAMES: [&str; 3] = [
+/// `protocol/schema.json`'s event table are the same four strings.
+pub const EVENT_NAMES: [&str; 4] = [
     "view.load-changed",
     "view.title-changed",
     "view.url-changed",
+    "view.crashed",
 ];
 
 /// Why an engine refused a call.

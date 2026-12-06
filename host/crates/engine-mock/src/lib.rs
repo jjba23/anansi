@@ -294,6 +294,31 @@ impl MockEngine {
         Ok(())
     }
 
+    /// End `view`'s renderer, as a real engine does when its process dies.
+    ///
+    /// The double has no renderer to kill, so this is the one event a harness asks
+    /// it to produce instead of a page doing so.  The view stays attached and keeps
+    /// its URL: asking it for the same document again is the recovery the core's
+    /// restart command performs, and the double replays the page it was scripted
+    /// with exactly as it would after any other wait.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoView`] when `view` was never attached.
+    pub fn crash(&self, view: ViewId, reason: impl Into<String>) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        {
+            let known = state.view_mut(view)?;
+            known.loading = false;
+            known.hold = false;
+        }
+        state.events.push(ViewEvent::Crashed {
+            view,
+            reason: Some(reason.into()),
+        });
+        Ok(())
+    }
+
     /// Queue `event` as if the page had produced it.
     ///
     /// A scripted navigation is what a page's load does; this is what a page does

@@ -435,7 +435,9 @@ below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
 `g' reloads the page, one of the navigation commands M1-04 adds, and
 `F5' is the same command: the window has one live keymap until a settings file
 picks a scheme (Section 4.4), so binding both advertised reload keys keeps the
-CUA reflex working with the emacs default.  `C-g' stops the load in progress,
+CUA reflex working with the emacs default.  `R' restarts a page whose renderer
+crashed (M1-07); it is deliberately not `r', which a page or a later mode may
+want, and it refuses by name a buffer that has not crashed.  `C-g' stops the load in progress,
 the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
 is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
 spelled as Emacs spells text scale; it asks for the factor through the prompt,
@@ -452,6 +454,7 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x o" 'other-window)
     (define-key keymap "g" 'reload)
     (define-key keymap "F5" 'reload)
+    (define-key keymap "R" 'restart)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
     (define-passthrough keymap "C-z")
@@ -461,14 +464,16 @@ a mode that bound a key into the shared map would change every later session."
   "Return the CUA key scheme, as a fresh keymap.
 
 The chords a user of a common-user-access application already knows: `C-o' opens,
-`F5' reloads, `C-g' stops the load, `C-q' quits, and `C-z' goes to the page as
-it does in the emacs scheme.  `C-+' zooms, the same gesture the emacs scheme
-spells with its prefix, because a CUA user expects the zoom shortcut without a
-prefix.  There is no prefix, so a user of this scheme never waits for a second
-chord -- which is the difference the two schemes exist to show."
+`F5' reloads, `R' restarts a crashed page, `C-g' stops the load, `C-q' quits,
+and `C-z' goes to the page as it does in the emacs scheme.  `C-+' zooms, the
+same gesture the emacs scheme spells with its prefix, because a CUA user expects
+the zoom shortcut without a prefix.  There is no prefix, so a user of this
+scheme never waits for a second chord -- which is the difference the two schemes
+exist to show."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "C-o" 'open-url)
     (define-key keymap "F5" 'reload)
+    (define-key keymap "R" 'restart)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-+" 'zoom)
     (define-key keymap "C-q" 'quit)

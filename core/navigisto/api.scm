@@ -69,6 +69,11 @@
 ;;          surface would be a second way to change it that no command wrote.
 ;;          The visit-tree commands (back and forward) wait for M1-08, because
 ;;          the browser's history is a tree and not an engine list.
+;;   M1-07  the crash page and `restart': a buffer whose renderer ended keeps its
+;;          address and shows an SXML page that says so, and `restart' navigates
+;;          that address again when the user presses `R'.  The crash event is the
+;;          engine's report (`view.crashed'); the view handle is the pane's and
+;;          survives a renderer, so recovery is a navigation and not a new view.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer, no
@@ -171,6 +176,7 @@
                open-url
                reload
                stop
+               restart
                zoom
                switch-engine
                show-start-page

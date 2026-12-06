@@ -241,7 +241,8 @@ fn loaded(events: &[ViewEvent], view: ViewId, url: &str, title: Option<&str>) ->
             }
             ViewEvent::LoadChanged { .. }
             | ViewEvent::UrlChanged { .. }
-            | ViewEvent::TitleChanged { .. } => {}
+            | ViewEvent::TitleChanged { .. }
+            | ViewEvent::Crashed { .. } => {}
         }
     }
     false
@@ -517,6 +518,167 @@ fn iframe_failure_is_not_the_page_failing(driver: &ChromiumDriver) -> Result<(),
     }
 }
 
+/// The renderer processes of this test binary that no longer have children.
+///
+/// CEF starts a renderer by forking its zygote, so a renderer keeps the zygote's
+/// command line instead of saying `--type=renderer`; a process is one when it has
+/// the zygote command line and is a leaf.  The sandbox launcher's zygote and the
+/// browser's own network and GPU processes are exec'd with other command lines
+/// and are not matched.  This is Linux-only; the check prints a named skip
+/// elsewhere.
+#[cfg(target_os = "linux")]
+fn renderer_leaves() -> Vec<u32> {
+    fn children(pid: u32) -> Vec<u32> {
+        std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|pid| pid.parse().ok())
+            .collect()
+    }
+    fn descendants(pid: u32, out: &mut Vec<u32>) {
+        for child in children(pid) {
+            out.push(child);
+            descendants(child, out);
+        }
+    }
+
+    let mut all = Vec::new();
+    descendants(std::process::id(), &mut all);
+    all.into_iter()
+        .filter(|pid| {
+            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            let has = |needle: &[u8]| cmdline.windows(needle.len()).any(|window| window == needle);
+            has(b"--type=zygote") && !has(b"--no-zygote-sandbox") && children(*pid).is_empty()
+        })
+        .collect()
+}
+
+/// A renderer's death is the view's crash, and the same view can load again.
+///
+/// This is M1-07's *done when* against a real browser: the check kills the
+/// renderer process (SIGKILL), the adapter reports it as `ViewEvent::Crashed`
+/// with the termination reason, and a navigation on the same view creates a new
+/// renderer and finishes normally.  The suite's scripted double reports the same
+/// event, but only Chromium can prove the process really died and that the handle
+/// survived it.  `chrome://crash` is not used here: on this CEF/OSR build the
+/// navigation's own recovery settles as `about:blank` without a termination
+/// callback, so the check kills the process the browser is drawing instead.
+#[cfg(target_os = "linux")]
+fn crash_and_restart(driver: &ChromiumDriver) -> Result<(), String> {
+    let mut engine = driver.engine.clone();
+    let id = ViewId::new(10);
+    engine
+        .attach(id, Rect::from_size(Size::new(320, 240)), Scale::ONE)
+        .map_err(|error| format!("attaching {id} failed: {error}"))?;
+    engine
+        .navigate(id, URL)
+        .map_err(|error| format!("navigating {id} to the page failed: {error}"))?;
+    let mut events = Vec::new();
+    let loaded = |events: &[ViewEvent]| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    state: LoadState::Finished,
+                    url,
+                    ..
+                } if url.as_str() == URL
+            )
+        })
+    };
+    let deadline = Instant::now() + LOAD_DEADLINE;
+    loop {
+        engine.drain_events(&mut events);
+        if loaded(&events) || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !loaded(&events) {
+        return Err(format!(
+            "the page did not load before the crash check: {events:?}"
+        ));
+    }
+    let renderers = renderer_leaves();
+    if renderers.is_empty() {
+        return Err("the page loaded but this process has no renderer to kill".to_owned());
+    }
+    for pid in &renderers {
+        let status = std::process::Command::new("kill")
+            .arg("-9")
+            .arg(pid.to_string())
+            .status()
+            .map_err(|error| format!("sending SIGKILL to renderer {pid} failed: {error}"))?;
+        if !status.success() {
+            return Err(format!("the kill of renderer {pid} failed: {status}"));
+        }
+    }
+    let deadline = Instant::now() + LOAD_DEADLINE;
+    loop {
+        engine.drain_events(&mut events);
+        let crashed = events
+            .iter()
+            .any(|event| matches!(event, ViewEvent::Crashed { view, .. } if *view == id));
+        if crashed || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let reason = events
+        .iter()
+        .find_map(|event| match event {
+            ViewEvent::Crashed { view, reason } if *view == id => Some(reason.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            format!(
+                "killing renderer {renderers:?} did not report a crash within {LOAD_DEADLINE:?}: {events:?}"
+            )
+        })?;
+    if reason
+        .as_deref()
+        .is_none_or(|reason| !reason.contains("killed"))
+    {
+        return Err(format!(
+            "the crash event did not name the kill it reported: {reason:?}"
+        ));
+    }
+    if events.iter().any(|event| {
+        matches!(
+            event,
+            ViewEvent::LoadChanged {
+                state: LoadState::Failed,
+                ..
+            } if event.view() == id
+        )
+    }) {
+        return Err(format!(
+            "a live view's failure followed the crash event: {events:?}"
+        ));
+    }
+    engine
+        .navigate(id, URL)
+        .map_err(|error| format!("restarting {id} after the crash failed: {error}"))?;
+    let deadline = Instant::now() + LOAD_DEADLINE;
+    loop {
+        engine.drain_events(&mut events);
+        if loaded(&events) || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    engine
+        .destroy(id)
+        .map_err(|error| format!("destroying {id} failed: {error}"))?;
+    if loaded(&events) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the navigation after the crash did not finish {URL}: {events:?}"
+        ))
+    }
+}
+
 fn main() {
     if std::env::var_os("NAVIGISTO_CEF").is_none() {
         println!(
@@ -566,6 +728,18 @@ fn main() {
             failed += 1;
         }
     }
+    #[cfg(target_os = "linux")]
+    match crash_and_restart(&driver) {
+        Ok(()) => println!("a renderer crash was reported and the same view loaded again"),
+        Err(reason) => {
+            eprintln!("FAIL: {reason}");
+            failed += 1;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    println!(
+        "skipped: the renderer-crash check kills a process through /proc, which this run does not implement"
+    );
     if failed > 0 {
         for line in &unexpected {
             eprintln!("unexpected skip: {line}");

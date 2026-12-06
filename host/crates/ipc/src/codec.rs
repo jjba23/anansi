@@ -153,6 +153,8 @@ pub enum EventName {
     ViewTitleChanged,
     /// `view.url-changed`: the view's current URL moved, without a load.
     ViewUrlChanged,
+    /// `view.crashed`: the renderer behind a view ended.
+    ViewCrashed,
     /// `command`: the host routed a key and the core must run the command.
     Command,
     /// `view.show`: the core placed or resized a view in its window.
@@ -207,10 +209,11 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
+        Self::ViewCrashed,
         Self::Command,
         Self::ViewShow,
         Self::ViewFocus,
@@ -224,6 +227,7 @@ impl EventName {
             Self::ViewLoadChanged => "view.load-changed",
             Self::ViewTitleChanged => "view.title-changed",
             Self::ViewUrlChanged => "view.url-changed",
+            Self::ViewCrashed => "view.crashed",
             Self::Command => "command",
             Self::ViewShow => "view.show",
             Self::ViewFocus => "view.focus",
@@ -238,6 +242,7 @@ impl EventName {
             Self::ViewLoadChanged
             | Self::ViewTitleChanged
             | Self::ViewUrlChanged
+            | Self::ViewCrashed
             | Self::Command => EventDirection::HostToCore,
             Self::ViewShow | Self::ViewFocus | Self::KeymapChanged => EventDirection::CoreToHost,
         }

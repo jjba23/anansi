@@ -378,17 +378,18 @@ shared."
   buffer)
 
 (define (check-page page)
-  (unless (memq page '(#f start error))
+  (unless (memq page '(#f start error crash))
     (refuse 'set-buffer-page!
-            "a buffer's page is #f, start or error, not ~s"
+            "a buffer's page is #f, start, error or crash, not ~s"
             page))
   page)
 
 (define (set-buffer-page! buffer page page-url)
   "Set the internal page @var{buffer} shows and return @var{buffer}.
 
-@var{page} is @code{#f} for an ordinary page, or @code{start} or @code{error}
-for the two pages the core renders from SXML (M1-04).  @var{page-url} is the
+@var{page} is @code{#f} for an ordinary page, or @code{start}, @code{error}
+or @code{crash} for the three pages the core renders from SXML (M1-04,
+M1-07).  @var{page-url} is the
 data URL the engine loads for it, or @code{#f} when there is no internal page.
 The two are written together because one without the other is a buffer whose
 mode line and whose engine disagree about what is being shown.

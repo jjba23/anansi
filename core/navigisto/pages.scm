@@ -3,9 +3,9 @@
 ;;
 ;; A page is an SXML document and nothing else: a list whose head is an element
 ;; and whose tail is its children, exactly as `(sxml simple)' reads one.  The
-;; start page and the page shown when a load fails are values in this module, so
-;; a test can compare the tree without parsing HTML and a later mode can build a
-;; page from the same pieces.
+;; start page, the page shown when a load fails and the page shown when a
+;; renderer ends are values in this module, so a test can compare the tree
+;; without parsing HTML and a later mode can build a page from the same pieces.
 ;;
 ;; *Why data URLs and not a navigisto scheme.*  The engine is the authority on
 ;; what it can display, and every engine this tree names understands a data URL;
@@ -33,7 +33,9 @@
             start-page-url
             start-page-address
             error-page
-            error-page-url))
+            error-page-url
+            crash-page
+            crash-page-url))
 
 ;; The address a buffer shows while it is on the start page.  It is a URL with a
 ;; scheme so that the protocol's `$defs.url' accepts it, and it is never handed
@@ -182,8 +184,8 @@ engine's sentence cannot inject markup.
 The page is about the failure, not about the engine: it says what could not be
 loaded, repeats the reason when there is one, and names the key that retries the
 address.  `C-x C-f' waits for the prompt M2 brings, so the page does not offer it
-yet.  `R' and the crash page are M1-07's, because a crash is a different event
-from a load that failed."
+yet.  A crash is a different event from a load that failed, so it has its own
+page (`crash-page') and its own key, `R'."
   (document
    "Page could not be loaded"
    `((h1 "This page could not be loaded")
@@ -192,6 +194,42 @@ from a load that failed."
          `((p (@ (class "detail")) ,(abbreviate reason limit)))
          '())
      (p "Press " (kbd "g") " to try again."))))
+
+;; The crash page shares the error page's budget and its shape: the address and the
+;; engine's sentence are text a person reads, and a page that offered a retry key
+;; the buffer could not honour would be worse than one that says what happened.
+(define* (crash-page url reason #:optional (limit %error-page-text-limit))
+  "Return the page shown when the renderer for @var{url} ended, as SXML.
+
+@var{url} is the address the buffer was on and @var{reason} is the engine's own
+sentence about the end, or @code{#f} when it gave none.  Both are text in the
+document, escaped by `page->html', so an engine's sentence cannot inject markup.
+
+The page is about the crash, not about the engine: it names the address, repeats
+the reason when there is one, and says that @kbd{R} restarts the page.  The
+buffer keeps the address while this page is shown, so restarting navigates back
+to it instead of visiting a new place."
+  (document
+   "Renderer crashed"
+   `((h1 "This page's renderer stopped")
+     (p "navigisto lost the process that was rendering "
+        (code ,(abbreviate url limit)) ".")
+     ,@(if (and reason (string? reason) (> (string-length reason) 0))
+         `((p (@ (class "detail")) ,(abbreviate reason limit)))
+         '())
+     (p "Press " (kbd "R") " to restart the page.  Its address is kept."))))
+
+;; Build a page's data URL at the largest field limit whose finished URL fits the
+;; protocol's budget.  Both internal pages repeat a URL and an engine sentence, so
+;; the shrinking rule is shared rather than written twice with two bounds that could
+;; drift; BUILD is called with the limit and answers the finished data URL.
+(define (fit-page-url build)
+  (let loop ((limit %error-page-text-limit))
+    (let ((url-string (build limit)))
+      (if (or (<= (string-length url-string) %max-page-url-length)
+            (<= limit 8))
+        url-string
+        (loop (max 8 (quotient limit 2)))))))
 
 (define (error-page-url url reason)
   "Return the error page for @var{url} and @var{reason} as a data URL.
@@ -203,9 +241,12 @@ HTML and then percent-encoded, so a fixed character count on the two fields is
 not a bound on the result.  The loop halves the text until the finished URL is
 under @code{%max-page-url-length}; even the worst character at the smallest
 limit leaves the fixed prose well within it."
-  (let loop ((limit %error-page-text-limit))
-    (let ((url-string (page->data-url (error-page url reason limit))))
-      (if (or (<= (string-length url-string) %max-page-url-length)
-            (<= limit 8))
-        url-string
-        (loop (max 8 (quotient limit 2)))))))
+  (fit-page-url (lambda (limit) (page->data-url (error-page url reason limit)))))
+
+(define (crash-page-url url reason)
+  "Return the crash page for @var{url} and @var{reason} as a data URL.
+
+This is the crash page's own document, shortened by the same rule as
+@code{error-page-url}: a long address or a wordy termination status must not make
+a URL the protocol refuses."
+  (fit-page-url (lambda (limit) (page->data-url (crash-page url reason limit)))))

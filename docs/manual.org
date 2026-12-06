@@ -202,6 +202,7 @@ page changes while you type shows up in the mode line at once.
 |-------------+-----------+---------+--------------|
 | =C-x C-f= | =C-o= | =open-url= | ask for a URL and open it in the focused pane |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
+| =R= | =R= | =restart= | restart the focused page after its renderer crashed |
 | =C-g= | =C-g= | =stop= | stop the load in the focused pane |
 | =C-x C-+= | =C-+= | =zoom= | ask for a factor and zoom the page, 0.25 to 5.0 |
 
@@ -251,15 +252,28 @@ keeps the failed URL, so =g= retries that URL instead of reloading the
 explanation.  Opening another address waits for =C-x C-f= and the prompt M2
 brings, so the error page does not offer it yet.  The start page and the error page are documents in
 =(navigisto pages)=, encoded as data URLs before they reach the engine, so neither
-needs a file, a local server or a private scheme.  The crash page and =R= are
-M1-07's.
+needs a file, a local server or a private scheme.
+
+A renderer that ends abnormally is a crash, not a failed load.  The host reports
+=view.crashed= with the engine's own reason; the core keeps the buffer's address
+and shows a crash page rendered from SXML that names the address, repeats the
+reason and says that =R= restarts the page.  =R= is =restart=: it navigates the
+same view handle back to the address the buffer already holds, so the restart is
+the same visit rather than a new one, and the buffer's id, variables and visit
+cursor are untouched.  Every pane showing the buffer gets the crash page, because
+the page belongs to the buffer and not to the pane that happened to die.  A late
+title or load report from the dead document cannot replace the page; only a new
+navigation does.  On a page that has not crashed, =R= refuses by name and points
+at =g=, because silently reloading a healthy page would hide which report the
+user was answering.
 
 The live window routes these bindings through the compiled keymap (ADR-048), so
-=g= and =F5= reload the focused pane and =C-g= stops it.  =C-x C-f= and =C-x C-+=
+=g= and =F5= reload the focused pane, =R= restarts it after a crash, and =C-g=
+stops a load.  =C-x C-f= and =C-x C-+=
 are compiled too, but =open-url= and =zoom= ask for their arguments through the
 prompt that M2 brings: until then the core traces the refusal and changes
-nothing.  The no-argument bindings -- the splits, =other-window=, =stop= and
-=quit= -- run as they do from the core.
+nothing.  The no-argument bindings -- the splits, =other-window=, =stop=,
+=restart= and =quit= -- run as they do from the core.
 
 * Windows and splits
 

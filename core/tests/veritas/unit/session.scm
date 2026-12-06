@@ -1056,12 +1056,12 @@
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url reload stop zoom switch-engine quit
+        (assert-equal #:expect '(open-url reload stop restart zoom switch-engine quit
                                           split-window-below split-window-right
                                           other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () (factor) (engine) () () () ())
+        (assert-equal #:expect '((url) () () () (factor) (engine) () () () ())
           #:got (map command-arguments commands)
           #:name "one takes a URL, zoom a factor, switching an engine, and the rest nothing")
         (assert-true (every (lambda (command)
@@ -1454,6 +1454,119 @@
           (assert-equal #:expect 'started
             #:got (buffer-load-state buffer)
             #:name "and the retry is loading"))))
+
+    (test "a crashed renderer shows the crash page in every pane and keeps the address"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (keymap (key-scheme 'emacs)))
+        (press session keymap "C-x 2")
+        (let* ((before (length (conversation-requests conversation)))
+               (page (show-crash-page session "v1" "the renderer process crashed")))
+          (assert-true (eq? buffer page)
+            #:name "the crash page is shown in the focused window's buffer")
+          (assert-equal #:expect 'crash
+            #:got (buffer-page buffer)
+            #:name "the buffer records that it is showing the crash page")
+          (assert-equal #:expect %url
+            #:got (buffer-url buffer)
+            #:name "the address the person was reading is kept for R")
+          (assert-equal #:expect "Renderer crashed"
+            #:got (buffer-title buffer)
+            #:name "the mode line says the renderer ended, not the dead page's name")
+          (assert-equal #:expect 'failed
+            #:got (buffer-load-state buffer)
+            #:name "the page never finished, and the explanation is not a new load")
+          (let* ((requests (list-tail (conversation-requests conversation) before))
+                 (navigations (filter (lambda (request)
+                                        (equal? "navigate"
+                                                (assoc-ref (cdr request) "command")))
+                                      requests)))
+            (assert-equal #:expect '("v1" "v2")
+              #:got (map (lambda (request)
+                           (assoc-ref (cdr request) "view"))
+                         navigations)
+              #:name "both panes are sent the crash page, not only the one that died")
+            (assert-length #:expect 2
+              #:got navigations
+              #:name "one navigation for each pane")
+            (for-each
+             (lambda (request)
+               (let ((arguments (assoc-ref (cdr request) "arguments")))
+                 (assert-equal #:expect "data:text/html;charset=utf-8,"
+                   #:got (substring (assoc-ref arguments "url") 0 29)
+                   #:name "each pane loads the SXML crash document's data URL")
+                 (assert-equal #:expect %url
+                   #:got (assoc-ref arguments "display")
+                   #:name "while the chrome keeps showing the address that crashed")
+                 (assert-equal #:expect "failed"
+                   #:got (assoc-ref arguments "displayState")
+                   #:name "and that address is still failed, whatever the crash page does")))
+             navigations))
+          (assert-equal #:expect #f
+            #:got (show-crash-page session "v1" "a second status")
+            #:name "a second crash page is refused, so a dying crash page cannot loop")
+          (assert-length #:expect (+ before 2)
+            #:got (conversation-requests conversation)
+            #:name "and it sent nothing"))))
+
+    (test "R restarts a crashed page at the address the buffer kept"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (keymap (key-scheme 'emacs)))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (forget-sent! conversation)
+        (let ((view (window-view (session-window session))))
+          (press session keymap "R")
+          (let ((params (cdr (last (conversation-requests conversation)))))
+            (assert-equal #:expect "navigate"
+              #:got (assoc-ref params "command")
+              #:name "R navigates the same view, because the handle survived the renderer")
+            (assert-equal #:expect view
+              #:got (assoc-ref params "view")
+              #:name "with the pane's own handle, not a new one")
+            (assert-equal #:expect %url
+              #:got (assoc-ref (assoc-ref params "arguments") "url")
+              #:name "back to the address the buffer kept, not the crash document")
+            (assert-equal #:expect #f
+              #:got (assoc-ref (assoc-ref params "arguments") "display")
+              #:name "an ordinary navigation needs no second address for the chrome")
+            (assert-equal #:expect #f
+              #:got (assoc-ref (assoc-ref params "arguments") "displayState")
+              #:name "and the address is no longer reported as failed"))
+          (assert-equal #:expect #f
+            #:got (buffer-page buffer)
+            #:name "the buffer is no longer marked as an internal page")
+          (assert-equal #:expect #f
+            #:got (buffer-title buffer)
+            #:name "the crash title leaves with the crash page")
+          (assert-equal #:expect 'started
+            #:got (buffer-load-state buffer)
+            #:name "and the page is loading again")
+          (assert-equal #:expect %url
+            #:got (buffer-url buffer)
+            #:name "the buffer's address is unchanged, so the visit is not new"))))
+
+    (test "restart refuses a page that has not crashed"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (before (length (conversation-requests conversation))))
+        (assert-matches #:pattern (make-regexp "has not crashed")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'restart '())))
+          #:name "a healthy page is told to use reload, and the refusal names why")
+        (assert-length #:expect before
+          #:got (conversation-requests conversation)
+          #:name "nothing was navigated")
+        (assert-equal #:expect #f
+          #:got (buffer-page buffer)
+          #:name "and the healthy page kept its marker")
+        (assert-matches #:pattern (make-regexp "has not crashed")
+          #:got (refusal-message
+                 (lambda () (session-dispatch (quiet-session) 'restart '())))
+          #:name "a session that has shown no page has nothing to restart either")))
 
     (test "zoom applies to every pane showing the buffer"
       (let* ((conversation (make-conversation))

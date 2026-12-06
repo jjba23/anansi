@@ -80,7 +80,10 @@
   #:use-module (navigisto frame)
   #:use-module (navigisto command)
   #:use-module ((navigisto pages)
-                #:select (start-page-address start-page-url error-page-url))
+                #:select (start-page-address
+                          start-page-url
+                          error-page-url
+                          crash-page-url))
   #:export (make-session
             session?
             session-buffer
@@ -96,10 +99,12 @@
             open-url
             reload
             stop
+            restart
             zoom
             switch-engine
             show-start-page
             show-error-page
+            show-crash-page
             quit-session
             split-window-below
             split-window-right
@@ -281,8 +286,8 @@ commands, and the next buffer id is at 2 because the start buffer is b1.
 ;; `define-command' a mode will use, so neither the docs rule nor the
 ;; interactive rule has an exception for the core's own commands.
 ;;
-;; `open-url' asks for a URL, `zoom' asks for a factor, and `reload', `stop' and
-;; the three layout commands ask for nothing, which is exactly what their
+;; `open-url' asks for a URL, `zoom' asks for a factor, and `reload', `stop',
+;; `restart' and the three layout commands ask for nothing, which is exactly what their
 ;; interactive specs say; they still carry `#:interactive '()` and not the
 ;; default, because the difference is whether `M-x' can reach them at all
 ;; (Section 4.9, item 4).
@@ -299,6 +304,10 @@ commands, and the next buffer id is at 2 because the start buffer is b1.
     (define-command registry 'stop '()
                     "Stop the load in the focused window, if it is loading."
                     stop
+                    #:interactive '())
+    (define-command registry 'restart '()
+                    "Restart the focused page after its renderer crashed."
+                    restart
                     #:interactive '())
     (define-command registry 'zoom '(factor)
                     "Zoom the focused page, where 1.0 is the page's own size."
@@ -628,7 +637,7 @@ both \"no spec\".
 (define (navigate-arguments buffer url)
   (if (buffer-page buffer)
     (append (list (cons "url" url) (cons "display" (buffer-url buffer)))
-            (if (eq? (buffer-page buffer) 'error)
+            (if (memq (buffer-page buffer) '(error crash))
               (list (cons "displayState" "failed"))
               '()))
     (list (cons "url" url))))
@@ -774,6 +783,43 @@ A load event about the error page itself must not start that loop."
                   (views-showing session buffer))
         buffer))))
 
+;; Show the crash page in every pane of the buffer that VIEW belongs to.
+;;
+;; This is the answer to a @code{view.crashed} event: the renderer is gone, but
+;; the buffer is not.  It keeps its address -- the place the person was reading --
+;; and the crash page explains what happened and names @code{R}, which navigates
+;; that same address again.  A second crash while the crash page is already up is
+;; ignored, so a crash page whose own renderer dies cannot make the core navigate
+;; to itself forever.
+(define (show-crash-page session view reason)
+  "Show the crash page for the buffer showing @var{view} after its renderer ended.
+
+The event loop calls this after a @code{view.crashed} event.  The buffer keeps
+the URL it was on, so @code{restart} can navigate back to it, and every pane
+showing the buffer is sent the crash page's data URL: a split whose second view
+is still alive must not keep showing a page the first one lost.  The page's title
+becomes the buffer's at once, so the mode line says what happened rather than the
+dead page's name, and the load state stays @code{failed} -- the page never
+finished, and the explanation is not a new navigation.
+
+@code{#f} is answered when there is no buffer for the view, when the buffer has
+no address to name, or when it is already showing the crash page."
+  (let* ((window (window-for-view session view))
+         (buffer (and window (window-buffer window))))
+    (and buffer
+      (not (eq? (buffer-page buffer) 'crash))
+      (let ((url (buffer-url buffer)))
+        (and (string? url)
+          (> (string-length url) 0)
+          (let ((page-url (crash-page-url url reason)))
+            (set-buffer-page! buffer 'crash page-url)
+            (set-buffer-title! buffer "Renderer crashed")
+            (set-buffer-load-state! buffer 'failed)
+            (for-each (lambda (pane-view)
+                        (navigate-view! session buffer pane-view page-url))
+                      (views-showing session buffer))
+            buffer))))))
+
 ;; ====== Opening a URL ======
 
 (define (open-url session url)
@@ -879,6 +925,47 @@ returns it."
             (navigate-buffer! session buffer url))
           (reload-buffer! session buffer))
         buffer))))
+
+;; ====== Restarting after a crash (M1-07) ======
+
+(define (restart session)
+  "Restart the page in the focused window after its renderer crashed.
+
+This is the @code{R} command.  A crash leaves the buffer and its address in place
+and shows the crash page, so restarting is a navigation back to the address the
+buffer already holds -- not a new visit, and not the engine's own reload of a dead
+renderer.  The page marker is cleared before the navigation, because the document
+the view is about to load is the ordinary page again, and the load state becomes
+@code{started} as it does for every navigation.
+
+A buffer that is not showing the crash page refuses by name: `reload' is the
+command for a page that is there, and a restart that silently reloaded a healthy
+page would hide which report the user was answering.  The buffer is returned, as
+@code{open-url} and @code{reload} return theirs."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'restart
+       (string-append "the command restart has nothing to restart: the focused "
+                      "window is not showing a page")))
+    (unless (eq? (buffer-page buffer) 'crash)
+      (refuse-command
+       'restart
+       "the command restart has nothing to restart: the buffer ~s has not crashed"
+       (buffer-id buffer)))
+    (let ((url (buffer-url buffer)))
+      (unless (and (string? url) (> (string-length url) 0))
+        (refuse-command
+         'restart
+         "the command restart has nothing to restart: the buffer ~s has no address"
+         (buffer-id buffer)))
+      (set-buffer-page! buffer #f #f)
+      (set-buffer-title! buffer #f)
+      (ensure-window-view! session 'restart window buffer)
+      (show-window! session 'command-error 'restart window)
+      (navigate-buffer! session buffer url)
+      buffer)))
 
 ;; ====== Stopping a load (M1-04) ======
 

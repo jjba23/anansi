@@ -108,12 +108,13 @@
       "enum": ["view.create", "view.command", "view.destroy", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed and a routed command to the core, and the core tells the host where a view is, whether it has focus, and which compiled keymap to route with through view.show, view.focus and keymap.changed (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command is reliable, because a dropped keystroke is a command the user gave and the core never ran. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed and a routed command to the core, and the core tells the host where a view is, whether it has focus, and which compiled keymap to route with through view.show, view.focus and keymap.changed (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command is reliable, because a dropped keystroke is a command the user gave and the core never ran. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
         "view.title-changed",
         "view.url-changed",
+        "view.crashed",
         "command",
         "view.show",
         "view.focus",
@@ -259,6 +260,7 @@
         { "$ref": "#/$defs/events/view.load-changed" },
         { "$ref": "#/$defs/events/view.title-changed" },
         { "$ref": "#/$defs/events/view.url-changed" },
+        { "$ref": "#/$defs/events/view.crashed" },
         { "$ref": "#/$defs/events/command" },
         { "$ref": "#/$defs/events/view.show" },
         { "$ref": "#/$defs/events/view.focus" },
@@ -484,6 +486,21 @@
           "event": { "const": "view.url-changed" },
           "view": { "$ref": "#/$defs/viewId" },
           "url": { "$ref": "#/$defs/url" }
+        }
+      },
+      "view.crashed": {
+        "description": "The renderer behind a view ended, so the page it was showing is gone. Coalescible: a second crash for the same view supersedes an undelivered first one, since the core needs only the latest reason and the knowledge that the view must be restarted. The view handle stays valid: restarting means asking the same view for a new document -- the core shows its crash page, and R navigates back to the buffer's URL -- not minting a new handle. The reason is the engine's own sentence when it has one, because a crash page that said only \"it crashed\" would hide whether the renderer was killed, ran out of memory or failed to launch.",
+        "direction": "host-to-core",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view"],
+        "properties": {
+          "event": { "const": "view.crashed" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "reason": {
+            "type": "string",
+            "description": "The engine's own sentence about why the renderer ended, for example its termination status. Optional, because an engine that reports a crash without a reason still reported it."
+          }
         }
       },
       "command": {

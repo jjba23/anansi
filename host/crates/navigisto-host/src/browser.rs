@@ -1386,6 +1386,11 @@ impl Browser {
                 }
                 ViewEvent::TitleChanged { title, .. } => view.title.clone_from(title),
                 ViewEvent::UrlChanged { url, .. } => set_engine_url(view, url),
+                // A crash is not a new fact about the page: the page is gone.  The
+                // core answers with the crash page, and that document's own URL and
+                // title arrive as ordinary reports; until then the window keeps the
+                // last facts it had rather than inventing a failed load.
+                ViewEvent::Crashed { .. } => {}
             }
             let pending = &mut self.views[index].pending;
             if pending.len() == PENDING_EVENTS {
@@ -1566,6 +1571,13 @@ fn outgoing(event: &ViewEvent) -> Outgoing {
             EventName::ViewUrlChanged,
             json!({ "view": view_handle(*view), "url": url }),
         ),
+        ViewEvent::Crashed { view, reason } => {
+            let mut payload = json!({ "view": view_handle(*view) });
+            if let Some(reason) = reason {
+                payload["reason"] = json!(reason);
+            }
+            (EventName::ViewCrashed, payload)
+        }
     };
     Outgoing::new(name, payload)
 }

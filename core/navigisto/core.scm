@@ -68,7 +68,8 @@
   #:use-module ((navigisto session)
                 #:select (make-session call-interactively session-dispatch session-buffer
                                        session-buffer-for-view apply-buffer-zoom!
-                                       note-view-load! show-start-page show-error-page))
+                                       note-view-load! show-start-page show-error-page
+                                       show-crash-page))
   #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
@@ -137,7 +138,7 @@
 ;; The event name that ends the process cleanly.
 ;;
 ;; It is a courtesy to a later host: v0's event table (README.org, Section 5.3)
-;; carries the three view events, and a host asks the core to stop by closing the
+;; carries the view events, and a host asks the core to stop by closing the
 ;; socket, which is also a clean end below.  An event named `quit' is honoured
 ;; because the alternative -- ignoring something that plainly means "stop" -- is
 ;; the silent no-op this project refuses (Section 3.6).
@@ -260,11 +261,11 @@
 
 ;; Apply one event to the session, and answer whether the load it is about settled.
 ;;
-;; The three `view.*' events are the protocol's three (README.org, Section 5.3) and
-;; each writes exactly the slot it is about: a URL change is the URL, a title change is
-;; the title, and a load change is the load state -- and, because the event repeats it,
-;; the URL the load is for.  Writing one slot keeps a coalesced event harmless: the host
-;; may drop an older title but never invents one.
+;; The `view.*' events are the protocol's view reports (README.org, Section 5.3) and
+;; each writes exactly what it is about: a URL change is the URL, a title change is
+;; the title, a load change is the load state -- and, because the event repeats it,
+;; the URL the load is for -- and a crash is the crash page.  Writing one thing keeps
+;; a coalesced event harmless: the host may drop an older title but never invents one.
 ;;
 ;; An event about a known view but no buffer, or an event this version does not know,
 ;; is ignored rather than refused: the host may send something a newer milestone added,
@@ -289,8 +290,9 @@
             (trace "view.url-changed ~a (empty URL ignored)" view)]
            ;; An internal page is the buffer's whole state.  The engine reports
            ;; the document's data URL, and CEF reports `about:blank' before it;
-           ;; a late report from the page that failed or from the page the start
-           ;; page replaced is equally not about what the buffer shows.  Only the
+           ;; a late report from the page that failed, from the page the start
+           ;; page replaced, or from the renderer that crashed is equally not
+           ;; about what the buffer shows.  Only the
            ;; internal page's own URL is its address; everything else is a
            ;; document nobody is looking at, and it must not overwrite the
            ;; readable `navigisto:start' or the URL that failed.
@@ -324,10 +326,10 @@
          #f)]
       [(equal? name "view.title-changed")
        (let ((title (assoc-ref event "title")))
-         (if (eq? (buffer-page buffer) 'error)
-           ;; The error page's title is the one show-error-page put there; a late
-           ;; title from the failed page belongs to a document nobody is seeing.
-           (trace "view.title-changed ~a ~s (error page, ignored)" view title)
+         (if (memq (buffer-page buffer) '(error crash))
+           ;; The internal page's title is the one the core put there; a late title
+           ;; from the failed or dead page belongs to a document nobody is seeing.
+           (trace "view.title-changed ~a ~s (internal page, ignored)" view title)
            (begin
              (set-buffer-title! buffer (or title ""))
              (trace "view.title-changed ~a ~s" view title)))
@@ -370,7 +372,7 @@
              ;; buffer's honest state is the failure that produced it and its URL
              ;; is the place that failed, not the document that explains it.
              (begin
-               (unless (eq? page 'error)
+               (unless (memq page '(error crash))
                  (set-buffer-load-state! buffer (string->symbol state)))
                (apply-buffer-zoom! session buffer view)
                (trace "view.load-changed ~a ~a ~a (internal page)"
@@ -405,6 +407,15 @@
                (when (equal? state "failed")
                  (show-error-page session view url error))
                (or (equal? state "finished") (equal? state "failed")))]))]
+      ;; A renderer's death is not a load state: the page is gone, and the core's
+      ;; answer is the crash page built from the URL the buffer keeps.  The view
+      ;; handle stays valid, so `R' is a navigation on the same view rather than a
+      ;; new one; a second crash while the crash page is up is ignored there.
+      [(equal? name "view.crashed")
+       (let ((reason (assoc-ref event "reason")))
+         (show-crash-page session view reason)
+         (trace "view.crashed ~a ~s" view reason)
+         #f)]
       [else #f])))
 
 ;; Give the host the grammar it routes keys with.  The snapshot is the emacs scheme
