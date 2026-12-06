@@ -31,9 +31,10 @@
 //! # What this crate's engine is not
 //!
 //! The engine is a process plus an adapter (README.org, Section 6).  This trait is the
-//! seam the *view* layer needs and nothing more: navigating, evaluating script and
-//! reporting events are here because a view cannot be driven without them, while find,
-//! zoom, downloads, permissions, cookies, print and devtools belong to the control
+//! seam the *view* layer needs and nothing more: navigating, reloading, stopping,
+//! evaluating script and reporting events are here because a view cannot be driven
+//! without them, while find, zoom, downloads, permissions, cookies, print and
+//! devtools belong to the control
 //! plane (Section 3.1) and the engine's own richer trait, which the engine adapters own
 //! (M0-06 onwards).
 
@@ -58,6 +59,8 @@ pub enum EngineCapability {
     Navigate,
     /// The engine can reload the page it is showing.
     Reload,
+    /// The engine can stop a load that is in progress.
+    Stop,
     /// The engine can run a script in the page and answer with a value.
     Evaluate,
     /// The engine accepts forwarded pointer, wheel, key, text, IME and scroll input.
@@ -72,9 +75,10 @@ pub enum EngineCapability {
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Navigate,
         Self::Reload,
+        Self::Stop,
         Self::Evaluate,
         Self::ForwardedInput,
         Self::Frames,
@@ -88,6 +92,7 @@ impl EngineCapability {
         match self {
             Self::Navigate => "navigate",
             Self::Reload => "reload",
+            Self::Stop => "stop",
             Self::Evaluate => "evaluate",
             Self::ForwardedInput => "forwarded-input",
             Self::Frames => "frames",
@@ -101,11 +106,12 @@ impl EngineCapability {
         match self {
             Self::Navigate => 0,
             Self::Reload => 1,
-            Self::Evaluate => 2,
-            Self::ForwardedInput => 3,
-            Self::Frames => 4,
-            Self::Video => 5,
-            Self::AccessibilityTree => 6,
+            Self::Stop => 2,
+            Self::Evaluate => 3,
+            Self::ForwardedInput => 4,
+            Self::Frames => 5,
+            Self::Video => 6,
+            Self::AccessibilityTree => 7,
         }
     }
 }
@@ -420,6 +426,14 @@ pub trait Engine: fmt::Debug {
     /// how a URL is loaded; this is how the page the view is already on is asked for
     /// again.
     fn reload(&mut self, view: ViewId) -> Result<(), EngineError>;
+
+    /// Stop the load `view` is running, if one is.
+    ///
+    /// This is a cancellation of the engine's own load, not a navigation back to the
+    /// page that was showing before it: the engine keeps whatever it has already
+    /// painted, and reports the load as ended.  Stopping a view with nothing loading is
+    /// not an error -- there is simply nothing to cancel.
+    fn stop(&mut self, view: ViewId) -> Result<(), EngineError>;
 
     /// Run `script` in `view`'s page and answer with the result, as text.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError>;

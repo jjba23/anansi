@@ -87,7 +87,7 @@ const ENVELOPE_KEYS: [&str; 6] = ["hello", "hello-ack", "event", "id", "method",
 pub enum Method {
     /// `view.create`: ask the host for an engine view for a buffer.
     ViewCreate,
-    /// `view.command`: send one command (navigate, reload, evaluate) to one view.
+    /// `view.command`: send one command (navigate, reload, stop, evaluate) to one view.
     ViewCommand,
     /// `view.destroy`: release a view and everything the host holds for it.
     ViewDestroy,

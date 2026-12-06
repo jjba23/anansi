@@ -154,7 +154,8 @@ a field puts the page's own caret in it, the wheel or a trackpad scrolls the pan
 under the pointer, and typing goes to the focused pane and to the focused field
 (ADR-045).  The keyboard is the core's too: the window sends every key to the host,
 and the host routes it through the compiled keymap the core pushed, so =g= and =F5=
-run =reload= in the focused pane, =C-x 2= splits and =C-x C-c= quits.  A key the
+run =reload= in the focused pane, =C-g= runs =stop=, =C-x 2= splits and =C-x C-c=
+quits.  A key the
 map does not bind goes on to the page with its text and release.  Each event is one
 =input= line from the window to the host, and the host hands a page key to that
 pane's engine on its frame clock, so typing is never a core request.  A title the
@@ -166,6 +167,7 @@ page changes while you type shows up in the mode line at once.
 |-------------+-----------+---------+--------------|
 | =C-x C-f= | =C-o= | =open-url= | ask for a URL and open it in the focused pane |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
+| =C-g= | =C-g= | =stop= | stop the load in the focused pane |
 
 =reload= asks the engine to reload the page the focused pane is showing.  The
 engine keeps the page's own history, form state and scroll position as it defines
@@ -173,11 +175,18 @@ them; the core does not re-navigate to the URL it happens to hold, and the
 browser's history remains the visit tree (M1-08), not the engine's back/forward
 list.  The engine reports the URL, title and load state it always does.
 
+=stop= cancels the load the engine is already running and leaves the page's URL,
+title and painted pixels alone until the engine reports the load's end.  Stopping
+a pane that is not loading is not an error; a pane with no view says so by name.
+=C-g= is the Emacs =keyboard-quit= reflex, and it is not the leader (=ESC=), so
+an insert mode still uses =ESC= to leave the page.
+
 The live window routes these bindings through the compiled keymap (ADR-048), so
-=g= and =F5= reload the focused pane.  =C-x C-f= is compiled too, but =open-url=
-asks for its argument through the prompt that M2 brings: until then the core
-traces the refusal and opens no page.  The other no-argument bindings -- the
-splits, =other-window= and =quit= -- run as they do from the core.
+=g= and =F5= reload the focused pane, and =C-g= stops it.  =C-x C-f= is compiled
+too, but =open-url= asks for its argument through the prompt that M2 brings: until
+then the core traces the refusal and opens no page.  The other no-argument
+bindings -- the splits, =other-window=, =stop= and =quit= -- run as they do from
+the core.
 
 * Windows and splits
 

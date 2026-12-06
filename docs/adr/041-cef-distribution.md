@@ -171,11 +171,19 @@ reaches `readyState` 4 and advances past 0.2 s), and the page's title arrives as
 `view.title-changed`, which the core renders in its mode line.  `maak cef` runs all
 of it and `maak ci` still needs neither a browser nor a distribution.
 
-What M0-06 does not settle, and what M0 still needs: the conformance suite has no
-`ChromiumDriver` (it cannot run inside libtest for the thread reason above), the
-serve loop has no event tick — a navigate waits for its load, bounded, and carries
-the events back with the answer, which is a v0 shape and not the final one — and
-there is no `view.command` that forwards input end to end.  The view-backend
+What M0-06 did not settle, and what M0 still needs: the conformance suite has no
+`ChromiumDriver` (it cannot run inside libtest for the thread reason above), and
+there is no `view.command` that forwards input end to end.  The serve loop's event
+tick and `stop` arrived with M1-04, below.  The view-backend
 bake-off that was the other open item is decided in ADR-034: OSR (`texture`) is
 the Linux default, measured, and a windowed body is the follow-up that has to
 beat it with numbers.
+
+## Update 2026-12-06: the serve loop ticks
+
+The event tick above now exists: `serve::run` and `serve::run_windowed` pump the
+browser on the window's 16 ms clock, and the events it drains travel to the core
+on the serving loop's channel.  A navigate or reload is therefore accepted at
+once instead of waiting for its load, which is what lets M1-04's `stop` cancel a
+load while it is running.  The answer no longer carries the load's events; the
+clock does, and the protocol always permitted that shape.

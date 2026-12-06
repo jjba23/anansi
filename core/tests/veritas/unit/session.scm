@@ -527,6 +527,29 @@
                   (cons "same-buffer" (eq? first second))
                   (cons "url" (buffer-url second))))))))))
 
+;; The stop transcript: open a URL, then stop its load, over the real transport.
+;; The empty `arguments' object and the untouched URL are the claims, so this
+;; fixture proves both on the wire instead of only in a scripted host's alist.
+(define (stop-run)
+  (call-with-host
+   serve-browser
+   (lambda (path log)
+     (call-with-connection
+      path
+      (lambda (connection)
+        (let* ((session (session-over connection))
+               (opened (session-dispatch session 'open-url (list %url))))
+          (session-dispatch session 'stop '())
+          (let* ((requests (logged-requests log))
+                 (stop-request (last requests))
+                 (params (assoc-ref stop-request "params")))
+            (list (cons "methods" (methods requests))
+                  (cons "view" (assoc-ref params "view"))
+                  (cons "command" (assoc-ref params "command"))
+                  (cons "arguments" (assoc-ref params "arguments"))
+                  (cons "url" (buffer-url opened))
+                  (cons "load-state" (buffer-load-state opened))))))))))
+
 ;; The reload transcript: open a URL, then reload, over the real transport.  The
 ;; empty `arguments' object is the claim, so this fixture exists to prove it on the
 ;; wire instead of only in the alist a scripted host is handed.
@@ -693,6 +716,96 @@
             (assert-equal #:expect 'started
               #:got (buffer-load-state reloaded)
               #:name "and the buffer is loading again")))))
+    (test "M-x stop asks the engine to cancel the load, asking nothing"
+      (let* ((recorded (make-requests))
+             (script (make-prompt-script (list %url)))
+             (session (scripted-session recorded script))
+             (opened (call-interactively session 'open-url)))
+        (set-buffer-url! opened "https://example.org/redirected")
+        (let ((before (length (recorded-requests recorded)))
+              (questions (length (prompt-questions script))))
+          (let ((stopped (call-interactively session 'stop)))
+            (assert-true (eq? opened stopped)
+              #:name "stop answers the buffer it stopped")
+            (assert-equal #:expect questions
+              #:got (length (prompt-questions script))
+              #:name "its empty interactive spec asks no question")
+            (assert-equal #:expect (+ before 1)
+              #:got (length (recorded-requests recorded))
+              #:name "one more request, which is the stop")
+            (let* ((requests (recorded-requests recorded))
+                   (last-request (last requests))
+                   (params (cdr last-request)))
+              (assert-equal #:expect "view.command"
+                #:got (car last-request)
+                #:name "stop uses the command method the host already has")
+              (assert-equal #:expect "stop"
+                #:got (assoc-ref params "command")
+                #:name "and the host's own stop command inside it")
+              (assert-equal #:expect %view
+                #:got (assoc-ref params "view")
+                #:name "addressed to the focused window's view")
+              (assert-equal #:expect '()
+                #:got (assoc-ref params "arguments")
+                #:name "with no URL: stop cancels whatever the engine is loading"))
+            (assert-equal #:expect "https://example.org/redirected"
+              #:got (buffer-url stopped)
+              #:name "the buffer keeps the URL the engine last reported")
+            (assert-equal #:expect 'started
+              #:got (buffer-load-state stopped)
+              #:name "and the load state waits for the engine's own report")))))
+    (test "stop sends an empty arguments object over the wire"
+      (let ((run (stop-run)))
+        (assert-equal #:expect '("view.create" "view.command" "view.command")
+          #:got (assoc-ref run "methods")
+          #:name "one open and one stop, each its own request")
+        (assert-equal #:expect %view
+          #:got (assoc-ref run "view")
+          #:name "the stop names the handle view.create answered with")
+        (assert-equal #:expect "stop"
+          #:got (assoc-ref run "command")
+          #:name "and the engine's own stop command")
+        (assert-equal #:expect '()
+          #:got (assoc-ref run "arguments")
+          #:name "arguments is an empty JSON object, not a URL")
+        (assert-equal #:expect %url
+          #:got (assoc-ref run "url")
+          #:name "the buffer keeps the page's URL")
+        (assert-equal #:expect 'started
+          #:got (assoc-ref run "load-state")
+          #:name "the engine has not reported the stop yet, so the core still says loading")))
+    (test "stop refuses a window that has never shown a page"
+      (let ((session (quiet-session)))
+        (assert-matches #:pattern (make-regexp "nothing to stop")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'stop '())))
+          #:name "a fresh session says there is no page, before talking to a host")))
+    (test "stop refuses a window whose view is gone"
+      (let* ((recorded (make-requests))
+             (session (scripted-session recorded (make-prompt-script (list %url))))
+             (opened (call-interactively session 'open-url)))
+        (set-window-view! (session-window session) #f)
+        (let ((before (length (recorded-requests recorded))))
+          (assert-matches #:pattern (make-regexp "has no view")
+            #:got (refusal-message
+                   (lambda () (session-dispatch session 'stop '())))
+            #:name "a window with no view says so by name")
+          (assert-equal #:expect before
+            #:got (length (recorded-requests recorded))
+            #:name "and the refusal created no view")
+          (assert-equal #:expect "https://example.org/"
+            #:got (buffer-url opened)
+            #:name "while the buffer keeps the URL it had"))))
+    (test "C-g stops the load through the keymap"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-sent! conversation)
+        (press session keymap "C-g")
+        (assert-equal #:expect (list "v1" "stop")
+          #:got (car (reverse (conversation-commands conversation)))
+          #:name "C-g is the stop binding the compiled emacs map routes")))
     (test "reload sends an empty arguments object over the wire"
       (let ((run (reload-run)))
         (assert-equal #:expect '("view.create" "view.command" "view.command")
@@ -751,13 +864,13 @@
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url reload quit split-window-below
+        (assert-equal #:expect '(open-url reload stop quit split-window-below
                                           split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () () () ())
+        (assert-equal #:expect '((url) () () () () () ())
           #:got (map command-arguments commands)
-          #:name "one takes a URL and the five navigation and layout commands take nothing")
+          #:name "one takes a URL and the six navigation and layout commands take nothing")
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))

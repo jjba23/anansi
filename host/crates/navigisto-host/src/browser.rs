@@ -76,10 +76,10 @@ use navigisto_view_native::NativeBackend;
 
 use crate::NAME;
 
-/// How many engine events a view holds for the core while the core is not asking.
+/// How many engine events a view holds before the frame clock sends them to the core.
 ///
-/// The window's frame clock drains them, and the core reads them with its next request;
-/// sixty-four is more than a page's title and load changes between two commands, and a
+/// The clock drains them every frame, and the serving loop sends the ones it took;
+/// sixty-four is more than a page's title and load changes between two ticks, and a
 /// bound is what keeps a page that renames itself every frame from growing the host
 /// without limit (ADR-045).
 const PENDING_EVENTS: usize = 64;
@@ -252,6 +252,7 @@ impl navigisto_view::Engine for NoEngine {
             reason: match capability {
                 navigisto_view::EngineCapability::Navigate
                 | navigisto_view::EngineCapability::Reload
+                | navigisto_view::EngineCapability::Stop
                 | navigisto_view::EngineCapability::Evaluate
                 | navigisto_view::EngineCapability::ForwardedInput
                 | navigisto_view::EngineCapability::Frames
@@ -296,6 +297,10 @@ impl navigisto_view::Engine for NoEngine {
     }
 
     fn reload(&mut self, view: ViewId) -> Result<(), navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn stop(&mut self, view: ViewId) -> Result<(), navigisto_view::EngineError> {
         Err(navigisto_view::EngineError::NoView { view })
     }
 
@@ -394,11 +399,11 @@ struct OpenView {
     /// The engine's frame this view is showing, or `None` before its first paint: the
     /// window draws the page that frame's serial names (ADR-044).
     frame: Option<PageFrame>,
-    /// Events the ticker drained before the core asked for them, oldest first.  The
-    /// window reads the facts they set at once; the core reads the events themselves
-    /// with its next request.  The list is bounded: a page that renames itself every
-    /// frame must not grow the host without limit, and the oldest events are the ones a
-    /// later request has least use for (ADR-045).
+    /// Events the ticker drained before the serving loop sent them, oldest first.  The
+    /// window reads the facts they set at once; the serving loop sends the events
+    /// themselves with its next tick.  The list is bounded: a page that renames itself
+    /// every frame must not grow the host without limit, and the oldest events are the
+    /// ones a later tick has least use for (ADR-045).
     pending: VecDeque<Outgoing>,
 }
 
@@ -685,9 +690,9 @@ impl Browser {
     /// presents it, one for the control plane that commands it.
     ///
     /// Two, because a view's engine is moved into its backend and never handed back
-    /// (README.org, Section 3.3) while `view.command` still has to navigate and
-    /// evaluate.  Both are handles to the same engine: the double shares its state,
-    /// and the CEF adapter shares its process.
+    /// (README.org, Section 3.3) while `view.command` still has to navigate,
+    /// reload, stop and evaluate.  Both are handles to the same engine: the double
+    /// shares its state, and the CEF adapter shares its process.
     fn handles(
         &self,
     ) -> (
@@ -782,12 +787,13 @@ impl Browser {
         ));
     }
 
-    /// Answer `view.command`: `navigate`, `reload` and `evaluate`, and the events each
-    /// causes.
+    /// Answer `view.command`: `navigate`, `reload`, `stop` and `evaluate`, and the
+    /// events a command drains immediately.
     ///
-    /// The events are returned rather than sent, because sending is the IPC server's
-    /// job (`serve_with_notifications`); this module decides *what happened* and the
-    /// transport decides *how it travels*.
+    /// The events this call gathers are returned rather than sent, because sending is
+    /// the IPC server's job; a load's own events are not gathered here at all -- the
+    /// frame clock queues them and [`Browser::take_events`] hands them to the serving
+    /// loop, so a command's answer never has to wait for a page to finish loading.
     ///
     /// # Errors
     ///
@@ -837,35 +843,51 @@ impl Browser {
                 view.url = Some(url.clone());
                 view.load = Some(LoadState::Started);
                 view.title.clear();
-                // The engine borrowed here is dropped before the pump below, which
-                // needs `self` again.
                 let (id, engine) = (view.id, &mut view.engine);
                 engine
                     .navigate(id, &url)
                     .map_err(|error| refused(&handle, &error))?;
-                self.await_load(&handle, events)?;
+                // The command is accepted, not awaited: the load's events travel to
+                // the core on the serving loop's own clock, so a key the user presses
+                // while the page loads -- `stop`, above all -- can still reach it.
+                // The window still shows the new URL and started state now, not on the
+                // first tick, which is what makes the command feel immediate.
+                self.refresh_window();
                 Ok(json!({}))
             }
             "reload" => {
-                if !arguments
-                    .as_object()
-                    .is_some_and(|arguments| arguments.is_empty())
-                {
-                    return Err(ErrorBody::new(
-                        ErrorKind::Malformed,
-                        "reload takes no arguments: the engine reloads the page the view is showing",
-                    )
-                    .with_reason("arguments"));
-                }
+                no_arguments(
+                    "reload",
+                    "the engine reloads the page the view is showing",
+                    &arguments,
+                )?;
                 announce(&format!("view.command {handle} reload"));
                 // The engine reloads the page it is showing, so the URL and the title
                 // stay the page's until it reports otherwise.
                 let (id, engine) = (view.id, &mut view.engine);
                 engine.reload(id).map_err(|error| refused(&handle, &error))?;
                 // Only now that the engine accepted is the page ours to mark loading:
-                // a refusal leaves the old state in the mode line.
+                // a refusal leaves the old state in the mode line.  As with navigate,
+                // the load's events follow on the serving loop's clock rather than in
+                // this answer; the window shows the new state at once.
                 view.load = Some(LoadState::Started);
-                self.await_load(&handle, events)?;
+                self.refresh_window();
+                Ok(json!({}))
+            }
+            "stop" => {
+                no_arguments(
+                    "stop",
+                    "the engine stops the load it is already running",
+                    &arguments,
+                )?;
+                announce(&format!("view.command {handle} stop"));
+                // Stopping is a cancellation, not a new load: the engine reports the
+                // load's end in its own event, and this answer is not made to wait for
+                // a page that the caller just asked not to wait for.  The event is not
+                // drained into the answer either; every load event travels the same
+                // way, on the frame clock.
+                let (id, engine) = (view.id, &mut view.engine);
+                engine.stop(id).map_err(|error| refused(&handle, &error))?;
                 Ok(json!({}))
             }
             "evaluate" => {
@@ -881,45 +903,10 @@ impl Browser {
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload and evaluate"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop and evaluate"
                 ),
             )
             .with_reason("command")),
-        }
-    }
-
-    /// Pump the engine until the load a command started has ended, or its bound expires.
-    ///
-    /// v0 has no event pump beside the request loop yet, so a command that starts a load
-    /// waits for that load to end and carries the events back with its answer: the core
-    /// learns the title and the final state without a second round trip (README.org,
-    /// Section 5.3).  The wait is bounded -- a page that never finishes is a page that
-    /// failed to finish, and the answer says so (invariant 5).
-    fn await_load(&mut self, handle: &str, events: &mut Vec<Outgoing>) -> Result<(), ErrorBody> {
-        let index = self
-            .views
-            .iter()
-            .position(|open| open.handle == handle)
-            .ok_or_else(|| {
-                ErrorBody::new(
-                    ErrorKind::Malformed,
-                    format!("the host has no view called {handle}"),
-                )
-            })?;
-        // The ticker may have queued events from a load that ended before this
-        // command; deliver them first so one of them cannot be mistaken for the end
-        // of this command's load.
-        events.extend(self.views[index].pending.drain(..));
-        let seen = events.len();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            self.collect(handle, events)?;
-            // Only the events this wait added count: a finished load the caller already
-            // held is history, not this command's answer.
-            if load_ended(&events[seen..]) || std::time::Instant::now() >= deadline {
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
@@ -1157,7 +1144,7 @@ impl Browser {
     }
 
     /// Drain the view's events, present the frames it produced, and queue the events
-    /// for the core.
+    /// for the serving loop's next tick.
     ///
     /// The presentation is the headless demo's display: a frame that its recording backend
     /// never presented is a frame the demo produced into nothing, and the demo's job is to
@@ -1190,20 +1177,32 @@ impl Browser {
         self.pump_events(index);
         self.take_frames(index);
         events.extend(self.views[index].pending.drain(..));
-        // Called from inside `view.command`'s wait too, which is what makes the mode line
-        // change while a page is still loading rather than only when the answer is sent.
         self.refresh_window();
         Ok(())
     }
 
-    /// Drain the engine's events for the view at `index`, update the facts the window
-    /// draws, and queue them for the core's next request.
+    /// Take every event the ticker has queued for the core, oldest first.
     ///
-    /// The windowed session's frame ticker calls this as well as [`Browser::collect`],
-    /// which is what keeps the mode line honest while the core is not asking anything:
-    /// typing into a page changes its title, and a title that changed under the person's
-    /// fingers is a window fact before it is a core event (ADR-045).  The event waits in
-    /// the view for the next `collect`, up to [`PENDING_EVENTS`] of them.
+    /// The serving loop calls this after [`Browser::tick`] and sends the events down
+    /// the same channel a routed command travels on.  That is what makes a page's
+    /// load, title and URL changes reach the core while the core is waiting for one,
+    /// instead of only in the answer to a request the core had to make first.
+    pub fn take_events(&mut self) -> Vec<Outgoing> {
+        let mut events = Vec::new();
+        for view in &mut self.views {
+            events.extend(view.pending.drain(..));
+        }
+        events
+    }
+
+    /// Drain the engine's events for the view at `index`, update the facts the window
+    /// draws, and queue them for the serving loop.
+    ///
+    /// The frame ticker calls this as well as [`Browser::collect`], which is what keeps
+    /// the mode line honest while the core is not asking anything: typing into a page
+    /// changes its title, and a title that changed under the person's fingers is a
+    /// window fact before it is a core event (ADR-045).  The event waits in the view for
+    /// the next `collect` or [`Browser::take_events`], up to [`PENDING_EVENTS`] of them.
     ///
     /// Answers whether the window's facts changed.
     fn pump_events(&mut self, index: usize) -> bool {
@@ -1294,8 +1293,8 @@ impl Browser {
     ///
     /// Events are taken here as well as frames, because the window draws facts the engine
     /// reports (ADR-045): a title a page changed while it was typed into has to reach the
-    /// mode line at once.  The event then waits in the view for the next request's
-    /// [`Browser::collect`], which is what sends it to the core; it is not lost by the
+    /// mode line at once.  The event then waits in the view for the serving loop's
+    /// [`Browser::take_events`], which is what sends it to the core; it is not lost by the
     /// tick, only taken earlier.
     pub fn tick(&mut self) {
         let mut changed = false;
@@ -1354,21 +1353,6 @@ impl Browser {
         let _ = (view, serial);
         None
     }
-}
-
-/// Whether the events queued so far include the end of a load.
-///
-/// It reads the protocol payload rather than the engine's own event type because
-/// this is the boundary where events become messages: what the core will learn is
-/// what this asks about.
-fn load_ended(events: &[Outgoing]) -> bool {
-    events.iter().any(|event| {
-        event.name == EventName::ViewLoadChanged
-            && matches!(
-                event.payload.get("state").and_then(Value::as_str),
-                Some("finished" | "failed")
-            )
-    })
 }
 
 impl Default for Browser {
@@ -1449,6 +1433,26 @@ fn text(object: &Value, field: &str, method: &str) -> Result<String, ErrorBody> 
             )
             .with_reason(field)
         })
+}
+
+/// Refuse a command that accepts no arguments only when `arguments` is not the empty
+/// object the schema spells as `{}`.
+///
+/// `detail` is the sentence's reason, so two commands that take nothing cannot drift
+/// into two different ways of saying it.
+fn no_arguments(command: &str, detail: &str, arguments: &Value) -> Result<(), ErrorBody> {
+    if arguments
+        .as_object()
+        .is_some_and(|arguments| arguments.is_empty())
+    {
+        Ok(())
+    } else {
+        Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{command} takes no arguments: {detail}"),
+        )
+        .with_reason("arguments"))
+    }
 }
 
 /// The routing grammar's chord for one page key event, or `None` when this crate does
@@ -1711,6 +1715,9 @@ mod tests {
                 &mut events,
             )
             .expect("the double can navigate");
+        // The load's events arrive on the frame clock now, not in the command's answer.
+        browser.tick();
+        let _ = browser.take_events();
 
         let last = states
             .borrow()
@@ -1775,6 +1782,8 @@ mod tests {
                 &mut events,
             )
             .expect("the double can reload");
+        browser.tick();
+        events.extend(browser.take_events());
         assert_eq!(answer, json!({}));
         assert!(
             control.record().entries().contains(&Received::Reloaded {
@@ -1816,6 +1825,95 @@ mod tests {
         assert!(
             refusal.message.contains("no arguments"),
             "the refusal says what reload does not take, got {:?}",
+            refusal.message
+        );
+    }
+
+    #[test]
+    fn view_command_stop_cancels_the_load_without_navigating() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        assert_eq!(
+            browser.create().expect("the double can attach a view"),
+            json!({ "view": "v1" })
+        );
+        control
+            .hold_load(ViewId::new(1))
+            .expect("the double can hold a load on an attached view");
+        let mut events = Vec::new();
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect("the double can navigate");
+        browser.tick();
+        let _ = browser.take_events();
+        assert_eq!(
+            browser.views[0].load,
+            Some(LoadState::Started),
+            "the page is still loading when the user presses stop"
+        );
+        events.clear();
+
+        let answer = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "stop",
+                    "arguments": {}
+                }),
+                &mut events,
+            )
+            .expect("the double can stop");
+        browser.tick();
+        events.extend(browser.take_events());
+        assert_eq!(answer, json!({}));
+        assert!(
+            control.record().entries().contains(&Received::Stopped {
+                view: ViewId::new(1)
+            }),
+            "the command reached the engine as a stop, got {:?}",
+            control.record()
+        );
+        assert_eq!(
+            browser.views[0].url.as_deref(),
+            Some("https://example.org/"),
+            "a stop keeps the URL the page is on"
+        );
+        assert_eq!(
+            browser.views[0].load,
+            Some(LoadState::Finished),
+            "the stop's load-end event reached the host"
+        );
+        assert!(
+            events.iter().any(|event| {
+                event.name == EventName::ViewLoadChanged
+                    && event.payload["state"] == "finished"
+                    && event.payload["url"] == "https://example.org/"
+            }),
+            "the core is told the load ended, got {events:?}"
+        );
+
+        let refusal = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "stop",
+                    "arguments": { "url": "https://example.org/" }
+                }),
+                &mut events,
+            )
+            .expect_err("stop takes no arguments");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("no arguments"),
+            "the refusal says what stop does not take, got {:?}",
             refusal.message
         );
     }
@@ -1964,6 +2062,8 @@ mod tests {
                 &mut events,
             )
             .expect("the double can navigate");
+        browser.tick();
+        let _ = browser.take_events();
         events.clear();
 
         let refusal = browser

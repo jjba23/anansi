@@ -17,8 +17,8 @@ file is one short conversation from handshake to quit.
 
 One conversation of the M0 minimum, in order: the handshake (=hello= from the
 core, =hello-ack= from the host), a =view.create= request and its answer, a
-=view.command= =navigate= and its answer, the three events a load produces, a
-=view.command= =evaluate= and its answer, a second navigation whose load fails
+=view.command= =navigate= and its answer, the three events a load produces on the
+host's frame clock, a =view.command= =evaluate= and its answer, a second navigation whose load fails
 (the navigation is answered =ok= and the engine's reason arrives in the event's
 optional =error=), a =view.destroy=, a =quit=, and their answers.
 
@@ -36,19 +36,27 @@ side by side.
 The M1 conversation: the handshake, the =keymap.changed= event the core pushes
 before its first request, a =view.create=, a =view.command= =navigate= with the
 four events its load produces, a =command= event routing =g= to =reload=, a
-=view.command= =reload= with an empty =arguments= object and the three events its
-load produces, a =view.destroy= and a =quit=.
+=view.command= =reload= with an empty =arguments= object and the started and title
+events its load reports on the host's frame clock, a =command= event routing =C-g=
+to =stop= while that load is still in progress, a =view.command= =stop= with an
+empty =arguments= object, the load-end event it causes, a =view.destroy= and a
+=quit=.
 
-The keymap names both =g= and =F5= for =reload=, because the window has one live
-snapshot until a settings file selects a scheme.  The =command= event carries the
-sequence for a diagnostic and the command name the core runs; it is reliable, so
-unlike the view reports it may not be coalesced.
+The keymap names both =g= and =F5= for =reload= and =C-g= for =stop=, because the
+window has one live snapshot until a settings file selects a scheme.  The
+=command= event carries the sequence for a diagnostic and the command name the
+core runs; it is reliable, so unlike the view reports it may not be coalesced.
 
 The reload is the point of the command.  Its =arguments= is ={}= because the
 engine reloads the page the view is already on: a URL here would be a second,
 contradictory source of truth, and the load events carry the URL instead.  It
 also has no =view.url-changed= event, because a reload of a page that does not
 redirect is the same URL, not a new one.
+
+=stop= takes ={}= for the same reason: it cancels the load the engine is already
+running, and a URL or any other argument would be a second source of truth.  The
+fixture ends with the engine reporting the load as finished, which is the event a
+real engine sends when its loader stops.
 
 * invalid-m0.jsonl
 

@@ -224,9 +224,10 @@ impl Router {
     /// Forget a half-typed sequence.
     ///
     /// The caller uses it when the grammar cannot continue for a reason the keys do
-    /// not say: focus moved, a prompt opened, the window was recreated, the user
-    /// asked for the sequence to be cancelled (`C-g`, or an escape the chrome already
-    /// consumed).
+    /// not say: focus moved, a prompt opened, the window was recreated, or the chrome
+    /// consumed an escape meant to cancel.  A bound `C-g` is a normal-mode command, not
+    /// this method: a prefix in progress is abandoned by [`Router::route`] and the key
+    /// travels to the page, which is the Emacs shape.
     pub fn cancel(&mut self) {
         self.pending = None;
     }

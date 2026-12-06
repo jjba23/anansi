@@ -211,6 +211,121 @@ fn a_reload_without_a_page_is_refused_by_name() {
 }
 
 #[test]
+fn a_stop_records_the_cancellation_and_ends_the_pages_load() {
+    let (mut engine, control) = attached();
+    control
+        .clone()
+        .hold_load(view())
+        .expect("a held load is a test control on an attached view");
+    control
+        .clone()
+        .navigate(view(), "https://example.org/")
+        .expect("a scripted URL starts a load");
+    let loading = drain(&mut engine);
+    assert_eq!(
+        loading,
+        vec![
+            ViewEvent::LoadChanged {
+                view: view(),
+                state: LoadState::Started,
+                url: "https://example.org/".to_owned(),
+                error: None,
+            },
+            ViewEvent::UrlChanged {
+                view: view(),
+                url: "https://example.org/".to_owned(),
+            },
+            ViewEvent::TitleChanged {
+                view: view(),
+                title: "Example Domain".to_owned(),
+            },
+        ],
+        "a held load reports that it started and what the page is, and no end"
+    );
+
+    control.clone().stop(view()).expect("a view can be stopped");
+    assert!(
+        control
+            .record()
+            .entries()
+            .contains(&Received::Stopped { view: view() }),
+        "the stop arrived as a stop, got {:?}",
+        control.record()
+    );
+    assert_eq!(
+        drain(&mut engine),
+        vec![ViewEvent::LoadChanged {
+            view: view(),
+            state: LoadState::Finished,
+            url: "https://example.org/".to_owned(),
+            error: None,
+        }],
+        "stopping the load ends it, and reports no URL change"
+    );
+}
+
+#[test]
+fn stopping_a_page_that_already_finished_reports_no_second_end() {
+    let (mut engine, control) = attached();
+    control
+        .clone()
+        .navigate(view(), "https://example.org/")
+        .expect("a scripted URL loads");
+    let _ = drain(&mut engine);
+
+    control.clone().stop(view()).expect("a view can be stopped");
+    assert!(
+        drain(&mut engine).is_empty(),
+        "a finished load has nothing left to cancel, so it reports no second finished"
+    );
+}
+
+#[test]
+fn a_held_load_finishes_when_the_page_says_so() {
+    let (mut engine, control) = attached();
+    control
+        .clone()
+        .hold_load(view())
+        .expect("a held load is a test control on an attached view");
+    control
+        .clone()
+        .navigate(view(), "https://example.org/")
+        .expect("a scripted URL starts a load");
+    let _ = drain(&mut engine);
+
+    control
+        .clone()
+        .finish_load(view())
+        .expect("the held load can complete without a stop");
+    assert_eq!(
+        drain(&mut engine),
+        vec![ViewEvent::LoadChanged {
+            view: view(),
+            state: LoadState::Finished,
+            url: "https://example.org/".to_owned(),
+            error: None,
+        }],
+        "finishing a held load reports the end the page reached"
+    );
+}
+
+#[test]
+fn stopping_a_view_with_no_page_is_a_no_op() {
+    let (_engine, control) = attached();
+    control
+        .clone()
+        .stop(view())
+        .expect("there is no load to cancel, but the stop is still accepted");
+    assert!(
+        control
+            .record()
+            .entries()
+            .contains(&Received::Stopped { view: view() }),
+        "the double records the stop even when it has nothing to cancel"
+    );
+}
+
+#[test]
 fn a_url_the_script_does_not_know_fails_rather_than_reaching_a_network() {
     let (mut engine, control) = attached();
     control
@@ -393,6 +508,7 @@ fn attach_rectangle_changes_and_focus_are_recorded() {
             Received::Focused { .. } => "focused".to_owned(),
             Received::Navigated { .. } => "navigated".to_owned(),
             Received::Reloaded { .. } => "reloaded".to_owned(),
+            Received::Stopped { .. } => "stopped".to_owned(),
             Received::Evaluated { .. } => "evaluated".to_owned(),
             Received::Input { .. } => "input".to_owned(),
         })
@@ -451,6 +567,7 @@ fn the_default_capability_set_is_the_doubles_own() {
     for capability in [
         EngineCapability::Navigate,
         EngineCapability::Reload,
+        EngineCapability::Stop,
         EngineCapability::Evaluate,
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,

@@ -221,8 +221,8 @@
         (catch 'command-error
                (lambda ()
                  ;; A key runs a command the way `M-x' does: the command's own
-                 ;; interactive spec decides what it needs.  reload and quit need
-                 ;; nothing; open-url needs a prompt that M2 brings, and its refusal
+                 ;; interactive spec decides what it needs.  reload, stop and quit
+                 ;; need nothing; open-url needs a prompt that M2 brings, and its refusal
                  ;; is caught below rather than killing the core.
                  (call-interactively session (string->symbol command))
                  #f)

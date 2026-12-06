@@ -202,7 +202,15 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
         // after the handshake and the session's lines tell their story in that order:
         // the socket, the core, the engine.
         let browser = RefCell::new(Browser::new());
-        serve(accepted, &browser, None).await
+        // The headless session has no window to route keys or draw frames, but the
+        // engine's events still have to reach the core while it is idle: the pump is
+        // the same one the windowed session runs, with no input channel.
+        let (outgoing, outgoing_events) = tokio::sync::mpsc::unbounded_channel();
+        let pump = pump(&browser, &outgoing, None);
+        tokio::select! {
+            served = serve(accepted, &browser, Some(outgoing_events)) => served,
+            () = pump => unreachable!("the frame pump is an endless clock"),
+        }
     }
     .await;
     // The socket this host bound is removed on the way out, so that a finished
@@ -238,7 +246,7 @@ pub async fn run_windowed(
     endpoint: &Endpoint,
     window: ChromeWindow,
     mut closed: oneshot::Receiver<()>,
-    mut inputs: tokio::sync::mpsc::UnboundedReceiver<PageInput>,
+    inputs: tokio::sync::mpsc::UnboundedReceiver<PageInput>,
 ) -> Result<Ended, HostError> {
     let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
@@ -251,32 +259,19 @@ pub async fn run_windowed(
         };
         announce(&format!("core connected ({})", accepted.peer));
         // One browser, reached from both halves of the loop: the requests answer through
-        // it, the frame ticker pumps the engines it holds (ADR-044), and a key the core's
-        // grammar claims sends its command on this channel while the core is waiting.
-        // A `RefCell` and not two browsers, because two would be two engines and two sets
-        // of views -- and because `select!` polls both futures on this one thread, a
-        // borrow never crosses an await.
-        let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
+        // it, the frame ticker pumps the engines it holds (ADR-044), and the channel
+        // carries both the key commands the window routed and the view events the
+        // ticker drained, so the core hears either while it is waiting.  A `RefCell` and
+        // not two browsers, because two would be two engines and two sets of views --
+        // and because `select!` polls both futures on this one thread, a borrow never
+        // crosses an await.
+        let (outgoing, outgoing_events) = tokio::sync::mpsc::unbounded_channel();
         let mut browser = Browser::windowed(window);
-        browser.set_command_sink(commands);
+        browser.set_command_sink(outgoing.clone());
         let browser = RefCell::new(browser);
-        let ticker = async {
-            let mut interval = tokio::time::interval(FRAME_INTERVAL);
-            loop {
-                interval.tick().await;
-                let mut browser = browser.borrow_mut();
-                browser.tick();
-                // The same clock as the frames, and for the same reason: both are things
-                // the window did between two requests, and a page that is being typed
-                // into deserves the latency a frame gets (ADR-045).  A view that is gone
-                // drops its events in `Browser::input`; nothing here needs the outcome.
-                while let Ok(input) = inputs.try_recv() {
-                    browser.input(&input);
-                }
-            }
-        };
+        let ticker = pump(&browser, &outgoing, Some(inputs));
         tokio::select! {
-            served = serve(accepted, &browser, Some(command_events)) => served.map(Ended::Core),
+            served = serve(accepted, &browser, Some(outgoing_events)) => served.map(Ended::Core),
             // The ticker has no way to finish: it is a frame clock, and the session is
             // what ends it.  Naming that here keeps the `select!` exhaustive without a
             // `_` arm that would swallow a future nobody meant to end.
@@ -290,6 +285,49 @@ pub async fn run_windowed(
     drop(listener);
     remove_socket(endpoint);
     outcome
+}
+
+/// Pump the browser on the frame clock, and send the core every event it queued.
+///
+/// This is the other half of the serving loop: requests are answered as they arrive, and
+/// this future is what makes a load's progress reach the core while the core is waiting
+/// for an event.  Without it, `view.command navigate` would have to wait for the whole
+/// load and carry its events back in the answer, and a `C-g` pressed during that wait
+/// could not reach the core until it was over -- the one moment `stop` exists for.  A
+/// windowed session also feeds this clock the page input the window collected, because
+/// the engine's frames and its input are the same wall-clock work (ADR-044, ADR-045).
+///
+/// The channel is unbounded because a routed key is reliable and a load event a dropped
+/// one would make the core's page state a lie.  The browser's 64-event `pending` list
+/// bounds one view between two ticks, not this channel; a core that stops reading its
+/// socket for a long time is a core the launcher has to investigate, and a later
+/// revision can coalesce the view reports at this boundary once a prompt can block the
+/// core for long enough to make that necessary.
+async fn pump(
+    browser: &RefCell<Browser>,
+    outgoing: &tokio::sync::mpsc::UnboundedSender<Outgoing>,
+    mut inputs: Option<tokio::sync::mpsc::UnboundedReceiver<PageInput>>,
+) {
+    let mut interval = tokio::time::interval(FRAME_INTERVAL);
+    loop {
+        interval.tick().await;
+        let mut browser = browser.borrow_mut();
+        browser.tick();
+        for event in browser.take_events() {
+            // The serving loop owns the connection; if it is gone, the session is over
+            // and the next frame has nowhere to go either.
+            let _ = outgoing.send(event);
+        }
+        // The same clock as the frames, and for the same reason: both are things
+        // the window did between two requests, and a page that is being typed
+        // into deserves the latency a frame gets (ADR-045).  A view that is gone
+        // drops its events in `Browser::input`; nothing here needs the outcome.
+        if let Some(inputs) = inputs.as_mut() {
+            while let Ok(input) = inputs.try_recv() {
+                browser.input(&input);
+            }
+        }
+    }
 }
 
 /// Answer one handshaken core until the connection ends.
@@ -416,16 +454,17 @@ mod tests {
     use std::cell::RefCell;
     use std::path::PathBuf;
 
-    use navigisto_engine_mock::{MockEngine, Script};
-    use navigisto_ipc::transport::Listener;
+    use navigisto_engine_mock::{MockEngine, Received, Script};
+    use navigisto_ipc::transport::{Listener, connect_as};
     use navigisto_ipc::{
-        Connection, Deadline, Endpoint, EventName, Message, Method, PROTOCOL_VERSION, Served,
+        Client, Connection, Deadline, Endpoint, EventName, Message, Method, PROTOCOL_VERSION,
+        Served,
     };
-    use navigisto_view::{KeyEvent, ViewId};
+    use navigisto_view::{KeyEvent, Modifiers, ViewId};
     use serde_json::json;
     use tokio::net::UnixStream;
 
-    use super::{HANDSHAKE_TIMEOUT, serve};
+    use super::{HANDSHAKE_TIMEOUT, pump, serve};
     use crate::browser::{Browser, Engines};
     use navigisto_chrome::{PageEvent, PageInput};
 
@@ -553,6 +592,159 @@ mod tests {
         };
 
         let (served, ()) = tokio::join!(server, core);
+        assert!(
+            matches!(served, Ok(Served::Quit)),
+            "the host must end on quit, got {served:?}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn c_g_stops_a_held_load_through_the_serving_loop() {
+        // The public stop path, one layer beyond the direct Browser test: the real
+        // socket, the real serving loop, the real host key routing, and a load the
+        // engine holds open until the stop arrives.  The core is the test's client,
+        // because what a real core does with the command event is proved by the
+        // Veritas C-g test; what this test adds is that the event, the stop request
+        // and the load's end all reach their next hop without losing their order.
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let engine = MockEngine::new(Script::new().answering_any_url());
+        let control = engine.clone();
+        let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
+        browser
+            .borrow_mut()
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": { "C-g": "stop" },
+                    "prefixes": [],
+                    "passthrough": [],
+                    "leader": "ESC"
+                }),
+            )
+            .expect("the test keymap is valid");
+        let (outgoing, outgoing_events) = tokio::sync::mpsc::unbounded_channel();
+        browser.borrow_mut().set_command_sink(outgoing.clone());
+        let pump = pump(&browser, &outgoing, None);
+
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(accepted, &browser, Some(outgoing_events)).await
+        };
+        let core = async {
+            let connection =
+                connect_as(&endpoint, "navigisto-core-test", "0.2.0", HANDSHAKE_TIMEOUT)
+                    .await
+                    .expect("the host must complete the handshake");
+            let mut client = Client::new(connection);
+            let created = client
+                .request(Method::ViewCreate, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("view.create must be answered");
+            let handle = created["view"]
+                .as_str()
+                .expect("view.create names the view")
+                .to_owned();
+            let id = ViewId::new(1);
+            control
+                .hold_load(id)
+                .expect("the attached view's next load can be held");
+            let answer = client
+                .request(
+                    Method::ViewCommand,
+                    json!({
+                        "view": handle,
+                        "command": "navigate",
+                        "arguments": { "url": "https://example.org/" }
+                    }),
+                    HANDSHAKE_TIMEOUT,
+                )
+                .await
+                .expect("navigate must be accepted before its load ends");
+            assert_eq!(
+                answer,
+                json!({}),
+                "navigate answers as soon as it is accepted"
+            );
+
+            loop {
+                let (name, payload) = client
+                    .next_event(HANDSHAKE_TIMEOUT)
+                    .await
+                    .expect("the load's started event must be pushed");
+                if name == EventName::ViewLoadChanged && payload["state"] == "started" {
+                    break;
+                }
+            }
+
+            // What the window does when it sees the key, through the real router.
+            let c_g = KeyEvent::pressed("g").with_modifiers(Modifiers::NONE.with_control());
+            browser
+                .borrow_mut()
+                .input(&PageInput::new(id, PageEvent::Key(c_g)));
+
+            let command = loop {
+                let (name, payload) = client
+                    .next_event(HANDSHAKE_TIMEOUT)
+                    .await
+                    .expect("the routed key must cross the socket");
+                match name {
+                    EventName::Command => break payload,
+                    EventName::ViewLoadChanged if payload["state"] == "finished" => {
+                        panic!("the held load finished before the stop arrived: {payload}")
+                    }
+                    _ => continue,
+                }
+            };
+            assert_eq!(command["command"], "stop");
+
+            let answer = client
+                .request(
+                    Method::ViewCommand,
+                    json!({"view": handle, "command": "stop", "arguments": {}}),
+                    HANDSHAKE_TIMEOUT,
+                )
+                .await
+                .expect("stop must be accepted while the load is held");
+            assert_eq!(answer, json!({}));
+            assert!(
+                control
+                    .record()
+                    .entries()
+                    .contains(&Received::Stopped { view: id }),
+                "the held load reached the engine as a stop, got {:?}",
+                control.record()
+            );
+
+            loop {
+                let (name, payload) = client
+                    .next_event(HANDSHAKE_TIMEOUT)
+                    .await
+                    .expect("the stopped load's end must be pushed");
+                if name == EventName::ViewLoadChanged && payload["state"] == "finished" {
+                    assert_eq!(payload["url"], "https://example.org/");
+                    break;
+                }
+            }
+
+            client
+                .request(Method::Quit, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("quit must be answered");
+        };
+
+        let (served, ()) = tokio::select! {
+            result = async { tokio::join!(server, core) } => result,
+            () = pump => unreachable!("the frame pump is an endless clock"),
+        };
         assert!(
             matches!(served, Ok(Served::Quit)),
             "the host must end on quit, got {served:?}"

@@ -77,6 +77,7 @@ fn run() -> i32 {
     for capability in [
         EngineCapability::Navigate,
         EngineCapability::Reload,
+        EngineCapability::Stop,
         EngineCapability::Evaluate,
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,

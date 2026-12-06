@@ -490,6 +490,7 @@ impl Engine for ChromiumEngine {
         EngineCapabilities::declare(|capability| match capability {
             EngineCapability::Navigate
             | EngineCapability::Reload
+            | EngineCapability::Stop
             | EngineCapability::Evaluate
             | EngineCapability::ForwardedInput
             | EngineCapability::Frames => Support::Yes,
@@ -626,6 +627,11 @@ impl Engine for ChromiumEngine {
 
     fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
         self.view(view)?.reload();
+        Ok(())
+    }
+
+    fn stop(&mut self, view: ViewId) -> Result<(), EngineError> {
+        self.view(view)?.stop_load();
         Ok(())
     }
 

@@ -37,7 +37,7 @@
 //!
 //! # Its capability set
 //!
-//! The double navigates, reloads, evaluates, accepts forwarded input and produces
+//! The double navigates, reloads, stops, evaluates, accepts forwarded input and produces
 //! frames, so those are `yes`.  It plays no video and exports no accessibility tree, because it renders
 //! nothing and has no page to describe: reporting those as `yes` would let a test believe
 //! a negotiation had happened when it had not.  [`without`] takes one capability away, so
@@ -80,6 +80,11 @@ struct KnownView {
     focused: bool,
     /// The URL of the page the view is on, or `None` before it has navigated.
     url: Option<String>,
+    /// Whether a scripted load is still in progress.  A normal scripted load finishes
+    /// at once; [`MockEngine::hold_load`] leaves one running so a test can stop it.
+    loading: bool,
+    /// Whether the next load should be held instead of finished at once.
+    hold: bool,
     serial: FrameSerial,
 }
 
@@ -104,6 +109,11 @@ impl State {
             .script
             .page(url)
             .map(|page| (page.title().to_owned(), page.load().clone()));
+        let held = self
+            .views
+            .iter()
+            .find(|known| known.id == view)
+            .is_some_and(|known| known.hold);
         match page {
             Some((title, outcome)) => {
                 if url_changed {
@@ -113,6 +123,12 @@ impl State {
                     });
                 }
                 self.events.push(ViewEvent::TitleChanged { view, title });
+                if held && matches!(outcome, LoadOutcome::Finished) {
+                    let known = self.view_mut(view)?;
+                    known.hold = false;
+                    known.loading = true;
+                    return Ok(());
+                }
                 self.events.push(ViewEvent::LoadChanged {
                     view,
                     state: load_state(&outcome),
@@ -122,13 +138,19 @@ impl State {
                         LoadOutcome::Failed { reason } => Some(reason),
                     },
                 });
+                self.view_mut(view)?.hold = false;
+                self.view_mut(view)?.loading = false;
             }
-            None => self.events.push(ViewEvent::LoadChanged {
-                view,
-                state: LoadState::Failed,
-                url: url.to_owned(),
-                error: Some(unscripted(url)),
-            }),
+            None => {
+                self.view_mut(view)?.hold = false;
+                self.view_mut(view)?.loading = false;
+                self.events.push(ViewEvent::LoadChanged {
+                    view,
+                    state: LoadState::Failed,
+                    url: url.to_owned(),
+                    error: Some(unscripted(url)),
+                });
+            }
         }
         self.queue_frame(view)
     }
@@ -227,6 +249,51 @@ impl MockEngine {
         self.state.borrow().script.clone()
     }
 
+    /// Make the next load of `view` stay in progress after its title.
+    ///
+    /// A scripted load normally finishes as it starts: the double has no network and no
+    /// wall clock, so replaying a page is one queue of events.  A test that needs the
+    /// one state a real page spends its time in -- loading -- asks for it here, stops it
+    /// with [`Engine::stop`], or lets it finish with [`MockEngine::finish_load`].
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoView`] when `view` was never attached.
+    pub fn hold_load(&self, view: ViewId) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.view_mut(view)?.hold = true;
+        Ok(())
+    }
+
+    /// Finish the load [`MockEngine::hold_load`] held, as the page would have.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoView`] when `view` is not attached, and
+    /// [`EngineError::Refused`] when its load is not in progress.
+    pub fn finish_load(&self, view: ViewId) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        let url = {
+            let known = state.view_mut(view)?;
+            if !known.loading {
+                return Err(EngineError::Refused {
+                    reason: "the view is not loading, so there is no held load to finish"
+                        .to_owned(),
+                });
+            }
+            known.loading = false;
+            known.url.clone().unwrap_or_default()
+        };
+        state.events.push(ViewEvent::LoadChanged {
+            view,
+            state: LoadState::Finished,
+            url,
+            error: None,
+        });
+        state.queue_frame(view)?;
+        Ok(())
+    }
+
     /// Queue `event` as if the page had produced it.
     ///
     /// A scripted navigation is what a page's load does; this is what a page does
@@ -267,6 +334,8 @@ impl Engine for MockEngine {
             scale,
             focused: false,
             url: None,
+            loading: false,
+            hold: false,
             serial: FrameSerial::new(0),
         });
         state.record.push(Received::Attached { view, rect, scale });
@@ -340,6 +409,32 @@ impl Engine for MockEngine {
             error: None,
         });
         state.replay(view, &url, false)
+    }
+
+    fn stop(&mut self, view: ViewId) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Stop)?;
+        let url = {
+            let known = state.view_mut(view)?;
+            let loading = known.loading;
+            let url = known.url.clone();
+            known.loading = false;
+            if loading { url } else { None }
+        };
+        state.record.push(Received::Stopped { view });
+        // Stopping a page that is loading ends that load.  Stopping one that already
+        // finished (or failed) cancels nothing, so it reports nothing: a second
+        // `finished` would tell the core a load ended twice.
+        if let Some(url) = url {
+            state.events.push(ViewEvent::LoadChanged {
+                view,
+                state: LoadState::Finished,
+                url,
+                error: None,
+            });
+            state.queue_frame(view)?;
+        }
+        Ok(())
     }
 
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
@@ -422,6 +517,7 @@ pub fn capability(capability: EngineCapability) -> Support {
     match capability {
         EngineCapability::Navigate => Support::Yes,
         EngineCapability::Reload => Support::Yes,
+        EngineCapability::Stop => Support::Yes,
         EngineCapability::Evaluate => Support::Yes,
         EngineCapability::ForwardedInput => Support::Yes,
         EngineCapability::Frames => Support::Yes,

@@ -111,9 +111,9 @@ control plane.
   with the controllers that feed it), so no two controllers can interleave half a line.
 - **The engine's events arrive on that clock too.** A page changes its title while
   it is typed into, and the mode line is drawn from the host's view facts, so the
-  ticker drains the engine's events as well as taking its frames. The events are
-  queued for the core's next request, oldest first, at most 64 a view: the window
-  reads the facts at once, the core reads the events it would otherwise have missed,
+  ticker drains the engine's events as well as taking its frames. The serving loop
+  sends them to the core on that same clock, oldest first, at most 64 queued a view:
+  the window reads the facts at once, the core learns a load it did not ask about yet,
   and a page that renames itself every frame cannot grow the host without limit.
 - **The adapter maps the contract to CEF without inventing keystrokes.** `key()`
   sends `RAWKEYDOWN` or `KEYUP` and never `CHAR`; `text()` sends `CHAR` and never a

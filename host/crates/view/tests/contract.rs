@@ -117,6 +117,10 @@ impl Engine for TestEngine {
         Ok(())
     }
 
+    fn stop(&mut self, _view: ViewId) -> Result<(), EngineError> {
+        Ok(())
+    }
+
     fn evaluate(&mut self, _view: ViewId, _script: &str) -> Result<String, EngineError> {
         Ok(String::new())
     }

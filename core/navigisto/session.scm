@@ -58,8 +58,8 @@
 ;; buffer (M2-01 owns it; M1-02 added the capability), no tabs (M1-09 owns the
 ;; forest a frame is one of) and no visit tree (M1-08).  Nothing here is on a timer
 ;; and nothing here reads input: a command runs when somebody calls it, and
-;; `open-url', `reload' and the three layout commands are the ones that produce
-;; the message sequences the milestones ask for.
+;; `open-url', `reload', `stop' and the three layout commands are the ones that
+;; produce the message sequences the milestones ask for.
 ;;
 ;; Nothing here names an OS, a path or an environment variable, and nothing here
 ;; opens a socket: the session is browser policy, and the transport is somebody
@@ -84,6 +84,7 @@
             call-interactively
             open-url
             reload
+            stop
             quit-session
             split-window-below
             split-window-right
@@ -211,9 +212,9 @@ here yet, and `call-interactively' says so by name instead of guessing.
 
 The session starts with no buffer -- a core that has not navigated yet has
 nothing to show -- and with one frame holding one empty window, which is the pane
-the first URL opens in.  It is filled with @code{open-url}, @code{quit} and the
-three layout commands, and the next buffer id is at 1.  The start buffer, with its
-own URL and title, is M1-04's.
+the first URL opens in.  It is filled with @code{open-url}, @code{reload},
+@code{stop}, @code{quit} and the three layout commands, and the next buffer id is
+at 1.  The start buffer, with its own URL and title, is M1-04's.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
@@ -238,10 +239,10 @@ own URL and title, is M1-04's.
 ;; `define-command' a mode will use, so neither the docs rule nor the
 ;; interactive rule has an exception for the core's own commands.
 ;;
-;; `open-url' asks for a URL, and `reload' and the three layout commands ask for
-;; nothing, which is exactly what their interactive specs say; they still carry
-;; `#:interactive '()` and not the default, because the difference is whether
-;; `M-x' can reach them at all (Section 4.9, item 4).
+;; `open-url' asks for a URL, and `reload', `stop' and the three layout commands
+;; ask for nothing, which is exactly what their interactive specs say; they still
+;; carry `#:interactive '()` and not the default, because the difference is
+;; whether `M-x' can reach them at all (Section 4.9, item 4).
 (define (register-built-in-commands! session)
   (let ((registry (session-registry session)))
     (define-command registry 'open-url '(url)
@@ -251,6 +252,10 @@ own URL and title, is M1-04's.
     (define-command registry 'reload '()
                     "Load the focused window's URL again, replacing the page it shows."
                     reload
+                    #:interactive '())
+    (define-command registry 'stop '()
+                    "Stop the load in the focused window, if it is loading."
+                    stop
                     #:interactive '())
     (define-command registry 'quit '()
                     "Ask the host to shut down and close the connection."
@@ -317,8 +322,8 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{reload}, @code{quit}, @code{split-window-below}, @code{split-window-right}
-and @code{other-window} -- and nothing else."
+@code{reload}, @code{stop}, @code{quit}, @code{split-window-below},
+@code{split-window-right} and @code{other-window} -- and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -637,6 +642,42 @@ without placing it.  The buffer is returned, as @code{open-url} returns it."
                    (cons "arguments" '())))
         (set-buffer-load-state! buffer 'started)
         buffer))))
+
+;; ====== Stopping a load (M1-04) ======
+
+(define (stop session)
+  "Stop the load in the focused window, if one is running.
+
+This is the @code{stop} command.  It sends @code{view.command} @code{stop} for
+the focused window's view; the engine cancels the load it is already running and
+reports the load's end as it always does.  The command sends no URL and keeps the
+buffer's URL and title: whatever the engine has painted is still the page, and
+the browser's history remains the visit tree (M1-08), not the engine's own
+back/forward list.
+
+Stopping a view that is not loading is not an error -- there is simply nothing to
+cancel -- but a window with no buffer or no view says so by name, because there is
+no engine view to address the command to.  The buffer is returned, as
+@code{open-url} and @code{reload} return theirs."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'stop
+       (string-append "the command stop has nothing to stop: the focused "
+                      "window is not showing a page")))
+    (let ((view (window-view window)))
+      (unless view
+        (refuse-command
+         'stop
+         (string-append "the command stop has nothing to stop: the focused "
+                        "window has no view")))
+      (ask session
+           %view-command
+           (list (cons "view" view)
+                 (cons "command" "stop")
+                 (cons "arguments" '())))
+      buffer)))
 
 ;; ====== Splitting a frame (M1-01) ======
 

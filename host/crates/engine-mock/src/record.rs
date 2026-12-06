@@ -106,6 +106,11 @@ pub enum Received {
         /// The view.
         view: ViewId,
     },
+    /// The engine was asked to stop its load.
+    Stopped {
+        /// The view.
+        view: ViewId,
+    },
     /// The engine was asked to evaluate a script.
     Evaluated {
         /// The view.
@@ -133,6 +138,7 @@ impl Received {
             | Self::Focused { view, .. }
             | Self::Navigated { view, .. }
             | Self::Reloaded { view }
+            | Self::Stopped { view }
             | Self::Evaluated { view, .. }
             | Self::Input { view, .. } => *view,
         }
@@ -177,6 +183,7 @@ impl Record {
             | Received::Focused { .. }
             | Received::Navigated { .. }
             | Received::Reloaded { .. }
+            | Received::Stopped { .. }
             | Received::Evaluated { .. } => None,
         })
     }

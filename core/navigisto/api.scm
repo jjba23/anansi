@@ -55,9 +55,10 @@
 ;;          of it: `C-x 2' is a decision about whose pane goes where, and a browser
 ;;          whose layout could not be described from Scheme would be one a mode
 ;;          could not change;
-;;   M1-04  the first navigation command: `reload', which asks the engine to
-;;          load the focused view's page again.  The visit-tree commands (back
-;;          and forward) wait for M1-08, because the browser's history is a tree
+;;   M1-04  the first navigation commands: `reload', which asks the engine to
+;;          load the focused view's page again, and `stop', which cancels the
+;;          load in progress.  The visit-tree commands (back and forward) wait
+;;          for M1-08, because the browser's history is a tree
 ;;          and not an engine list.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
@@ -158,6 +159,7 @@
                call-interactively
                open-url
                reload
+               stop
                quit-session
                split-window-below
                split-window-right
