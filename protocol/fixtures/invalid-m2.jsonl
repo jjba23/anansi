@@ -1,0 +1,4 @@
+{"event":"prompt","title":"Open URL","input":"bad","selected":-1,"rows":[]}
+{"id":52,"method":"prompt.rank","params":{"query":"q","limit":0,"rows":[]}}
+{"id":53,"method":"prompt.rank","params":{"query":"q","limit":1,"rows":[{"id":"x","title":4}]}}
+{"event":"prompt.input","kind":"key","value":"Backspace"}

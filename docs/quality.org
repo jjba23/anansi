@@ -26,7 +26,7 @@ documentation map in the README says which file holds which section.
 | memory, empty browser | <= 150 MB | cgroup/proc sampling |
 | memory, 20 tabs | documented, not promised | benchmark report |
 | engine crash recovery | <= 1 s to a usable buffer | e2e test |
-| prompt ranking, 100k rows | p95 <= 16 ms | host benchmark |
+| prompt ranker, 100k rows | p95 <= 16 ms | host benchmark (inline method capped at 4,096 rows) |
 | visit append (core, with parent link) | p95 <= 1 ms | core benchmark |
 | tab switch (core + host show/hide) | p95 <= 50 ms | timestamp pair |
 | tab strip redraw, 100 tabs | p95 <= 16 ms | chrome benchmark |

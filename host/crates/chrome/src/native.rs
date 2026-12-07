@@ -18,15 +18,18 @@
 //! # What it draws
 //!
 //! A header-less window holding a vertical box: a horizontal row of labels for the tab
-//! strip (one label per `TabRow`, the active and pinned ones styled), a horizontal row
-//! of labels for the mode line (one label per [`Span`], styled by its [`SpanRole`]), and
-//! one label for the echo area (styled by its [`EchoKind`]).  The labels are reused
-//! between renders, so a repaint sets text instead of building widgets.
+//! strip (one label per `TabRow`, the active and pinned ones styled), a prompt area (a
+//! title, input, one label per row and a preview), a horizontal row of labels for the
+//! mode line (one label per [`Span`], styled by its [`SpanRole`]), and one label for the
+//! echo area (styled by its [`EchoKind`]).  The labels are reused between renders, so a
+//! repaint sets text instead of building widgets.
 //!
 //! It draws *only* the state it is given.  There is no page content here (README.org,
-//! Section 5.1: the chrome modules must never draw page content), no prompt, no hint
-//! badge, and nothing in this module decides which tab, buffer or URL is current: the
-//! state arrives complete and this backend's whole job is to show it.
+//! Section 5.1: the chrome modules must never draw page content), no hint badge, and
+//! nothing in this module decides which tab, buffer or URL is current: the state arrives
+//! complete and this backend's whole job is to show it.  A prompt is a title, its input,
+//! one row per candidate and an optional preview; the selected and marked rows are drawn
+//! without a stylesheet so a monochrome theme still reads them.
 //!
 //! The echo line is one label, so its spans are concatenated in order with nothing
 //! inserted between them -- inserting a separator would be the renderer deciding layout
@@ -71,7 +74,9 @@ use navigisto_view::Support;
 
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
-use crate::state::{ChromeState, Echo, EchoKind, Span, SpanRole, TabLifecycle, TabRow, TabStrip};
+use crate::state::{
+    ChromeState, Echo, EchoKind, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow, TabStrip,
+};
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
 pub const NAME: &str = "native";
@@ -112,6 +117,12 @@ const TAB_UNLOADED: &str = "navigisto-tab-unloaded";
 /// The CSS class a crashed tab row carries.
 const TAB_CRASHED: &str = "navigisto-tab-crashed";
 
+/// The CSS class every prompt row carries.
+const PROMPT_ROW: &str = "navigisto-prompt-row";
+
+/// The CSS class the selected prompt row carries.
+const PROMPT_SELECTED: &str = "navigisto-prompt-selected";
+
 /// The CSS class an ordinary echoed message carries.
 const ECHO_MESSAGE: &str = "navigisto-message";
 
@@ -142,6 +153,24 @@ fn tab_row_text(row: &TabRow) -> String {
     text
 }
 
+/// The text one prompt row draws.
+///
+/// `>` marks the selected row and `[x]` a marked one, in text rather than only
+/// a stylesheet class, because this crate ships no theme and a class alone would
+/// be invisible.  The detail follows the title after an em dash, the only
+/// joining punctuation here.
+fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
+    let mut text = String::new();
+    text.push_str(if selected { "> " } else { "  " });
+    text.push_str(if row.marked() { "[x] " } else { "    " });
+    text.push_str(row.title());
+    if !row.detail().is_empty() {
+        text.push_str(" — ");
+        text.push_str(row.detail());
+    }
+    text
+}
+
 /// A chrome backend that draws with GTK 4.
 ///
 /// [`NativeChrome::new`] builds a window that holds nothing but the chrome; that is
@@ -155,9 +184,15 @@ pub struct NativeChrome {
     window: Option<gtk::Window>,
     column: gtk::Box,
     tabs: gtk::Box,
+    prompt: gtk::Box,
+    prompt_title: gtk::Label,
+    prompt_input: gtk::Label,
+    prompt_list: gtk::Box,
+    prompt_preview: gtk::Label,
     mode_line: gtk::Box,
     echo: gtk::Label,
     tab_labels: Vec<gtk::Label>,
+    prompt_rows: Vec<gtk::Label>,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
 }
@@ -215,6 +250,11 @@ impl NativeChrome {
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let prompt = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let prompt_title = gtk::Label::new(None);
+        let prompt_input = gtk::Label::new(None);
+        let prompt_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let prompt_preview = gtk::Label::new(None);
         let mode_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let echo = gtk::Label::new(None);
         echo.set_xalign(0.0);
@@ -222,7 +262,20 @@ impl NativeChrome {
         echo.set_visible(false);
         // A session before its core sends a strip has no row to draw.
         tabs.set_visible(false);
+        // A closed prompt draws no area at all.
+        prompt.set_visible(false);
+        for label in [&prompt_title, &prompt_input, &prompt_preview] {
+            label.set_xalign(0.0);
+        }
+        prompt_title.add_css_class(PROMPT_ROW);
+        prompt_input.add_css_class(PROMPT_ROW);
+        prompt_preview.add_css_class(PROMPT_ROW);
+        prompt.append(&prompt_title);
+        prompt.append(&prompt_input);
+        prompt.append(&prompt_list);
+        prompt.append(&prompt_preview);
 
+        column.append(&prompt);
         column.append(&mode_line);
         column.append(&echo);
 
@@ -230,9 +283,15 @@ impl NativeChrome {
             window: None,
             column,
             tabs,
+            prompt,
+            prompt_title,
+            prompt_input,
+            prompt_list,
+            prompt_preview,
             mode_line,
             echo,
             tab_labels: Vec::new(),
+            prompt_rows: Vec::new(),
             mode_labels: Vec::new(),
             presented: false,
         })
@@ -319,6 +378,52 @@ impl NativeChrome {
         }
     }
 
+    /// Show `prompt` above the mode line, or hide the whole area when there is none.
+    ///
+    /// Every row gets one label, reused across renders.  The selected row and every
+    /// marked row carry text markers as well as classes, because a theme is not
+    /// guaranteed; the preview is hidden when the core has none.
+    fn show_prompt(&mut self, prompt: Option<&Prompt>) {
+        let Some(prompt) = prompt else {
+            self.prompt.set_visible(false);
+            return;
+        };
+        self.prompt.set_visible(true);
+        self.prompt_title.set_text(prompt.title());
+        self.prompt_input.set_text(&format!("> {}", prompt.input()));
+        for (index, row) in prompt.rows().iter().enumerate() {
+            let label = match self.prompt_rows.get(index).cloned() {
+                Some(label) => label,
+                None => {
+                    let label = gtk::Label::new(None);
+                    label.set_xalign(0.0);
+                    label.add_css_class(PROMPT_ROW);
+                    self.prompt_list.append(&label);
+                    self.prompt_rows.push(label.clone());
+                    label
+                }
+            };
+            let selected = index == prompt.selected();
+            label.set_text(&prompt_row_text(row, selected));
+            label.set_visible(true);
+            if selected {
+                label.add_css_class(PROMPT_SELECTED);
+            } else {
+                label.remove_css_class(PROMPT_SELECTED);
+            }
+        }
+        for label in self.prompt_rows.iter().skip(prompt.rows().len()) {
+            label.set_visible(false);
+        }
+        match prompt.preview() {
+            Some(preview) if !preview.is_empty() => {
+                self.prompt_preview.set_text(preview);
+                self.prompt_preview.set_visible(true);
+            }
+            _ => self.prompt_preview.set_visible(false),
+        }
+    }
+
     /// Show `spans` in the mode-line row, reusing the labels that are already there.
     ///
     /// A label that no span uses any more is hidden rather than destroyed: a later state
@@ -384,6 +489,7 @@ impl ChromeBackend for NativeChrome {
         // spans, then the echo area.  There is no page content in reach (README.org,
         // Section 5.1).
         self.show_tabs(state.tabs());
+        self.show_prompt(state.prompt());
         self.show_mode_line(state.mode_line_spans());
         self.show_echo(state.echo());
         Ok(())
@@ -446,8 +552,8 @@ mod tests {
     //! decided by the core's row.  The widget layout itself is checked where GTK
     //! and a display exist (`tests/native.rs`).
 
-    use super::tab_row_text;
-    use crate::state::{TabLifecycle, TabRow};
+    use super::{prompt_row_text, tab_row_text};
+    use crate::state::{PromptRow, TabLifecycle, TabRow};
 
     #[test]
     fn the_active_row_starts_with_a_star() {
@@ -465,6 +571,16 @@ mod tests {
     fn an_ordinary_row_leaves_room_for_the_active_marker() {
         let row = TabRow::new(1, "Home", false, false, 0);
         assert_eq!(tab_row_text(&row), "  Home");
+    }
+
+    #[test]
+    fn prompt_rows_mark_the_selection_and_multi_selection_in_text() {
+        let row = PromptRow::new("1", "Codeberg").with_detail("a forge");
+        assert_eq!(prompt_row_text(&row, true), ">     Codeberg — a forge");
+        assert_eq!(
+            prompt_row_text(&row.clone().with_marked(true), false),
+            "  [x] Codeberg — a forge"
+        );
     }
 
     #[test]

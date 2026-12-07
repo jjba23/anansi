@@ -461,6 +461,85 @@
             [else (loop)])))))
   (close-port port))
 
+;; What the prompt host saw: each prompt snapshot the core published, oldest
+;; first, and every URL the core navigated a view to.  Like the keyboard fixture,
+;; these are how the test reads a thread's observations without a second protocol.
+(define %prompt-snapshots '())
+(define %prompt-navigations '())
+
+;; A host that opens the core's prompt with the command a key would route, types
+;; into it with `prompt.input', submits with `RET', and records the snapshot the
+;; core refreshed and the navigation the action sent.  It is M2-03's live path at
+;; the real socket: the host never edits the prompt itself, and the core's answer
+;; to a row is an ordinary `view.command navigate'.
+(define (host-with-a-prompt port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished url)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" url))))
+  (define (send-command name sequence)
+    (write-message port (list (cons "event" "command")
+                              (cons "command" name)
+                              (cons "sequence" sequence))))
+  (define (send-input kind value)
+    (write-message port (list (cons "event" "prompt.input")
+                              (cons "kind" kind)
+                              (cons "value" value))))
+  (set! %keymap (read-message port))
+  (let loop ((phase 'page))
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop phase)]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command"))
+                    (arguments (assoc-ref params "arguments")))
+               (answer message '())
+               (when (equal? command "navigate")
+                 (set! %prompt-navigations
+                       (cons (assoc-ref arguments "url") %prompt-navigations)))
+               (cond
+                 [(and (eq? phase 'page) (equal? command "navigate"))
+                  (page-finished "https://example.org/")
+                  (send-command "open" "C-x C-f")
+                  (loop 'opening)]
+                 [(and (eq? phase 'submitting) (equal? command "navigate"))
+                  (page-finished (assoc-ref arguments "url"))
+                  (send-command "quit" "C-x C-c")
+                  (loop 'quitting)]
+                 [else (loop phase)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else
+              (let ((event (assoc-ref message "event")))
+                (cond
+                  [(and (eq? phase 'opening) (equal? event "prompt"))
+                   (set! %prompt-snapshots (cons message %prompt-snapshots))
+                   (send-input "text" "guile scheme")
+                   (loop 'typing)]
+                  [(and (eq? phase 'typing) (equal? event "prompt")
+                     (equal? (assoc-ref message "input") "guile scheme"))
+                   (set! %prompt-snapshots (cons message %prompt-snapshots))
+                   (send-input "key" "RET")
+                   (loop 'submitting)]
+                  [else (loop phase)]))])))))
+  (close-port port))
+
 ;; What the crash host saw: the arguments of the navigation to the crash page and
 ;; of the restart back to the page.  The host runs on its own thread, and these
 ;; two variables are how the test reads its observations.
@@ -1214,6 +1293,38 @@
           #:name "the core reports the reload command it was given")
         (assert-true (and (string-contains out "command quit") #t)
           #:name "the core reports the quit command it was given")))
+    (test "prompt.input refreshes the prompt and RET opens the row over the socket"
+      ;; The wire path M2-03 adds: the host routes `C-x C-f` as a command, types
+      ;; through `prompt.input`, and the core publishes the refreshed snapshot and
+      ;; sends the row's navigation.  Neither side edits the other's prompt.
+      (set! %prompt-snapshots '())
+      (set! %prompt-navigations '())
+      (let* ((run (call-with-host host-with-a-prompt
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout"))
+             (inputs (map (lambda (snapshot) (assoc-ref snapshot "input"))
+                          (reverse %prompt-snapshots)))
+             (urls (reverse %prompt-navigations)))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the prompt submits")
+        (assert-true (and (member "guile scheme" inputs) #t)
+          #:name "the core published the input the host typed")
+        (assert-true (and (member "https://duckduckgo.com/?q=guile%20scheme" urls) #t)
+          #:name "RET negotiated the row's URL as an ordinary navigation")
+        (assert-true (and (string-contains out "command open") #t)
+          #:name "the routed command opened the prompt in the core")
+        (assert-true (and (string-contains out "command quit") #t)
+          #:name "and the fixture's quit ended the same session")))
+
     (test "a renderer crash shows the crash page, and R navigates back to the address"
       ;; M1-07's *done when*, over the real protocol: the host reports a crash the
       ;; way CEF does, the core shows its crash page without being asked, and the

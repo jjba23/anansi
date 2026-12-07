@@ -24,7 +24,7 @@
 
 use navigisto_chrome::{
     ChromeBackend, ChromeCapabilities, ChromeCapability, ChromeError, ChromeState, NativeChrome,
-    native,
+    Prompt, PromptRow, native,
 };
 use navigisto_view::{LoadState, Support};
 
@@ -75,7 +75,28 @@ fn check() -> Option<String> {
                     return Some(format!("the native backend must draw: {error}"));
                 }
             }
-            println!("the native backend rendered and presented two states");
+            // The prompt area is a second kind of state, not another mode line:
+            // render rows, a selected row and a preview, then hide the area again.
+            let prompt = Prompt::new(
+                "Open URL",
+                "code",
+                1,
+                vec![
+                    PromptRow::new("bookmark", "Codeberg").with_detail("a forge"),
+                    PromptRow::new("history", "Docs").with_marked(true),
+                ],
+            )
+            .with_preview("https://codeberg.org/");
+            for state in [
+                ChromeState::mode_line("https://example.org/", "Example", LoadState::Finished)
+                    .with_prompt(Some(prompt)),
+                ChromeState::mode_line("https://example.org/", "Example", LoadState::Finished),
+            ] {
+                if let Err(error) = chrome.render(&state).and_then(|()| chrome.present()) {
+                    return Some(format!("the native prompt area must draw: {error}"));
+                }
+            }
+            println!("the native backend rendered and presented four states");
             None
         }
         Err(error) => {

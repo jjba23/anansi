@@ -149,12 +149,17 @@ follows a page whose title changes under the person's fingers.
 
 ** 3.4 Chrome: one state, three renderers
 
-In M0 the walking skeleton's mode line is composed in the chrome crate from the
+In M0 the walking skeleton's mode line was composed in the chrome crate from the
 facts the host already has (the URL, the title and the load state the view
-events carried), because the core sends no chrome rows yet; the authority moves
-to the core, where this section puts it, with the chrome message that arrives
-beside modes and prompts (M1/M3).  The renderer does not change when it does:
-the state is the same shape either way.
+events carried), because the core sent no chrome rows then.  M1-09's =tab.strip=
+and M2-01's =prompt=/=prompt.close= now carry core-owned chrome state; the rest
+moves to the core with the chrome message that arrives beside modes
+(M1/M3).  The renderer does not change when it does: the state is the same shape
+either way.  Prompt *ranking* is not chrome state: a source too large to scan
+in Scheme sends up to 4,096 inline rows through =prompt.rank=, and the host
+returns ordered ids and scores that the core turns back into its own rows
+(M2-02); the line is the final byte bound, and a larger source belongs to the
+host index (M4-03).
 
 Chrome is not a toolkit.  It is a declarative tree from the core: rows of
 text and spans, mode lines, echo area, prompt list, hint badges, and the tab

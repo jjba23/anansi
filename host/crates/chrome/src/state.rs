@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The chrome state: a mode line and an echo area, as values.
+//! The chrome state: a tab strip, a prompt, a mode line and an echo area, as values.
 //!
 //! README.org, invariant 10 calls the chrome state *"a diff, not a draw list"*, and this
 //! module is what makes that true: everything a chrome backend draws is reachable from
@@ -43,6 +43,7 @@
 //! mirror here would be a second name for the same three words and a place for them to
 //! drift.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use navigisto_view::LoadState;
@@ -483,6 +484,165 @@ impl TabStrip {
     }
 }
 
+/// One row of a prompt list, as the core stated it.
+///
+/// The row is a value the core owns: the id is what an action is about, the
+/// title and detail are what a person reads, `marked` is the core's
+/// multi-selection state, and attributes are policy data (a source, a tree
+/// depth, a group) the chrome may show without understanding.  The chrome
+/// draws the row and never decides which one is selected or what running it
+/// does (M2-01).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PromptRow {
+    id: String,
+    title: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    marked: bool,
+    #[serde(default)]
+    attributes: BTreeMap<String, String>,
+}
+
+impl PromptRow {
+    /// A row named `id` whose visible text is `title`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            detail: String::new(),
+            marked: false,
+            attributes: BTreeMap::new(),
+        }
+    }
+
+    /// The row with a secondary line.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    /// The row marked as one of the prompt's selections.
+    #[must_use]
+    pub fn with_marked(mut self, marked: bool) -> Self {
+        self.marked = marked;
+        self
+    }
+
+    /// The row with one attribute the core attached to it.
+    #[must_use]
+    pub fn with_attribute(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.attributes.insert(key.into(), value.into());
+        self
+    }
+
+    /// The core's id for this row.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// What the row says.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The secondary line, empty when the row has none.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+
+    /// Whether the core marked this row in its multi-selection.
+    #[must_use]
+    pub const fn marked(&self) -> bool {
+        self.marked
+    }
+
+    /// The attributes the core attached, in key order.
+    #[must_use]
+    pub fn attributes(&self) -> &BTreeMap<String, String> {
+        &self.attributes
+    }
+}
+
+/// The prompt list: a title, the current input, the selected row index, the
+/// rows the core rendered (top-N), and an optional preview.
+///
+/// The whole value is the core's snapshot, not a widget model: the core owns
+/// filtering, selection, marks and actions, and a chrome backend only shows
+/// them.  An absent prompt is how a closed prompt is represented, so
+/// ([`ChromeState::prompt`]) returns `None` and a backend hides its area
+/// (M2-01).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Prompt {
+    title: String,
+    input: String,
+    selected: usize,
+    rows: Vec<PromptRow>,
+    #[serde(default)]
+    preview: Option<String>,
+}
+
+impl Prompt {
+    /// A prompt showing `title`, the current `input`, `rows`, and `selected`.
+    #[must_use]
+    pub fn new(
+        title: impl Into<String>,
+        input: impl Into<String>,
+        selected: usize,
+        rows: Vec<PromptRow>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            input: input.into(),
+            selected,
+            rows,
+            preview: None,
+        }
+    }
+
+    /// The prompt with a preview line.
+    #[must_use]
+    pub fn with_preview(mut self, preview: impl Into<String>) -> Self {
+        self.preview = Some(preview.into());
+        self
+    }
+
+    /// The prompt's title, for example `Open URL`.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The text the user has typed into the prompt so far.
+    #[must_use]
+    pub fn input(&self) -> &str {
+        &self.input
+    }
+
+    /// The index of the selected row in [`Prompt::rows`].
+    #[must_use]
+    pub const fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// The rows the core rendered, in display order.
+    #[must_use]
+    pub fn rows(&self) -> &[PromptRow] {
+        &self.rows
+    }
+
+    /// The preview of the selected row, when the core has one.
+    #[must_use]
+    pub fn preview(&self) -> Option<&str> {
+        self.preview.as_deref()
+    }
+}
+
 /// Everything the chrome draws, as one comparable value.
 ///
 /// Compare two of these and you have the answer to M0-08's question.  The type is
@@ -496,6 +656,11 @@ pub struct ChromeState {
     echo: Echo,
     #[serde(default)]
     tabs: TabStrip,
+    /// The open prompt, or `None` when no prompt is showing.  Optional on the
+    /// wire for the same reason `tabs` is: a state from a peer before M2-01 has
+    /// no prompt to draw.
+    #[serde(default)]
+    prompt: Option<Prompt>,
 }
 
 impl ChromeState {
@@ -513,6 +678,7 @@ impl ChromeState {
             mode_line: ModeLine::from_facts(url, title, load),
             echo: Echo::nothing(),
             tabs: TabStrip::empty(),
+            prompt: None,
         }
     }
 
@@ -523,6 +689,7 @@ impl ChromeState {
             mode_line,
             echo,
             tabs: TabStrip::empty(),
+            prompt: None,
         }
     }
 
@@ -537,6 +704,19 @@ impl ChromeState {
     #[must_use]
     pub fn tabs(&self) -> &TabStrip {
         &self.tabs
+    }
+
+    /// The state with `prompt` as its open prompt, or with none.
+    #[must_use]
+    pub fn with_prompt(mut self, prompt: Option<Prompt>) -> Self {
+        self.prompt = prompt;
+        self
+    }
+
+    /// The open prompt, or `None` when no prompt is showing.
+    #[must_use]
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
     }
 
     /// The mode line's spans, in drawing order.

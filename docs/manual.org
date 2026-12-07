@@ -204,7 +204,7 @@ page changes while you type shows up in the mode line at once.
 
 | Key (emacs) | Key (cua) | Command | What it does |
 |-------------+-----------+---------+--------------|
-| =C-x C-f= | =C-o= | =open-url= | ask for a URL and open it in the focused pane |
+| =C-x C-f= | =C-o= | =open= | ask for a URL or search and open it in the focused pane |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =R= | =R= | =restart= | restart the focused page after its renderer crashed |
 | =C-g= | =C-g= | =stop= | stop the load in the focused pane |
@@ -243,8 +243,8 @@ no load state.
 focused buffer on that engine.  The name is one of =chromium=, =webkit=,
 =servo= and =mock=, the schema's engine vocabulary; any other name is refused
 before a request is written, because a =view.create= naming it would not be a
-valid message.  A Scheme caller can run it today; =M-x= runs it once M2 brings
-the prompt that asks for the name, because this core has no prompt yet.  The buffer is the same buffer -- same id, URL, title, load
+valid message.  A Scheme caller can run it today; =M-x= asks for its argument
+through the session's prompt capability, not through the M2-03 prompt buffer.  The buffer is the same buffer -- same id, URL, title, load
 state, page and variables (where zoom and, later, modes live), and the same
 visit cursor -- and only its engine and its panes'
 view handles change; every new view is created
@@ -259,8 +259,10 @@ A load that fails does not leave the pane blank.  The core navigates that view t
 an error page rendered from SXML, which names the address, repeats the engine's
 reason when there is one, and tells you to press =g= to try again; the buffer
 keeps the failed URL, so =g= retries that URL instead of reloading the
-explanation.  Opening another address waits for =C-x C-f= and the prompt M2
-brings, so the error page does not offer it yet.  The start page and the error page are documents in
+explanation.  Opening another address is still =C-x C-f=, which opens the
+=open= prompt: type a URL or a sentence, the one row follows the input, and
+=RET= opens it.  The start page and the error page are
+documents in
 =(navigisto pages)=, encoded as data URLs before they reach the engine, so neither
 needs a file, a local server or a private scheme.
 
@@ -282,12 +284,12 @@ same way =R= does, rather than reloading the crash document.
 
 The live window routes these bindings through the compiled keymap (ADR-048), so
 =g= and =F5= reload the focused pane, =R= restarts it after a crash, and =C-g=
-stops a load.  =C-x C-f= and =C-x C-+=
-are compiled too, but =open-url= and =zoom= ask for their arguments through the
-prompt that M2 brings: until then the core traces the refusal and changes
-nothing.  The no-argument bindings -- the splits, =other-window=, =stop=,
-=restart=, =back=, =forward=, =visit-tree= and =quit= -- run as they do from the
-core.
+stops a load.  =C-x C-f= and =C-x C-+= are compiled too: =open= runs as it does
+from =M-x= and opens the prompt, and the host routes typing, =RET=, =ESC=,
+=BS= and the arrows into it, so the prompt is usable from the native window.
+=zoom= still asks for its factor through the session's prompt capability.  The
+no-argument bindings -- the splits, =other-window=, =stop=, =restart=, =back=,
+=forward=, =visit-tree= and =quit= -- run as they do from the core.
 
 * The visit tree
 
@@ -363,11 +365,11 @@ pages and scroll positions, and the tab you enter puts its own back.
 | =C-x t U= | =tab-unload= | release the active tab's views, keeping its page |
 
 Every one of them is also reachable from =M-x= with its docstring.  =tab-new=
-and =tab-move= ask for their argument, and this core has no prompt until M2-01,
-so today those two refuse by name when run from =M-x= or their key; a Scheme
-caller passes the URL or the offset directly.  =tab-close=, =tab-next=,
-=tab-previous=, =tab-pin= and =tab-unload= take no argument and work from the
-keyboard now.  A pinned
+and =tab-move= ask for their argument through the session's prompt capability,
+which the native core does not wire to the prompt buffer yet, so those two are
+not yet a keyboard path.  A Scheme caller passes the
+URL or the offset directly.  =tab-close=, =tab-next=, =tab-previous=, =tab-pin=
+and =tab-unload= take no argument and work from the keyboard now.  A pinned
 root stays at the front of the strip; it does not move to a group, because
 groups do not exist yet.  A page that asks for a tab (=target=_blank=, a popup)
 gets one according to =open-new-tab-policy=: =child=, the default, makes the

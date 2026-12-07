@@ -221,6 +221,126 @@ async fn the_host_announces_the_socket_and_the_core_and_answers_quit() {
 }
 
 #[tokio::test]
+async fn the_host_answers_prompt_rank_over_the_socket() {
+    let path = socket_path("prompt-rank");
+    let endpoint = Endpoint::with_generated_token(&path).expect("a token must be mintable");
+    let mut host = Host::start(&endpoint);
+    host.expect_line("listening on").await;
+
+    let connection = connect_as(&endpoint, "navigisto-core", "0.2.1", HANDSHAKE)
+        .await
+        .expect("the host must complete the handshake");
+    let mut client = Client::new(connection);
+    host.expect_line("core connected").await;
+
+    let answer = client
+        .request(
+            Method::PromptRank,
+            json!({
+                "query": "code",
+                "limit": 2,
+                "rows": [
+                    {"id": "middle", "title": "decode"},
+                    {"id": "start", "title": "Codeberg", "detail": "a forge"}
+                ]
+            }),
+            PATIENCE,
+        )
+        .await
+        .expect("prompt.rank must be answered");
+    assert_eq!(
+        answer["rows"]
+            .as_array()
+            .expect("the answer carries ranked rows")
+            .iter()
+            .map(|row| row["id"].as_str().expect("an id"))
+            .collect::<Vec<_>>(),
+        vec!["start", "middle"],
+        "the word-start match is first over the socket, got {answer}"
+    );
+
+    let answer = client
+        .request(Method::Quit, json!({}), PATIENCE)
+        .await
+        .expect("quit must be answered");
+    assert_eq!(answer, json!({}), "quit is answered with an empty object");
+
+    let (status, _lines, errors) = host.finish().await;
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "the session exits cleanly; {errors:?}"
+    );
+    clean(&path);
+}
+
+#[tokio::test]
+async fn the_host_ranks_the_inline_cap_over_the_socket() {
+    let path = socket_path("prompt-rank-cap");
+    let endpoint = Endpoint::with_generated_token(&path).expect("a token must be mintable");
+    let mut host = Host::start(&endpoint);
+    host.expect_line("listening on").await;
+
+    let connection = connect_as(&endpoint, "navigisto-core", "0.2.1", HANDSHAKE)
+        .await
+        .expect("the host must complete the handshake");
+    let mut client = Client::new(connection);
+    host.expect_line("core connected").await;
+
+    let subjects = ["Codeberg", "Documentation", "Firefox", "History"];
+    let rows: Vec<serde_json::Value> = (0..navigisto_host::rank::MAX_ROWS)
+        .map(|index| {
+            if index + 1 == navigisto_host::rank::MAX_ROWS {
+                return json!({"id": index.to_string(), "title": "Example"});
+            }
+            json!({
+                "id": index.to_string(),
+                "title": format!(
+                    "{} result {index:04} in the example index",
+                    subjects[index % subjects.len()]
+                ),
+                "detail": format!(
+                    "https://example.org/{}/path/{index:04}/documentation",
+                    index % 97
+                ),
+            })
+        })
+        .collect();
+    let answer = client
+        .request(
+            Method::PromptRank,
+            json!({"query": "e", "limit": 10, "rows": rows}),
+            PATIENCE,
+        )
+        .await
+        .expect("the inline cap must be answered over the socket");
+    assert_eq!(
+        answer["rows"].as_array().map(Vec::len),
+        Some(10),
+        "the socket answer fills the prompt, got {answer}"
+    );
+    assert_eq!(
+        answer["rows"][0]["id"].as_str(),
+        Some((navigisto_host::rank::MAX_ROWS - 1).to_string().as_str()),
+        "the socket answer ranks the last row, not only the first ones"
+    );
+
+    let answer = client
+        .request(Method::Quit, json!({}), PATIENCE)
+        .await
+        .expect("quit must be answered");
+    assert_eq!(answer, json!({}), "quit is answered with an empty object");
+
+    let (status, _lines, errors) = host.finish().await;
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "the session exits cleanly; {errors:?}"
+    );
+    clean(&path);
+}
+
+#[tokio::test]
 async fn the_three_view_methods_name_the_capability_they_are_missing() {
     let path = socket_path("capability");
     let endpoint = Endpoint::with_generated_token(&path).expect("a token must be mintable");

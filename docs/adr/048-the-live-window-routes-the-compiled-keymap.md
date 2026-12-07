@@ -71,10 +71,11 @@ their own main thread (ADR-043), not because it should know what `C-x` means.
   snapshot and no settings file yet, so the scheme advertises both keys the
   milestone names. When key-scheme selection lands the snapshot will be whichever
   scheme is chosen, and the table will say one key per row again.
-- **`C-x C-f` is compiled but not usable live until M2.** `open-url` has an
-  interactive spec that asks for a URL; the core has no prompt yet, so the
-  command is caught and reported instead of opening a page. The routing is
-  correct; only the prompt is missing.
+- **`C-x C-f` was compiled but not usable live until M2.** At the time of this
+  decision `open-url` had an interactive spec that asked for a URL and the core
+  had no prompt, so the command was caught and reported instead of opening a
+  page.  The routing was correct; only the prompt was missing.  M2-03 delivered
+  the prompt and the host route into it, and the scheme now binds `open`.
 
 ## Consequences
 

@@ -212,6 +212,46 @@ enum Reason {
 }
 
 #[test]
+fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
+    let file = fixtures_dir().join("invalid-m2.jsonl");
+    let lines = fixture_lines(&file);
+    assert_eq!(
+        lines.len(),
+        4,
+        "{} must keep the prompt-selection, zero-limit, non-string-title and key-spelling rejections",
+        file.display()
+    );
+
+    let prompt: Value = serde_json::from_str(&lines[0].1).expect("the prompt line is JSON");
+    assert_eq!(
+        prompt["selected"], -1,
+        "the first M2 rejection is still a negative prompt selection"
+    );
+
+    let zero_limit: Value = serde_json::from_str(&lines[1].1).expect("the zero-limit line is JSON");
+    assert_eq!(zero_limit["method"], "prompt.rank");
+    assert_eq!(
+        zero_limit["params"]["limit"], 0,
+        "the second M2 rejection is still a zero prompt.rank limit"
+    );
+
+    let bad_title: Value = serde_json::from_str(&lines[2].1).expect("the bad-title line is JSON");
+    assert_eq!(bad_title["method"], "prompt.rank");
+    assert!(
+        !bad_title["params"]["rows"][0]["title"].is_string(),
+        "the third M2 rejection is still a row title that is not text"
+    );
+
+    let bad_key: Value = serde_json::from_str(&lines[3].1).expect("the bad-key line is JSON");
+    assert_eq!(bad_key["event"], "prompt.input");
+    assert_eq!(bad_key["kind"], "key");
+    assert_eq!(
+        bad_key["value"], "Backspace",
+        "the fourth M2 rejection is still a key spelling the core does not define"
+    );
+}
+
+#[test]
 fn every_invalid_line_is_rejected_for_its_documented_reason() {
     // The list is in file order and is deliberately explicit: `protocol/fixtures/
     // README.org` documents one rejection per line, so the two are read side by

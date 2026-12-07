@@ -55,6 +55,18 @@ fn every_envelope_round_trips_and_is_schema_valid() {
         },
         Message::Request {
             id: 46,
+            method: Method::PromptRank,
+            params: json!({
+                "query": "code",
+                "limit": 2,
+                "rows": [
+                    {"id": "bookmark-1", "title": "Codeberg", "detail": "a forge"},
+                    {"id": "history-1", "title": "Codeberg Docs"}
+                ]
+            }),
+        },
+        Message::Request {
+            id: 47,
             method: Method::Quit,
             params: json!({}),
         },
@@ -212,6 +224,7 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewUrlChanged,
             EventName::ViewCrashed,
             EventName::Command,
+            EventName::PromptInput,
             EventName::ViewNewTabRequest
         ]
     );
@@ -224,7 +237,9 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewHide,
             EventName::ViewSuspend,
             EventName::ViewResume,
-            EventName::TabStrip
+            EventName::TabStrip,
+            EventName::Prompt,
+            EventName::PromptClose
         ]
     );
     assert_eq!(Method::from_name("view.show"), None);

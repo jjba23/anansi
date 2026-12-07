@@ -33,8 +33,10 @@
 //! The other direction of the same conversation is the core's to start: frames,
 //! windows and splits are core state (Section 4.2, invariant 4), so the core lays a
 //! frame out and *tells* this host where each view sits (`view.show`), which view is
-//! visible (`view.hide`), which view the keyboard belongs to (`view.focus`), and what
-//! the horizontal tab strip is (`tab.strip`).  [`Browser::apply_event`] applies the
+//! visible (`view.hide`), which view the keyboard belongs to (`view.focus`), what
+//! the horizontal tab strip is (`tab.strip`), and what prompt is open (`prompt`,
+//! and `prompt.close` when it closes).
+//! [`Browser::apply_event`] applies the
 //! view events to the display backend and the control handle, which are the same
 //! engine reached two ways, so that the surface and the plane that commands it cannot
 //! disagree about where a view is or who has focus; the strip is state the chrome
@@ -57,14 +59,14 @@
 //! this struct is where that lands (M0-06); nothing else in the host assumes the
 //! double's shape.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write as _};
 
 use serde_json::{Value, json};
 
 use navigisto_chrome::{
     ChromeState, ChromeWindow, Echo, ModeLine, PageEvent, PageFrame, PageInput, PageSurface, Pane,
-    TabStrip, WindowState,
+    Prompt, TabStrip, WindowState,
 };
 use navigisto_engine_chromium_cef::Bitmap;
 use navigisto_engine_mock::{MockEngine, Script};
@@ -504,8 +506,9 @@ pub struct Browser {
     /// core has not sent `keymap.changed` yet, and every key goes to the page until it
     /// does: a host that invented a grammar would be routing keys it was never given.
     router: Option<Router>,
-    /// Where a routed command goes when no request is in flight.  The window's frame
-    /// clock calls [`Browser::input`] between requests, so the command travels on this
+    /// Where a host event goes when no request is in flight: a routed command, or
+    /// prompt text and keys while the core has a prompt open.  The window's frame
+    /// clock calls [`Browser::input`] between requests, so the event travels on this
     /// channel to the serving loop rather than waiting for the core to ask something.
     commands: Option<tokio::sync::mpsc::UnboundedSender<Outgoing>>,
     /// Keys whose press this host consumed, so their release does not reach a page that
@@ -520,6 +523,10 @@ pub struct Browser {
     /// chooses a row: `active`, `pinned` and `depth` are the core's answers, and a
     /// newer `tab.strip` replaces the whole value.
     strip: TabStrip,
+    /// The core's open prompt, when one is showing.  The whole value is replaced
+    /// by a newer `prompt` event; this host never filters, selects or runs a row,
+    /// because all four are the core's (M2-01).
+    prompt: Option<Prompt>,
 }
 
 /// One key press this host consumed instead of forwarding.
@@ -579,6 +586,7 @@ impl Browser {
             consumed: Vec::new(),
             swallow_text: false,
             strip: TabStrip::empty(),
+            prompt: None,
         };
         browser.refresh_window();
         browser
@@ -642,7 +650,9 @@ impl Browser {
             None => ModeLine::empty(),
         };
         WindowState::new(
-            ChromeState::from_parts(mode_line, echo).with_tabs(self.strip.clone()),
+            ChromeState::from_parts(mode_line, echo)
+                .with_tabs(self.strip.clone())
+                .with_prompt(self.prompt.clone()),
             panes,
         )
     }
@@ -653,7 +663,8 @@ impl Browser {
         &self.engine
     }
 
-    /// Where a command the window routed goes when it is not the answer to a request.
+    /// Where a host event goes when it is not the answer to a request: a command the
+    /// window routed, or prompt text and keys.
     ///
     /// The serving loop drains this beside the socket, so a key can run a command while
     /// the core is waiting for an event.  A host with no window has no sender and no
@@ -691,6 +702,37 @@ impl Browser {
         // page that is not there (the same silence the engine path promises).
         if !self.views.iter().any(|open| open.id == view) {
             return;
+        }
+        // An open prompt owns the keyboard.  Text reaches it as text, the named
+        // editing keys as prompt.input, and every other key is swallowed here so
+        // a keystroke meant for the prompt cannot also reach the page.
+        if self.prompt.is_some() {
+            match input.event() {
+                PageEvent::Text(text) => {
+                    self.send_prompt_input("text", text);
+                    return;
+                }
+                PageEvent::Key(event) if event.state == KeyState::Pressed => {
+                    self.consume(view, event);
+                    if let Some(key) = prompt_key(&event.key) {
+                        self.send_prompt_input("key", key);
+                    } else {
+                        // A character's text arrives as its own event; the press
+                        // itself is consumed, but the text is not swallowed.
+                        self.swallow_text = false;
+                    }
+                    return;
+                }
+                PageEvent::Key(event) => {
+                    // A release whose press belonged to the page before the
+                    // prompt opened still belongs to the page; only a release
+                    // this host consumed is the prompt's to swallow.
+                    if self.release_consumed(view, event) {
+                        return;
+                    }
+                }
+                _ => return,
+            }
         }
         if let PageEvent::Key(event) = input.event() {
             match event.state {
@@ -946,6 +988,17 @@ impl Browser {
         }
     }
 
+    /// Send one prompt edit to the core, when there is a serving loop to send it to.
+    fn send_prompt_input(&self, kind: &str, value: &str) {
+        let Some(commands) = self.commands.as_ref() else {
+            return;
+        };
+        let _ = commands.send(Outgoing::new(
+            EventName::PromptInput,
+            json!({ "kind": kind, "value": value }),
+        ));
+    }
+
     /// Send the command a routed key named, when there is a serving loop to send it to.
     fn send_command(&self, sequence: &str, command: &str) {
         let Some(commands) = self.commands.as_ref() else {
@@ -1143,7 +1196,8 @@ impl Browser {
         Ok(json!({}))
     }
 
-    /// Apply an event the core sent: where a view sits, and which view has the focus.
+    /// Apply an event the core sent: where a view sits, which view has the focus,
+    /// the tab strip, and the open prompt.
     ///
     /// These are the two messages the core *states* rather than asks for (README.org,
     /// Section 5.3; task M1-01).  A frame's layout and its focused window are core state
@@ -1175,12 +1229,14 @@ impl Browser {
             EventName::ViewSuspend => self.suspend(payload),
             EventName::ViewResume => self.resume(payload),
             EventName::TabStrip => self.set_strip(payload),
+            EventName::Prompt => self.set_prompt(payload),
+            EventName::PromptClose => self.close_prompt(),
             EventName::ViewFocus => self.focus_view(payload),
             other => Err(refusal(
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed and states its tab strip with tab.strip, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, states its tab strip with tab.strip, its open prompt with prompt and its closed prompt with prompt.close, and {other} is one the host reports"
                 ),
             )),
         }
@@ -1397,6 +1453,90 @@ impl Browser {
     #[must_use]
     pub fn strip(&self) -> &TabStrip {
         &self.strip
+    }
+
+    /// Replace the prompt the chrome draws with the one the core stated.
+    ///
+    /// The payload is the core's whole prompt snapshot, already filtered and
+    /// limited: this host does not select, mark or run a row (M2-01).  An empty
+    /// row list is an open prompt with no match, not a close; `prompt.close` is
+    /// how the core says the prompt area is gone.
+    fn set_prompt(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::Prompt;
+        let prompt: Prompt = serde_json::from_value(payload.clone()).map_err(|error| {
+            refusal(
+                event,
+                "prompt",
+                format!("could not be read as a prompt: {error}"),
+            )
+        })?;
+        // The schema's minimums are not carried by `serde` itself, and a title
+        // or row id that is empty would make the chrome name nothing.
+        if prompt.title().is_empty() {
+            return Err(refusal(
+                event,
+                "title",
+                "is empty; a prompt names what it asks",
+            ));
+        }
+        if let Some(row) = prompt.rows().iter().find(|row| row.id().is_empty()) {
+            return Err(refusal(
+                event,
+                "rows",
+                format!("has a row whose id is empty: {:?}", row.title()),
+            ));
+        }
+        let mut ids = BTreeSet::new();
+        if let Some(row) = prompt.rows().iter().find(|row| !ids.insert(row.id())) {
+            return Err(refusal(
+                event,
+                "rows",
+                format!("has two rows with the id {:?}", row.id()),
+            ));
+        }
+        if prompt.selected() >= prompt.rows().len() && prompt.selected() != 0 {
+            return Err(refusal(
+                event,
+                "selected",
+                format!(
+                    "is {} but the prompt has {} row(s)",
+                    prompt.selected(),
+                    prompt.rows().len()
+                ),
+            ));
+        }
+        if self.prompt.as_ref() != Some(&prompt) {
+            announce(&format!(
+                "prompt {:?} with {} rows",
+                prompt.title(),
+                prompt.rows().len()
+            ));
+            self.prompt = Some(prompt);
+            // A chord that opened the prompt may have left its text to swallow;
+            // the prompt's first character must not be the chord's leftover.
+            self.swallow_text = false;
+            self.refresh_window();
+        }
+        Ok(())
+    }
+
+    /// Forget the open prompt because the core closed it.
+    ///
+    /// The host draws no prompt area once this returns; a later `prompt` event
+    /// opens a new one.  Closing a prompt that is already closed is a no-op, so a
+    /// repeated close does not redraw the window.
+    fn close_prompt(&mut self) -> Result<(), ErrorBody> {
+        if self.prompt.take().is_some() {
+            announce("prompt closed");
+            self.refresh_window();
+        }
+        Ok(())
+    }
+
+    /// The prompt the core last stated, or `None` when no prompt is open.
+    #[must_use]
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
     }
 
     /// Whether the named view is currently in the window, or [`None`] when this host
@@ -1972,6 +2112,22 @@ fn no_arguments(command: &str, detail: &str, arguments: &Value) -> Result<(), Er
             format!("{command} takes no arguments: {detail}"),
         )
         .with_reason("arguments"))
+    }
+}
+
+/// The prompt key an engine key event names, or `None` when it is ordinary text
+/// or a key the prompt does not use.
+fn prompt_key(name: &str) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case("enter") {
+        return Some("RET");
+    }
+    match Key::parse(name).ok()? {
+        Key::Ret => Some("RET"),
+        Key::Esc => Some("ESC"),
+        Key::Bs => Some("BS"),
+        Key::Up => Some("UP"),
+        Key::Down => Some("DOWN"),
+        _ => None,
     }
 }
 
@@ -2746,6 +2902,114 @@ mod tests {
             refusal.message.contains("no arguments"),
             "the refusal says what stop does not take, got {:?}",
             refusal.message
+        );
+    }
+
+    #[test]
+    fn an_open_prompt_takes_text_and_named_keys_before_the_page() {
+        // While a prompt is open the core owns the keyboard: the page must not see
+        // typing that was meant for the prompt, and the prompt must see keys the
+        // normal path would otherwise route through the compiled keymap.
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        assert_eq!(
+            browser.create().expect("the double can attach a view"),
+            json!({ "view": "v1" })
+        );
+        browser
+            .apply_event(
+                EventName::Prompt,
+                &json!({
+                    "event": "prompt",
+                    "title": "Open URL",
+                    "input": "",
+                    "selected": 0,
+                    "rows": []
+                }),
+            )
+            .expect("the double's view is open and a prompt can follow it");
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Text("g".to_owned()),
+        ));
+        let typed = routed.try_recv().expect("text reached the core");
+        assert_eq!(typed.name, EventName::PromptInput);
+        assert_eq!(typed.payload, json!({ "kind": "text", "value": "g" }));
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("Return")),
+        ));
+        let submitted = routed.try_recv().expect("RET reached the core");
+        assert_eq!(submitted.name, EventName::PromptInput);
+        assert_eq!(submitted.payload, json!({ "kind": "key", "value": "RET" }));
+        for (name, expected) in [
+            ("Escape", "ESC"),
+            ("Backspace", "BS"),
+            ("Up", "UP"),
+            ("Down", "DOWN"),
+            ("Enter", "RET"),
+        ] {
+            browser.input(&PageInput::new(
+                ViewId::new(1),
+                PageEvent::Key(KeyEvent::pressed(name)),
+            ));
+            let key = routed
+                .try_recv()
+                .expect("every prompt key reached the core");
+            assert_eq!(key.name, EventName::PromptInput);
+            assert_eq!(
+                key.payload,
+                json!({ "kind": "key", "value": expected }),
+                "{name} must be sent as {expected}"
+            );
+        }
+
+        // A character press is consumed here, and its text is the prompt's;
+        // neither may reach the page.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("x")),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "a text key press is not a prompt command"
+        );
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Text("x".to_owned()),
+        ));
+        let typed = routed.try_recv().expect("the text still reached the core");
+        assert_eq!(typed.payload, json!({ "kind": "text", "value": "x" }));
+        assert!(
+            !control
+                .record()
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Received::Input { .. })),
+            "an open prompt swallows every key and character the page would get"
+        );
+
+        // A key held before the prompt opened still gets its release: the page
+        // must not be left with a stuck modifier because the prompt changed
+        // under the key.
+        let before = control.record().entries().len();
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::released("q")),
+        ));
+        assert!(
+            control.record().entries().len() > before
+                && control
+                    .record()
+                    .entries()
+                    .iter()
+                    .any(|entry| matches!(entry, Received::Input { .. })),
+            "an unconsumed release still reaches the page"
         );
     }
 

@@ -48,12 +48,11 @@
 //! Section 3.4 names the whole chrome tree: rows of text and spans, mode lines, the echo
 //! area, *the prompt list, hint badges, and the tab strip in any of its four layouts,
 //! including group headers, tree indentation and collapse triangles*.  This crate models
-//! the mode line, the echo line and the page area; keys are the host's compiled map,
-//! not a chrome grammar (ADR-048).  The rest is
-//! absent rather than sketched, because a shape guessed now would be a shape the task
-//! that owns it has to break:
+//! the mode line, the echo line, the prompt list and the page area; keys are the host's
+//! compiled map, not a chrome grammar (ADR-048).  The rest is absent rather than
+//! sketched, because a shape guessed now would be a shape the task that owns it has to
+//! break:
 //!
-//! - the prompt list (rows, completion, attributes) is M2-01;
 //! - hint badges (labels over element rectangles) are M2-05;
 //! - the tab strip, its four layouts, group headers and collapse triangles are M1-09
 //!   (tabs v0) and M2-09 (vertical and tree tabs).
@@ -131,7 +130,8 @@ pub use page::{PageFrame, PageSurface};
 pub use page_input::{PageEvent, PageInput};
 pub use repaint::{BoxedChrome, Chrome};
 pub use state::{
-    ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole, TabLifecycle, TabRow, TabStrip,
+    ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow,
+    TabStrip,
 };
 pub use window::{ChromeWindow, Pane, WindowState, run_window_process};
 

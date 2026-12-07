@@ -65,9 +65,8 @@
         (assert-equal #:expect #f
           #:got (contains? (page->html page) "C-x C-+")
           #:name "and leaves out the zoom binding, which waits for the M2 prompt")
-        (assert-equal #:expect #f
-          #:got (contains? (page->html page) "C-x C-f")
-          #:name "as well as open-url, which waits for the same prompt")
+        (assert-true (contains? (page->html page) "C-x C-f")
+          #:name "and the prompt command that opens a URL or search")
         (assert-true (contains? (page->html page) "<title>navigisto</title>")
           #:name "and its title is the name the mode line shows")
         (assert-equal #:expect "navigisto:start"
@@ -88,9 +87,8 @@
           #:name "the page names the working key that retries the failed address")
         (assert-true (contains? html "to try again")
           #:name "with the recovery the core can actually perform")
-        (assert-equal #:expect #f
-          #:got (contains? html "C-x C-f")
-          #:name "and does not offer open-url before the M2 prompt exists")
+        (assert-true (contains? html "C-x C-f")
+          #:name "and offers the prompt command that opens another address")
         (assert-equal #:expect 'html
           #:got (car page)
           #:name "the page is an SXML document like the start page")))
@@ -157,9 +155,8 @@
           #:name "with the recovery the core can actually perform")
         (assert-true (contains? html "address is kept")
           #:name "and says the address survives, so R is not a new visit")
-        (assert-equal #:expect #f
-          #:got (contains? html "C-x C-f")
-          #:name "and does not offer open-url before the M2 prompt exists")
+        (assert-true (contains? html "C-x C-f")
+          #:name "and offers the prompt command that opens another address")
         (assert-equal #:expect 'html
           #:got (car page)
           #:name "the page is an SXML document like the start and error pages")))

@@ -2,13 +2,108 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
-* Unreleased M1-10 -- experimental M1 snapshot (2026-12-07)
+* Unreleased M2-03 -- experimental M2 snapshot (2026-12-07)
 
-This is the unreleased M1-10 tree; it builds on the snapshot tagged =v0.2.1=,
-not an installable release.  It adds tabs, tab unloading, the real browser window
-and the M1 command/navigation work on top of the walking skeleton tagged
-=v0.2.0=.  Nothing here promises an interface: the milestones in
-[[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
+This is the unreleased M2-03 tree; it builds on the snapshot tagged =v0.2.1=,
+not an installable release.  It adds the first prompt commands on top of the
+M2-01 prompt buffer and M2-02 host-side ranking, and all of it sits on the M1
+tabs, tab unloading, real browser window and command/navigation work, which
+builds on the walking skeleton tagged =v0.2.0=.  Nothing here promises an
+interface: the milestones in [[file:milestones.org][the milestone list]] are the
+plan towards =1.0.0=.
+
+** Prompt buffer (M2-01)
+
+- `(navigisto prompt)' is the core's prompt value: a title, the typed input, a
+  top-N limit, rows from named sources, a selected row, row-id marks and the
+  selected row's preview.  A source answers synchronously or returns #f and
+  delivers later from another thread.  A refresh never waits for the slow
+  source; a tick applies what has arrived and drops a delivery for a query the
+  user has already typed past.  The filter is a case-insensitive substring over
+  title and detail, rows stay in source order (ranking is M2-02), and the limit
+  applies after the filter.
+- Actions are row procedures.  With marks, every marked row runs in mark order;
+  without marks, the selected row runs.  A marked row without an action refuses
+  before any action runs, so a multi-action cannot leave half its work done.
+- The chrome models the prompt as one comparable value (or none), draws its
+  title, input, rows with text markers for the selected and marked ones, and
+  the preview above the mode line, and hides the area when no prompt is open.
+  The core's `prompt-event` adapter turns it into the coalescible `prompt`
+  event and `prompt-close-event` into `prompt.close`; an empty row list is an open
+  prompt with no match, not a close.  A session owns at most one open prompt and
+  publishes, ticks and closes it through `#:send`; the serve loop polls it ten
+  times a second while it is open, so a slow source's delivery is applied without
+  a keypress.  M2-03's commands are the first callers that open one.
+  Attributes travel as metadata for a mode's own rendering policy; the native
+  renderer draws title, detail, selected/marked state and preview, not arbitrary
+  attribute keys.
+- The prompt API is re-exported from `(navigisto api)' so a mode can add a
+  source and read what the prompt shows.  Interactive invocation still uses
+  the session's prompt capability for command arguments; the M2-03 commands
+  open the prompt buffer itself.
+
+** Prompt ranking (M2-02)
+
+- =host/crates/prompt-rank/= is a port of =hittir='s =fuzzy.rs= scorer, MIT and
+  the same author, with its six tests and an exact-score test.  It rewards a
+  word start, a consecutive run and a short haystack, and matches characters
+  in order, so =ffx= finds =Firefox=.  Matching is ASCII-case-insensitive, an
+  empty query matches everything equally, and a row is scored on the better of
+  its title and detail.
+- Ranking keeps the best `limit` rows: a large match set is partitioned around
+  the limit rather than fully sorted, then the small top is sorted.  Ties keep
+  the caller's order, so an empty query returns the first rows unchanged.  The
+  scanner walks characters once without hittir's per-candidate `Vec<char>`
+  allocation; the score formula is unchanged.
+- =prompt.rank= is the core-to-host method.  Its request carries a query, a
+  limit and up to 4,096 inline candidate rows with ids, titles and optional
+  details; its answer carries ordered ids and scores, never a second copy of
+  the text the core already owns.  The count is an inline cap, not a byte
+  guarantee: the one-mebibyte line remains final, and a 100,000-row source
+  belongs to the host index (M4-03).  Malformed params and duplicate row ids
+  are refused as =malformed= with the field named.  The host keeps no prompt
+  state between calls, and the real binary answers the method over the socket.
+- A clockless `Debouncer` holds the latest query, resets its quiet interval on
+  every keystroke, and hands it over when due.  It is tested, but the M2-03
+  commands still filter in the core without host ranking, so the app does not
+  debounce visibly yet; prompt editing now exists on the wire as `prompt.input`,
+  and the first ranking caller remains M4-03's host index.
+- `maak bench` now ranks 100,000 generated rows to ten sixty times and writes
+  the histogram into =reports/bench/walking-skeleton.json=.  It also parses and
+  runs the 4,096-row inline-cap request through the real handler and records
+  the line size, so the budget path and the wire path cannot quietly diverge.
+  The ranker's p95 on 2026-12-07 was roughly 5–12 ms across runs, inside the
+  16 ms budget; the artifact records the latest run.  The bench reports whether
+  the sample stayed inside the budget without turning a busy machine into a red
+  gate.
+
+** Prompt commands (M2-03)
+
+- `open` opens a one-row prompt for a URL or search text.  `codeberg.org/x`,
+  `https://...`, `mailto:...` and `magnet:...` are opened as URLs; a sentence
+  becomes a DuckDuckGo query with UTF-8 percent-encoding.  The decision is the
+  scheme list and the host-shaped-token rule in
+  `navigisto/internal/lenkesamler.scm`, not a branch in the command.
+- `switch-buffer` lists every buffer any tab shows, activates the buffer's tab
+  when it is elsewhere, and focuses the pane that already shows it without
+  reloading the page.  `history-search` lists every visit in the session tree,
+  depth first, and opens the chosen visit as an ordinary navigation.
+  `bookmark-jump` reads the session's small `(url . title)' bookmark list;
+  `session-add-bookmark!` is the writer M2-07's tree and M4's store can call.
+- Every row's action is the same procedure the direct command uses, and
+  `session-submit-prompt!` runs the selected or marked actions and closes the
+  prompt.  The four commands are in `M-x` with docstrings and empty interactive
+  specs: they ask through their own prompt, not through `M-x`'s argument
+  capability.
+- The fake-host suite proves each command opens its prompt, filters its rows,
+  and sends the expected navigation; the classifier has its own properties for
+  schemes, host-shaped tokens, ports, encoding and blank input.
+- The host routes prompt editing while a prompt is open: text appends, `RET`
+  submits, `ESC` closes, `BS` removes a character and the arrows move the
+  selection.  Each edit is the reliable `prompt.input` event, and the page sees
+  none of the keys or text meant for the prompt.  `C-x C-f` and `C-o` run
+  `open` in the two schemes, so the native window can fill and submit the prompt
+  it opens.
 
 ** Tabs and unloading (M1-09 to M1-10)
 
@@ -70,16 +165,21 @@ and the M1 command/navigation work on top of the walking skeleton tagged
 
 ** Verification
 
-=maak ci= is green: the core suite runs 238 tests and 1183 assertions, and every
-Rust crate's tests pass.  =maak demo= runs the real launcher, host and core end to
-end; the Chromium adapter's clippy and conformance runs are green when CEF is
-present.  The GUI window's drawing itself still needs a display; CI proves the
-state, input routing and protocol, not the pixels.
+=maak ci= is green: the core suite runs the M2-03 command and classifier tests
+beside the earlier suites, and every Rust crate's tests pass.  =maak demo= runs the real launcher, host and core end to
+end; =maak bench= ranks 100,000 prompt rows and runs the 4,096-row handler,
+writing the ranker's p95 beside the startup, IPC and present numbers (roughly
+5–12 ms across runs, inside the 16 ms budget).  The Chromium adapter's clippy and conformance
+runs are green when CEF is present.  The GUI window's drawing itself still needs
+a display; CI proves the state, input routing and protocol, not the pixels.
 
 ** Known limitations
 
-There is no prompt, modes, bookmark tree, history file or installable packaging
-yet.  Tabs are v0: manual and automatic unloading exist, but groups, restore and
+The prompt buffer exists as core state and chrome rows, four commands open it,
+the host routes typing and keys into an open prompt, and it can rank up to 4,096
+inline rows; no command asks for a ranking yet.  A source larger than one line
+waits for the host index (M4-03).  There are no modes, bookmark tree, history file or installable
+packaging.  Tabs are v0: manual and automatic unloading exist, but groups, restore and
 the strip layouts do not.  The browser keeps one live view per pane, so a hidden
 tab is only cheap after the idle policy or =tab-unload= has released it.  The released
 =v0.2.1= tag predates the end-to-end CEF popup test that this tree runs in

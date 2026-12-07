@@ -68,7 +68,7 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
             ("C-x 3".to_owned(), "split-window-right".to_owned()),
             ("C-x C-+".to_owned(), "zoom".to_owned()),
             ("C-x C-c".to_owned(), "quit".to_owned()),
-            ("C-x C-f".to_owned(), "open-url".to_owned()),
+            ("C-x C-f".to_owned(), "open".to_owned()),
             ("C-x h".to_owned(), "visit-tree".to_owned()),
             ("C-x o".to_owned(), "other-window".to_owned()),
             ("C-x t 0".to_owned(), "tab-close".to_owned()),
@@ -132,9 +132,9 @@ fn the_router_runs_the_command_the_core_bound() {
         router.route(Focus::Engine, &Chord::new(Key::Char('f')).with_control()),
         Route::Command {
             sequence: "C-x C-f".to_owned(),
-            command: "open-url".to_owned()
+            command: "open".to_owned()
         },
-        "the fixture's C-x C-f is open-url, and the router found it"
+        "the fixture's C-x C-f is open, and the router found it"
     );
     assert_eq!(
         router.route(Focus::Engine, &Chord::new(Key::Char('g'))),

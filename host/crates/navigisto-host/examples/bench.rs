@@ -6,7 +6,7 @@
 //! The walking skeleton's numbers, measured rather than assumed.
 //!
 //! README.org Section 7.1 names budgets and Section 11's M0-10 asks for a
-//! harness that records them, so this program measures three things the tree can
+//! harness that records them, so this program measures four things the tree can
 //! honestly measure today and writes them as JSON to `reports/bench/`:
 //!
 //! 1. **Startup.**  The launcher is started for real -- it spawns the host, the
@@ -23,6 +23,10 @@
 //!    fast as they can, and the per-present CPU time is histogrammed.  This is the
 //!    seam's own cost, not a renderer's: no page is being drawn, and the artifact
 //!    says so.
+//! 4. **Prompt ranking.**  The ranker scores a hundred thousand rows to ten, and
+//!    the `prompt.rank` handler decodes, validates and ranks the 4,096-row
+//!    inline-cap request.  The first is the budget's number; the second keeps the
+//!    handler path measured beside it.
 //!
 //! What is *not* measured, and why, is part of the artifact: first paint, video
 //! pacing, key-to-page latency and memory need an engine and a window (M0-06),
@@ -31,6 +35,7 @@
 //! Run it with `maak bench`, which also resolves the Guile interpreter the core
 //! needs and prints where the artifact landed.
 
+use std::hint::black_box;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,6 +44,7 @@ use serde::Serialize;
 
 use navigisto_engine_mock::{MockEngine, Page, Script};
 use navigisto_ipc::{Client, Endpoint, Listener, Method, Server};
+use navigisto_prompt_rank::{Candidate, rank as rank_prompt_rows};
 use navigisto_view::{Damage, Frame, FrameSerial, Rect, Scale, ViewBackend, ViewId};
 
 /// How many IPC round trips the histogram is built from.
@@ -46,6 +52,31 @@ const ROUND_TRIPS: usize = 300;
 
 /// How many frames each backend is asked to present.
 const FRAMES: usize = 300;
+
+/// How many rows M2-02's prompt ranking benchmark ranks per sample.
+const PROMPT_ROWS: usize = 100_000;
+
+/// How many rows a prompt shows, which is the top-N the ranker returns.
+const PROMPT_LIMIT: usize = 10;
+
+/// How many ranking samples the histogram is built from.
+const PROMPT_SAMPLES: usize = 60;
+
+/// The p95 budget README.org Section 7.1 sets for prompt ranking at 100k rows.
+const PROMPT_BUDGET_MS: f64 = 16.0;
+
+/// The most rows `prompt.rank` accepts inline, which is also the handler sample.
+const PROMPT_HANDLER_ROWS: usize = navigisto_host::rank::MAX_ROWS;
+
+/// The words both prompt benchmarks build their rows from.
+const PROMPT_SUBJECTS: [&str; 6] = [
+    "Codeberg",
+    "Documentation",
+    "Firefox",
+    "History",
+    "Bookmark",
+    "Example",
+];
 
 /// How long the launcher gets to reach its second observation line.
 const STARTUP_DEADLINE: Duration = Duration::from_secs(20);
@@ -117,8 +148,32 @@ struct Artifact {
     host: String,
     startup: Option<Startup>,
     ipc_round_trip: Option<Histogram>,
+    prompt_rank: PromptRank,
+    prompt_rank_handler: PromptRankHandler,
     present: Vec<Present>,
     gaps: Gaps,
+}
+
+/// M2-02's number: a hundred thousand prompt rows ranked to ten, measured.
+#[derive(Clone, Debug, Serialize)]
+struct PromptRank {
+    rows: usize,
+    limit: usize,
+    samples: usize,
+    budget_ms: f64,
+    within_budget: bool,
+    histogram: Histogram,
+}
+
+/// The method's inline path: JSON in, ranked ids out, at the wire-bound cap.
+#[derive(Clone, Debug, Serialize)]
+struct PromptRankHandler {
+    rows: usize,
+    limit: usize,
+    samples: usize,
+    request_bytes: usize,
+    max_line_bytes: usize,
+    histogram: Histogram,
 }
 
 /// The directory the artifacts live in: `reports/bench`, beside the other reports.
@@ -341,9 +396,127 @@ fn gaps() -> Gaps {
                 .to_owned(),
             "frame pacing at 1080p: what is measured here is the backend seam, not a renderer"
                 .to_owned(),
-            "prompt ranking, tree search and the other host benchmarks: their code does not exist yet (M2-02, M4-03)"
+            "tree search and the other host benchmarks: their code does not exist yet (M4-03)"
                 .to_owned(),
         ],
+    }
+}
+
+/// Rank a hundred thousand rows to ten, sixty times, and histogram the result.
+///
+/// The rows and queries are deterministic, so two runs on one machine are
+/// comparable.  The query cycles through a common single character and several
+/// prefixes; `e` occurs in every generated detail, so most samples rank a full
+/// candidate set rather than a lucky narrow one.  `black_box` keeps the release
+/// build from removing work whose answer only the histogram reads.
+fn prompt_rank() -> PromptRank {
+    let owned: Vec<(String, String, String)> = (0..PROMPT_ROWS)
+        .map(|index| {
+            (
+                format!("row-{index}"),
+                format!(
+                    "{} result {index}",
+                    PROMPT_SUBJECTS[index % PROMPT_SUBJECTS.len()]
+                ),
+                format!("https://site-{}.example/path/{index}", index % 97),
+            )
+        })
+        .collect();
+    let rows: Vec<Candidate<'_>> = owned
+        .iter()
+        .map(|(id, title, detail)| Candidate::new(id, title, detail))
+        .collect();
+    let queries = ["e", "ex", "exa", "exam", "code", "doc", "fire", "hist"];
+    let mut samples = Vec::with_capacity(PROMPT_SAMPLES);
+    for sample in 0..PROMPT_SAMPLES {
+        let query = queries[sample % queries.len()];
+        let started = Instant::now();
+        let ranked = rank_prompt_rows(query, black_box(&rows), PROMPT_LIMIT);
+        samples.push(elapsed_ms(started.elapsed()));
+        assert_eq!(
+            ranked.len(),
+            PROMPT_LIMIT,
+            "the benchmark's query must fill the prompt"
+        );
+    }
+    let histogram = Histogram::of(samples);
+    PromptRank {
+        rows: PROMPT_ROWS,
+        limit: PROMPT_LIMIT,
+        samples: PROMPT_SAMPLES,
+        budget_ms: PROMPT_BUDGET_MS,
+        within_budget: histogram.p95_ms <= PROMPT_BUDGET_MS,
+        histogram,
+    }
+}
+
+/// Measure the handler path at the inline row cap, including the JSON shape the
+/// host actually parses, and assert the request stays inside the transport line.
+fn prompt_rank_handler() -> PromptRankHandler {
+    let last = (PROMPT_HANDLER_ROWS - 1).to_string();
+    let rows: Vec<serde_json::Value> = (0..PROMPT_HANDLER_ROWS)
+        .map(|index| {
+            if index + 1 == PROMPT_HANDLER_ROWS {
+                return serde_json::json!({"id": index.to_string(), "title": "Example"});
+            }
+            serde_json::json!({
+                "id": index.to_string(),
+                "title": format!(
+                    "{} result {index:04} in the example index",
+                    PROMPT_SUBJECTS[index % PROMPT_SUBJECTS.len()]
+                ),
+                "detail": format!(
+                    "https://example.org/{}/path/{index:04}/documentation",
+                    index % 97
+                ),
+            })
+        })
+        .collect();
+    let line = serde_json::to_string(&serde_json::json!({
+        "id": 1,
+        "method": "prompt.rank",
+        "params": {
+            "query": "e",
+            "limit": PROMPT_LIMIT,
+            "rows": rows,
+        },
+    }))
+    .expect("the benchmark request serializes");
+    let request_bytes = line.len();
+    assert!(
+        request_bytes <= navigisto_ipc::MAX_LINE_BYTES,
+        "the handler sample must be a request the transport can carry"
+    );
+    let mut samples = Vec::with_capacity(PROMPT_SAMPLES);
+    for _ in 0..PROMPT_SAMPLES {
+        let started = Instant::now();
+        let message =
+            navigisto_ipc::decode_line(black_box(&line)).expect("the benchmark line must decode");
+        let navigisto_ipc::Message::Request { params, .. } = message else {
+            panic!("the benchmark line must be a request");
+        };
+        let answer = navigisto_host::rank::rank_prompt(&params)
+            .expect("the benchmark request is well formed");
+        black_box(&answer);
+        samples.push(elapsed_ms(started.elapsed()));
+        assert_eq!(
+            answer["rows"].as_array().map(Vec::len),
+            Some(PROMPT_LIMIT),
+            "the handler must fill the prompt"
+        );
+        assert_eq!(
+            answer["rows"][0]["id"].as_str(),
+            Some(last.as_str()),
+            "the handler must rank the last row, not only the first ones"
+        );
+    }
+    PromptRankHandler {
+        rows: PROMPT_HANDLER_ROWS,
+        limit: PROMPT_LIMIT,
+        samples: PROMPT_SAMPLES,
+        request_bytes,
+        max_line_bytes: navigisto_ipc::MAX_LINE_BYTES,
+        histogram: Histogram::of(samples),
     }
 }
 
@@ -363,6 +536,10 @@ fn main() {
         .into_iter()
         .filter_map(present)
         .collect::<Vec<_>>();
+    println!("bench: ranking {PROMPT_ROWS} prompt rows to {PROMPT_LIMIT}");
+    let prompt_rank = prompt_rank();
+    println!("bench: ranking {PROMPT_HANDLER_ROWS} prompt rows through the handler");
+    let prompt_rank_handler = prompt_rank_handler();
 
     let artifact = Artifact {
         generated_at_unix: SystemTime::now()
@@ -372,6 +549,8 @@ fn main() {
         host: format!("{} {}", navigisto_host::NAME, navigisto_host::version()),
         startup,
         ipc_round_trip,
+        prompt_rank,
+        prompt_rank_handler,
         present,
         gaps: gaps(),
     };

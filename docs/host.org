@@ -27,6 +27,7 @@ documentation map in the README says which file holds which section.
 | =engine-servo= | =libservo= embedding and events (M12) | be a 1.0 dependency |
 | =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
 | =ipc= | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
+| =prompt-rank= | fuzzy scoring, debounce and top-N selection for prompt rows (hittir port) | own a prompt's sources, actions or previews |
 | =store= | the derived SQLite index: visit, bookmark, outline, download tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
 | =jobs= | spawning and supervising =navigisto crawl/check/import= children, progress, cancellation | fetch or render a page itself |
 | =guile-safe= | audited libguile boundary (config tooling, tests, future embedding) | store =Scm= in a Rust struct |
@@ -105,7 +106,13 @@ documentation map in the README says which file holds which section.
   applies them to the index; queries (=tree.subtree=, =tree.search=,
   =tree.siblings=) go the other way and are answered with vectors, never with
   one message per node.  =tree.rebuild= is the only method that writes the
-  index from a file.
+  index from a file.  Prompt ranking follows the same ownership rule: a source
+  the core cannot scan cheaply sends up to 4,096 inline rows with =prompt.rank=,
+  and the host answers the best ids and scores without keeping the rows or
+  deciding what they mean.  Four thousand ninety-six is a count bound, not a
+  byte promise: the request and answer are bounded by the line, so a source too
+  large for one line belongs to the host index rather than this method; the
+  ranker itself is still benchmarked at 100,000 rows.
 - Jobs are started with =job.start= (kind, arguments, budget) and report
   coalescible =job.progress= events plus one reliable =job.finished=; =job.cancel=
   sends a signal and waits for the exit.
@@ -136,6 +143,8 @@ host -> core   {"event":"view.crashed","view":"v7","reason":"the renderer proces
 core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
 core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]}
 core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
+core -> host   {"id":45,"method":"prompt.rank","params":{"query":"code","limit":2,"rows":[{"id":"b1","title":"Codeberg"}]}}
+host -> core   {"id":45,"ok":true,"value":{"rows":[{"id":"b1","score":77}]}}
 core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks","budget_s":600}}
 host -> core   {"event":"job.progress","job":"j2","done":120,"total":480}
 host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
@@ -213,7 +222,7 @@ first request:
 #+begin_example
 {"event":"keymap.changed",
  "mode":"normal",
- "bindings":{"C-x C-f":"open-url","f":"hint-links","g":"reload"},
+ "bindings":{"C-x C-f":"open","f":"hint-links","g":"reload"},
  "prefixes":["C-x","C-c","M-g"],
  "passthrough":["C-z"],
  "leader":"ESC"}
@@ -248,11 +257,28 @@ press and its release and text are consumed for a bound chord, so the page never
 sees a =g= that reloaded; everything the snapshot does not claim takes the
 direct-to-engine path above.  A prefix alone is held, not sent.
 
-The live window routes the engine/=normal= row: that is the snapshot the core pushes
-today.  The leader rows in the table belong to =insert= and =passthrough=; those
-modes, and the chrome/prompt row, arrive with the modes and the prompt (M2).  Until
-then a leader or chrome chord is forwarded rather than dropped, so no key disappears
-waiting for a mode that does not exist yet.
+While the core has a prompt open, the host takes the chrome/prompt row: text and
+the named editing keys are reliable =prompt.input= events, and every other key is
+consumed so the page cannot see what was meant for the prompt.  The core owns the
+input, selection and actions; the host only names what was typed.
+
+#+begin_example
+{"event":"prompt.input","kind":"text","value":"code"}
+{"event":"prompt.input","kind":"key","value":"RET"}
+#+end_example
+
+=kind= is =text= to append =value=, or =key= with one of =RET=, =ESC=, =BS=,
+=UP= and =DOWN=.  =RET= runs the selected or marked rows and closes the prompt,
+=ESC= closes it, =BS= removes one character and the arrows move the selection.
+Each edit is followed by a fresh =prompt= snapshot from the core, so the host
+never edits a prompt the core has not stated.  The prompt input has no cursor yet:
+typing appends, =BS= removes from the end, and the Delete key is consumed and does
+nothing rather than editing a page behind the prompt.
+
+The live window routes the engine/=normal= and chrome/prompt rows.  The leader
+rows in the table belong to =insert= and =passthrough=; those modes arrive with
+M3.  Until then a leader or passthrough chord is forwarded rather than dropped,
+so no key disappears waiting for a mode that does not exist yet.
 
 This is how an Emacs-like single-key browser stays fast: typing, scrolling
 and video never cross into Lisp, while the command grammar stays in Lisp.

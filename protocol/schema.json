@@ -105,10 +105,10 @@
     "methodName": {
       "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with navigisto_ipc::METHODS, so the three cannot drift.",
       "type": "string",
-      "enum": ["view.create", "view.command", "view.destroy", "quit"]
+      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed and a routed command to the core, and the core tells the host where a view is, whether it has focus, and which compiled keymap to route with through view.show, view.focus and keymap.changed (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command is reliable, because a dropped keystroke is a command the user gave and the core never ran. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, a routed command and prompt input to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, and what its tab strip and prompt show through view.show, view.focus, keymap.changed, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command and prompt.input are reliable, because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -116,6 +116,7 @@
         "view.url-changed",
         "view.crashed",
         "command",
+        "prompt.input",
         "view.show",
         "view.focus",
         "keymap.changed",
@@ -123,7 +124,9 @@
         "view.hide",
         "view.suspend",
         "view.resume",
-        "tab.strip"
+        "tab.strip",
+        "prompt",
+        "prompt.close"
       ]
     },
     "hello": {
@@ -215,6 +218,17 @@
         {
           "if": {
             "required": ["method"],
+            "properties": { "method": { "const": "prompt.rank" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/prompt.rank/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
             "properties": { "method": { "const": "quit" } }
           },
           "then": {
@@ -267,6 +281,7 @@
         { "$ref": "#/$defs/events/view.url-changed" },
         { "$ref": "#/$defs/events/view.crashed" },
         { "$ref": "#/$defs/events/command" },
+        { "$ref": "#/$defs/events/prompt.input" },
         { "$ref": "#/$defs/events/view.show" },
         { "$ref": "#/$defs/events/view.focus" },
         { "$ref": "#/$defs/events/keymap.changed" },
@@ -274,7 +289,9 @@
         { "$ref": "#/$defs/events/view.hide" },
         { "$ref": "#/$defs/events/view.suspend" },
         { "$ref": "#/$defs/events/view.resume" },
-        { "$ref": "#/$defs/events/tab.strip" }
+        { "$ref": "#/$defs/events/tab.strip" },
+        { "$ref": "#/$defs/events/prompt" },
+        { "$ref": "#/$defs/events/prompt.close" }
       ]
     },
     "methods": {
@@ -440,6 +457,78 @@
           "description": "Empty. The view is gone or was already gone; there is nothing to report."
         }
       },
+      "prompt.rank": {
+        "description": "Rank prompt rows for a query and answer the best ones. The core owns prompt sources, actions and previews; this method only scores the rows the request carries, so the host never invents a row or remembers one between calls. A row matches when the query's characters appear in order in its title or detail (ASCII case-insensitive), and the hittir scorer rewards word starts, consecutive runs and shorter text. Rows are ranked by score, then by input order, and the answer is the first limit of them. An empty query is not a filter: it returns the first limit rows in input order. Coalescible work belongs to the sender: a caller that debounces sends only the query it still wants scored. The request is bounded by the one-mebibyte line and by the explicit row and limit bounds; this inline path is capped at 4,096 rows, and a larger source belongs to the host index (M4-03) rather than one line (M2-02). The row count is not a byte promise: the line remains the final bound. The ranker itself is measured at 100,000 rows in the host benchmark.",
+        "params": {
+          "type": "object",
+          "required": ["query", "limit", "rows"],
+          "properties": {
+            "query": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "The text the user has typed. An empty string matches every row equally."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "The most rows the answer may contain; the core's prompt limit is normally much smaller."
+            },
+            "rows": {
+              "type": "array",
+              "maxItems": 4096,
+              "description": "The candidates the core's inline source offers, at most 4,096 of them. Their ids must be unique, because a prompt row's id is its identity across a refresh and a mark; the one-mebibyte line remains the final bound on their text, so a heavily detailed 4,096-row request can still be refused. A larger source belongs to the host index (M4-03).",
+              "items": {
+                "type": "object",
+                "required": ["id", "title"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The row's identity in the core's prompt."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "The row's primary text; it may be empty when the row is matched by its detail."
+                  },
+                  "detail": {
+                    "type": "string",
+                    "description": "The row's secondary text, when it has one."
+                  }
+                }
+              }
+            }
+          },
+          "description": "The query, the top-N limit and the candidate rows."
+        },
+        "result": {
+          "type": "object",
+          "required": ["rows"],
+          "properties": {
+            "rows": {
+              "type": "array",
+              "maxItems": 1000,
+              "description": "The best rows in ranking order, at most limit of them. Each carries only the id the core already knows and the score, never a second copy of the row's text.",
+              "items": {
+                "type": "object",
+                "required": ["id", "score"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The id of a row the request carried."
+                  },
+                  "score": {
+                    "type": "integer",
+                    "description": "The row's hittir score; higher is better, and the values are comparable only within one answer."
+                  }
+                }
+              }
+            }
+          },
+          "description": "The ranked rows, best first."
+        }
+      },
       "quit": {
         "description": "Ask the host to shut down: close the window, stop the engines it supervises and exit. The core sends this when the user quits, so that the host, which owns the window and the engine processes, tears them down in its own order instead of being killed by a closed socket (README.org, Section 3.2). It takes no parameters and answers before the process goes away, so the core's last request gets a reply.",
         "params": {
@@ -453,7 +542,7 @@
       }
     },
     "events": {
-      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command is reliable because a dropped keystroke is a command the user gave and the core never ran. A test asserts that these keys are exactly navigisto_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
+      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command and prompt.input are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command and prompt.input are reliable because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that these keys are exactly navigisto_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
       "view.load-changed": {
         "description": "The load state of a view changed. Coalescible: the host may drop an undelivered one for the same view when a newer one is ready, since only the latest state is meaningful and the walking skeleton's mode line shows exactly one. \"started\" arrives when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when it gave up; the event repeats the URL so that a core applying coalesced states out of order still knows which load it is looking at.",
         "direction": "host-to-core",
@@ -532,6 +621,40 @@
             "description": "The complete canonical sequence that selected the command, for example \"g\" or \"C-x C-f\". Optional because it is diagnostic: the command name is what the core runs."
           }
         }
+      },
+      "prompt.input": {
+        "description": "A key or text the host routed into the core's open prompt. The prompt owns its input, selection and actions; the host only names what the person typed, so every edit goes through the prompt's own refresh and publish path. \"text\" appends the characters a text event carried, and \"key\" names one navigation or editing key in the core's canonical spelling: RET runs the selected or marked rows and closes the prompt, ESC closes it, BS removes the last character, and UP/DOWN move the selection; the prompt has no cursor yet, so Delete is not one of the names and is consumed without an edit. Reliable and not coalescible: dropped text is a character the person typed and the core never received, and a dropped RET is a command that never ran.",
+        "direction": "host-to-core",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "kind", "value"],
+        "properties": {
+          "event": { "const": "prompt.input" },
+          "kind": {
+            "type": "string",
+            "enum": ["text", "key"],
+            "description": "Whether the value is typed text or one named key."
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192,
+            "description": "The text to append, or one of RET, ESC, BS, UP and DOWN."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "kind": { "const": "key" } },
+              "required": ["kind"]
+            },
+            "then": {
+              "properties": {
+                "value": { "enum": ["RET", "ESC", "BS", "UP", "DOWN"] }
+              }
+            }
+          }
+        ]
       },
       "view.show": {
         "description": "Tell the host where one view sits in its window, and make it visible: the core has laid out a frame and this is one leaf of it (README.org, Section 4.2, M1-01). A view created by view.create is attached hidden, so the first view.show for it is also the event that puts it in the window; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Sent by the core, applied by the host to whichever display backend it chose. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
@@ -678,6 +801,73 @@
               }
             }
           }
+        }
+      },
+      "prompt": {
+        "description": "The prompt as the core's prompt buffer currently draws it: its title, the text typed so far, the selected row, the rows a source offered (already filtered and limited to the top N by the core), and the selected row's preview. The core owns filtering, selection, marks and actions; the host draws this snapshot in its prompt area and never chooses a row. An event with an empty rows list is an open prompt with no matching rows, not a close. Coalescible: the newest prompt is the only one a window can show (M2-01).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "title", "input", "selected", "rows"],
+        "properties": {
+          "event": { "const": "prompt" },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question the prompt asks, for example \"Open URL\"."
+          },
+          "input": {
+            "type": "string",
+            "description": "What the user has typed into the prompt so far; the core has already filtered the rows by it."
+          },
+          "selected": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The zero-based index of the selected row in rows. The core normalises it to 0 when there is no row."
+          },
+          "rows": {
+            "type": "array",
+            "description": "The rows the core offers now, in display order and at most the prompt's top-N limit. Empty means the prompt is open with no match, not that it closed.",
+            "items": {
+              "type": "object",
+              "required": ["id", "title"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The row's identity across a refresh and a mark."
+                },
+                "title": { "type": "string" },
+                "detail": {
+                  "type": "string",
+                  "description": "A secondary line; absent or empty when the row has none."
+                },
+                "marked": {
+                  "type": "boolean",
+                  "description": "Whether the core marked this row for a multi-action. Absent means unmarked."
+                },
+                "attributes": {
+                  "type": "object",
+                  "description": "Source tags the core attached to the row, if any.",
+                  "additionalProperties": { "type": "string" }
+                }
+              }
+            }
+          },
+          "preview": {
+            "type": "string",
+            "description": "The selected row's preview, when the core has one. Absent means there is nothing to preview."
+          }
+        }
+      },
+      "prompt.close": {
+        "description": "The core has closed its prompt. The host hides its prompt area and forgets the rows; a later prompt event opens a new one. Coalescible: another close leaves the same state. The event carries no prompt id, because the core keeps at most one prompt open and sends prompt and close in order; a protocol that allowed overlapping prompts would need one (M2-01).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event"],
+        "properties": {
+          "event": { "const": "prompt.close" }
         }
       }
     }

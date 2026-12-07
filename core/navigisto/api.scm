@@ -96,17 +96,28 @@
 ;;          without closing it.  The lifecycle writer stays internal for the same
 ;;          reason the other workspace mutators do: a crash, an unload and a
 ;;          resume are events the session records, not settings a mode changes.
+;;   M2-01  the prompt buffer: the prompt and its rows (`make-prompt',
+;;          `make-prompt-row' and their readers), the input and selection a mode
+;;          or key command edits (`prompt-set-input!', `prompt-select!',
+;;          `prompt-next!', `prompt-previous!'), the named sources and their
+;;          refresh (`prompt-add-source!', `prompt-refresh!', `prompt-tick!'),
+;;          marks and the action runner (`prompt-toggle-mark!', `prompt-marks',
+;;          `prompt-marked?', `prompt-run!'), and `prompt-close!'.  A source may
+;;          answer now or from another thread; the prompt never waits for the
+;;          slow one.  M2-03's commands open a prompt from the registry and the
+;;          host routes its keys; `call-interactively' still reads arguments
+;;          through the session's prompt *capability*, which the native core
+;;          does not supply, so M-x argument commands remain API-only.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  There are still no faces, no modes, no hooks and no prompt buffer,
-;; because each is a later task (M1-10, M2-01, M3-xx) and a surface that guessed
-;; at it would promise a shape before the task that owns it had chosen one; the
-;; visit tree is here as of M1-08 and the tab forest as of M1-09, as values a
-;; mode may read and the commands it may run.  The prompt is the clearest case:
-;; this milestone publishes the *kinds* a question can be and a session that can
-;; be handed a way to ask, and M2-01 publishes the buffer that asks -- so
-;; `call-interactively' on a fresh session refuses by name instead of pretending
-;; a question was asked.
+;; purpose.  There are still no faces, no modes and no hooks, because each is a
+;; later task (M3-xx) and a surface that guessed at it would promise a shape
+;; before the task that owns it had chosen one; the visit tree is here as of
+;; M1-08, the tab forest as of M1-09, and the prompt buffer as of M2-01, as
+;; values a mode may read and the commands it may run.  `call-interactively' on
+;; a fresh session still refuses by name instead of pretending a question was
+;; asked, because connecting the prompt buffer to interactive invocation is
+;; M2-03's, not this module's.
 ;;
 ;; One deliberate omission, and one deliberate exception.  There are no *buffer*
 ;; setters in the surface: the core owns browser state and writes it (invariant 4,
@@ -139,6 +150,7 @@
   #:use-module (navigisto command)
   #:use-module (navigisto history)
   #:use-module (navigisto tab)
+  #:use-module (navigisto prompt)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
   #:export (navigisto-version)
@@ -199,6 +211,15 @@
                session-workspace
                session-open-new-tab-policy
                session-history
+               session-buffers
+               session-add-bookmark!
+               session-bookmarks
+               session-prompt-buffer
+               session-show-prompt!
+               session-submit-prompt!
+               session-prompt-input!
+               session-close-prompt!
+               session-prompt-tick!
                history-node
                history-node-id
                history-node-url
@@ -207,6 +228,10 @@
                session-dispatch
                call-interactively
                open-url
+               open-location
+               switch-buffer
+               history-search
+               bookmark-jump
                reload
                stop
                restart
@@ -245,6 +270,36 @@
                strip-row-pinned?
                strip-row-depth
                strip-row-lifecycle
+               make-prompt
+               prompt?
+               prompt-title
+               prompt-input
+               prompt-set-input!
+               prompt-limit
+               prompt-selected-index
+               prompt-rows
+               prompt-selected-row
+               prompt-preview
+               prompt-add-source!
+               prompt-refresh!
+               prompt-tick!
+               prompt-next!
+               prompt-previous!
+               prompt-select!
+               prompt-toggle-mark!
+               prompt-marks
+               prompt-marked?
+               prompt-run!
+               prompt-close!
+               prompt-open?
+               make-prompt-row
+               prompt-row?
+               prompt-row-id
+               prompt-row-title
+               prompt-row-detail
+               prompt-row-attributes
+               prompt-row-action
+               prompt-row-preview
                zoom
                switch-engine
                show-start-page

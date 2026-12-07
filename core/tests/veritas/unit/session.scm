@@ -61,6 +61,7 @@
   #:use-module (navigisto keys)
   #:use-module (navigisto history)
   #:use-module (navigisto tab)
+  #:use-module (navigisto prompt)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -527,6 +528,22 @@
 ;; command's protocol does not have to subtract the setup that got there.
 (define (forget-requests! conversation)
   (vector-set! conversation 0 '()))
+
+;; The navigate URL of the newest `view.command' in RECORDED, or #f.
+(define (last-navigate-url recorded)
+  (let ((requests (filter (lambda (request)
+                            (equal? "view.command" (car request)))
+                          (recorded-requests recorded))))
+    (and (pair? requests)
+      (assoc-ref (assoc-ref (cdr (last requests)) "arguments") "url"))))
+
+;; The navigate URL of the newest `view.command' in CONVERSATION, or #f.
+(define (last-request-url conversation method)
+  (let ((requests (filter (lambda (request)
+                            (equal? method (car request)))
+                          (conversation-requests conversation))))
+    (and (pair? requests)
+      (assoc-ref (assoc-ref (cdr (last requests)) "arguments") "url"))))
 
 ;; The `view.suspend' events, as view handles, in the order the host read them.
 (define (suspends conversation)
@@ -1096,15 +1113,16 @@
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
-          #:expect '(open-url reload stop restart back forward visit-tree
+          #:expect '(open-url open switch-buffer history-search bookmark-jump
+                              reload stop restart back forward visit-tree
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom switch-engine quit
                               split-window-below split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
-          #:expect '((url) () () () () () () (url) () () () (offset) () () (factor)
-                     (engine) () () () ())
+          #:expect '((url) () () () () () () () () () () (url) () () () (offset)
+                     () () (factor) (engine) () () () ())
           #:got (map command-arguments commands)
           #:name "the URL, number and engine commands take one; the rest none")
         (assert-true (every (lambda (command)
@@ -3655,6 +3673,251 @@
                                         #:close (lambda () #t)
                                         #:idle-seconds -1)))
         #:name "a negative interval is refused by name"))
+
+    (test "a session publishes, ticks and closes its prompt through #:send"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (prompt (make-prompt #:title "Open URL" #:limit 10))
+             (deliver! #f)
+             (source (lambda (query deliver)
+                       (set! deliver! deliver)
+                       #f)))
+        (prompt-add-source! prompt 'async source)
+        (prompt-refresh! prompt)
+        (session-show-prompt! session prompt)
+        (let ((first (car (conversation-sent conversation))))
+          (assert-equal #:expect "prompt"
+            #:got (assoc-ref first "event")
+            #:name "showing a prompt publishes the prompt event")
+          (assert-equal #:expect "Open URL"
+            #:got (assoc-ref first "title")
+            #:name "the event carries the prompt's title"))
+        (deliver! (list (make-prompt-row #:id "row" #:title "Result")))
+        (session-prompt-tick! session)
+        (let* ((events (conversation-sent conversation))
+               (latest (car (reverse events))))
+          (assert-equal #:expect 2
+            #:got (length events)
+            #:name "a delivery publishes one new snapshot")
+          (assert-equal #:expect "Result"
+            #:got (assoc-ref (vector-ref (assoc-ref latest "rows") 0) "title")
+            #:name "the snapshot contains the delivered row"))
+        (session-close-prompt! session)
+        (assert-equal #:expect "prompt.close"
+          #:got (assoc-ref (car (reverse (conversation-sent conversation))) "event")
+          #:name "closing publishes prompt.close")
+        (assert-equal #:expect #f
+          #:got (session-prompt-buffer session)
+          #:name "the session keeps no closed prompt")))
+
+    (test "a session refuses a closed prompt and closes one it replaces"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (closed (make-prompt #:title "Closed")))
+        (prompt-close! closed)
+        (assert-matches #:pattern (make-regexp "closed prompt")
+          #:got (session-refusal-message
+                 (lambda () (session-show-prompt! session closed)))
+          #:name "a closed prompt is refused before it can be stored")
+        (assert-equal #:expect #f
+          #:got (session-prompt-buffer session)
+          #:name "the refusal leaves the session with no prompt")
+        (let ((first (make-prompt #:title "First"))
+              (second (make-prompt #:title "Second")))
+          (session-show-prompt! session first)
+          (session-show-prompt! session second)
+          (assert-equal #:expect #f
+            #:got (prompt-open? first)
+            #:name "showing another prompt closes the one it replaces")
+          (assert-eq #:expect second
+            #:got (session-prompt-buffer session)
+            #:name "and the session keeps the newest prompt"))))
+
+    (test "M-3 open asks for a location, searches text, and opens a URL unchanged"
+      (let ((recorded (make-requests)))
+        (let* ((session (scripted-session recorded (make-prompt-script '())))
+               (prompt (call-interactively session 'open)))
+          (assert-true (prompt? prompt)
+            #:name "open answers with the prompt it showed")
+          (assert-equal #:expect "Open URL or search"
+            #:got (prompt-title prompt)
+            #:name "the prompt names what it is for")
+          (assert-length #:expect 0
+            #:got (prompt-rows prompt)
+            #:name "an empty location offers no row to run")
+          (prompt-set-input! prompt "guile scheme")
+          (assert-equal #:expect "Search"
+            #:got (prompt-row-detail (prompt-selected-row prompt))
+            #:name "plain text is labelled as a search")
+          (assert-equal #:expect "https://duckduckgo.com/?q=guile%20scheme"
+            #:got (prompt-preview prompt)
+            #:name "the row previews the URL that will open")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "https://duckduckgo.com/?q=guile%20scheme"
+            #:got (last-navigate-url recorded)
+            #:name "Return opens the search URL")
+          (assert-false (session-prompt-buffer session)
+            #:name "and submitting closes the prompt"))
+        (let* ((session (scripted-session recorded (make-prompt-script '())))
+               (prompt (call-interactively session 'open)))
+          (prompt-set-input! prompt "codeberg.org/x")
+          (assert-equal #:expect "URL"
+            #:got (prompt-row-detail (prompt-selected-row prompt))
+            #:name "a host-shaped token is labelled as a URL")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "codeberg.org/x"
+            #:got (last-navigate-url recorded)
+            #:name "and the URL is opened verbatim, with no search prefix"))))
+
+    (test "M-3 prompt.input appends text, removes it, selects and submits"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (define prompt (call-interactively session 'open))
+        (session-prompt-input! session "text" "guile")
+        (session-prompt-input! session "text" " scheme")
+        (assert-equal #:expect "guile scheme"
+          #:got (prompt-input prompt)
+          #:name "typed text accumulates in the prompt")
+        (assert-equal #:expect "https://duckduckgo.com/?q=guile%20scheme"
+          #:got (prompt-preview prompt)
+          #:name "and each edit refreshes the row and its preview")
+        (session-prompt-input! session "key" "BS")
+        (assert-equal #:expect "guile schem"
+          #:got (prompt-input prompt)
+          #:name "BS removes one character")
+        (session-prompt-input! session "text" "e")
+        (session-prompt-input! session "key" "RET")
+        (assert-equal #:expect "https://duckduckgo.com/?q=guile%20scheme"
+          #:got (last-request-url conversation "view.command")
+          #:name "RET opens the URL the prompt showed")
+        (assert-false (session-prompt-buffer session)
+          #:name "and closes the prompt")))
+
+    (test "M-3 a refusing row keeps the prompt open and reports in the echo"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (prompt (make-prompt #:title "Refusing")))
+        (prompt-add-source!
+         prompt 'rows
+         (lambda (query deliver)
+           (list (make-prompt-row
+                  #:id "refusing"
+                  #:title "Refuse"
+                  #:action
+                  (lambda (row)
+                    (throw 'command-error 'row "the row refused ~a" (list 7) '()))))))
+        (prompt-refresh! prompt)
+        (session-show-prompt! session prompt)
+        (session-prompt-input! session "key" "RET")
+        (assert-true (prompt-open? prompt)
+          #:name "a refused action leaves the prompt open for a retry")
+        (assert-equal #:expect (list "the row refused 7")
+          #:got (session-echo session)
+          #:name "and the refusal is reported where a command refusal goes")))
+
+    (test "M-3 prompt.input moves the selection and ESC closes without running"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (show-start-page session)
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (let ((prompt (call-interactively session 'history-search)))
+          (assert-equal #:expect 0
+            #:got (prompt-selected-index prompt)
+            #:name "the history prompt starts on its first row")
+          (session-prompt-input! session "key" "DOWN")
+          (assert-equal #:expect 1
+            #:got (prompt-selected-index prompt)
+            #:name "DOWN selects the next row")
+          (session-prompt-input! session "key" "UP")
+          (assert-equal #:expect 0
+            #:got (prompt-selected-index prompt)
+            #:name "UP selects the previous row")
+          (let ((before (length (conversation-requests conversation))))
+            (session-prompt-input! session "key" "ESC")
+            (assert-false (session-prompt-buffer session)
+              #:name "ESC closes the prompt")
+            (assert-equal #:expect before
+              #:got (length (conversation-requests conversation))
+              #:name "and sends no navigation")))))
+
+    (test "M-3 switch-buffer lists every tab's buffer and activates its tab"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (first-tab (car (workspace-tabs workspace))))
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (session-dispatch session 'tab-new (list "https://two.example/"))
+        (assert-equal #:expect 2
+          #:got (length (session-buffers session))
+          #:name "the two tabs contribute two buffers")
+        (let ((prompt (call-interactively session 'switch-buffer)))
+          (assert-equal #:expect "Switch buffer"
+            #:got (prompt-title prompt)
+            #:name "the prompt names the command")
+          (prompt-set-input! prompt "one.example")
+          (assert-equal #:expect "https://one.example/"
+            #:got (prompt-row-detail (prompt-selected-row prompt))
+            #:name "the query narrows the rows to the first tab's buffer")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "https://one.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "Return focuses the buffer whose row was chosen")
+          (assert-equal #:expect (tab-id first-tab)
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and activates the tab that buffer belongs to"))))
+
+    (test "M-3 history-search lists the visit tree and navigates to a chosen visit"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (session-dispatch session 'tab-new (list "https://two.example/"))
+        (let ((prompt (call-interactively session 'history-search)))
+          (assert-equal #:expect "History"
+            #:got (prompt-title prompt)
+            #:name "the prompt names the history")
+          (prompt-set-input! prompt "one.example")
+          (assert-equal #:expect "https://one.example/"
+            #:got (prompt-row-detail (prompt-selected-row prompt))
+            #:name "a visit is found by its URL")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "https://one.example/"
+            #:got (last-request-url conversation "view.command")
+            #:name "Return navigates the focused buffer to that visit"))))
+
+    (test "M-3 history-search opens the start page as its document, not as a scheme URL"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (show-start-page session)
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (let ((prompt (call-interactively session 'history-search)))
+          (prompt-set-input! prompt "navigisto:start")
+          (assert-equal #:expect "navigisto:start"
+            #:got (prompt-row-detail (prompt-selected-row prompt))
+            #:name "the start visit is a row")
+          (session-submit-prompt! session)
+          (assert-equal #:expect 'start
+            #:got (buffer-page (session-buffer session))
+            #:name "choosing it shows the start document again")
+          (assert-false (equal? "navigisto:start"
+                                (last-request-url conversation "view.command"))
+            #:name "and the engine is never asked to load the readable name"))))
+
+    (test "M-3 bookmark-jump lists bookmarks and opens the chosen one"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-add-bookmark! session "https://book.example/"
+                               #:title "A bookmark")
+        (let ((prompt (call-interactively session 'bookmark-jump)))
+          (assert-equal #:expect "Bookmark"
+            #:got (prompt-title prompt)
+            #:name "the prompt names the bookmark list")
+          (assert-equal #:expect "A bookmark"
+            #:got (prompt-row-title (prompt-selected-row prompt))
+            #:name "the row carries the title the bookmark was given")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "https://book.example/"
+            #:got (last-request-url conversation "view.command")
+            #:name "Return opens the bookmark's URL"))))
 
     (test "unloading nineteen of twenty tabs releases their views and keeps every page"
       (let* ((conversation (make-conversation))

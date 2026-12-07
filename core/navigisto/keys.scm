@@ -455,7 +455,7 @@ page, so a site that binds it keeps it -- Section 5.4's `passthrough' row.
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
   (let ((keymap (make-keymap 'emacs)))
-    (define-key keymap "C-x C-f" 'open-url)
+    (define-key keymap "C-x C-f" 'open)
     (define-key keymap "C-x C-c" 'quit)
     (define-key keymap "C-x 2" 'split-window-below)
     (define-key keymap "C-x 3" 'split-window-right)
@@ -490,7 +490,7 @@ the visit tree, the chords a browser on this side of the fence already taught.
 There is no prefix, so a user of this scheme never waits for a second chord --
 which is the difference the two schemes exist to show."
   (let ((keymap (make-keymap 'cua)))
-    (define-key keymap "C-o" 'open-url)
+    (define-key keymap "C-o" 'open)
     (define-key keymap "F5" 'reload)
     (define-key keymap "R" 'restart)
     (define-key keymap "M-LEFT" 'back)
@@ -547,7 +547,7 @@ answer is one of four things, and all four name the keymap so that a reader know
 
 @example
 (describe-key registry (key-scheme 'emacs) \"C-x C-f\")
-@result{} \"C-x C-f runs open-url.\\n\\nopen-url (url)\\n\\n...\"
+@result{} \"C-x C-f runs open.\\n\\nopen ()\\n\\n...\"
 @end example"
   (check-keymap 'describe-key keymap)
   (let* ((canonical (key-sequence->string sequence))
@@ -622,7 +622,7 @@ event arrives (`session-dispatch` refuses it by name).
 @example
 (keymap-snapshot (key-scheme 'emacs))
 @result{} ((\"mode\" . \"normal\")
-    (\"bindings\" (\"C-x C-c\" . \"quit\") (\"C-x C-f\" . \"open-url\"))
+    (\"bindings\" (\"C-x C-c\" . \"quit\") (\"C-x C-f\" . \"open\"))
     (\"prefixes\" . #(\"C-x\"))
     (\"passthrough\" . #(\"C-z\"))
     (\"leader\" . \"ESC\"))

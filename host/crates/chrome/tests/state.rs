@@ -15,7 +15,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use navigisto_chrome::{ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole};
+use navigisto_chrome::{ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole};
 use navigisto_view::LoadState;
 
 /// The facts every test in this file starts from.
@@ -27,10 +27,10 @@ fn finished() -> ChromeState {
     ChromeState::mode_line(URL, TITLE, LoadState::Finished)
 }
 
-/// The state's hash, so that equality and hashing can both be asserted.
-fn hash_of(state: &ChromeState) -> u64 {
+/// A value's hash, so that equality and hashing can both be asserted.
+fn hash_of<T: Hash>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();
-    state.hash(&mut hasher);
+    value.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -198,4 +198,69 @@ fn the_mode_line_can_grow_a_span_without_a_new_constructor() {
         "the same dropped-in span is the same state"
     );
     assert!(ModeLine::empty().is_empty());
+}
+
+/// A prompt with one marked row and a preview, with every field the chrome can
+/// draw exercised.
+fn prompt() -> Prompt {
+    Prompt::new(
+        "Open URL",
+        "codeberg",
+        1,
+        vec![
+            PromptRow::new("1", "Codeberg")
+                .with_detail("a forge")
+                .with_attribute("source", "history"),
+            PromptRow::new("2", "Codeberg Docs")
+                .with_detail("documentation")
+                .with_marked(true),
+        ],
+    )
+    .with_preview("https://codeberg.org/")
+}
+
+#[test]
+fn a_prompt_is_a_value_and_its_fields_are_the_cores() {
+    let value = prompt();
+
+    assert_eq!(value.title(), "Open URL");
+    assert_eq!(value.input(), "codeberg");
+    assert_eq!(value.selected(), 1);
+    assert_eq!(value.rows().len(), 2);
+    assert_eq!(value.rows()[0].id(), "1");
+    assert_eq!(value.rows()[0].title(), "Codeberg");
+    assert_eq!(value.rows()[0].detail(), "a forge");
+    assert_eq!(
+        value.rows()[0]
+            .attributes()
+            .get("source")
+            .map(String::as_str),
+        Some("history")
+    );
+    assert!(!value.rows()[0].marked());
+    assert!(value.rows()[1].marked());
+    assert_eq!(value.preview(), Some("https://codeberg.org/"));
+
+    // Two prompts built from the same snapshots are the same state, hash
+    // included: a host can compare and cache a prompt without a widget.
+    assert_eq!(value, prompt());
+    assert_eq!(hash_of(&value), hash_of(&prompt()));
+    assert_ne!(value, value.clone().with_preview("https://example.org/"));
+}
+
+#[test]
+fn an_open_prompt_changes_the_chrome_state_and_a_closed_one_is_none() {
+    let base = finished();
+    assert_eq!(base.prompt(), None);
+
+    let open = base.clone().with_prompt(Some(prompt()));
+    assert_ne!(base, open);
+    assert_eq!(open.prompt().map(Prompt::title), Some("Open URL"));
+    assert_eq!(open.prompt(), Some(&prompt()));
+    assert_ne!(hash_of(&base), hash_of(&open));
+
+    // Closing the prompt returns to the exact state before it opened: an
+    // absent prompt is one representation, not an empty prompt with different
+    // equality.
+    assert_eq!(open.with_prompt(None), base);
 }

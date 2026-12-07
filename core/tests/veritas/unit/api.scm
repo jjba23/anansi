@@ -21,7 +21,8 @@
 ;; M1-04 added the `reload' and `stop' navigation commands; M1-07 added the crash
 ;; page and `restart'; M1-08 added the visit tree and the three commands that walk
 ;; it -- `back', `forward' and `visit-tree' -- with the four visit readers a mode
-;; may use; M1-09 added the tab forest, its strip rows and the six tab commands.
+;; may use; M1-09 added the tab forest, its strip rows and the six tab commands;
+;; M2-01 added the prompt buffer, its rows, sources, selection and action runner.
 ;; The expected list below is therefore what those tasks promise and nothing more --
 ;; the four gates of M0-01 are unchanged, and the fourth one is what makes
 ;; "widen it on purpose" a rule instead of a hope.
@@ -113,7 +114,8 @@ the set, not the walk."
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
     session-workspace session-open-new-tab-policy
-    session-command session-dispatch call-interactively open-url reload stop restart back
+    session-command session-dispatch call-interactively open-url open-location switch-buffer
+    history-search bookmark-jump reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
     tab-unload zoom switch-engine quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
@@ -126,10 +128,24 @@ the set, not the walk."
     workspace-strip-revision
     strip-row? strip-row-tab-id strip-row-title strip-row-active? strip-row-pinned?
     strip-row-depth strip-row-lifecycle
+    ;; M2-01: the prompt buffer a mode fills and a command edits -- its rows,
+    ;; input, selection, marks, previews, named sources and action runner.  A
+    ;; session keeps at most one open and publishes it; opening one from a
+    ;; command and connecting interactive invocation is M2-03.
+    make-prompt prompt? prompt-title prompt-input prompt-set-input! prompt-limit
+    prompt-selected-index prompt-rows prompt-selected-row prompt-preview
+    prompt-add-source! prompt-refresh! prompt-tick! prompt-next! prompt-previous!
+    prompt-select! prompt-toggle-mark! prompt-marks prompt-marked? prompt-run!
+    prompt-close! prompt-open?
+    make-prompt-row prompt-row? prompt-row-id prompt-row-title prompt-row-detail
+    prompt-row-attributes prompt-row-action prompt-row-preview
     ;; M1-08: the visit tree every buffer holds a cursor into, and the four
     ;; readers a mode may use.  The s-expression stays internal until M4-02
     ;; writes it to a file.
-    session-history history-node history-node-id history-node-url history-node-title
+    session-history session-buffers session-add-bookmark! session-bookmarks
+    session-prompt-buffer session-show-prompt! session-submit-prompt!
+    session-prompt-input! session-close-prompt! session-prompt-tick!
+    history-node history-node-id history-node-url history-node-title
     split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.

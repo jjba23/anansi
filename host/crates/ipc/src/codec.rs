@@ -91,6 +91,8 @@ pub enum Method {
     ViewCommand,
     /// `view.destroy`: release a view and everything the host holds for it.
     ViewDestroy,
+    /// `prompt.rank`: fuzzy-rank prompt rows and answer the best ones (M2-02).
+    PromptRank,
     /// `quit`: ask the host to tear the window and its engines down.
     Quit,
 }
@@ -101,10 +103,11 @@ impl Method {
     /// The array is what `tests/codec.rs` compares against [`crate::METHODS`], so
     /// a method added to one list and not the other fails the suite instead of
     /// becoming a name that only one side can spell.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ViewCreate,
         Self::ViewCommand,
         Self::ViewDestroy,
+        Self::PromptRank,
         Self::Quit,
     ];
 
@@ -115,6 +118,7 @@ impl Method {
             Self::ViewCreate => "view.create",
             Self::ViewCommand => "view.command",
             Self::ViewDestroy => "view.destroy",
+            Self::PromptRank => "prompt.rank",
             Self::Quit => "quit",
         }
     }
@@ -157,6 +161,8 @@ pub enum EventName {
     ViewCrashed,
     /// `command`: the host routed a key and the core must run the command.
     Command,
+    /// `prompt.input`: the host routed text or a named key into the open prompt.
+    PromptInput,
     /// `view.show`: the core placed or resized a view in its window.
     ViewShow,
     /// `view.focus`: the core moved focus to or away from a view.
@@ -173,6 +179,10 @@ pub enum EventName {
     ViewResume,
     /// `tab.strip`: the core's horizontal tab strip, in its current order.
     TabStrip,
+    /// `prompt`: the core's open prompt, its rows, selection and preview.
+    Prompt,
+    /// `prompt.close`: the core closed its prompt.
+    PromptClose,
 }
 
 /// Which way an event travels.
@@ -219,12 +229,13 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
         Self::ViewCrashed,
         Self::Command,
+        Self::PromptInput,
         Self::ViewShow,
         Self::ViewFocus,
         Self::KeymapChanged,
@@ -233,6 +244,8 @@ impl EventName {
         Self::ViewSuspend,
         Self::ViewResume,
         Self::TabStrip,
+        Self::Prompt,
+        Self::PromptClose,
     ];
 
     /// The event's name on the wire, exactly as the schema spells it.
@@ -244,6 +257,7 @@ impl EventName {
             Self::ViewUrlChanged => "view.url-changed",
             Self::ViewCrashed => "view.crashed",
             Self::Command => "command",
+            Self::PromptInput => "prompt.input",
             Self::ViewShow => "view.show",
             Self::ViewFocus => "view.focus",
             Self::KeymapChanged => "keymap.changed",
@@ -252,6 +266,8 @@ impl EventName {
             Self::ViewSuspend => "view.suspend",
             Self::ViewResume => "view.resume",
             Self::TabStrip => "tab.strip",
+            Self::Prompt => "prompt",
+            Self::PromptClose => "prompt.close",
         }
     }
 
@@ -264,6 +280,7 @@ impl EventName {
             | Self::ViewUrlChanged
             | Self::ViewCrashed
             | Self::Command
+            | Self::PromptInput
             | Self::ViewNewTabRequest => EventDirection::HostToCore,
             Self::ViewShow
             | Self::ViewFocus
@@ -271,7 +288,9 @@ impl EventName {
             | Self::ViewHide
             | Self::ViewSuspend
             | Self::ViewResume
-            | Self::TabStrip => EventDirection::CoreToHost,
+            | Self::TabStrip
+            | Self::Prompt
+            | Self::PromptClose => EventDirection::CoreToHost,
         }
     }
 

@@ -294,15 +294,77 @@ a second; a key lookup never evaluates Scheme.
    multi-selection, preview; the core renders the top-N.  Done when a slow
    source updates the prompt without blocking, and fake-source tests cover
    filter, selection and actions.
+   Delivered: a prompt is a core value with a title, input, top-N limit,
+   selected row, preview and row-id marks; named sources answer synchronously
+   or from another thread, and a mutex-guarded delivery queue plus a query
+   generation lets `prompt-refresh!' return before a slow source wakes while
+   `prompt-tick!' ignores a delivery for a query the user has typed past.  The
+   filter is a case-insensitive substring over title and detail, applied before
+   the limit; rows stay in source order, because ranking is M2-02's.  Actions
+   run for the selected row or, when rows are marked, for every marked row in
+   mark order, and a marked row without an action refuses before any action
+   runs.  `make-prompt', its rows and sources, the selection/input editors and
+   the action runner are re-exported from `(navigisto api)`.  The chrome models
+   the open prompt as one comparable value (or none), draws title, input, rows
+   with text markers for selected and marked, and the preview above the mode
+   line, and hides the area when no prompt is open.  The core's
+   `prompt-event`/`prompt-close-event` adapter produces the coalescible `prompt`
+   and `prompt.close` events; the host replaces its prompt state from that
+   snapshot, and an empty row list is an open prompt with no match rather than a
+   close.  A session owns at most one open prompt and publishes, ticks and closes
+   it through `#:send` (`session-show-prompt!`, `session-prompt-tick!`,
+   `session-close-prompt!`), so the model has one owner on the way out.
+   Attributes are metadata a mode can use for its own rendering; the native
+   renderer draws title, detail, selection, marks and preview.  Opening a prompt
+   from a command and routing keys into it is M2-03's, so `call-interactively'
+   still uses the session's prompt capability.
 2. *M2-02 Host-side ranking.*  =host/crates/prompt-rank/= (the =hittir=
    =fuzzy.rs= scorer, ported with its tests) and its IPC method.  Debounce,
    top-N, 100k-row benchmark.  Done when the prompt p95 budget holds at 100k.
+   Delivered: the crate ports hittir's scanner and its six tests, adds an exact
+   score test so a refactor cannot quietly become a different ranker, and ranks
+   prompt rows by the better of title and detail, score first and input order
+   second.  In the ranker a zero limit is empty (the method itself requires one
+   to a thousand), an empty query is not a filter, and a
+   hundred thousand matches are partitioned around the limit instead of sorted
+   whole.  The scanner walks characters once and keeps the previous character,
+   avoiding hittir's per-candidate `Vec<char>` allocation; the score is
+   unchanged.  `prompt.rank` is the IPC method: the core sends a query, a limit
+   and its rows, and receives the ordered ids and scores, never a second copy
+   of the text.  The inline method carries at most 4,096 rows, a count bound:
+   the one-mebibyte line remains the final byte bound, and a 100,000-row request
+   belongs to the host index (M4-03), not one line.  The host refuses a
+   malformed query, limit, row or duplicate row id with the field named.  The
+   real host answers the method over the socket, at both the two-row fixture and
+   a request built from the inline cap.  A clockless `Debouncer` supplies the
+   trailing-edge coalescing a prompt-editing command layer can call; it is a
+   delivered state machine, not yet observable in the app, because the prompt
+   commands still filter in the core and no key edits a prompt on the wire.
+   `maak bench` ranks 100,000 rows to ten sixty times for the budget
+   and separately runs the 4,096-row handler request: on 2026-12-07 the
+   ranker's p95 was roughly 5–12 ms across runs, inside the 16 ms budget; the
+   artifact records the latest.  The M2-03 commands open prompts and filter in
+   the core; none asks for a host ranking yet.
 3. *M2-03 Prompt commands.*  Open URL/search, switch buffer, history search,
    bookmark jump.  URL-versus-search is decided by the scheme list in
    =navigisto/internal/lenkesamler.scm= (=url-string-with-protocol=,
    =absolute-url?=), so =codeberg.org/x=, =mailto:…= and =magnet:…= need no
    special cases.  Done when each command appears in =M-x= with a docstring
-   and has a fake-host test.
+   and has a fake-host test.  Delivered: the local prelude keeps the documented
+   scheme list, a scheme parser and a host-shaped-token rule; a sentence goes to
+   the search template with UTF-8 percent-encoding.  =open= opens a one-row
+   prompt, =switch-buffer= reads every buffer out of the tabs that show one,
+   =history-search= walks the session visit tree depth first, and
+   =bookmark-jump= reads a small =session-add-bookmark!= list that M2-07 and M4
+   can fill.  Each command has an empty interactive spec, a docstring, and a
+   fake-host test that filters its prompt and asserts the navigation it sends.
+   =session-submit-prompt!= runs the selected or marked actions and closes the
+   prompt.  The host owns an open prompt's keyboard: while one is open it sends
+   typing and the named editing keys as reliable =prompt.input= events, and the
+   core publishes the refreshed prompt after each one.  =C-x C-f= and =C-o= run
+   =open= in the emacs and cua schemes, so the native window fills and submits
+   the prompt it opens; the host test proves the page receives neither the keys
+   nor the text.
 4. *M2-04 Find in page.*  Adapter capability plus a content-script fallback,
    with match count, next/previous, case and regex options.  Done when the
    count comes from the engine, survives scroll, and a missing capability is
@@ -589,7 +651,7 @@ adapter leaves the browser intact.
 |-----+------------+-------------|
 | =0.2.0= | walking skeleton: M0-06 closed | no |
 | =0.2.1= | snapshot: M1-09 tabs, strip and popups | no |
-| =next= | this checkout: M1-10 unload and idle policy | no |
+| =next= | this checkout: M2-02 host-side prompt ranking on top of M2-01 | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |

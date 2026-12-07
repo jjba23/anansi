@@ -111,7 +111,7 @@ data URL.
 (define (start-page)
   "Return the start page, as an SXML document.
 
-The page names the keys that work without the prompt M2 brings, so a person who
+The page names the keys that work without an interactive prompt, so a person who
 opens the browser with no URL sees something they can do rather than an empty
 pane and a list of actions that refuse.  It is a value, not a
 file: the session builds it when it shows the start buffer, so changing it needs
@@ -122,7 +122,8 @@ no file and no new engine scheme."
      (p (@ (class "lede"))
         "A keyboard-driven browser whose policy is Guile Scheme.")
      (h2 "Keys")
-     (dl (dt (kbd "g") " / " (kbd "F5")) (dd "Reload the page")
+     (dl (dt (kbd "C-x C-f")) (dd "Open a URL or search")
+         (dt (kbd "g") " / " (kbd "F5")) (dd "Reload the page")
          (dt (kbd "C-g")) (dd "Stop the load in progress")
          (dt (kbd "C-x 2") " / " (kbd "C-x 3")) (dd "Split the pane")
          (dt (kbd "C-x o")) (dd "Move focus to the next pane")
@@ -182,10 +183,9 @@ by `page->html', so a URL carrying query arguments is shown as itself and an
 engine's sentence cannot inject markup.
 
 The page is about the failure, not about the engine: it says what could not be
-loaded, repeats the reason when there is one, and names the key that retries the
-address.  `C-x C-f' waits for the prompt M2 brings, so the page does not offer it
-yet.  A crash is a different event from a load that failed, so it has its own
-page (`crash-page') and its own key, `R'."
+loaded, repeats the reason when there is one, and names the keys that retry the
+address or open another one.  A crash is a different event from a load that
+failed, so it has its own page (`crash-page') and its own key, `R'."
   (document
    "Page could not be loaded"
    `((h1 "This page could not be loaded")
@@ -193,7 +193,8 @@ page (`crash-page') and its own key, `R'."
      ,@(if (and reason (string? reason) (> (string-length reason) 0))
          `((p (@ (class "detail")) ,(abbreviate reason limit)))
          '())
-     (p "Press " (kbd "g") " to try again."))))
+     (p "Press " (kbd "g") " to try again, or " (kbd "C-x C-f")
+        " to open another address."))))
 
 ;; The crash page shares the error page's budget and its shape: the address and the
 ;; engine's sentence are text a person reads, and a page that offered a retry key
@@ -206,9 +207,10 @@ sentence about the end, or @code{#f} when it gave none.  Both are text in the
 document, escaped by `page->html', so an engine's sentence cannot inject markup.
 
 The page is about the crash, not about the engine: it names the address, repeats
-the reason when there is one, and says that @kbd{R} restarts the page.  The
-buffer keeps the address while this page is shown, so restarting navigates back
-to it instead of visiting a new place."
+the reason when there is one, and says that @kbd{R} restarts the page.  It also
+names @kbd{C-x C-f}, because opening another address is the other thing a person
+can do without a working renderer.  The buffer keeps the address while this page
+is shown, so restarting navigates back to it instead of visiting a new place."
   (document
    "Renderer crashed"
    `((h1 "This page's renderer stopped")
@@ -217,7 +219,8 @@ to it instead of visiting a new place."
      ,@(if (and reason (string? reason) (> (string-length reason) 0))
          `((p (@ (class "detail")) ,(abbreviate reason limit)))
          '())
-     (p "Press " (kbd "R") " to restart the page.  Its address is kept."))))
+     (p "Press " (kbd "R") " to restart the page.  Its address is kept, or "
+        (kbd "C-x C-f") " to open another address."))))
 
 ;; Build a page's data URL at the largest field limit whose finished URL fits the
 ;; protocol's budget.  Both internal pages repeat a URL and an engine sentence, so

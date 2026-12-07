@@ -33,6 +33,9 @@
 //!   with the reason when there is no engine to attach, and the view's own handle
 //!   when there is (M0-05, M0-06, M1-06).  This module turns the browser's answer
 //!   into the protocol's and decides nothing else about it.
+//! - `prompt.rank` belongs to [`crate::rank`], which scores the rows an inline
+//!   prompt source carried and answers the best ids and scores; it keeps no
+//!   prompt state between calls (M2-02).
 //! - an event the host cannot apply is not answered -- an event has no id to answer
 //!   -- so it ends the connection with its reason: a host that dropped a layout it
 //!   could not apply would go on drawing a frame nobody asked for.  An event sent in
@@ -422,13 +425,16 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         )),
         EventName::ViewLoadChanged
         | EventName::Command
+        | EventName::PromptInput
         | EventName::ViewShow
         | EventName::ViewHide
         | EventName::ViewSuspend
         | EventName::ViewResume
         | EventName::ViewFocus
         | EventName::KeymapChanged
-        | EventName::TabStrip => None,
+        | EventName::TabStrip
+        | EventName::Prompt
+        | EventName::PromptClose => None,
         // A page may ask for two tabs faster than the core reads them, so a
         // request is its own entry: replacing the first with the second would
         // silently drop a tab the person clicked.  `view.hide` is the core's to
@@ -575,8 +581,8 @@ impl std::error::Error for HostError {
     }
 }
 
-/// The host's policy: `quit` is a quit, and the three view methods belong to the
-/// browser.
+/// The host's policy: `quit` is a quit, the three view methods belong to the
+/// browser, and `prompt.rank` belongs to the ranker.
 ///
 /// This module still owns the *answer* and not the work: `Browser` ([`crate::browser`])
 /// owns the views and the engine, and this function is what turns its answer into the
@@ -593,6 +599,7 @@ fn answer(
         Method::ViewCreate => browser.create_from(&params),
         Method::ViewCommand => browser.command(&params, events),
         Method::ViewDestroy => browser.destroy(&params),
+        Method::PromptRank => crate::rank::rank_prompt(&params),
     }
 }
 

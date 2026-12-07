@@ -81,6 +81,10 @@ navigisto-ipc = { path = "../ipc" }
 # crate owns the directories and services, and the view backends answer for
 # their own capabilities.  `serde` is here only for the report's derives.
 navigisto-platform-linux = { path = "../platform-linux" }
+# M2-02's fuzzy prompt ranking: the scorer, top-N selection and debouncer live
+# in their own crate so the host's request handler and the benchmark use the
+# same code the protocol method does.
+navigisto-prompt-rank = { path = "../prompt-rank" }
 navigisto-view = { path = "../view" }
 navigisto-view-native = { path = "../view-native" }
 navigisto-view-texture = { path = "../view-texture" }

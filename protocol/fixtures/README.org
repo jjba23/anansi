@@ -4,14 +4,19 @@
 The conformance corpus of the navigisto IPC contract.  Each file is UTF-8
 newline-delimited JSON, one message per line, exactly as it would appear on the
 wire (README.org, Section 5.3), and every line is validated against
-=protocol/schema.json= by the tests in =host/crates/ipc/tests/=.
+=protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
+files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
+one prompt snapshot, two =prompt.input= edits, a close, and one =prompt.rank=
+request and answer, because the prompt events need no request and the ranking
+needs no open prompt.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message
 that is still legitimate, =invalid-*= keeps a change from quietly widening what
 the contract accepts.  Together they are the reason the schema is a gate and
-not a comment, and they are also documentation a reader can copy: the valid
-file is one short conversation from handshake to quit.
+not a comment, and they are also documentation a reader can copy: each valid
+M0/M1 file is one short conversation from handshake to quit, and =valid-m2=
+shows the standalone M2 messages.
 
 * valid-m0.jsonl
 
@@ -74,6 +79,31 @@ is the one-line corpus for both fields.
 navigation, so there is no URL and no load event.  The factor is a number rather
 than a percentage string because the engine's zoom API takes a number and the
 core's prompt is where text becomes one.
+
+* valid-m2.jsonl
+
+The M2 prompt corpus: one =prompt= snapshot with a title, input, selected index,
+a marked row with an attribute and a preview; two =prompt.input= edits carrying
+typed text and then =RET=; and =prompt.close=.  The snapshot is what the core's
+`prompt-event' builds and the host's `prompt' handler reads, the inputs are the
+host's edits and each is followed by a fresh snapshot in a real session, and the
+close is how the area goes away.  An empty =rows= array is deliberately
+different from a close: it is an open prompt with no match.  The last pair is
+M2-02's =prompt.rank= request and its answer: the core sent two cursorily
+matching rows (a word-start and a mid-word match), and the host answered the
+best ids and the scores the ported scorer gives them without copying a row's
+text back.  The scores are exact: a test pins the scorer's formula so a fixture
+does not quietly become fiction.
+
+* invalid-m2.jsonl
+
+Four lines, each rejected for a different reason: a =prompt= with a negative
+=selected= index (the host's prompt deserializer must not receive a selection no
+row can satisfy); a =prompt.rank= with a zero =limit= (the method's range starts
+at one); a =prompt.rank= whose row =title= is a number, not text (the scorer
+must not be handed a row it cannot read); and a =prompt.input= whose =kind= is
+=key= but whose =value= is =Backspace=, which is not one of the five canonical
+key names the core handles.
 
 * invalid-m0.jsonl
 

@@ -29,25 +29,26 @@
 //! (invariant 2).  That is the whole reason the core is allowed to be
 //! interpreted: a command is human-scale, a frame is not.
 //!
-//! # What is here at M0-02, and what is not
-//!
-//! Two modules, one per process the milestone starts:
+//! # What is here
 //!
 //! - [`serve`] is the `navigisto-host` program's IPC server: bind the socket the
-//!   launcher named, take one core connection, answer `quit` and refuse the view
-//!   methods with the capability they are missing, and print the two lines the
-//!   launcher and the integration tests observe the session through.
+//!   launcher named, take one core connection, answer the method table, apply
+//!   the core's events, and print the two lines the launcher and the integration
+//!   tests observe the session through.
 //! - [`launcher`] is the `navigisto` program: a runtime directory, a fresh
 //!   token, the host started with it, the core started after it, and a
 //!   supervision loop that stops both children on SIGINT or SIGTERM and removes
 //!   the socket on the way out.
+//! - [`browser`] is the view table and engine control plane, and the crate's
+//!   window, chrome, input and view-backend modules are the M1 platform work
+//!   those methods drive.
+//! - [`rank`] answers M2-02's `prompt.rank`: fuzzy scoring and top-N selection
+//!   for prompt rows a core source offers, with the candidate list on the wire.
 //!
-//! Everything else is still absent on purpose.  There is no window, no view
-//! backend, no engine adapter, no input router, no chrome and no store: each
-//! arrives with its own milestone task (README.org, Section 11) and brings the
-//! interface the design settled on.  A module written now would be an API
-//! invented before the thing that needs it, and the refusal this host answers
-//! the view methods with is the honest shape of that absence.
+//! The store and the job supervisor are still absent: each arrives with its own
+//! milestone task (README.org, Section 11) and brings the interface the design
+//! settled on.  A module written now would be an API invented before the thing
+//! that needs it.
 
 #![deny(missing_docs)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -57,6 +58,7 @@ pub mod bakeoff;
 pub mod browser;
 pub mod cli;
 pub mod launcher;
+pub mod rank;
 pub mod serve;
 
 /// The name this side of the browser answers to.

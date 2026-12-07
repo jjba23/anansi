@@ -108,16 +108,22 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// to diagnose than one that says `unknown-method` and stops.  Adding a method
 /// means editing the schema, this list and the milestone that implements it, in
 /// one commit; a test fails until the first two agree.
-pub const METHODS: &[&str] = &["view.create", "view.command", "view.destroy", "quit"];
+pub const METHODS: &[&str] = &[
+    "view.create",
+    "view.command",
+    "view.destroy",
+    "prompt.rank",
+    "quit",
+];
 
 /// Every event in the protocol, in the order the schema lists them.
 ///
-/// All but `command` are coalescible, as the schema records per event: the sender
+/// All but `command` and `prompt.input` are coalescible, as the schema records per event: the sender
 /// may drop an undelivered one in favour of a newer one of the same kind, since
 /// only the latest title, URL, load state, rectangle, focus answer or keymap is
-/// meaningful.  `command` is reliable because a dropped keystroke is a command the
-/// user gave and the core never ran.  Six travel host to core and seven core to
-/// host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// meaningful.  `command` and `prompt.input` are reliable because a dropped
+/// keystroke is a command or a character the user gave and the core never saw.
+/// Seven travel host to core and nine core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -125,6 +131,7 @@ pub const EVENTS: &[&str] = &[
     "view.url-changed",
     "view.crashed",
     "command",
+    "prompt.input",
     "view.show",
     "view.focus",
     "keymap.changed",
@@ -133,6 +140,8 @@ pub const EVENTS: &[&str] = &[
     "view.suspend",
     "view.resume",
     "tab.strip",
+    "prompt",
+    "prompt.close",
 ];
 
 /// Why a request can fail, as the small closed vocabulary the core switches on.

@@ -1,0 +1,6 @@
+{"event":"prompt","title":"Open URL","input":"cod","selected":1,"rows":[{"id":"bookmark-1","title":"Codeberg","detail":"a forge","marked":true,"attributes":{"kind":"bookmark"}},{"id":"history-1","title":"Codeberg Docs"}],"preview":"https://codeberg.org/"}
+{"event":"prompt.input","kind":"text","value":"code"}
+{"event":"prompt.input","kind":"key","value":"RET"}
+{"event":"prompt.close"}
+{"id":51,"method":"prompt.rank","params":{"query":"code","limit":2,"rows":[{"id":"bookmark-1","title":"Codeberg","detail":"a forge"},{"id":"history-1","title":"Encode"}]}}
+{"id":51,"ok":true,"value":{"rows":[{"id":"bookmark-1","score":77},{"id":"history-1","score":64}]}}

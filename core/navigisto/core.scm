@@ -76,6 +76,7 @@
                                        note-new-tab-request! show-start-page
                                        show-error-page show-crash-page
                                        session-echo clear-session-echo!
+                                       session-prompt-input!
                                        session-default-idle-seconds
                                        session-idle-seconds session-idle-tick!))
   #:use-module ((navigisto tab) #:select (tab-id tab-parent))
@@ -162,10 +163,18 @@
 
 ;; How often the event loop wakes to apply the tab idle policy.  A second is
 ;; frequent enough for a policy measured in minutes and cheap enough that an idle
-;; browser's wakeup is noise; with `idle-seconds` off, the wait below is the
-;; unbounded one and this number is never used.
+;; browser's wakeup is noise.  An open prompt uses the shorter interval below,
+;; because a slow source has no other way to wake the core; with both off, the
+;; wait is unbounded.
 (define %idle-tick-milliseconds
   1000)
+
+;; How often an open prompt's asynchronous deliveries are applied when nothing
+;; else wakes the loop.  A source writes from another thread, so the prompt has
+;; no wakeup of its own; ten polls a second is cheap and keeps a slow source's
+;; result visibly prompt rather than waiting for the next key or host event.
+(define %prompt-tick-milliseconds
+  100)
 
 ;; The event the core sends once, after the handshake, to give the host the grammar
 ;; it routes keys with.  Section 5.4 says the core pushes a compiled snapshot; the
@@ -178,6 +187,12 @@
 ;; and the core decides what the command it names does.
 (define %command-event
   "command")
+
+;; The event the host sends when a person types into the core's open prompt.
+;; It is its own event rather than a command: text is not a command name, and a
+;; dropped RET is a command that never ran, so both travel reliably.
+(define %prompt-input-event
+  "prompt.input")
 
 ;; The event name that ends the process cleanly.
 ;;
@@ -231,14 +246,16 @@
                              #:key (idle-seconds %default-idle-seconds))
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
-   ;; The strip is chrome, and a session with no window has nothing to draw it
-   ;; in.  A headless run has no host consumer for `tab.strip' (the launcher
-   ;; never asks for one), so the event stops here while every view event -- which
-   ;; a headless host still applies -- travels.
+   ;; The strip and the prompt are chrome, and a session with no window has
+   ;; nothing to draw them in.  A headless run has no host consumer for
+   ;; `tab.strip', `prompt' or `prompt.close' (the launcher never asks for one),
+   ;; so those events stop here while every view event -- which a headless host
+   ;; still applies -- travels.
    #:send (lambda (message)
-            (when (or window?
-                    (not (equal? (assoc-ref message "event") "tab.strip")))
-              (ipc-send connection message)))
+            (let ((event (assoc-ref message "event")))
+              (when (or window?
+                      (not (member event '("tab.strip" "prompt" "prompt.close"))))
+                (ipc-send connection message))))
    #:close (lambda () (ipc-close connection))
    #:engine (or (ipc-host-engine connection) "chromium")
    #:idle-seconds idle-seconds))
@@ -349,6 +366,14 @@
       ;; A command is not about a buffer: `quit' must work before one is open, and
       ;; `reload' names the buffer the session already shows.
       [(equal? name %command-event) (apply-command! session event)]
+      [(equal? name %prompt-input-event)
+       (session-prompt-input! session
+                              (assoc-ref event "kind")
+                              (assoc-ref event "value"))
+       ;; A refused row reports in the echo area, the same place a refused
+       ;; command does; print it once and clear it, as the command path does.
+       (print-echo session)
+       #f]
       ;; A suspended view has no engine and cannot report anything fresh.  Its
       ;; host destroyed the surface, so every event naming it was queued before
       ;; that; applying one would rewrite the page a later resume brings back.
@@ -612,15 +637,19 @@ before printing.  A timeout is normal: a page without a title has none to report
   (inexact->exact (round (/ (* 1000 (get-internal-real-time))
                             internal-time-units-per-second))))
 
-;; The next event, or `#f` when the idle tick elapsed first.  The transport reports
-;; a timeout as an `ipc-error`; that is a normal wakeup here, and every other kind
-;; is re-raised so the caller's `closed` handling is unchanged.
+;; The next event, or `#f` when a maintenance tick elapsed first.  The transport
+;; reports a timeout as an `ipc-error`; that is a normal wakeup here, and every
+;; other kind is re-raised so the caller's `closed` handling is unchanged.  An
+;; open prompt asks for the short interval even when the idle policy is off.
 (define (next-event-or-idle connection session)
   (catch 'ipc-error
          (lambda ()
-           (ipc-next-event connection
-                           #:timeout (and (session-idle-seconds session)
-                                       %idle-tick-milliseconds)))
+           (ipc-next-event
+            connection
+            #:timeout (cond
+                        [(session-idle-seconds session) %idle-tick-milliseconds]
+                        [(session-prompt-buffer session) %prompt-tick-milliseconds]
+                        [else #f])))
          (lambda (key error)
            (if (eq? (ipc-error-kind error) 'timeout)
              #f
@@ -646,10 +675,23 @@ before printing.  A timeout is normal: a page without a title has none to report
            (trace "idle unload was refused: ~a"
                   (apply format #f message arguments)))))
 
+(define (run-prompt-tick! session)
+  ;; A prompt's sources are caller code and a preview can throw; a broken one is
+  ;; reported and the session keeps serving, like a refused idle unload.  A
+  ;; transport failure is not a prompt failure, though: it still ends the loop.
+  (catch #t
+         (lambda () (session-prompt-tick! session))
+         (lambda (key . arguments)
+           (if (memq key '(command-error ipc-error))
+             (apply throw key arguments)
+             (trace "prompt tick failed: ~a"
+                    (if (pair? arguments) (car arguments) key))))))
+
 (define (serve connection session open? window?)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
+             (run-prompt-tick! session)
              (let ((event (next-event-or-idle connection session)))
                (cond
                  [(not event)

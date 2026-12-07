@@ -188,7 +188,7 @@
                                  ("C-x 3" . split-window-right)
                                  ("C-x C-+" . zoom)
                                  ("C-x C-c" . quit)
-                                 ("C-x C-f" . open-url)
+                                 ("C-x C-f" . open)
                                  ("C-x h" . visit-tree)
                                  ("C-x o" . other-window)
                                  ("C-x t 0" . tab-close)
@@ -206,7 +206,7 @@
           #:got (keymap-bindings emacs)
           #:name "emacs binds every command, plus C-g, H, L, R, g, F5 and the tab tree")
         (assert-equal #:expect '(("C-+" . zoom) ("C-g" . stop)
-                                 ("C-o" . open-url) ("C-q" . quit)
+                                 ("C-o" . open) ("C-q" . quit)
                                  ("F5" . reload) ("M-LEFT" . back)
                                  ("M-RIGHT" . forward) ("R" . restart))
           #:got (keymap-bindings cua)
@@ -225,10 +225,10 @@
     (test "describe-key says what a key does, in its four ways"
       (let* ((registry (make-command-registry))
              (emacs (key-scheme 'emacs)))
-        (define-command registry 'open-url '(url)
-                        "Open URL in the current buffer."
-                        (lambda (session url) url)
-                        #:interactive '(url))
+        (define-command registry 'open '()
+                        "Open a URL or search in the current buffer."
+                        (lambda (session) #t)
+                        #:interactive '())
         (define-command registry 'quit '()
                         "Ask the host to shut down."
                         (lambda (session) #t)
@@ -266,10 +266,10 @@
               (prefix (describe-key registry emacs "C-x"))
               (passed (describe-key registry emacs "C-z"))
               (unbound (describe-key registry emacs "C-x z")))
-          (assert-matches #:pattern (make-regexp "^C-x C-f runs open-url\\.")
+          (assert-matches #:pattern (make-regexp "^C-x C-f runs open\\.")
             #:got bound
             #:name "a bound key names the command it runs")
-          (assert-matches #:pattern (make-regexp "Interactively it asks for URL \\(url\\)")
+          (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
             #:got bound
             #:name "and carries the whole of describe-command, which is what C-h k shows")
           (assert-matches #:pattern (make-regexp "^C-x 2 runs split-window-below\\.")
@@ -299,7 +299,7 @@
           (assert-matches #:pattern (make-regexp "C-x 2 runs split-window-below")
             #:got prefix
             #:name "and lists what is under it, so the user can see the grammar")
-          (assert-matches #:pattern (make-regexp "C-x C-f runs open-url")
+          (assert-matches #:pattern (make-regexp "C-x C-f runs open")
             #:got prefix
             #:name "including the chords that were already there")
           (assert-matches #:pattern (make-regexp "^C-z goes to the page")
@@ -327,7 +327,7 @@
                                  ("C-x 3" . "split-window-right")
                                  ("C-x C-+" . "zoom")
                                  ("C-x C-c" . "quit")
-                                 ("C-x C-f" . "open-url")
+                                 ("C-x C-f" . "open")
                                  ("C-x h" . "visit-tree")
                                  ("C-x o" . "other-window")
                                  ("C-x t 0" . "tab-close")

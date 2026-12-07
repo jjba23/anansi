@@ -1276,6 +1276,7 @@ dependencies = [
  "navigisto-input",
  "navigisto-ipc",
  "navigisto-platform-linux",
+ "navigisto-prompt-rank",
  "navigisto-view",
  "navigisto-view-native",
  "navigisto-view-texture",
@@ -1309,6 +1310,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "navigisto-prompt-rank"
+version = "0.2.1"
 
 [[package]]
 name = "navigisto-view"

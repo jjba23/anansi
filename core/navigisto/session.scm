@@ -76,8 +76,12 @@
 ;; strip is published as one `tab.strip` event only when a rendered row changes.
 ;;
 ;; *What the session deliberately does not build.*  There is no event loop (M0-09+
-;; owns the loop over the socket, the REPL socket and timers) and no prompt buffer
-;; (M2-01 owns it; M1-02 added the capability).  Nothing here is on a timer and
+;; owns the loop over the socket, the REPL socket and timers).  The prompt *model*
+;; is M2-01's `(navigisto prompt)'; the session owns the one open prompt and the
+;; bridge that publishes, ticks and closes it, while M1-02's `#:prompt'
+;; capability remains how `call-interactively' asks; the native core does not
+;; wire that capability to the buffer yet, and M2-03's commands open it directly.
+;; Nothing here is on a timer and
 ;; nothing here reads input: a command runs when somebody calls it, and
 ;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the seven tab
 ;; commands and the three layout commands are the ones that produce the message
@@ -101,7 +105,10 @@
   #:use-module (navigisto window)
   #:use-module (navigisto frame)
   #:use-module (navigisto tab)
+  #:use-module (navigisto prompt)
   #:use-module (navigisto command)
+  #:use-module ((navigisto internal lenkesamler)
+                #:select (absolute-url? url-or-search))
   #:use-module ((navigisto pages)
                 #:select (start-page-address
                           start-page-url
@@ -110,11 +117,13 @@
   #:use-module ((navigisto history)
                 #:select (make-history
                           history-chrome
+                          history-children
                           history-newest-child
                           history-node-id
                           history-node-title
                           history-node-url
                           history-parent
+                          history-roots
                           history-retitle!
                           history-visit!))
   #:export (make-session
@@ -124,8 +133,17 @@
             session-frame
             session-workspace
             session-open-new-tab-policy
+            session-prompt-buffer
+            session-show-prompt!
+            session-submit-prompt!
+            session-prompt-input!
+            session-close-prompt!
+            session-prompt-tick!
             note-url!
             session-history
+            session-buffers
+            session-add-bookmark!
+            session-bookmarks
             session-echo
             clear-session-echo!
             session-buffer-for-view
@@ -138,6 +156,10 @@
             session-dispatch
             call-interactively
             open-url
+            open-location
+            switch-buffer
+            history-search
+            bookmark-jump
             reload
             stop
             restart
@@ -251,9 +273,9 @@
 ;; the session. A `(navigisto buffer)' that counted ids in a module-level variable
 ;; would make every test's ids depend on the tests that ran before it.
 (define-record-type <session>
-  (%make-session request close prompt send registry workspace history echo
-                 next-id stopping policy strip idle-seconds clock stamps
-                 recent)
+  (%make-session request close prompt send registry workspace history bookmarks
+                 echo next-id stopping policy strip idle-seconds clock stamps
+                 recent prompt-buffer prompt-sent)
   %session?
   (request %session-request)
   (close %session-close)
@@ -277,6 +299,11 @@
   ;; cursor, so a second buffer continues the same history rather than starting
   ;; a private one.
   (history %session-history)
+  ;; Bookmark records, newest first, as `(url . title)' pairs.  The tree and the
+  ;; on-disk store are M2-07's and M4's; M2-03's jump command reads this small
+  ;; list so its prompt has a real source today, and `session-add-bookmark!' is
+  ;; the writer those tasks will call instead of inventing a second shape.
+  (bookmarks %session-bookmarks %set-session-bookmarks!)
   ;; The chrome's echo area: the rows the last command wrote for it, oldest
   ;; first, and empty when nothing has been said.  A renderer takes them and
   ;; clears them, so a message is shown once.
@@ -305,7 +332,9 @@
   ;; ticks, and this record has no clock to date it with; the next tick dates
   ;; every entry at NOW.  That gives a tab left just before a tick a full interval
   ;; from the moment the policy next ran, and makes back-and-forth switches safe.
-  (recent %session-recent-uses %set-session-recent-uses!))
+  (recent %session-recent-uses %set-session-recent-uses!)
+  (prompt-buffer %session-prompt-buffer %set-session-prompt-buffer!)
+  (prompt-sent %session-prompt-sent %set-session-prompt-sent!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -420,11 +449,279 @@ is reachable through `session-workspace' and the policy through
          (session (%make-session request close prompt send
                                  (make-command-registry)
                                  (make-workspace #:frame frame)
-                                 (make-history) '() 2 '() open-new-tab-policy '()
-                                 idle-seconds #f '() '())))
+                                 (make-history) '() '() 2 '() open-new-tab-policy '()
+                                 idle-seconds #f '() '() #f #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     session))
+
+;; ====== Prompt commands (M2-03) ======
+
+;; A prompt whose source is ROWS, a procedure of the query that answers the
+;; rows for it.  Every command below uses this one path, so close, refresh and
+;; publish cannot drift between commands.
+(define (show-command-prompt! session title source rows)
+  (let ((prompt (make-prompt #:title title)))
+    (prompt-add-source! prompt source
+                        (lambda (query deliver) (rows query)))
+    (prompt-refresh! prompt)
+    (session-show-prompt! session prompt)
+    prompt))
+
+(define (session-submit-prompt! session)
+  "Run the selected row of SESSION's open prompt, close it, and return the action's results.
+
+With a mark the prompt's own `prompt-run!' runs every marked row; with no mark it
+runs the selected one.  A session with no open prompt refuses by name.  The prompt
+is closed only after the action returns, so an action that navigates and then
+throws leaves the prompt open for the person to retry rather than swallowing the
+failure."
+  (let ((prompt (%session-prompt-buffer session)))
+    (unless prompt
+      (refuse-command 'session-submit-prompt!
+                      "there is no open prompt to submit"))
+    (let ((results (prompt-run! prompt)))
+      ;; Close the prompt this call captured.  An action may have opened a new
+      ;; one, and closing whatever is current would close that instead.
+      (when (eq? prompt (%session-prompt-buffer session))
+        (session-close-prompt! session))
+      results)))
+
+;; Apply one prompt edit the host routed.  KIND is "text" or "key"; a text value
+;; is appended to what the person has typed, and a key is one of RET, ESC, BS, UP
+;; and DOWN.  An edit that arrives after the prompt closed is ignored: it lost a
+;; race with the close, and reopening a prompt the user dismissed would be worse
+;; than dropping one keystroke.
+(define (session-prompt-input! session kind value)
+  "Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
+
+KIND is @code{text} to append VALUE to the prompt's input, or @code{key} with
+VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN}.
+@code{RET} runs the selected or marked rows and closes the prompt; @code{ESC}
+closes it; @code{BS} removes one character; the arrows move the selection.  A
+session with no open prompt ignores the edit rather than refusing a keystroke that
+raced a close.  The refreshed prompt is published, so the host draws the new rows
+and input from the same value the core will act on."
+  (unless (and (string? kind) (string? value))
+    (refuse-command 'session-prompt-input!
+                    "a prompt edit is a string kind and a string value, not ~s and ~s"
+                    kind value))
+  (let ((prompt (%session-prompt-buffer session)))
+    (when prompt
+      (cond
+        [(equal? kind "text")
+         (prompt-set-input! prompt (string-append (prompt-input prompt) value))
+         (publish-prompt! session)]
+        [(equal? kind "key")
+         (cond
+           [(equal? value "RET")
+            ;; A row's action is an extension point: a mode's row may refuse by
+            ;; name.  Keep the prompt open and put the refusal in the echo area,
+            ;; the way a refused command is reported, rather than ending the core.
+            (catch 'prompt-error
+                   (lambda ()
+                     (catch 'command-error
+                            (lambda () (session-submit-prompt! session))
+                            (lambda (key procedure message arguments data)
+                              (%set-session-echo!
+                               session
+                               (append (%session-echo session)
+                                       (list (apply format #f message arguments))))
+                              #f)))
+                   (lambda (key . arguments) #f))]
+           [(equal? value "ESC") (session-close-prompt! session)]
+           [(equal? value "BS")
+            (let ((input (prompt-input prompt)))
+              (unless (string-null? input)
+                (prompt-set-input! prompt
+                                   (substring input 0 (- (string-length input) 1)))
+                (publish-prompt! session)))]
+           [(equal? value "UP")
+            (prompt-previous! prompt)
+            (publish-prompt! session)]
+           [(equal? value "DOWN")
+            (prompt-next! prompt)
+            (publish-prompt! session)]
+           [else #f])]
+        [else #f])))
+  session)
+
+;; Every buffer any tab shows, in tab and window order, once each.  A session has
+;; no second buffer registry: the windows are where buffers live, and reading
+;; them is what keeps the prompt's list from disagreeing with the layout.
+(define (session-buffers session)
+  "Return every buffer a window of SESSION shows, once each, in tab and window order."
+  (delete-duplicates
+   (filter-map window-buffer (workspace-windows session))
+   eq?))
+
+;; The tab whose frame shows BUFFER, or #f.
+(define (tab-showing-buffer session buffer)
+  (find (lambda (tab)
+          (find (lambda (window) (eq? (window-buffer window) buffer))
+                (frame-windows (tab-frame tab))))
+        (workspace-tabs (%session-workspace session))))
+
+;; Make BUFFER the focused buffer without navigating it.  A buffer in another tab
+;; activates that tab first, because a buffer's page belongs to the frame it is
+;; laid out in; moving it into the current frame would silently steal a pane from
+;; the tab the person was reading.
+(define (switch-to-buffer session buffer)
+  (unless (buffer? buffer)
+    (refuse-command 'switch-buffer
+                    "switch-buffer needs a buffer, not ~s" buffer))
+  (let ((tab (tab-showing-buffer session buffer)))
+    (unless tab
+      (refuse-command 'switch-buffer
+                      "the buffer ~s is not in any window" (buffer-id buffer)))
+    (unless (eqv? (tab-id tab)
+                  (tab-id (workspace-active-tab (%session-workspace session))))
+      (activate-tab! session tab #:command 'switch-buffer))
+    (let* ((frame (session-frame session))
+           (window (find (lambda (candidate)
+                           (eq? (window-buffer candidate) buffer))
+                         (frame-windows frame))))
+      (unless window
+        (refuse-command 'switch-buffer
+                        "the buffer ~s has no window in its tab" (buffer-id buffer)))
+      (let ((old (frame-focus frame)))
+        (frame-focus-window! frame window)
+        (unless (eq? old window)
+          (when (window-view old)
+            (focus-window! session 'command-error 'switch-buffer old #f))
+          (when (window-view window)
+            (focus-window! session 'command-error 'switch-buffer window #t))))
+      buffer)))
+
+(define (buffer-choice-rows session)
+  (map (lambda (buffer)
+         (make-prompt-row
+          #:id (buffer-id buffer)
+          #:title (or (buffer-title buffer)
+                    (buffer-address buffer)
+                    "New buffer")
+          #:detail (or (buffer-address buffer) "")
+          #:preview (or (buffer-address buffer) "")
+          #:action (lambda (row) (switch-to-buffer session buffer))))
+       (session-buffers session)))
+
+;; A buffer's visits, depth first and oldest first.  `history-roots' gives each
+;; branch's first visit; walking `history-children' from there covers a tree that
+;; has branched, which a linear list of URLs would not.
+(define (history-nodes history)
+  (define (walk node)
+    (cons node
+          (append-map walk (history-children history (history-node-id node)))))
+  (append-map walk (history-roots history)))
+
+(define (history-choice-rows session)
+  (map (lambda (node)
+         (let ((url (history-node-url node)))
+           (make-prompt-row
+            #:id (format #f "visit-~a" (history-node-id node))
+            #:title (or (history-node-title node) url)
+            #:detail url
+            #:preview url
+            #:action (lambda (row)
+                       (if (equal? url (start-page-address))
+                         (show-start-page session)
+                         (open-url session url))))))
+       (history-nodes (session-history session))))
+
+;; Bookmark records are `(url . title)' pairs.  The command only jumps; adding,
+;; folders and the on-disk store belong to M2-07 and M4, and this is the writer
+;; those tasks call so the prompt source does not change under them.
+(define* (session-add-bookmark! session url #:key (title #f))
+  "Add URL to SESSION's bookmark list, with TITLE or URL as its label, and return SESSION.
+
+A later record with the same URL replaces the earlier one, so adding a page twice
+does not make two rows that jump to the same place."
+  (unless (and (string? url) (> (string-length url) 0))
+    (refuse-session 'session-add-bookmark!
+                    "a bookmark's URL is a non-empty string, not ~s" url))
+  (unless (or (not title) (string? title))
+    (refuse-session 'session-add-bookmark!
+                    "a bookmark's title is a string or #f, not ~s" title))
+  (%set-session-bookmarks!
+   session
+   (cons (cons url (or title url))
+         (remove (lambda (bookmark) (equal? (car bookmark) url))
+                 (%session-bookmarks session))))
+  session)
+
+(define (session-bookmarks session)
+  "Return SESSION's bookmark records, newest first, as `(url . title)' pairs."
+  (list-copy (%session-bookmarks session)))
+
+(define (bookmark-choice-rows session)
+  (map (lambda (bookmark)
+         (let ((url (car bookmark)))
+           (make-prompt-row
+            #:id (string-append "bookmark-" url)
+            #:title (cdr bookmark)
+            #:detail url
+            #:preview url
+            #:action (lambda (row) (open-url session url)))))
+       (%session-bookmarks session)))
+
+;; The four M2-03 commands.  Each opens the session's one prompt and each row's
+;; action is an ordinary command implementation; `session-submit-prompt!' is what
+;; runs the selected action when the host forwards Return.
+(define (open-location session)
+  "Open URL or search text in the focused window.
+
+This is the @code{open} command.  It opens a one-row prompt; typing a URL or a
+search filters that row, and choosing it opens @code{http}, @code{mailto},
+@code{magnet} and the other schemes in `url-schemes' as URLs while plain text
+becomes a DuckDuckGo search.  The scheme list, not a per-command branch, decides:
+`codeberg.org/x' is host-shaped, and `mailto:someone@example.org' and
+`magnet:?xt=...' name schemes this browser already knows."
+  (show-command-prompt!
+   session "Open URL or search" 'location
+   (lambda (query)
+     ;; Classify and preview the same text the action will open: the row's
+     ;; detail must not say "Search" for a URL the action would open as a URL.
+     (let ((text (string-trim-both query)))
+       (if (string-null? text)
+         '()
+         (list
+          (make-prompt-row
+           #:id "location"
+           #:title text
+           #:detail (if (absolute-url? text) "URL" "Search")
+           #:preview (url-or-search text)
+           #:action (lambda (row) (open-url session (url-or-search text))))))))))
+
+(define (switch-buffer session)
+  "Switch the focused window to a buffer the session already has.
+
+This is the @code{switch-buffer} command.  Its prompt lists every buffer any tab
+shows; choosing one activates that buffer's tab when needed and focuses the pane
+that already shows it, without navigating or reloading the page."
+  (show-command-prompt!
+   session "Switch buffer" 'buffer
+   (lambda (query) (buffer-choice-rows session))))
+
+(define (history-search session)
+  "Choose a visit from the session's history and open it again.
+
+This is the @code{history-search} command.  Its rows are every visit in the one
+session tree, depth first and oldest first, labelled with the title the engine
+reported and detailed with the URL.  Choosing a row runs @code{open-url}, so the
+jump is an ordinary navigation and becomes a new child of the current visit."
+  (show-command-prompt!
+   session "History" 'visit
+   (lambda (query) (history-choice-rows session))))
+
+(define (bookmark-jump session)
+  "Choose a bookmark and open it.
+
+This is the @code{bookmark-jump} command.  Its source is the session's small
+bookmark list; adding bookmarks, folders and the on-disk store are M2-07's and
+M4's, and this command does not invent a second place to keep them."
+  (show-command-prompt!
+   session "Bookmark" 'bookmark
+   (lambda (query) (bookmark-choice-rows session))))
 
 ;; The commands the core ships, in the order `M-x' lists them.  Each one is an
 ;; ordinary command: a name, an argument spec, a docstring, an interactive spec
@@ -443,6 +740,22 @@ is reachable through `session-workspace' and the policy through
                     "Open URL in the focused window, creating its buffer and view."
                     open-url
                     #:interactive '(url))
+    (define-command registry 'open '()
+                    "Open a URL or search text, choosing from a prompt."
+                    open-location
+                    #:interactive '())
+    (define-command registry 'switch-buffer '()
+                    "Switch the focused window to another buffer."
+                    switch-buffer
+                    #:interactive '())
+    (define-command registry 'history-search '()
+                    "Choose a visit from the session's history and open it."
+                    history-search
+                    #:interactive '())
+    (define-command registry 'bookmark-jump '()
+                    "Choose a bookmark and open it."
+                    bookmark-jump
+                    #:interactive '())
     (define-command registry 'reload '()
                     "Load the focused window's URL again, replacing the page it shows."
                     reload
@@ -683,18 +996,18 @@ silently ignored its arguments would be a command whose test proves nothing.
 
 ;; Ask the user one question, through the capability the session was given, and
 ;; check the answer against the kind of the question.  Two refusals, both by
-;; name: a core with no prompt cannot ask (which is every core until M2-01's
-;; prompt buffer lands, and a test passes one), and an answer that is not of the
-;; kind the command asked for is refused here rather than one frame deeper, where
-;; the sentence would be about a URL instead of about the question.
+;; name: a core without a prompt *capability* cannot ask (a test passes one;
+;; M2-01's buffer is a value and M2-03 connects it here), and an answer that is
+;; not of the kind the command asked for is refused here rather than one frame
+;; deeper, where the sentence would be about a URL instead of about the question.
 (define (ask-argument session command kind name)
   (let ((prompt (%session-prompt session)))
     (unless prompt
       (refuse-command
        'call-interactively
        (string-append "the command ~s asks for a ~a and this core has no prompt "
-                      "to ask with: pass #:prompt to make-session, or wait for "
-                      "the prompt buffer of M2-01")
+                      "to ask with: pass #:prompt to make-session; the native "
+                      "core does not wire an argument prompt to the prompt buffer yet")
        (command-name command)
        (argument-kind-prompt kind)))
     (let ((value (prompt name kind (argument-kind-prompt kind))))
@@ -777,6 +1090,72 @@ both \"no spec\".
 ;; Send one core-to-host event, having first checked that this core has a way to.
 (define (send-event! session kind procedure event message)
   ((require-send session kind procedure event) message))
+
+;; Publish the session's open prompt, if it has one and the snapshot differs from
+;; the last one sent.  The prompt model belongs to `(navigisto prompt)'; this is
+;; the one place a session turns it into the event the chrome reads, so opening,
+;; ticking and closing cannot each invent their own wire shape.
+(define (publish-prompt! session)
+  (let ((buffer (%session-prompt-buffer session)))
+    (when buffer
+      (let ((message (prompt-event buffer)))
+        (unless (equal? message (%session-prompt-sent session))
+          (when (%session-send session)
+            (send-event! session 'command-error 'publish-prompt "prompt" message))
+          (%set-session-prompt-sent! session message)))))
+  session)
+
+(define (session-prompt-buffer session)
+  "Return the prompt this session has open, or #f when none is."
+  (%session-prompt-buffer session))
+
+(define (session-show-prompt! session buffer)
+  "Show BUFFER as the session's prompt and publish its snapshot.
+
+BUFFER is an open prompt from `(navigisto prompt)'; the session keeps at most
+one, so showing another closes the one it replaces.  A closed prompt is refused
+before the old one is touched.  A session with no `#:send' keeps the value and
+sends nothing, which is what a headless test needs."
+  (unless (prompt? buffer)
+    (refuse-session 'session-show-prompt!
+                    "a session's prompt is a prompt value, not ~s"
+                    buffer))
+  (unless (prompt-open? buffer)
+    (refuse-session 'session-show-prompt!
+                    "a session cannot show a closed prompt: ~s"
+                    buffer))
+  (let ((replaced (%session-prompt-buffer session)))
+    (when (and replaced (not (eq? replaced buffer)))
+      (prompt-close! replaced)))
+  (%set-session-prompt-buffer! session buffer)
+  (%set-session-prompt-sent! session #f)
+  (publish-prompt! session))
+
+(define (session-prompt-tick! session)
+  "Apply the prompt's asynchronous deliveries and publish any change.
+
+It answers the session, so an event loop can call it once a frame or once a
+tick; a session with no open prompt is a no-op."
+  (let ((buffer (%session-prompt-buffer session)))
+    (when (and buffer (prompt-tick! buffer))
+      (publish-prompt! session)))
+  session)
+
+(define (session-close-prompt! session)
+  "Close the session's prompt, publish `prompt.close', and answer the session.
+
+Closing an already-closed session is a no-op.  The prompt value is closed before
+the event is sent, so a source delivery that arrives afterwards cannot reopen
+it."
+  (let ((buffer (%session-prompt-buffer session)))
+    (when buffer
+      (prompt-close! buffer)
+      (when (%session-send session)
+        (send-event! session 'command-error 'close-prompt "prompt.close"
+                     (prompt-close-event)))
+      (%set-session-prompt-buffer! session #f)
+      (%set-session-prompt-sent! session #f)))
+  session)
 
 ;; The rectangle WINDOW occupies in the session's frame, as the list
 ;; `frame-layout' answered with, without the window in front of it.
