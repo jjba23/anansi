@@ -29,8 +29,10 @@
 ;; key produced through the same registry the open-url path uses; the event loop of
 ;; Section 4.3 is M0-09 and later, so there is still no timer driving commands.  A
 ;; keymap is pushed at startup and commands run; modes, hooks and the prompt remain
-;; M1 and M2, and the visit tree is M1-08.  The one thing this file does own is the
-;; shape of a *failure*: the
+;; M2 and M3, and the visit tree is the session's (M1-08) -- a command that renders
+;; chrome rows (`C-x h') leaves them in the session's echo, and this file writes
+;; them to the transcript, the smallest chrome a headless core has.  The one thing
+;; this file does own is the shape of a *failure*: the
 ;; process reports it in a single sentence and exits non-zero, which is what the
 ;; launcher's restart policy and `*Messages*' are built on (Section 6.5).
 ;;
@@ -68,8 +70,9 @@
   #:use-module ((navigisto session)
                 #:select (make-session call-interactively session-dispatch session-buffer
                                        session-buffer-for-view apply-buffer-zoom!
-                                       note-view-load! show-start-page show-error-page
-                                       show-crash-page))
+                                       note-view-load! note-title! show-start-page
+                                       show-error-page show-crash-page session-echo
+                                       clear-session-echo!))
   #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
@@ -81,7 +84,6 @@
                           buffer-page-url
                           buffer-retired-page
                           set-buffer-url!
-                          set-buffer-title!
                           set-buffer-load-state!))
   #:export (main))
 
@@ -202,6 +204,21 @@
   (apply format #t (string-append "navigisto: " format-string "~%") arguments)
   (force-output))
 
+;; The chrome rows a command left for the echo area, if any, written to the
+;; transcript and then forgotten.
+;;
+;; The session owns the echo -- `visit-tree' is the first command that writes
+;; there (M1-08) -- and this program is what draws it without a window.  A windowed
+;; session draws the host's chrome bar from the engine's events, which is M0-08's
+;; and the chrome message of M3-06's; until that message lands, a row the core
+;; composes is shown here, once, and then cleared so an unrelated event cannot
+;; repeat it.  One `chrome' line per row, because the rows are exactly what a chrome
+;; backend will be handed.
+(define (print-echo session)
+  (for-each (lambda (row) (trace "chrome ~a" row))
+            (session-echo session))
+  (clear-session-echo! session))
+
 ;; The mode line, as one line of text.
 ;;
 ;; M0-08 draws the real one in the chrome, from the same three facts -- the URL, the
@@ -252,6 +269,7 @@
                  ;; transport failure after a switch committed is an `ipc-error'
                  ;; and ends the session, as any dead host does.
                  (call-interactively session (string->symbol command))
+                 (print-echo session)
                  #f)
                (lambda (key procedure message arguments data)
                  (trace "command ~a was refused: ~a"
@@ -339,7 +357,7 @@
            ;; from the failed or dead page belongs to a document nobody is seeing.
            (trace "view.title-changed ~a ~s (internal page, ignored)" view title)
            (begin
-             (set-buffer-title! buffer (or title ""))
+             (note-title! session buffer (or title ""))
              (trace "view.title-changed ~a ~s" view title)))
          #f)]
       [(equal? name "view.load-changed")

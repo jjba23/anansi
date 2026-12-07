@@ -120,15 +120,16 @@ Exit criteria:
 4. *M1-04 Navigation commands.*  =open-url=, =reload=, =stop=, =back=,
    =forward=, =zoom=, =quit=, plus the start buffer and the error page rendered
    from SXML (the crash page and =R= are M1-07's).  Back and forward are a
-   cursor over a path in the in-memory visit tree, not a linear list; they wait
-   for the tree M1-08 builds.  Done when each command has a docstring, a
+   cursor over a path in the in-memory visit tree, not a linear list; M1-04
+   shipped the commands that reload and stop and left the two walkers for
+   M1-08, which delivered them.  Done when each command has a docstring, a
    fake-host test and a keybinding that =C-h k= reports.
 5. *M1-05 Engine switch per buffer* and the first capability error path.
    Done when switching engines keeps buffer, modes and history, and an
    unsupported capability returns a named reason.  Modes (M2) and the visit tree
-   (M1-08) do not exist yet, so M1-05 preserves the state they will live in -- the
-   buffer's id, URL, title, page, load state, variables (zoom is already there)
-   and visit cursor -- and writes neither.  The host names its engine in
+   (M1-08 filled it later) did not exist yet, so M1-05 preserves the state they
+   would live in -- the buffer's id, URL, title, page, load state, variables (zoom
+   is already there) and visit cursor -- and writes neither.  The host names its engine in
    =hello-ack= and refuses a =view.create= for another one with
    =capability-missing=, so the core leaves the buffer and its views untouched
    instead of substituting an adapter.
@@ -165,10 +166,10 @@ Exit criteria:
    document instead of the unloadable =navigisto:start=, and =g= on a crash page
    takes the same recovery path.  It refuses by name a buffer that has not
    crashed (that is =g='s job), a session with no page and a window with no view.
-   The buffer's identity, address, variables and its reserved visit cursor (still
-   =#f= until M1-08) are untouched, so M1-08's tree will see the restart as an
-   ordinary navigation; the engine's own back/forward list is not the browser's
-   history and is not consulted.
+   The buffer's identity, address, variables and its visit cursor are untouched,
+   so M1-08's tree sees the restart as the same visit and not a new one; the
+   engine's own back/forward list is not the browser's history and is not
+   consulted.
    =maak conformance-chromium= loads a page, SIGKILLs its renderer (the check
    reads the test process's own =/proc= descendants and kills the leaf
    renderers), asserts =ViewEvent::Crashed= with a reason naming the kill, then
@@ -188,6 +189,34 @@ Exit criteria:
    navigation, =C-x h= rendering the subtree through the chrome.  Done when a
    test walks a branch (A -> B -> back -> C) and both B and C are children of
    A, and the tree round-trips through =tree->sexp= and =sexp->tree=.
+   Delivered as the generic adjacency-list tree the other two trees will reuse:
+   ids are minted in insertion order and never reused, a node is its parent id
+   and an ordered alist of fields, `tree-roots'/`tree-children'/`tree-path'/
+   `tree-subtree'/`tree-depth' are the walks, and `tree->sexp'/`sexp->tree'
+   write and read README Section 4.5's versioned form, refusing a duplicate id,
+   an unknown parent, a cycle or a field clause that is not a name and one
+   value.  The visit tree adds the visit's fields in canonical order -- url,
+   title, at, engine, visits -- with the engine as the symbol the file writes
+   and `visits' always 1 (the sibling merge is M4-04's); the session records a
+   visit after `open-url' and `show-start-page', and a `view.title-changed'
+   afterwards retitles that visit (never an internal page's), so the rows name
+   the page a person saw.  Reload, restart and an engine switch stay on the same
+   visit, and `back', `forward' and `visit-tree' walk the cursor instead of the
+   engine's list.  `back' moves to the
+   parent, `forward' to the newest child, and `visit-tree' composes the chrome
+   rows -- the path back to the root, then the branch with the buffer's visit
+   marked -- leaves them in the session's echo and returns them; the windowless
+   program prints them as `chrome' lines.  `C-x h' renders the focused buffer's
+   branch, =H= and =L= (and =M-LEFT=/=M-RIGHT= in cua) walk it, and the emacs
+   keys are in the compiled snapshot the host routes; the CUA arrows belong to
+   that scheme's map and are not in the emacs fixture.  The prompt sources over the tree
+   ("subtree", "siblings", "path to root") are M2-07's, the file and the index
+   are M4-02's, and the host chrome message for arbitrary rows is M3-06's; until
+   then the rows are a value the core prints.  Two v0 limits are known and not
+   hidden: a title event carries no URL, so a very late title from a retired
+   document can rename the visit the buffer moved to (the mode line has the same
+   ambiguity), and a host refusal during an =open-url= with two panes rolls the
+   buffer back but cannot un-navigate a pane that was already sent the page.
 9. *M1-09 Tabs v0.*  =core/navigisto/tab.scm=: a tab owns a frame, a workspace
    holds a tab forest, and the horizontal strip is chrome state;
    =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move=, =tab-pin=,

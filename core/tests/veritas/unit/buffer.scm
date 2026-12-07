@@ -22,9 +22,11 @@
 ;; `buffer-view' and no `set-buffer-view!' any more, and the spec of
 ;; `(navigisto window)' is where the handle is proved.
 ;;
-;; The last property is about what the module does not have: no setter for the
-;; visit cursor.  The slot is reserved for M1-08 and the absence of a writer is
-;; what keeps a later task from finding it full of guesses.
+;; M1-08 filled the visit cursor: it is the id of the visit in the session's
+;; tree the buffer is on, or #f before the first navigation.  The writer is
+;; exported because the session is the only writer and it lives in another
+;; module, but the slot stays the core's: a mode reads the cursor through
+;; `buffer-visit-cursor' and moves a buffer by running `back' or `forward'.
 
 (define-module (veritas unit buffer)
   #:use-module (veritas veritas)
@@ -250,12 +252,28 @@
       (assert-equal #:expect #f
         #:got (memq 'set-buffer-view! (exported-names))
         #:name "and the writer went with it, to `(navigisto window)'"))
-    (test "the visit cursor has no setter, because the visit tree is M1-08"
-      (assert-equal #:expect #f
-        #:got (memq 'set-buffer-visit-cursor! (exported-names))
-        #:name "the module exports no way to write the reserved slot")
-      (assert-true (and (memq 'buffer-visit-cursor (exported-names)) #t)
-        #:name "it does export the accessor, so the slot is readable today"))))
+    (test "the visit cursor is a visit id, and the writer refuses anything else"
+      (let ((buffer (make-buffer #:id "b1" #:url "https://example.org/")))
+        (assert-equal #:expect #f
+          #:got (buffer-visit-cursor buffer)
+          #:name "before its first navigation a buffer is on no visit")
+        (set-buffer-visit-cursor! buffer 7)
+        (assert-equal #:expect 7
+          #:got (buffer-visit-cursor buffer)
+          #:name "the session writes the id of the visit it recorded")
+        (assert-true (and (memq 'set-buffer-visit-cursor! (exported-names)) #t)
+          #:name "the writer is exported, because the session lives in another module")
+        (assert-matches #:pattern (make-regexp "visit id or #f")
+          #:got (refusal-message
+                 (lambda () (set-buffer-visit-cursor! buffer 0)))
+          #:name "an id that could never exist is refused")
+        (assert-matches #:pattern (make-regexp "visit id or #f")
+          #:got (refusal-message
+                 (lambda () (set-buffer-visit-cursor! buffer "7")))
+          #:name "an id is a number, not the string of one")
+        (assert-equal #:expect 7
+          #:got (buffer-visit-cursor buffer)
+          #:name "a refused write leaves the cursor where it was")))))
 
 (define (spec)
   (veritas-run buffer-suite))

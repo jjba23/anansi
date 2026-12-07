@@ -59,6 +59,7 @@
   #:use-module (navigisto frame)
   #:use-module (navigisto command)
   #:use-module (navigisto keys)
+  #:use-module (navigisto history)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -587,6 +588,11 @@
       (error "the emacs keymap binds no command to" sequence))
     (session-dispatch session name '())))
 
+;; How many visits HISTORY holds: the adjacency list is the kind, the version and
+;; then one clause per visit, so the count is what follows the two.
+(define (visit-count history)
+  (length (cddr (history->sexp history))))
+
 ;; A command's implementation for the properties that register one and never run
 ;; it.  It answers what it was given, so a property that accidentally dispatches
 ;; it reads a value instead of a backtrace.
@@ -1056,12 +1062,13 @@
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url reload stop restart zoom switch-engine quit
+        (assert-equal #:expect '(open-url reload stop restart back forward visit-tree
+                                          zoom switch-engine quit
                                           split-window-below split-window-right
                                           other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () () (factor) (engine) () () () ())
+        (assert-equal #:expect '((url) () () () () () () (factor) (engine) () () () ())
           #:got (map command-arguments commands)
           #:name "one takes a URL, zoom a factor, switching an engine, and the rest nothing")
         (assert-true (every (lambda (command)
@@ -1161,8 +1168,8 @@
              (script (make-prompt-script '()))
              (session (scripted-session recorded script)))
         (define-command (session-registry session) 'helper '(url)
-          "Open URL, from the REPL only."
-          echo-url)
+                        "Open URL, from the REPL only."
+                        echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message (lambda () (call-interactively session 'frobnicate)))
           #:name "an unknown name is refused by name")
@@ -1589,6 +1596,328 @@
         (assert-equal #:expect 'started
           #:got (buffer-load-state buffer)
           #:name "and the buffer is loading the page again")))
+
+    (test "open-url records a visit, and a navigation from it is its child"
+      ;; M1-08's scenario, through the real commands and a scripted host: A, then
+      ;; B, then back, then C.  B and C must both hang from A, because that is
+      ;; what the tree is for -- a browser's history is not a stack.
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session))
+             (buffer (session-dispatch session 'open-url (list "https://a.example/"))))
+        (assert-true (history? tree)
+          #:name "a session holds one visit tree from the start")
+        (assert-equal #:expect 1
+          #:got (visit-count tree)
+          #:name "the first navigation is the first visit")
+        (let ((a (buffer-visit-cursor buffer)))
+          (assert-true (and (integer? a) (> a 0))
+            #:name "open-url leaves the buffer's cursor on the visit it recorded")
+          (assert-equal #:expect "https://a.example/"
+            #:got (history-node-url (history-node tree a))
+            #:name "and the visit is the page the command opened")
+          (assert-length #:expect 1
+            #:got (history-roots tree)
+            #:name "it is a root, because the buffer had not visited anything")
+          (session-dispatch session 'open-url (list "https://b.example/"))
+          (let ((b (buffer-visit-cursor buffer)))
+            (assert-equal #:expect a
+              #:got (history-node-id (history-parent tree b))
+              #:name "the next navigation hangs from the visit the buffer was on")
+            (press session (key-scheme 'emacs) "H")
+            (assert-equal #:expect a
+              #:got (buffer-visit-cursor buffer)
+              #:name "H moves the cursor to the parent and records no visit")
+            (assert-equal #:expect "https://a.example/"
+              #:got (buffer-url buffer)
+              #:name "and every pane showing the buffer goes back to that page")
+            (assert-equal #:expect 2
+              #:got (visit-count tree)
+              #:name "going back is not a navigation, so the tree is unchanged")
+            (session-dispatch session 'open-url (list "https://c.example/"))
+            (let ((c (buffer-visit-cursor buffer)))
+              (assert-equal #:expect (list b c)
+                #:got (map history-node-id (history-children tree a))
+                #:name "B and C are both children of A, in the order they were made")
+              (assert-equal #:expect (list a c)
+                #:got (map history-node-id (history-path tree c))
+                #:name "the path to C is A then C, not A then B then C")
+              (assert-equal #:expect 3
+                #:got (visit-count tree)
+                #:name "three navigations made three visits"))))))
+
+    (test "back and forward walk the tree, and forward takes the newest branch"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'open-url (list "https://b.example/"))
+        (press session keymap "H")
+        (session-dispatch session 'open-url (list "https://c.example/"))
+        (assert-equal #:expect "https://c.example/"
+          #:got (buffer-url (session-buffer session))
+          #:name "the branch the user made is the one the buffer is on")
+        (press session keymap "H")
+        (assert-equal #:expect "https://a.example/"
+          #:got (buffer-url (session-buffer session))
+          #:name "back reaches the branch point")
+        (press session keymap "L")
+        (assert-equal #:expect "https://c.example/"
+          #:got (buffer-url (session-buffer session))
+          #:name "forward takes the newest child, which is the last branch made")
+        (assert-matches #:pattern (make-regexp "has no newer visit")
+          #:got (refusal-message (lambda () (session-dispatch session 'forward '())))
+          #:name "at a leaf forward refuses by name, not by doing nothing")
+        (assert-equal #:expect 3
+          #:got (visit-count tree)
+          #:name "walking the tree records no visit")
+        (assert-equal #:expect 1
+          #:got (length (history-roots tree))
+          #:name "A is still the only root")))
+
+    (test "back refuses at the start of a branch and before any visit"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session))
+             (keymap (key-scheme 'emacs)))
+        (assert-matches #:pattern (make-regexp "has not visited anything")
+          #:got (refusal-message (lambda () (session-dispatch session 'back '())))
+          #:name "a buffer with no visit has nothing to go back to")
+        (assert-matches #:pattern (make-regexp "has not visited anything")
+          #:got (refusal-message (lambda () (session-dispatch session 'visit-tree '())))
+          #:name "and nothing to draw")
+        (assert-equal #:expect 0
+          #:got (visit-count tree)
+          #:name "neither refusal recorded a visit")
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (assert-matches #:pattern (make-regexp "is at the start of its history")
+          #:got (refusal-message (lambda () (press session keymap "H")))
+          #:name "at a root back refuses by name, not by navigating nowhere")
+        (assert-equal #:expect 1
+          #:got (visit-count tree)
+          #:name "and the refusal recorded no visit")))
+
+    (test "C-x h renders the branch in the echo area, and the echo can be cleared"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'open-url (list "https://b.example/"))
+        (press session keymap "H")
+        (session-dispatch session 'open-url (list "https://c.example/"))
+        (let ((rows (press session keymap "C-x h")))
+          (assert-equal
+            #:expect (list "path: https://a.example/ > https://c.example/"
+                           "  https://a.example/"
+                           "    https://b.example/"
+                           "  > https://c.example/")
+            #:got rows
+            #:name "the rows are the path, then A's branch with C marked")
+          (assert-equal #:expect rows
+            #:got (session-echo session)
+            #:name "and the command leaves what it rendered in the echo area")
+          (clear-session-echo! session)
+          (assert-equal #:expect '()
+            #:got (session-echo session)
+            #:name "clearing the echo forgets the rows, so a second event cannot repeat them")
+          (assert-equal #:expect 3
+            #:got (visit-count (session-history session))
+            #:name "showing the tree is not a navigation"))))
+
+    (test "reloading and splitting keep the visit the buffer is on"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'open-url (list "https://b.example/"))
+        (let ((cursor (buffer-visit-cursor (session-buffer session)))
+              (before (visit-count tree)))
+          (press session keymap "g")
+          (assert-equal #:expect cursor
+            #:got (buffer-visit-cursor (session-buffer session))
+            #:name "a reload is the same visit, not a new one")
+          (press session keymap "C-x 2")
+          (assert-equal #:expect before
+            #:got (visit-count tree)
+            #:name "and a split shows the same page in a second pane, not a visit")
+          (assert-equal #:expect '("v1" "v2")
+            #:got (map window-view (frame-windows (session-frame session)))
+            #:name "two panes, each with a view, still one buffer and one visit"))))
+
+    (test "back from a crash page leaves the crash marker behind"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'open-url (list "https://b.example/"))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (press session (key-scheme 'emacs) "H")
+        (let ((buffer (session-buffer session)))
+          (assert-equal #:expect "https://a.example/"
+            #:got (buffer-url buffer)
+            #:name "back goes to the visit before the crashed one")
+          (assert-equal #:expect #f
+            #:got (buffer-page buffer)
+            #:name "and the crash marker leaves with the crash page")
+          (assert-equal #:expect #f
+            #:got (buffer-title buffer)
+            #:name "the crash page's title is not the visit's")
+          (assert-equal #:expect 2
+            #:got (visit-count tree)
+            #:name "and walking back records no visit"))))
+
+    (test "a title the engine reports is recorded on the visit"
+      ;; The visit is recorded when the navigation starts, before the page has a
+      ;; title; the title event that follows still belongs to that visit.
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (let* ((buffer (session-buffer session))
+               (cursor (buffer-visit-cursor buffer)))
+          (note-title! session buffer "Example Domain")
+          (assert-equal #:expect "Example Domain"
+            #:got (buffer-title buffer)
+            #:name "the buffer's title is the one the engine reported")
+          (assert-equal #:expect "Example Domain"
+            #:got (history-node-title (history-node tree cursor))
+            #:name "and the visit the buffer is on records it")
+          (assert-equal #:expect (list "path: Example Domain" "> Example Domain")
+            #:got (history-chrome tree cursor)
+            #:name "so C-x h labels the row with the title"))
+        (show-start-page session)
+        (let ((start (session-buffer session)))
+          (note-title! session start "Not the visit's title")
+          (assert-equal #:expect "Not the visit's title"
+            #:got (buffer-title start)
+            #:name "an internal page still shows the title it reported")
+          (assert-equal #:expect #f
+            #:got (history-node-title
+                   (history-node tree (buffer-visit-cursor start)))
+            #:name "but the visit keeps the title of the page it stands for"))))
+
+    (test "back to the start page loads its document and keeps its visit"
+      ;; The start page's address is a name, not a document.  Walking back to it
+      ;; must load the SXML document again and keep the page marker, or the
+      ;; engine is handed navigisto:start and the visit the cursor names is not
+      ;; the page on screen.
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session))
+             (start (show-start-page session))
+             (start-cursor (buffer-visit-cursor start))
+             (start-page-url (buffer-page-url start)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (forget-sent! conversation)
+        (press session (key-scheme 'emacs) "H")
+        (assert-equal #:expect start
+          #:got (session-buffer session)
+          #:name "back stays in the one buffer")
+        (assert-equal #:expect "navigisto:start"
+          #:got (buffer-url start)
+          #:name "and its readable address is the start page's name")
+        (assert-equal #:expect 'start
+          #:got (buffer-page start)
+          #:name "the page marker says it is on the start page again")
+        (assert-equal #:expect start-page-url
+          #:got (buffer-page-url start)
+          #:name "with the same SXML document")
+        (assert-equal #:expect start-cursor
+          #:got (buffer-visit-cursor start)
+          #:name "and the cursor is the start page's visit")
+        (let ((params (cdr (last (conversation-requests conversation)))))
+          (assert-equal #:expect "navigate"
+            #:got (assoc-ref params "command")
+            #:name "the back was a navigation")
+          (assert-equal #:expect start-page-url
+            #:got (assoc-ref (assoc-ref params "arguments") "url")
+            #:name "to the data URL, not to the unloadable name")
+          (assert-equal #:expect "navigisto:start"
+            #:got (assoc-ref (assoc-ref params "arguments") "display")
+            #:name "while the chrome keeps the readable address"))
+        (assert-equal #:expect 2
+          #:got (visit-count tree)
+          #:name "walking back is not a navigation, so the tree is unchanged")))
+
+    (test "an open-url the host refuses leaves the buffer on its visit"
+      ;; The URL, title, page marker and cursor are one state: a refused
+      ;; navigation must not leave the mode line on a page the tree never saw.
+      (let* ((conversation (make-conversation))
+             (session (refusing-session
+                       conversation
+                       (lambda (method parameters)
+                         (and (equal? "view.command" method)
+                           (equal? "navigate"
+                                   (assoc-ref parameters "command"))))))
+             (tree (session-history session))
+             (buffer (session-buffer session))
+             (page-url (buffer-page-url buffer)))
+        (assert-true (ipc-error? (caught (lambda ()
+                                           (session-dispatch
+                                            session 'open-url
+                                            (list "https://a.example/")))))
+          #:name "the refusal reaches the caller as the transport failure it is")
+        (assert-equal #:expect "navigisto:start"
+          #:got (buffer-url buffer)
+          #:name "the buffer keeps the address it was on")
+        (assert-equal #:expect 'start
+          #:got (buffer-page buffer)
+          #:name "and the start page marker")
+        (assert-equal #:expect page-url
+          #:got (buffer-page-url buffer)
+          #:name "with the document the pane is showing")
+        (assert-equal #:expect #f
+          #:got (buffer-visit-cursor buffer)
+          #:name "the cursor still names no visit, because none was recorded")
+        (assert-equal #:expect 0
+          #:got (visit-count tree)
+          #:name "and the tree gained no node")
+        (assert-matches #:pattern (make-regexp "has not visited anything")
+          #:got (refusal-message (lambda () (session-dispatch session 'back '())))
+          #:name "back still says there is no visit to go back to")))
+
+    (test "switching engines keeps the visit the buffer is on"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'open-url (list "https://b.example/"))
+        (let ((cursor (buffer-visit-cursor (session-buffer session)))
+              (count (visit-count tree)))
+          (session-dispatch session 'switch-engine (list "mock"))
+          (assert-equal #:expect "mock"
+            #:got (buffer-engine (session-buffer session))
+            #:name "the buffer is on the new engine")
+          (assert-equal #:expect cursor
+            #:got (buffer-visit-cursor (session-buffer session))
+            #:name "and still on the same visit")
+          (assert-equal #:expect count
+            #:got (visit-count tree)
+            #:name "the switch recorded no navigation"))))
+
+    (test "the start page is a visit, and reloading it does not add another"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (tree (session-history session))
+             (buffer (show-start-page session)))
+        (let ((cursor (buffer-visit-cursor buffer)))
+          (assert-true (and (integer? cursor) (> cursor 0))
+            #:name "show-start-page records the visit it shows")
+          (assert-equal #:expect "navigisto:start"
+            #:got (history-node-url (history-node tree cursor))
+            #:name "whose readable address is the name, not the data URL")
+          (assert-equal #:expect 1
+            #:got (visit-count tree)
+            #:name "one start page is one visit")
+          (session-dispatch session 'reload '())
+          (assert-equal #:expect cursor
+            #:got (buffer-visit-cursor buffer)
+            #:name "reloading the start page keeps its visit")
+          (assert-equal #:expect 1
+            #:got (visit-count tree)
+            #:name "and records none"))))
 
     (test "R restarts a crashed start page by loading the start document again"
       (let* ((conversation (make-conversation))

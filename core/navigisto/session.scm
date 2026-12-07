@@ -52,14 +52,29 @@
 ;; fact about Guile.  The API publishes it under the same name for the same
 ;; reason.
 ;;
+;; *The visit tree is the session's (M1-08).*  One tree records every navigation
+;; of every buffer, because a branch is a browser-wide record and a buffer's place
+;; in it is a cursor, not a private list.  `open-url' and `show-start-page' append
+;; a visit under the buffer's cursor; `back' and `forward' move the cursor without
+;; appending; `visit-tree', which is `C-x h', renders the cursor's branch as chrome
+;; rows.  A reload, an engine switch and a crash recovery leave the cursor alone,
+;; because the visit is the same visit -- M1-07's recovery is a navigation to the
+;; address the buffer kept, not a new place.
+;;
+;; *The echo area the core owns is one more feature of the session.*  A command
+;; that has something to show writes rows of chrome text into `session-echo';
+;; `visit-tree' is the first, and the program prints and clears them.  The full
+;; chrome tree -- mode lines, prompts, hints, the strip -- is the policy bundle's
+;; (M3-06), so the session carries the smallest piece of it that a command has a
+;; use for and does not pretend the host already draws arbitrary rows.
+;;
 ;; *What the session deliberately does not build.*  There is no event loop (M0-09+
-;; owns the loop over the socket, the REPL socket and timers), no chrome (M0-08
-;; draws the mode line, from the line `(navigisto frame)' composes), no prompt
-;; buffer (M2-01 owns it; M1-02 added the capability), no tabs (M1-09 owns the
-;; forest a frame is one of) and no visit tree (M1-08).  Nothing here is on a timer
-;; and nothing here reads input: a command runs when somebody calls it, and
-;; `open-url', `reload', `stop', `switch-engine' and the three layout commands
-;; are the ones that produce the message sequences the milestones ask for.
+;; owns the loop over the socket, the REPL socket and timers), no prompt buffer
+;; (M2-01 owns it; M1-02 added the capability) and no tabs (M1-09 owns the forest
+;; a frame is one of).  Nothing here is on a timer and nothing here reads input: a
+;; command runs when somebody calls it, and `open-url', `reload', `stop', `back',
+;; `forward', `switch-engine' and the three layout commands are the ones that
+;; produce the message sequences the milestones ask for.
 ;;
 ;; Nothing here names an OS, a path or an environment variable, and nothing here
 ;; opens a socket: the session is browser policy, and the transport is somebody
@@ -84,14 +99,28 @@
                           start-page-url
                           error-page-url
                           crash-page-url))
+  #:use-module ((navigisto history)
+                #:select (make-history
+                          history-chrome
+                          history-newest-child
+                          history-node-id
+                          history-node-title
+                          history-node-url
+                          history-parent
+                          history-retitle!
+                          history-visit!))
   #:export (make-session
             session?
             session-buffer
             session-window
             session-frame
+            session-history
+            session-echo
+            clear-session-echo!
             session-buffer-for-view
             apply-buffer-zoom!
             note-view-load!
+            note-title!
             session-registry
             session-command
             session-dispatch
@@ -100,6 +129,9 @@
             reload
             stop
             restart
+            back
+            forward
+            visit-tree
             zoom
             switch-engine
             show-start-page
@@ -172,7 +204,8 @@
 ;; the session. A `(navigisto buffer)' that counted ids in a module-level variable
 ;; would make every test's ids depend on the tests that ran before it.
 (define-record-type <session>
-  (%make-session request close prompt send registry buffer frame next-id stopping)
+  (%make-session request close prompt send registry buffer frame history echo
+                 next-id stopping)
   %session?
   (request %session-request)
   (close %session-close)
@@ -181,6 +214,15 @@
   (registry %session-registry)
   (buffer %session-buffer %set-session-buffer!)
   (frame %session-frame)
+  ;; The visit tree every buffer of this session walks (M1-08).  One tree: a
+  ;; buffer's place in it is a cursor, and opening a page appends a child of the
+  ;; cursor, so a second buffer continues the same history rather than starting
+  ;; a private one.
+  (history %session-history)
+  ;; The chrome's echo area: the rows the last command wrote for it, oldest
+  ;; first, and empty when nothing has been said.  A renderer takes them and
+  ;; clears them, so a message is shown once.
+  (echo %session-echo %set-session-echo!)
   (next-id %session-next-id %set-session-next-id!)
   ;; Views whose current load the user asked to stop.  The engine ends such a
   ;; load with `failed' -- its word for a load that did not finish -- and that is
@@ -252,9 +294,9 @@ opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data U
 the engine will load, but the view is created when `show-start-page' is called:
 `make-session' holds the state, and the program with a connection is what tells
 the host about it.  It is filled with @code{open-url}, @code{reload},
-@code{stop}, @code{restart}, @code{zoom}, @code{switch-engine}, @code{quit} and
-the three layout commands, and the next buffer id is at 2 because the start
-buffer is b1.
+@code{stop}, @code{restart}, @code{back}, @code{forward}, @code{visit-tree},
+@code{zoom}, @code{switch-engine}, @code{quit} and the three layout commands, and
+the next buffer id is at 2 because the start buffer is b1.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
@@ -276,7 +318,7 @@ buffer is b1.
          (session (%make-session request close prompt send
                                  (make-command-registry) buffer
                                  (make-frame #:window (make-window #:buffer buffer))
-                                 2 '())))
+                                 (make-history) '() 2 '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     session))
@@ -309,6 +351,18 @@ buffer is b1.
     (define-command registry 'restart '()
                     "Restart the focused page after its renderer crashed."
                     restart
+                    #:interactive '())
+    (define-command registry 'back '()
+                    "Go back to the visit before the focused buffer's page."
+                    back
+                    #:interactive '())
+    (define-command registry 'forward '()
+                    "Go forward to the newest visit from the focused buffer's page."
+                    forward
+                    #:interactive '())
+    (define-command registry 'visit-tree '()
+                    "Render the focused buffer's visit tree as chrome rows."
+                    visit-tree
                     #:interactive '())
     (define-command registry 'zoom '(factor)
                     "Zoom the focused page, where 1.0 is the page's own size."
@@ -367,6 +421,37 @@ focused one.
 @end example"
   (frame-focus (%session-frame session)))
 
+(define (session-history session)
+  "Return the visit tree @var{session} records its navigations in.
+
+The tree is the browser's history: each node is one navigation, its parent is the
+page it was opened from, and a buffer's cursor (@code{buffer-visit-cursor}) names
+the node that buffer is on.  One tree is shared by every buffer of the session, so
+a branch is the browser-wide record of where the user went, and opening a page
+appends a child of the buffer's cursor rather than replacing anything.
+
+The tree is in memory only until M4-02 writes its canonical s-expression and
+M4-03 indexes it; `history->sexp' is already the shape those tasks read."
+  (%session-history session))
+
+(define (session-echo session)
+  "Return the chrome echo rows @var{session} has to show, oldest first.
+
+The echo area is chrome state the core owns: a command with something to show
+writes rows here, and whoever draws the chrome takes them and clears them.  The
+empty list is the normal state -- nothing has been said -- and `visit-tree' is the
+first command that writes it (M1-08); the prompt and modes join it when they
+arrive (M2/M3), and the host's chrome tree is the policy bundle's (M3-06)."
+  (%session-echo session))
+
+(define (clear-session-echo! session)
+  "Clear @var{session}'s chrome echo rows and return the session.
+
+A renderer calls this once it has drawn them, so a message is shown once instead
+of on every repaint: the echo area holds a message, not a log."
+  (%set-session-echo! session '())
+  session)
+
 (define (session-frame session)
   "Return the frame @var{session} shows, the split tree of its windows.
 
@@ -384,9 +469,10 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{reload}, @code{stop}, @code{restart}, @code{zoom}, @code{switch-engine},
-@code{quit}, @code{split-window-below}, @code{split-window-right} and
-@code{other-window} -- and nothing else."
+@code{reload}, @code{stop}, @code{restart}, @code{back}, @code{forward},
+@code{visit-tree}, @code{zoom}, @code{switch-engine}, @code{quit},
+@code{split-window-below}, @code{split-window-right} and @code{other-window} --
+and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -696,6 +782,41 @@ both \"no spec\".
   (set-buffer-retired-page! buffer #f)
   (set-buffer-load-state! buffer 'started))
 
+;; ====== Recording a visit (M1-08) ======
+
+;; Append a visit for BUFFER's navigation to URL to the session's tree, and point
+;; the buffer's cursor at it.  The parent is the cursor the buffer had, which is
+;; what makes A -> B -> back -> C leave B and C as siblings: the cursor was A
+;; when C was opened.  It is called after the engine has been asked for the page,
+;; so a navigation the host refused leaves no node behind; the title is the
+;; buffer's at that point, which is `#f' for a page whose title has not arrived.
+(define (note-title! session buffer title)
+  "Record the @var{title} the engine reported for @var{buffer} and return it.
+
+A page reports its title after the navigation that recorded the visit, and it is
+the same visit, so this is what lets `C-x h' label a row with the name the person
+saw instead of its address.  An internal page's title is the core's own
+explanation -- page could not be loaded, renderer crashed -- and is not what the
+visit is called; the visit keeps the title of the document the engine was asked
+to load.  A buffer that has not navigated has no visit to rename, and one whose
+page is internal keeps its title to itself."
+  (set-buffer-title! buffer title)
+  (unless (buffer-page buffer)
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (when cursor
+        (history-retitle! (session-history session) cursor title))))
+  buffer)
+
+(define (note-visit! session buffer url)
+  (let* ((parent (buffer-visit-cursor buffer))
+         (node (history-visit! (session-history session)
+                               parent
+                               url
+                               #:title (buffer-title buffer)
+                               #:engine (buffer-engine buffer))))
+    (set-buffer-visit-cursor! buffer (history-node-id node))
+    node))
+
 (define (reload-buffer! session buffer)
   "Ask every pane of @var{buffer} to reload the page it already shows."
   (for-each
@@ -726,7 +847,7 @@ This is what a browser does before the first URL: the session already holds the
 start buffer and its SXML document, and this procedure asks the host for the
 pane's view, places and focuses it, and sends @code{view.command} @code{navigate}
 with the data URL `start-page-url' built.  The buffer's readable URL stays
-@code{navigisto:start}, so the mode line and the future visit tree name a place a
+@code{navigisto:start}, so the mode line and the visit tree name a place a
 person recognises.
 
 A core with no @code{#:send} refuses before it creates a view, the same way
@@ -751,6 +872,7 @@ A core with no @code{#:send} refuses before it creates a view, the same way
                    window
                    (window-focus? window))
     (navigate-buffer! session buffer page-url)
+    (note-visit! session buffer (buffer-url buffer))
     buffer))
 
 (define (show-error-page session view url reason)
@@ -857,8 +979,9 @@ asked for a load, and what the engine makes of it arrives as a
 mode line is chrome, and `(navigisto frame)' composes its text.
 
 The buffer is returned.  A failure to talk to the host propagates as the
-transport's `ipc-error', because a command that swallowed an engine's refusal
-would leave the mode line saying a page was loading forever.  A core with no
+transport's `ipc-error', and the buffer keeps the URL, title, page and visit
+cursor it had: a refused navigation is not a page the user reached, so the mode
+line and the tree still agree.  A core with no
 @code{#:send} refuses before it creates anything, because a view it cannot place
 is a request that bought nothing."
   (unless (and (string? url) (> (string-length url) 0))
@@ -866,9 +989,6 @@ is a request that bought nothing."
   (require-send session 'command-error 'open-url %view-show)
   (let ((buffer (or (session-buffer session) (new-buffer! session)))
         (window (session-window session)))
-    (set-buffer-url! buffer url)
-    (set-buffer-title! buffer #f)
-    (set-buffer-page! buffer #f #f)
     (set-window-buffer! window buffer)
     (ensure-window-view! session 'open-url window buffer)
     (show-window! session 'command-error 'open-url window)
@@ -877,7 +997,23 @@ is a request that bought nothing."
                    'open-url
                    window
                    (window-focus? window))
-    (navigate-buffer! session buffer url)
+    ;; The new address is committed only after the engine has accepted the
+    ;; navigation.  A host that refuses it leaves the buffer on the page it was
+    ;; on -- URL, page marker and visit cursor still agreeing -- instead of a
+    ;; mode line naming a page the visit tree has never heard of.  The page
+    ;; marker is cleared for the request, because a navigation away from an
+    ;; internal page is an ordinary one.
+    (let ((page (buffer-page buffer))
+          (page-url (buffer-page-url buffer)))
+      (set-buffer-page! buffer #f #f)
+      (catch #t
+             (lambda () (navigate-buffer! session buffer url))
+             (lambda (key . arguments)
+               (set-buffer-page! buffer page page-url)
+               (apply throw key arguments))))
+    (set-buffer-url! buffer url)
+    (set-buffer-title! buffer #f)
+    (note-visit! session buffer url)
     buffer))
 
 ;; ====== Reloading the page (M1-04) ======
@@ -896,10 +1032,12 @@ engine's back/forward list.
 A buffer showing the error page is one exception: its engine view holds the
 error document, so reloading it would show the same failure again.  The command
 navigates to the URL that failed instead, which is what `g' after an error should
-mean.  A crash page is the other: its document is the core's explanation, and
-`g' recovers the page the buffer kept, exactly as `R' does, rather than
-reloading the crash document.  A session whose buffer has no URL says so by name
-instead of asking the engine to reload @code{#f}, and a window whose view is gone
+mean, and the visit tree keeps the visit the failure belongs to: a retry of the
+place the user is standing is not a new place.  A crash page is the other: its
+document is the core's explanation, and `g' recovers the page the buffer kept,
+exactly as `R' does, rather than reloading the crash document.  A session whose
+buffer has no URL says so by name instead of asking the engine to reload
+@code{#f}, and a window whose view is gone
 says so rather than creating one without placing it.  The buffer is returned, as
 @code{open-url} returns it."
   (let* ((window (session-window session))
@@ -1008,6 +1146,158 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
     (navigate-buffer! session buffer page-url)
     (set-buffer-retired-page! buffer retired)
     buffer))
+
+;; ====== Walking the visit tree (M1-08) ======
+
+;; Navigate every pane of BUFFER to the visit NODE and make it the buffer's
+;; cursor.  A cursor move is not a navigation: no node is appended, because the
+;; visit is already in the tree -- that is what makes back and forward free of
+;; new history.  The node's title, when it has one, is the page's; otherwise the
+;; engine reports the real one.
+(define (navigate-to-visit! session buffer node command)
+  (let* ((url (history-node-url node))
+         (start? (equal? url (start-page-address)))
+         (page-url (if start? (start-page-url) url))
+         (previous-url (buffer-url buffer))
+         (previous-title (buffer-title buffer))
+         (previous-page (buffer-page buffer))
+         (previous-page-url (buffer-page-url buffer))
+         (previous-cursor (buffer-visit-cursor buffer)))
+    (unless (and (string? url) (> (string-length url) 0))
+      (refuse-command command
+                      "the visit ~s has no URL to navigate to"
+                      (history-node-id node)))
+    (set-buffer-url! buffer url)
+    (set-buffer-title! buffer (history-node-title node))
+    ;; @code{navigisto:start} is a name, not a document: walking back to the
+    ;; start page loads its document and keeps the marker, or the engine is
+    ;; handed an address it cannot resolve and the page the person sees is not
+    ;; the visit the cursor names.
+    (if start?
+      (set-buffer-page! buffer 'start page-url)
+      (set-buffer-page! buffer #f #f))
+    (catch #t
+           (lambda () (navigate-buffer! session buffer page-url))
+           (lambda (key . arguments)
+             (set-buffer-url! buffer previous-url)
+             (set-buffer-title! buffer previous-title)
+             (set-buffer-page! buffer previous-page previous-page-url)
+             (set-buffer-visit-cursor! buffer previous-cursor)
+             (apply throw key arguments)))
+    (set-buffer-visit-cursor! buffer (history-node-id node))))
+
+(define (back session)
+  "Go back to the visit before the focused buffer's page.
+
+This is the @code{back} command.  The browser's history is the session's visit
+tree and a buffer's place in it is a cursor, so going back is a move to the
+parent visit -- not the engine's own back list, which belongs to the engine
+(Section 4.5).  Every pane showing the buffer is navigated to the parent's URL
+and the buffer's cursor moves with it; no visit is recorded, because the page was
+already visited.
+
+A buffer that has not navigated yet, a cursor at the root of its branch, and a
+focused window with no view each refuse by name: there is nothing for the command
+to go back to, and a silent no-op would leave the user unsure whether the key
+arrived.  The buffer is returned, as `open-url' and `reload' return theirs."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'back
+       (string-append "the command back has nothing to go back to: the focused "
+                      "window is not showing a page")))
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (unless cursor
+        (refuse-command
+         'back
+         (string-append "the command back has nothing to go back to: the buffer "
+                        "~s has not visited anything")
+         (buffer-id buffer)))
+      (let ((parent (history-parent (session-history session) cursor)))
+        (unless parent
+          (refuse-command
+           'back
+           (string-append "the command back has nothing to go back to: the buffer "
+                          "~s is at the start of its history")
+           (buffer-id buffer)))
+        (unless (window-view window)
+          (refuse-command
+           'back
+           (string-append "the command back has nothing to navigate: the focused "
+                          "window has no view")))
+        (navigate-to-visit! session buffer parent 'back)
+        buffer))))
+
+(define (forward session)
+  "Go forward to the newest visit from the focused buffer's page.
+
+This is the @code{forward} command, and it is the other half of `back'.  The
+cursor moves to the newest child of the visit the buffer is on -- the last
+navigation taken from that page -- because the tree keeps branches, not a second
+linear stack, and the newest branch is the one the user made most recently.  Every
+pane showing the buffer is navigated and no visit is recorded, exactly as `back'
+does.
+
+A buffer that has not navigated, a visit with no children, and a focused window
+with no view refuse by name.  The buffer is returned."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'forward
+       (string-append "the command forward has nothing to go forward to: the "
+                      "focused window is not showing a page")))
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (unless cursor
+        (refuse-command
+         'forward
+         (string-append "the command forward has nothing to go forward to: the "
+                        "buffer ~s has not visited anything")
+         (buffer-id buffer)))
+      (let ((child (history-newest-child (session-history session) cursor)))
+        (unless child
+          (refuse-command
+           'forward
+           (string-append "the command forward has nothing to go forward to: the "
+                          "buffer ~s has no newer visit")
+           (buffer-id buffer)))
+        (unless (window-view window)
+          (refuse-command
+           'forward
+           (string-append "the command forward has nothing to navigate: the "
+                          "focused window has no view")))
+        (navigate-to-visit! session buffer child 'forward)
+        buffer))))
+
+(define (visit-tree session)
+  "Render the focused buffer's visit tree as chrome rows.
+
+This is the @code{C-x h} command.  The rows are `history-chrome''s: the path back
+to the root, then the branch point's subtree with the buffer's visit marked, one
+visit per row and a title or URL per visit.  They are left in the session's echo
+area and returned, so a caller can read what it rendered; the program prints and
+clears the echo after the command, and the host's chrome tree that draws arbitrary
+rows is the policy bundle's (M3-06).
+
+A buffer that has not navigated has no visit to draw and refuses by name."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'visit-tree
+       (string-append "the command visit-tree has nothing to draw: the focused "
+                      "window is not showing a page")))
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (unless cursor
+        (refuse-command
+         'visit-tree
+         (string-append "the command visit-tree has nothing to draw: the buffer "
+                        "~s has not visited anything")
+         (buffer-id buffer)))
+      (let ((rows (history-chrome (session-history session) cursor)))
+        (%set-session-echo! session rows)
+        rows))))
 
 ;; ====== Stopping a load (M1-04) ======
 
@@ -1234,7 +1524,8 @@ This is the @code{switch-engine} command (M1-05).  The buffer is the same buffer
 -- same id, URL, title, load state, page and variables -- and only two things
 change: its engine slot, and the view handle in every pane that shows it.  Modes
 and history are the two other things the milestone asks to keep; they live in the
-buffer's variables and in the visit tree (M1-08), so this command writes neither.
+buffer's variables and in its cursor into the visit tree, so this command writes
+neither.
 
 A view belongs to a pane, so every pane showing the buffer gets a new view from
 the new engine.  The whole switch is prepared before it is committed: every new

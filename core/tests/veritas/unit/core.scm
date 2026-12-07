@@ -603,6 +603,59 @@
             [else (loop)])))))
   (close-port port))
 
+;; A host that serves one page, routes the `C-x h' visit-tree command, and then
+;; routes the quit chord.  It is M1-08's program-level proof: the rows the session
+;; composes have to reach the transcript, because a headless core has no chrome
+;; bar to draw them in.
+(define (host-with-a-visit-tree port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" "https://example.org/")
+                              (cons "error" #f))))
+  (set! %keymap (read-message port))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop)]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command")))
+               (answer message '())
+               (cond
+                 [(equal? command "navigate")
+                  (page-finished)
+                  ;; The window's router sends the name the compiled snapshot
+                  ;; carries; a static page has one visit, so the rows are the
+                  ;; path and the marked root.
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "visit-tree")
+                                            (cons "sequence" "C-x h")))
+                  (write-message port (list (cons "event" "command")
+                                            (cons "command" "quit")
+                                            (cons "sequence" "C-x C-c")))
+                  (loop)]
+                 [else (loop)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else (loop)])))))
+  (close-port port))
+
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
 ;; the path, join that thread, and clean up whatever THUNK did.  Every host here
 ;; ends when the core closes the connection; joining before the next test keeps
@@ -749,7 +802,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -795,8 +848,8 @@
                                              %token
                                              (lambda ()
                                                (with-window
-                                                 (lambda ()
-                                                   (with-no-open-url run-main)))))))))
+                                                (lambda ()
+                                                  (with-no-open-url run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -857,7 +910,7 @@
                               %token
                               (lambda ()
                                 (with-open-url
-                                  (lambda () (with-window run-main)))))))))
+                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -904,7 +957,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -944,7 +997,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -994,6 +1047,32 @@
         (assert-equal #:expect ""
           #:got (assoc-ref run "stderr")
           #:name "a crash is reported to the user, not as a program failure")))
+    (test "C-x h prints the visit tree's rows through the core"
+      ;; The command composes rows and the session keeps them in its echo; this is
+      ;; the program turning them into the transcript a headless session has.
+      (let* ((run (call-with-host host-with-a-visit-tree
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the visit tree and the quit chord")
+        (assert-true (and (string-contains out "command visit-tree") #t)
+          #:name "the host routed the key the snapshot binds to visit-tree")
+        (assert-true (and (string-contains out "chrome path: Example Domain") #t)
+          #:name "the path row reaches the transcript, labelled by the title")
+        (assert-true (and (string-contains out "chrome > Example Domain") #t)
+          #:name "and so does the marked root of the branch")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "showing the tree is not a failure")))
     (test "a host that closes the socket ends the core cleanly"
       (let* ((run (hang-up-run))
              (code (assoc-ref run "code")))

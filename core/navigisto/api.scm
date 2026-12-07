@@ -67,19 +67,30 @@
 ;;          says what a refusal leaves alone.  The buffer's engine slot itself
 ;;          stays unexported: commands change state, and a setter in the public
 ;;          surface would be a second way to change it that no command wrote.
-;;          The visit-tree commands (back and forward) wait for M1-08, because
-;;          the browser's history is a tree and not an engine list.
+;;          The visit-tree commands (back and forward) are M1-08's, because the
+;;          browser's history is a tree and not an engine list.
 ;;   M1-07  the crash page and `restart': a buffer whose renderer ended keeps its
 ;;          address and shows an SXML page that says so, and `restart' navigates
 ;;          that address again when the user presses `R'.  The crash event is the
 ;;          engine's report (`view.crashed'); the view handle is the pane's and
-;;          survives a renderer, so recovery is a navigation and not a new view.
+;;          survives a renderer, so recovery is a navigation and not a new view;
+;;   M1-08  the visit tree, and the three commands that walk it: `back' moves the
+;;          buffer's cursor to the visit before this page, `forward' to the newest
+;;          visit from it, and `visit-tree' (which is `C-x h') renders the
+;;          branch as chrome rows.  `session-history' is the tree itself -- the
+;;          session's one tree, which every buffer holds a cursor into -- and
+;;          `history-node', `history-node-id', `history-node-url' and
+;;          `history-node-title' are how a mode reads a visit.  The canonical
+;;          s-expression (`history->sexp') stays internal until M4-02 writes it
+;;          to a file, so this task promises the shape a mode can read and not a
+;;          file format M4 has not settled.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer, no
-;; tabs and no visit tree, because each is a later task (M1-04 to M1-10, M2-01,
-;; M3-xx) and a surface that guessed at it would promise a shape before the task
-;; that owns it had chosen one.  The prompt is the clearest case: this milestone
+;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer and no
+;; tabs, because each is a later task (M1-09, M1-10, M2-01, M3-xx) and a surface
+;; that guessed at it would promise a shape before the task that owns it had
+;; chosen one; the visit tree is here as of M1-08, as a value a mode may read and
+;; three commands it may run.  The prompt is the clearest case: this milestone
 ;; publishes the *kinds* a question can be and a session that can be handed a way
 ;; to ask, and M2-01 publishes the buffer that asks -- so `call-interactively' on
 ;; a fresh session refuses by name instead of pretending a question was asked.
@@ -113,6 +124,7 @@
   #:use-module (navigisto window)
   #:use-module (navigisto frame)
   #:use-module (navigisto command)
+  #:use-module (navigisto history)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
   #:export (navigisto-version)
@@ -170,6 +182,11 @@
                session-buffer
                session-window
                session-frame
+               session-history
+               history-node
+               history-node-id
+               history-node-url
+               history-node-title
                session-command
                session-dispatch
                call-interactively
@@ -177,6 +194,9 @@
                reload
                stop
                restart
+               back
+               forward
+               visit-tree
                zoom
                switch-engine
                show-start-page

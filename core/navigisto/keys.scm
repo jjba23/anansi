@@ -46,9 +46,9 @@
 ;; `key-scheme` setting picks, and a mode adds to it with the same `define-key` a
 ;; user would (Section 4.2: "modes compose in priority order").  The bindings are
 ;; the commands the core actually has -- `open-url`, `reload`, `stop`, `restart`,
-;; `zoom`, `quit`, the two splits and `other-window` -- because a keymap that bound
-;; a command nobody had defined would be a snapshot the host could route to a name
-;; the core would refuse.
+;; `back`, `forward`, `visit-tree`, `zoom`, `quit`, the two splits and
+;; `other-window` -- because a keymap that bound a command nobody had defined
+;; would be a snapshot the host could route to a name the core would refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).
@@ -438,7 +438,11 @@ below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
 picks a scheme (Section 4.4), so binding both advertised reload keys keeps the
 CUA reflex working with the emacs default.  `R' restarts a page whose renderer
 crashed (M1-07); it is deliberately not `r', which a page or a later mode may
-want, and it refuses by name a buffer that has not crashed.  `C-g' stops the load in progress,
+want, and it refuses by name a buffer that has not crashed.  M1-08 adds the visit
+tree's keys: `H' goes back to the visit before this page, `L' goes forward to the
+newest visit from it, and `C-x h' renders the tree in the chrome -- the two
+walkers without a prefix, and the tree under `C-x' beside the layout's splits,
+so a browser's history sits next to its windows.  `C-g' stops the load in progress,
 the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
 is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
 spelled as Emacs spells text scale; it asks for the factor through the prompt,
@@ -456,6 +460,9 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "g" 'reload)
     (define-key keymap "F5" 'reload)
     (define-key keymap "R" 'restart)
+    (define-key keymap "H" 'back)
+    (define-key keymap "L" 'forward)
+    (define-key keymap "C-x h" 'visit-tree)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
     (define-passthrough keymap "C-z")
@@ -468,13 +475,16 @@ The chords a user of a common-user-access application already knows: `C-o' opens
 `F5' reloads, `R' restarts a crashed page, `C-g' stops the load, `C-q' quits,
 and `C-z' goes to the page as it does in the emacs scheme.  `C-+' zooms, the
 same gesture the emacs scheme spells with its prefix, because a CUA user expects
-the zoom shortcut without a prefix.  There is no prefix, so a user of this
-scheme never waits for a second chord -- which is the difference the two schemes
-exist to show."
+the zoom shortcut without a prefix; `M-LEFT' and `M-RIGHT' go back and forward in
+the visit tree, the chords a browser on this side of the fence already taught.
+There is no prefix, so a user of this scheme never waits for a second chord --
+which is the difference the two schemes exist to show."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "C-o" 'open-url)
     (define-key keymap "F5" 'reload)
     (define-key keymap "R" 'restart)
+    (define-key keymap "M-LEFT" 'back)
+    (define-key keymap "M-RIGHT" 'forward)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-+" 'zoom)
     (define-key keymap "C-q" 'quit)

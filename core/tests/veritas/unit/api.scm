@@ -18,7 +18,10 @@
 ;; added the chord grammar, the keymaps, the two schemes and `describe-key'; M1-01
 ;; moved the engine view handle from the buffer to the window and added the frame,
 ;; its layout procedures and the three commands that split a pane and move focus;
-;; M1-04 added the `reload' and `stop' navigation commands.
+;; M1-04 added the `reload' and `stop' navigation commands; M1-07 added the crash
+;; page and `restart'; M1-08 added the visit tree and the three commands that walk
+;; it -- `back', `forward' and `visit-tree' -- with the four visit readers a mode
+;; may use.
 ;; The expected list below is therefore what those tasks promise and nothing more --
 ;; the four gates of M0-01 are unchanged, and the fourth one is what makes
 ;; "widen it on purpose" a rule instead of a hope.
@@ -109,8 +112,12 @@ the set, not the walk."
     ;; M1-02: the M-x verb that asks for their arguments first; M1-01: the frame
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
-    session-command session-dispatch call-interactively open-url reload stop restart zoom
-    switch-engine quit-session show-start-page
+    session-command session-dispatch call-interactively open-url reload stop restart back
+    forward visit-tree zoom switch-engine quit-session show-start-page
+    ;; M1-08: the visit tree every buffer holds a cursor into, and the four
+    ;; readers a mode may use.  The s-expression stays internal until M4-02
+    ;; writes it to a file.
+    session-history history-node history-node-id history-node-url history-node-title
     split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.

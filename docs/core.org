@@ -127,12 +127,17 @@ Section 4.6): a tree of nodes, each node carrying an id, a parent id (or
 none), a payload and an ordering.  The tree is the truth; the SQLite database
 is an index of it.
 
-- *Visit tree (history).*  A node is one navigation: =(id parent url canonical
-  title visited-at engine visits)=.  Navigating from a page makes the new node
+- *Visit tree (history).*  A node is one navigation: =(id parent url title at
+  engine visits)= in v0, with the canonical URL added by M4-04.  Navigating from a page makes the new node
   a child of the current node; going back and then elsewhere creates a
   sibling branch, so both remain.  A buffer's back/forward is a cursor over a
   path in the tree; =C-x h= renders the subtree, and the prompt offers
-  "subtree", "siblings", "path to root" and "visited from here".
+  "subtree", "siblings", "path to root" and "visited from here".  M1-08 built
+  the in-memory tree with the v0 fields =(url title at engine visits)= -- the
+  engine as a symbol, visits 1 until M4-04's merge -- the cursor on the buffer,
+  =back=/=forward= walking it, and =C-x h= composing the path and branch rows;
+  =canonical=, the prompt sources (M2-07), the file (M4-02) and the index
+  (M4-03) are the later tasks' additions to the same shape.
 - *Bookmark tree.*  A node is a folder or a link, exactly the =lenkesamler=
   model: =(dir "Name" (url "https://…" #:name "…" #:added "2026-02-11"
   #:tags '(lisp web)) …)=.  The file is the truth, and it is a bookmarks file

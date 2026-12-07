@@ -189,8 +189,8 @@ a field puts the page's own caret in it, the wheel or a trackpad scrolls the pan
 under the pointer, and typing goes to the focused pane and to the focused field
 (ADR-045).  The keyboard is the core's too: the window sends every key to the host,
 and the host routes it through the compiled keymap the core pushed, so =g= and =F5=
-run =reload= in the focused pane, =C-g= runs =stop=, =C-x 2= splits and =C-x C-c=
-quits.  A key the
+run =reload= in the focused pane, =C-g= runs =stop=, =H= and =L= walk the visit
+tree, =C-x h= shows it, =C-x 2= splits and =C-x C-c= quits.  A key the
 map does not bind goes on to the page with its text and release.  Each event is one
 =input= line from the window to the host, and the host hands a page key to that
 pane's engine on its frame clock, so typing is never a core request.  A title the
@@ -204,13 +204,16 @@ page changes while you type shows up in the mode line at once.
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =R= | =R= | =restart= | restart the focused page after its renderer crashed |
 | =C-g= | =C-g= | =stop= | stop the load in the focused pane |
+| =H= | =M-LEFT= | =back= | go to the visit before this page |
+| =L= | =M-RIGHT= | =forward= | go to the newest visit from this page |
+| =C-x h= | =—= | =visit-tree= | show this page's branch of the visit tree |
 | =C-x C-+= | =C-+= | =zoom= | ask for a factor and zoom the page, 0.25 to 5.0 |
 
 =reload= asks the engine to reload the page the focused pane is showing.  The
 engine keeps the page's own history, form state and scroll position as it defines
 them; the core does not re-navigate to the URL it happens to hold, and the
-browser's history remains the visit tree (M1-08), not the engine's back/forward
-list.  The engine reports the URL, title and load state it always does.
+browser's history is the visit tree, not the engine's back/forward list.  The
+engine reports the URL, title and load state it always does.
 
 =stop= cancels the load the engine is already running and leaves the page's URL,
 title and painted pixels alone.  The engine ends a cancelled load with its
@@ -236,7 +239,7 @@ before a request is written, because a =view.create= naming it would not be a
 valid message.  A Scheme caller can run it today; =M-x= runs it once M2 brings
 the prompt that asks for the name, because this core has no prompt yet.  The buffer is the same buffer -- same id, URL, title, load
 state, page and variables (where zoom and, later, modes live), and the same
-visit cursor (where history will live) -- and only its engine and its panes'
+visit cursor -- and only its engine and its panes'
 view handles change; every new view is created
 before any old one is destroyed, then placed, focused, navigated to the page the
 buffer is on and given the buffer's zoom.  The running host drives one adapter
@@ -276,7 +279,39 @@ stops a load.  =C-x C-f= and =C-x C-+=
 are compiled too, but =open-url= and =zoom= ask for their arguments through the
 prompt that M2 brings: until then the core traces the refusal and changes
 nothing.  The no-argument bindings -- the splits, =other-window=, =stop=,
-=restart= and =quit= -- run as they do from the core.
+=restart=, =back=, =forward=, =visit-tree= and =quit= -- run as they do from the
+core.
+
+* The visit tree
+
+History is a tree, not a stack.  A node is one navigation; opening a page from
+the page you are on makes the new visit its child, and going back before opening
+another page makes that visit a sibling of the branch you left, so neither is
+lost.  The whole session shares one tree, and each buffer holds a cursor: the id
+of the visit it is on.  =back= moves the cursor to the parent and =forward= to
+the newest child, navigating every pane showing that buffer and recording no new
+visit -- the page was already visited.  A buffer that has not navigated, a cursor
+at the start of its branch and a leaf with no newer visit each refuse by name
+rather than doing nothing silently.
+
+=C-x h= renders the branch: the first row is the path back to the root
+(=path: a > b > c=), and the rows after it are the branch point's subtree, in
+the order the visits happened, with the buffer's visit marked by =>= and each
+visit labelled by its title or, before the title arrives, its URL.  A title the
+engine reports after the navigation is recorded on the same visit, so a row that
+first showed an address gains the page's name when the page names itself.  The
+core composes the rows and leaves them in its echo area; the windowless program prints
+them as =chrome= lines.  The window's own chrome bar draws the mode line, and the
+chrome message that draws arbitrary rows is M3-06's, so =C-x h= is complete at
+the core and reaches a window's row area when that message lands.
+
+A visit records the URL verbatim (canonicalisation is araneola's), the title when
+the buffer had one, the time the navigation was asked for, the engine as the
+symbol a file writes, and a visit count that is 1 until M4-04 merges repeated
+visits to one canonical URL.  The tree's canonical form is README Section 4.5's
+versioned adjacency list, and it round-trips through =tree->sexp= and
+=sexp->tree=; nothing writes it to a file yet -- the history file is M4-02's, and
+until then the tree lives in memory for the session.
 
 * Windows and splits
 
