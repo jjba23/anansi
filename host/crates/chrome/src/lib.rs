@@ -130,7 +130,9 @@ pub use native::NativeChrome;
 pub use page::{PageFrame, PageSurface};
 pub use page_input::{PageEvent, PageInput};
 pub use repaint::{BoxedChrome, Chrome};
-pub use state::{ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole, TabRow, TabStrip};
+pub use state::{
+    ChromeState, Echo, EchoKind, ModeLine, Span, SpanRole, TabLifecycle, TabRow, TabStrip,
+};
 pub use window::{ChromeWindow, Pane, WindowState, run_window_process};
 
 /// The name this crate answers to, in a report and in a sentence.

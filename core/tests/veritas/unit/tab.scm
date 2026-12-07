@@ -290,6 +290,43 @@
           #:got (refusal-message (lambda () (workspace-close! workspace 1)))
           #:name "but not to none")))
 
+    (test "a tab's lifecycle starts live and changes only on a real change"
+      (let* ((workspace (workspace-on (page)))
+             (tab (workspace-active-tab workspace))
+             (revision (workspace-strip-revision workspace)))
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle tab)
+          #:name "a new tab has its views")
+        (workspace-set-lifecycle! workspace (tab-id tab) 'unloaded)
+        (assert-equal #:expect 'unloaded
+          #:got (tab-lifecycle tab)
+          #:name "unloading is a tab state")
+        (assert-equal #:expect (+ revision 1)
+          #:got (workspace-strip-revision workspace)
+          #:name "and it changes the row, so the revision moves")
+        (assert-equal #:expect 'unloaded
+          #:got (strip-row-lifecycle (car (workspace-strip workspace)))
+          #:name "the strip carries the state it draws")
+        (workspace-set-lifecycle! workspace (tab-id tab) 'unloaded)
+        (assert-equal #:expect (+ revision 1)
+          #:got (workspace-strip-revision workspace)
+          #:name "setting the same state bumps nothing")
+        (workspace-set-lifecycle! workspace (tab-id tab) 'crashed)
+        (assert-equal #:expect 'crashed
+          #:got (strip-row-lifecycle (car (workspace-strip workspace)))
+          #:name "a crash is the third state")))
+
+    (test "a lifecycle outside the three is refused by name"
+      (let ((workspace (workspace-on (page))))
+        (assert-matches #:pattern (make-regexp "not a tab lifecycle")
+          #:got (refusal-message
+                 (lambda ()
+                   (workspace-set-lifecycle! workspace 1 'sleeping)))
+          #:name "an invented state is not stored")
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle (workspace-active-tab workspace))
+          #:name "and the tab keeps the state it had")))
+
     (test "the strip row carries the title, active flag and depth"
       (let* ((workspace (workspace-on (page)))
              (child (workspace-add! workspace 1

@@ -47,6 +47,17 @@
 (define %token-variable
   "NAVIGISTO_IPC_TOKEN")
 
+;; The name that carries the tab idle policy until M3-04's settings file owns it.
+(define %idle-variable
+  "NAVIGISTO_TAB_UNLOAD_IDLE")
+
+;; The last view a core's idle tick suspended, as the fixture host saw it.
+(define %idle-suspend-seen #f)
+
+;; Whether the core answered a late crash report for that suspended view with a
+;; navigation.  It must stay false: a suspended view has no engine to navigate.
+(define %late-report-navigated #f)
+
 ;; The name the launcher sets the window in, and the only value that asks for one.
 ;; It is a literal here for the same reason as the other two: the name is the
 ;; contract the host reads too.
@@ -124,6 +135,16 @@
        (unsetenv %open-url-variable)
        (thunk))
      (lambda () (set-unless-false %open-url-variable before)))))
+
+;; Call THUNK with the tab idle policy set to VALUE, and put the environment back.
+(define (with-idle value thunk)
+  (let ((before (getenv %idle-variable)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (setenv %idle-variable value)
+       (thunk))
+     (lambda () (set-unless-false %idle-variable before)))))
 
 (define (with-window thunk)
   (let ((before (getenv %window-variable)))
@@ -653,6 +674,88 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [else (loop)])))))
+  (close-port port))
+
+;; A host that serves one page, asks for a second tab, and waits for the core's
+;; own idle clock to suspend the first tab.
+;;
+;; It is M1-10's program-level proof of the automatic policy: no command unloads
+;; anything, and no test calls `session-idle-tick!'; the core's event loop has to
+;; wake on its timer, unload the hidden tab, and send `view.suspend` itself.  A
+;; timer asks the core to quit if that does not happen, so a policy that stopped
+;; working fails a test instead of hanging the suite.
+(define (host-with-idle-tabs port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished view title url)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" view)
+                              (cons "title" title)))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" view)
+                              (cons "state" "finished")
+                              (cons "url" url)
+                              (cons "error" #f))))
+  (define creates 0)
+  (set! %idle-suspend-seen #f)
+  (set! %late-report-navigated #f)
+  (set! %keymap (read-message port))
+  (call-with-new-thread
+   (lambda ()
+     (catch #t
+            (lambda ()
+              (sleep 5)
+              (write-message port (list (cons "event" "quit"))))
+            (lambda (key . arguments) #f))))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method"))
+              (event (assoc-ref message "event")))
+          (cond
+            [(equal? event "view.suspend")
+             (set! %idle-suspend-seen (assoc-ref message "view"))
+             ;; A report that lost the race with the suspend names a view whose
+             ;; engine is already gone.  The core must ignore it; if it does not,
+             ;; the navigation for the crash page arrives as a request below.
+             (write-message port
+                            (list (cons "event" "view.crashed")
+                                  (cons "view" (assoc-ref message "view"))
+                                  (cons "reason" "a late renderer report")))
+             ;; End the session through the clean path after the queued report.
+             (write-message port (list (cons "event" "quit")))
+             (loop)]
+            [(equal? event "tab.strip")
+             (loop)]
+            [(equal? method "view.create")
+             (set! creates (+ creates 1))
+             (answer message (list (cons "view" (format #f "v~a" creates))))
+             (loop)]
+            [(equal? method "view.command")
+             (when %idle-suspend-seen
+               (set! %late-report-navigated #t))
+             (let* ((params (assoc-ref message "params"))
+                    (view (assoc-ref params "view"))
+                    (command (assoc-ref params "command"))
+                    (url (and (equal? command "navigate")
+                           (assoc-ref (assoc-ref params "arguments") "url"))))
+               (answer message '())
+               (cond
+                 [(equal? url "https://example.org/")
+                  (page-finished view "Example Domain" url)
+                  (write-message port
+                                 (list (cons "event" "view.new-tab-request")
+                                       (cons "view" view)
+                                       (cons "url" "https://example.org/from-link")
+                                       (cons "disposition" "foreground")))
+                  (loop)]
+                 [(equal? url "https://example.org/from-link")
+                  (page-finished view "Popup Page" url)
+                  (loop)]
+                 [else (loop)]))]
             [else (loop)])))))
   (close-port port))
 
@@ -1220,6 +1323,8 @@
           #:name "the session ends cleanly after the requested tab")
         (assert-true (and (string-contains out "view.new-tab-request") #t)
           #:name "the core applied the page's new-tab event")
+        (assert-true (and (string-contains out "tab 2 parent 1") #t)
+          #:name "the transcript names the new tab and its parent")
         (assert-true
           (and (string-contains out "Popup Page") #t)
           #:name "the requested tab's page became the tab the mode line shows")
@@ -1246,6 +1351,48 @@
         (assert-equal #:expect ""
           #:got (assoc-ref run "stderr")
           #:name "a host refusal is not a program failure")))
+    (test "the core's own clock suspends a hidden tab after the idle interval"
+      (let* ((run (call-with-host host-with-idle-tabs
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda ()
+                                                  (with-window
+                                                   (lambda ()
+                                                     (with-idle "0" run-main)))))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends only because the host asked it to")
+        (assert-equal #:expect "v1"
+          #:got %idle-suspend-seen
+          #:name "the idle policy suspended the hidden tab's view")
+        (assert-true (and (string-contains out "tab 2 parent 1") #t)
+          #:name "the second tab was created by the page's request")
+        (assert-equal #:expect #f
+          #:got %late-report-navigated
+          #:name "a late crash report for the suspended view navigated nothing")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "an idle unload is not a failure")))
+
+    (test "a malformed idle interval stops the core before it connects"
+      (let* ((run (with-environment
+                   (fresh-socket-path)
+                   %token
+                   (lambda () (with-idle "soon" run-main))))
+             (code (assoc-ref run "code")))
+        (assert-equal #:expect 1
+          #:got code
+          #:name "a typo is a non-zero exit")
+        (assert-true (and (string-contains (report-of run) %idle-variable) #t)
+          #:name "and the sentence names the variable to fix")))
+
     (test "a host that closes the socket ends the core cleanly"
       (let* ((run (hang-up-run))
              (code (assoc-ref run "code")))

@@ -69,11 +69,16 @@
   ;; conversation.
   #:use-module ((navigisto session)
                 #:select (make-session call-interactively session-dispatch session-buffer
-                                       session-buffer-for-view apply-buffer-zoom!
+                                       session-buffer-for-view
+                                       session-view-tab-unloaded?
+                                       apply-buffer-zoom!
                                        note-view-load! note-title! note-url!
                                        note-new-tab-request! show-start-page
                                        show-error-page show-crash-page
-                                       session-echo clear-session-echo!))
+                                       session-echo clear-session-echo!
+                                       session-default-idle-seconds
+                                       session-idle-seconds session-idle-tick!))
+  #:use-module ((navigisto tab) #:select (tab-id tab-parent))
   #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
@@ -104,6 +109,35 @@
 (define %open-url-variable
   "NAVIGISTO_OPEN_URL")
 
+;; The variable that sets the tab idle policy until M3-04's settings file owns it.
+;;
+;; It is whole seconds, or `off' to keep every tab live.  Unset keeps the session
+;; default (`make-session`'s 1800), because a browser that unloaded tabs without
+;; being asked would be a policy its user never chose.  The core parses it before
+;; connecting, so a typo is one sentence and no host is bothered; M3-04 replaces
+;; the variable with the documented setting.
+(define %idle-variable
+  "NAVIGISTO_TAB_UNLOAD_IDLE")
+
+;; The session's own default, asked rather than restated: this program and the
+;; session must not drift about what "unset" means.
+(define %default-idle-seconds
+  (session-default-idle-seconds))
+
+;; Read the idle policy from the environment.  `#f` is the disabled policy,
+;; `'invalid` is a word this parser will not guess at, and a non-negative integer
+;; is the interval in seconds.
+(define (idle-seconds-from-environment)
+  (let ((given (getenv %idle-variable)))
+    (cond
+      [(not given) %default-idle-seconds]
+      [(member given '("off" "no" "false")) #f]
+      [else
+        (let ((seconds (string->number given)))
+          (if (and (integer? seconds) (>= seconds 0))
+            seconds
+            'invalid))])))
+
 ;; The variable that says the host has a window, and the value that says so.
 ;;
 ;; A window means a user is at the browser, and a browser waits for its user: with a
@@ -125,6 +159,13 @@
 ;; one that says so and lets the launcher retry.
 (define %handshake-timeout
   5000)
+
+;; How often the event loop wakes to apply the tab idle policy.  A second is
+;; frequent enough for a policy measured in minutes and cheap enough that an idle
+;; browser's wakeup is noise; with `idle-seconds` off, the wait below is the
+;; unbounded one and this number is never used.
+(define %idle-tick-milliseconds
+  1000)
 
 ;; The event the core sends once, after the handshake, to give the host the grammar
 ;; it routes keys with.  Section 5.4 says the core pushes a compiled snapshot; the
@@ -186,7 +227,8 @@
 ;; without an engine both expect.  `make-session' checks the name against the
 ;; protocol's vocabulary, so a host cannot make the core record an engine the
 ;; schema does not define.
-(define (connection-session connection window?)
+(define* (connection-session connection window?
+                             #:key (idle-seconds %default-idle-seconds))
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
    ;; The strip is chrome, and a session with no window has nothing to draw it
@@ -198,7 +240,8 @@
                     (not (equal? (assoc-ref message "event") "tab.strip")))
               (ipc-send connection message)))
    #:close (lambda () (ipc-close connection))
-   #:engine (or (ipc-host-engine connection) "chromium")))
+   #:engine (or (ipc-host-engine connection) "chromium")
+   #:idle-seconds idle-seconds))
 
 ;; ====== The transcript, and what an event does to a buffer ======
 
@@ -306,6 +349,12 @@
       ;; A command is not about a buffer: `quit' must work before one is open, and
       ;; `reload' names the buffer the session already shows.
       [(equal? name %command-event) (apply-command! session event)]
+      ;; A suspended view has no engine and cannot report anything fresh.  Its
+      ;; host destroyed the surface, so every event naming it was queued before
+      ;; that; applying one would rewrite the page a later resume brings back.
+      [(and view (session-view-tab-unloaded? session view))
+       (trace "~a ~a (unloaded tab, report ignored)" name view)
+       #f]
       [(not buffer) #f]
       [(equal? name "view.url-changed")
        (let ((url (assoc-ref event "url")))
@@ -477,8 +526,17 @@
                 (lambda ()
                   (catch 'command-error
                          (lambda ()
-                           (note-new-tab-request! session view url disposition)
-                           (trace "view.new-tab-request ~a ~a ~a" view url disposition))
+                           (let ((tab (note-new-tab-request! session view url disposition)))
+                             ;; The tab and the parent are the core's own records: the
+                             ;; transcript says the request became a child, not only
+                             ;; that a view was created.  An invalid request has no
+                             ;; tab, and still gets the one-line report.
+                             (if tab
+                               (trace "view.new-tab-request ~a ~a ~a tab ~a parent ~a"
+                                      view url disposition
+                                      (tab-id tab) (tab-parent tab))
+                               (trace "view.new-tab-request ~a ~a ~a"
+                                      view url disposition))))
                          (lambda (key procedure message arguments data)
                            (trace "view.new-tab-request ~a was refused: ~a"
                                   view
@@ -544,12 +602,59 @@ before printing.  A timeout is normal: a page without a title has none to report
            (unless (eq? (ipc-error-kind error) 'timeout)
              (throw key error)))))
 
+;; Milliseconds from the system's real-time clock, for the idle policy.  The same
+;; clock the transport uses for deadlines, read here because the session
+;; deliberately knows no clock: `session-idle-tick!' is handed a moment and decides
+;; policy against it.  Guile exposes no portable monotonic clock here, so a
+;; backwards adjustment of the wall clock can only delay an idle unload until the
+;; clock catches up; the policy treats the values as differences, never as dates.
+(define (now-milliseconds)
+  (inexact->exact (round (/ (* 1000 (get-internal-real-time))
+                            internal-time-units-per-second))))
+
+;; The next event, or `#f` when the idle tick elapsed first.  The transport reports
+;; a timeout as an `ipc-error`; that is a normal wakeup here, and every other kind
+;; is re-raised so the caller's `closed` handling is unchanged.
+(define (next-event-or-idle connection session)
+  (catch 'ipc-error
+         (lambda ()
+           (ipc-next-event connection
+                           #:timeout (and (session-idle-seconds session)
+                                       %idle-tick-milliseconds)))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'timeout)
+             #f
+             (throw key error)))))
+
+;; Apply the idle policy and report what it did.  A refusal is reported and the
+;; session keeps serving: an idle unload is background maintenance, and a host
+;; that refused one surface must not take the browser down.  A closed socket is
+;; the one failure that ends the session, exactly as it does for an event.
+(define (run-idle-policy! session)
+  (catch 'command-error
+         (lambda ()
+           (catch 'ipc-error
+                  (lambda ()
+                    (let ((unloaded (session-idle-tick! session (now-milliseconds))))
+                      (when (pair? unloaded)
+                        (trace "idle unloaded ~a tab(s)" (length unloaded)))))
+                  (lambda (key error)
+                    (if (eq? (ipc-error-kind error) 'closed)
+                      (throw key error)
+                      (trace "idle unload failed: ~a" (ipc-error-message error))))))
+         (lambda (key procedure message arguments data)
+           (trace "idle unload was refused: ~a"
+                  (apply format #f message arguments)))))
+
 (define (serve connection session open? window?)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
-             (let ((event (ipc-next-event connection #:timeout #f)))
+             (let ((event (next-event-or-idle connection session)))
                (cond
+                 [(not event)
+                  (run-idle-policy! session)
+                  (loop)]
                  [(equal? %quit-event (assoc-ref event "event")) 0]
                  [else
                    (let ((settled (apply-event! session event)))
@@ -608,8 +713,13 @@ it returned; the launcher is what turns the number into a process status."
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
                      (and given (> (string-length given) 0) given)))
-         (window? (equal? %window-requested (getenv %window-variable))))
+         (window? (equal? %window-requested (getenv %window-variable)))
+         (idle-seconds (idle-seconds-from-environment)))
     (cond
+      [(eq? idle-seconds 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and the tab idle policy is a whole number of seconds or off"
+                %idle-variable (getenv %idle-variable)))]
       [(not socket-path)
        (stop-with
         (format #f "the launcher did not set ~a, so there is no socket to connect to"
@@ -634,7 +744,10 @@ it returned; the launcher is what turns the number into a process status."
                    (catch #t
                           (lambda ()
                             (let ((code
-                                   (let ((session (connection-session connection window?)))
+                                   (let ((session
+                                          (connection-session
+                                           connection window?
+                                           #:idle-seconds idle-seconds)))
                                      (send-keymap! connection)
                                      (cond
                                        [open-url

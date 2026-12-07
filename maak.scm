@@ -50,8 +50,8 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench browse build cef cef-stop ci conformance conformance-chromium
-           demo docs fmt fmt-check lint unit window)
+  #:export (bakeoff bench bench-memory browse build cef cef-stop ci conformance
+           conformance-chromium demo docs fmt fmt-check lint unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -347,6 +347,14 @@ a display and a profile, none of which the gate may need (ADR-041): @code{maak c
 runs on a machine with no browser, and this task runs where there is one.  The CI
 workflow runs it as its own job beside the gate.
 
+The same browser is then driven through the whole process tree by
+@code{host/crates/navigisto-host/tests/cef_popup.rs}: the core opens a page that
+clicks a real @code{target=_blank} link, the host carries
+@code{view.new-tab-request} to the core, and the core's default @code{child} policy
+hides the parent, shows and focuses the child, and settles its mode line.  That test
+names its skip when run directly without a distribution, but this task fails first
+when no distribution is named.
+
 @env{NAVIGISTO_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset.
 Without either, the task fails with a sentence naming what is missing instead of
@@ -360,15 +368,37 @@ Section 9)."
     (if (not root)
         (task-error "no pinned CEF distribution is named, so the Chromium conformance suite cannot run"
                     #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their distribution in (ADR-041), or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
-        (run (append (conformance-display)
-                     (list "cargo" "test" "--locked" "--features" "cef-runtime"
-                           "--test" "conformance" "-p" "navigisto-engine-chromium-cef"
-                           "--" "--nocapture"))
-             #:env (list (string-append "NAVIGISTO_CEF=" root)
-                         (string-append "CEF_PATH=" root)
-                         (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                         (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/conformance"))
-             #:verbose? #t))))
+        (begin
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "conformance" "-p" "navigisto-engine-chromium-cef"
+                             "--" "--nocapture"))
+               #:env (list (string-append "NAVIGISTO_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/conformance"))
+               #:verbose? #t)
+          ;; The popup path is not a scenario in the engine suite: it needs the
+          ;; host's event translation and the core's tab policy, so it is one
+          ;; process tree.  The test builds the CEF host binary with the feature
+          ;; this command names and inherits the display wrapper above.
+          ;; The target is built without the feature by `ci', so lint it where
+          ;; the feature is on; otherwise the new test would be the one file in
+          ;; the tree that no gate compiled with warnings denied.
+          (run (list "cargo" "clippy" "--locked" "--features" "cef-runtime"
+                     "--test" "cef-popup" "-p" "navigisto-host" "--" "-D" "warnings")
+               #:env (list (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug"))
+               #:verbose? #t)
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "cef-popup" "-p" "navigisto-host"))
+               #:env (list (string-append "NAVIGISTO_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "NAVIGISTO_GUILE=" (core-interpreter))
+                           (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
+               #:verbose? #t)))))
 
 (define (demo)
   "Run the whole pipeline once, with the scripted double, and print the session.
@@ -505,6 +535,37 @@ load `(json)'."
              "-p" "navigisto-host")
        #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter)))
        #:verbose? #t))
+
+(define (bench-memory)
+  "Measure what twenty real Chromium tabs cost and what suspending nineteen releases.
+
+This is M1-10's number: the harness starts the real @code{navigisto-host} with
+the @code{cef-runtime} feature, completes the real IPC handshake, creates and
+navigates twenty views, samples the resident set of the host's whole process
+tree from @code{/proc}, sends @code{view.suspend} for nineteen of them, and
+samples again once the tree stops shrinking.  It writes
+@code{reports/bench/memory-20-tabs.json} and exits non-zero when suspending
+released less than one MiB or no process exited.  The browser is the pinned CEF
+distribution: @code{NAVIGISTO_CEF}, or the standard cache root when it is present.
+A checkout without one gets a named skip, the same rule as @code{maak cef}
+(ADR-041); a non-skipped green run of this task must mean Chromium ran.
+
+Not part of @code{ci}: a measurement is a report, not a gate, and it needs a
+340 MB browser.  @code{maak ci} still proves the lifecycle model, the suspend
+and resume events, and the idle policy without one."
+  (let* ((standard (standard-cef-root))
+         (root (or (getenv "NAVIGISTO_CEF")
+                   (and (file-exists? standard) standard))))
+    (if (not root)
+        (log-info "skipped: NAVIGISTO_CEF is not set and the standard cache root does not exist, so there is no pinned CEF distribution to measure (ADR-041)~%")
+        (begin
+          (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
+                     "--bins" "--examples" "-p" "navigisto-host")
+               #:env (list (string-append "CEF_PATH=" root))
+               #:verbose? #t)
+          (run (list "target/debug/examples/memory")
+               #:env (cef-run-env root)
+               #:verbose? #t)))))
 
 (define (build-cef-probe root)
   (run (list "cargo" "build" "--locked" "--features" "cef-runtime"

@@ -245,12 +245,42 @@ Exit criteria:
    row differs, and the host's chrome bar draws it, so a state change redraws the
    strip and a repeated report does not.  Pinning is a flag and an order rule on roots, and a move stays
    within the pinned or unpinned run so the order rule cannot undo it; groups,
-   collapse, unload state and vertical strips are M1-10 and M2's.
+   collapse, the automatic unload policy and vertical strips are M1-10 and M2's.
 10. *M1-10 Tab lifecycle.*  =live=/=unloaded=/=crashed= per tab,
     =view.suspend= and =view.resume= in the host, reload on activation, a
     per-tab crash page, and =tab-unload= with an idle policy.  Done when an
     unloaded tab comes back with its URL, cursor and modes, and a 20-tab
     benchmark shows the memory actually released.
+    Delivered: the three states are tab record state and the strip
+    publishes them (optional on the wire for older peers); =tab-unload= is a
+    command under =C-x t U= that releases every view surface but keeps the
+    handles, frame, split tree, buffers, URLs, visit cursors, variables and
+    scroll anchors, refuses a pinned or last tab, and is a no-op when already
+    unloaded; activation resumes the handles it kept (minting only for a pane
+    with none) and reloads each page, restoring internal documents;
+    a renderer crash marks the owning tab, including a background tab, while
+    recovery makes it live; navigation derives the lifecycle from the page, so
+    leaving a crash page makes the tab live and resuming a crash page keeps it
+    crashed; a refused crash recovery restores the crash marker and repaints the
+    crash page, and a late load failure cannot replace that page; the unload
+    survivor follows the close rule without close's parent refusal; and a failed
+    resume destroys the views it made, re-suspends the handles it had already
+    resumed, and leaves the tab unloaded.  =tab-unload= now sends
+    =view.suspend= and keeps every view handle; activation sends =view.resume=
+    for the same handles and navigates each pane back to its page, so the host
+    rebuilds the surface under the id the frame and buffers already name.  The
+    automatic idle policy is core-owned: the event loop wakes once a second,
+    unloads only hidden, unpinned, live tabs past =NAVIGISTO_TAB_UNLOAD_IDLE=
+    seconds (1800 by default, =off= disables), and publishes one strip for a
+    whole tick.  The real 20-tab benchmark ([[file:../host/crates/navigisto-host/examples/memory.rs][examples/memory.rs]],
+    =maak bench-memory=) measured 3206.0 MiB in 28 processes with twenty tabs and
+    978.7 MiB in 9 processes after suspending nineteen, a release of 2227.3 MiB
+    (69.5%) on 2026-12-07.  The stray 456 MiB over the empty browser is one live
+    CEF view plus its shared browser processes, which is the tab the policy is
+    meant to keep.  The harness drives the host over IPC, because CEF must
+    re-exec `navigisto-host`; the core's own `tab-unload` and idle-tick path is
+    proved separately, including a test that waits for the event loop to suspend
+    a hidden tab.
 
 Exit criteria: daily-drive simple sites; every command reachable by name;
 a split shows two engines; two tabs each keep their own split and survive a
@@ -558,7 +588,8 @@ adapter leaves the browser intact.
 | Tag | What it is | Installable |
 |-----+------------+-------------|
 | =0.2.0= | walking skeleton: M0-06 closed | no |
-| =0.2.1= | this checkout: M1-09 tabs, strip and popups | no |
+| =0.2.1= | snapshot: M1-09 tabs, strip and popups | no |
+| =next= | this checkout: M1-10 unload and idle policy | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |

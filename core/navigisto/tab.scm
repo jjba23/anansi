@@ -9,8 +9,17 @@
 ;; tree and the buffers its panes show.  A workspace holds a *forest* of tabs, so
 ;; switching tabs destroys nothing -- the hidden tab keeps its frame, its windows,
 ;; its views, its buffers and their scroll anchors, and the session only tells the
-;; host which views are visible.  That is the whole of v0: groups, collapse state,
-;; unloaded tabs and the four strip layouts belong to M1-10 and M2-08/M2-09.
+;; host which views are visible.  M1-10 adds the tab's lifecycle: a tab is `live`
+;; while its views are attached, `crashed` while it shows the crash page, and
+;; `unloaded` after the session released its views and kept the frame, buffer,
+;; cursor and variables for the next activation.  Groups, collapse state and the
+;; four strip layouts still belong to M2-08/M2-09.
+;;
+;; *Lifecycle is the tab's, not the buffer's.*  A buffer's load state says what
+;; happened to a document -- started, finished, failed -- while the tab says
+;; whether an engine is still holding it.  An unloaded tab keeps a finished
+;; buffer's URL and title; deriving the tab state from the load state would make
+;; an evicted page and a never-navigated one the same thing.
 ;;
 ;; *Why the forest is a flat vector with parent ids.*  The visit tree uses the same
 ;; shape for the same reason: an id, a parent and an order are enough to answer
@@ -63,6 +72,7 @@
             tab-title
             tab-load-state
             tab-pinned?
+            tab-lifecycle
             make-workspace
             workspace?
             workspace-tab
@@ -77,7 +87,9 @@
             workspace-previous
             workspace-move!
             workspace-pin!
+            workspace-set-lifecycle!
             workspace-close-survivor
+            workspace-unload-survivor
             workspace-close!
             workspace-touch!
             workspace-strip
@@ -87,7 +99,8 @@
             strip-row-title
             strip-row-active?
             strip-row-pinned?
-            strip-row-depth))
+            strip-row-depth
+            strip-row-lifecycle))
 
 ;; Raise a `tab-error` naming the refusing procedure and the sentence a human
 ;; reads.  A tab mistake is its own layer -- a parent that is not a tab is not a
@@ -98,15 +111,31 @@
 ;; ====== One tab ======
 
 ;; A tab: its id, the parent it was opened from (`#f' for a root), the frame it
-;; shows, and whether it is pinned.  The frame is mutable state the tab owns; the
-;; parent is fixed in v0 because re-parenting is M2-08's `tab-move'.
+;; shows, whether it is pinned, and its lifecycle.  The frame is mutable state the
+;; tab owns; the parent is fixed in v0 because re-parenting is M2-08's
+;; `tab-move'.
 (define-record-type <tab>
-  (%make-tab id parent frame pinned)
+  (%make-tab id parent frame pinned lifecycle)
   tab?
   (id tab-id)
   (parent tab-parent)
   (frame tab-frame)
-  (pinned tab-pinned? %set-tab-pinned!))
+  (pinned tab-pinned? %set-tab-pinned!)
+  (lifecycle tab-lifecycle %set-tab-lifecycle!))
+
+;; The three states a tab can be in.  `live' is a tab with attached views,
+;; `unloaded' is one whose views the session released while keeping its buffer,
+;; and `crashed' is one showing the core's crash page after its renderer ended.
+(define %tab-lifecycles
+  '(live unloaded crashed))
+
+(define (check-lifecycle procedure value)
+  (unless (memq value %tab-lifecycles)
+    (refuse procedure
+            "~s is not a tab lifecycle; the three are ~s"
+            value
+            %tab-lifecycles))
+  value)
 
 ;; The buffer the tab's title is about: the focused window's.  A tab always has a
 ;; frame with one focused window, but a window may have no buffer yet (a frame is
@@ -163,15 +192,18 @@ It is a buffer's state, read through the tab; a tab with no buffer answers
     (refuse procedure "a tab's parent is an id or #f, not ~s" value))
   value)
 
-(define* (make-tab #:key (id 1) (parent #f) (frame #f) (pinned #f))
-  "Return a tab with @var{id}, @var{parent}, @var{frame} and @var{pinned}.
+(define* (make-tab #:key (id 1) (parent #f) (frame #f) (pinned #f) (lifecycle 'live))
+  "Return a tab with @var{id}, @var{parent}, @var{frame}, @var{pinned} and
+@var{lifecycle}.
 
 Tabs are normally made by `workspace-add!', which mints the id and checks the
 parent against the workspace; this constructor is the value-level equivalent a
-test or a restore can use.  @var{frame} is required and is a frame record."
+test or a restore can use.  @var{frame} is required and is a frame record, and
+@var{lifecycle} is @code{live}, @code{unloaded} or @code{crashed}."
   (check-id 'make-tab id)
   (check-parent 'make-tab parent)
-  (%make-tab id parent (check-frame 'make-tab frame) (and pinned #t)))
+  (%make-tab id parent (check-frame 'make-tab frame) (and pinned #t)
+             (check-lifecycle 'make-tab lifecycle)))
 
 ;; ====== The workspace ======
 
@@ -312,7 +344,7 @@ an empty frame would make every caller special-case its first tab.  The tab's id
 is 1, it is a root, and it is active; the strip's first revision is 1, so a
 renderer that starts at 0 sees a change."
   (check-frame 'make-workspace frame)
-  (%make-workspace (vector (%make-tab 1 #f frame #f)) 1 2 1))
+  (%make-workspace (vector (%make-tab 1 #f frame #f 'live)) 1 2 1))
 
 (define (require-workspace procedure value)
   (unless (workspace? value)
@@ -332,7 +364,7 @@ a background tab is added without becoming the one the user sees."
   (when parent
     (require-tab 'workspace-add! workspace parent))
   (let* ((id (%workspace-next-id workspace))
-         (tab (%make-tab id parent frame (and pinned #t))))
+         (tab (%make-tab id parent frame (and pinned #t) 'live)))
     (%set-workspace-tabs! workspace
                           (vector-append (%workspace-tabs workspace) tab))
     (%set-workspace-next-id! workspace (+ id 1))
@@ -435,6 +467,23 @@ the revision tells the strip to redraw."
     (%set-workspace-revision! workspace (+ 1 (%workspace-revision workspace)))
     tab))
 
+(define (workspace-set-lifecycle! workspace id lifecycle)
+  "Set the lifecycle of the tab @var{id} and return it.
+
+@var{lifecycle} is @code{live}, @code{unloaded} or @code{crashed}.  The session
+writes this when an engine crashes, when a tab is unloaded, and when activation
+has recreated its views; it is not a setting a mode changes.  Setting the state
+a tab already has changes nothing and bumps no revision, because the strip would
+draw the same row.  Any real change bumps the strip revision, because the
+lifecycle is part of the row a person sees."
+  (require-workspace 'workspace-set-lifecycle! workspace)
+  (check-lifecycle 'workspace-set-lifecycle! lifecycle)
+  (let ((tab (require-tab 'workspace-set-lifecycle! workspace id)))
+    (unless (eq? (tab-lifecycle tab) lifecycle)
+      (%set-tab-lifecycle! tab lifecycle)
+      (%set-workspace-revision! workspace (+ 1 (%workspace-revision workspace))))
+    tab))
+
 (define (workspace-close-check! workspace id)
   "Refuse when the tab @var{id} cannot be closed, and return that tab.
 
@@ -464,7 +513,7 @@ with no layout has nowhere to put a page."
   "Return the tab that would become active if @var{id} closed now.
 
 This is the survivor rule on its own, before any state changes: when the active
-tab closes, the tab before it in strip order becomes active (or the first one
+tab closes, the tab before it in strip order becomes active (or the next one
 when it was first); closing another tab leaves the active tab where it is.  It
 runs the close check first, so a caller that has to move the host to the survivor
 before it destroys the closing tab's views can ask without guessing."
@@ -480,6 +529,29 @@ before it destroys the closing tab's views can ask without guessing."
                           0))))
     (workspace-active-tab workspace)))
 
+(define (workspace-unload-survivor workspace id)
+  "Return the tab that becomes active when @var{id} is unloaded.
+
+This is the close survivor rule without close's parent refusal: an unload keeps
+the tab's frame and children, so a parent can be unloaded, but the tab before it
+in strip order still becomes active, and the next tab takes over when the
+unloaded tab was first.  Unloading a tab that is not active leaves the active tab
+where it is, as closing one does.  The last tab is refused here too, because a
+workspace with no tab has nowhere to put the window."
+  (require-workspace 'workspace-unload-survivor workspace)
+  (require-tab 'workspace-unload-survivor workspace id)
+  (when (= (workspace-tab-count workspace) 1)
+    (refuse 'workspace-unload-survivor
+            (string-append
+             "the workspace has one tab, and there is no tab to switch to "
+             "while it is unloaded")))
+  (if (eqv? (tab-id (workspace-active-tab workspace)) id)
+    (let* ((order (workspace-tabs workspace))
+           (position (list-index (lambda (other) (eqv? (tab-id other) id)) order))
+           (before (and (> position 0) (list-ref order (- position 1)))))
+      (or before (list-ref order 1)))
+    (workspace-active-tab workspace)))
+
 (define (workspace-close! workspace id)
   "Close the tab @var{id} and return the tab that becomes active.
 
@@ -487,7 +559,7 @@ A tab with children is refused, because closing a subtree and making it
 undoable is M2-08's job and v0 must not silently discard a branch.  The last tab
 is refused too: a workspace with no layout has nowhere to put a page.  When the
 closed tab was active, `workspace-close-survivor' picks the tab that takes over:
-the one before it in strip order, or the first one when it was first.  The
+the one before it in strip order, or the next one when it was first.  The
 revision moves either way."
   (require-workspace 'workspace-close! workspace)
   ;; The survivor rule asks the same close check, so a close that reaches the
@@ -515,15 +587,18 @@ reader can never mistake \"I looked at the strip\" for \"the strip changed\"."
 
 ;; One row of the strip.  It is a value, not text: the horizontal layout and the
 ;; tree layouts (M2-09) differ in how they draw a row, not in what a row is, and
-;; the host's chrome bar is handed rows rather than strings.
+;; the host's chrome bar is handed rows rather than strings.  The lifecycle is a
+;; symbol here and a lowercase string on the wire; the host draws it as a marker
+;; without ever choosing it.
 (define-record-type <strip-row>
-  (%make-strip-row tab-id title active? pinned? depth)
+  (%make-strip-row tab-id title active? pinned? depth lifecycle)
   strip-row?
   (tab-id strip-row-tab-id)
   (title strip-row-title)
   (active? strip-row-active?)
   (pinned? strip-row-pinned?)
-  (depth strip-row-depth))
+  (depth strip-row-depth)
+  (lifecycle strip-row-lifecycle))
 
 (define (workspace-strip workspace)
   "Return @var{workspace}'s horizontal strip as a list of rows, top to bottom.
@@ -539,7 +614,8 @@ the strip changes nothing and bumps no revision."
                             (tab-title tab)
                             (eqv? (tab-id tab) active)
                             (tab-pinned? tab)
-                            (workspace-tab-depth workspace tab)))
+                            (workspace-tab-depth workspace tab)
+                            (tab-lifecycle tab)))
          (ordered-tabs workspace))))
 
 (define (workspace-strip-revision workspace)

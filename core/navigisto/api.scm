@@ -91,6 +91,11 @@
 ;;          `tab-move', `tab-pin').  The workspace's mutators stay internal: a
 ;;          tab is created, closed, moved and pinned by a command, so a mode has
 ;;          no second way to change the tree that no command wrote.
+;;   M1-10  the tab lifecycle a mode reads (`tab-lifecycle' and
+;;          `strip-row-lifecycle') and `tab-unload', which releases a tab's views
+;;          without closing it.  The lifecycle writer stays internal for the same
+;;          reason the other workspace mutators do: a crash, an unload and a
+;;          resume are events the session records, not settings a mode changes.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  There are still no faces, no modes, no hooks and no prompt buffer,
@@ -214,6 +219,7 @@
                tab-previous
                tab-move
                tab-pin
+               tab-unload
                tab?
                tab-id
                tab-parent
@@ -222,6 +228,7 @@
                tab-title
                tab-load-state
                tab-pinned?
+               tab-lifecycle
                workspace?
                workspace-tab
                workspace-tab-count
@@ -237,6 +244,7 @@
                strip-row-active?
                strip-row-pinned?
                strip-row-depth
+               strip-row-lifecycle
                zoom
                switch-engine
                show-start-page

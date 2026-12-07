@@ -14,8 +14,8 @@
 //! - a page area, which composites the engine's frame of each view into the rectangle
 //!   the core placed it at (`view.show`) and marks the one that has the keyboard
 //!   (`view.focus`);
-//! - the horizontal tab strip ([`NativeChrome::tabs`]) above the page, drawn
-//!   from the core's `tab.strip` state;
+//! - the horizontal tab strip above the page, drawn from the core's `tab.strip`
+//!   state (the window assembly is [`NativeChrome::page_window`]);
 //! - the chrome bar ([`NativeChrome::bar`]) below the page, which draws the mode
 //!   line and the echo area from the same [`ChromeState`] the crate already had.
 //!
@@ -812,12 +812,6 @@ fn build(
     pages: Option<&Path>,
     outbox: Rc<Outbox>,
 ) -> Option<Built> {
-    let bar = NativeChrome::bar().ok()?;
-
-    let window = gtk::Window::new();
-    window.set_title(Some(WINDOW_TITLE));
-    window.set_resizable(false);
-
     let area = gtk::DrawingArea::new();
     area.set_size_request(PAGE_WIDTH, PAGE_HEIGHT);
     area.set_vexpand(true);
@@ -833,14 +827,10 @@ fn build(
         });
     }
 
-    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    // Top chrome, page, bottom chrome: the horizontal strip is above the page
-    // (Section 4.6's horizontal layout) and the mode line and echo area stay
-    // below it, where a person reading a page expects them.
-    column.append(bar.tabs());
-    column.append(&area);
-    column.append(bar.column());
-    window.set_child(Some(&column));
+    // Top chrome, page, bottom chrome: the bar owns the one window assembly, so
+    // the strip cannot drift below the page in one caller and stay above it in
+    // another.  The page is the one widget this window adds.
+    let (bar, window) = NativeChrome::page_window(&area).ok()?;
 
     connect_controllers(&window, &area, &panes, &outbox, closed, main_loop);
 

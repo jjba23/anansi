@@ -13,6 +13,7 @@
 //! name the same strip, and a snapshot never goes backwards -- through the public
 //! event door rather than a private setter.
 
+use navigisto_chrome::TabLifecycle;
 use navigisto_host::browser::Browser;
 use navigisto_ipc::{ErrorKind, EventDirection, EventName};
 use serde_json::{Value, json};
@@ -144,6 +145,35 @@ fn a_malformed_strip_is_refused_and_changes_nothing() {
     assert_eq!(browser.strip().revision(), 2);
     assert_eq!(browser.strip().rows().len(), 1);
     assert_eq!(browser.strip().rows()[0].title(), "Kept");
+}
+
+#[test]
+fn a_lifecycle_reaches_the_row_and_an_old_strip_defaults_to_live() {
+    let mut browser = host();
+    browser
+        .apply_event(
+            EventName::TabStrip,
+            &snapshot(
+                8,
+                json!([
+                    { "id": 1, "title": "Kept", "active": false, "pinned": false, "depth": 0, "lifecycle": "unloaded" },
+                    { "id": 2, "title": "Dead", "active": false, "pinned": false, "depth": 0, "lifecycle": "crashed" },
+                    { "id": 3, "title": "Old", "active": true, "pinned": false, "depth": 0 }
+                ]),
+            ),
+        )
+        .expect("the lifecycle field is the schema's");
+
+    assert_eq!(
+        browser.strip().rows()[0].lifecycle(),
+        TabLifecycle::Unloaded
+    );
+    assert_eq!(browser.strip().rows()[1].lifecycle(), TabLifecycle::Crashed);
+    assert_eq!(
+        browser.strip().rows()[2].lifecycle(),
+        TabLifecycle::Live,
+        "a row from a core built before the field is live, not unloaded"
+    );
 }
 
 #[test]

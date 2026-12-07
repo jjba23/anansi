@@ -71,6 +71,14 @@ name = "native"
 path = "tests/native.rs"
 harness = false
 
+# The tab strip's geometry needs GTK, and GTK needs the process's main thread.
+# The test owns its display choice: it re-runs under `xvfb-run` when no display
+# is set, and otherwise prints a named skip.  See `tests/tabs.rs`.
+[[test]]
+name = "tabs"
+path = "tests/tabs.rs"
+harness = false
+
 # The windowed proof: a private Xvfb, the real `navigisto-window` process, the pixels
 # it drew and the input lines it wrote.  The resize race, two-pane pointer movement,
 # a modifier-click whose release crosses panes, and wheel modifiers are proved where

@@ -79,7 +79,7 @@
 ;; owns the loop over the socket, the REPL socket and timers) and no prompt buffer
 ;; (M2-01 owns it; M1-02 added the capability).  Nothing here is on a timer and
 ;; nothing here reads input: a command runs when somebody calls it, and
-;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the six tab
+;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the seven tab
 ;; commands and the three layout commands are the ones that produce the message
 ;; sequences the milestones ask for.
 ;;
@@ -129,6 +129,7 @@
             session-echo
             clear-session-echo!
             session-buffer-for-view
+            session-view-tab-unloaded?
             apply-buffer-zoom!
             note-view-load!
             note-title!
@@ -149,6 +150,10 @@
             tab-previous
             tab-move
             tab-pin
+            tab-unload
+            session-default-idle-seconds
+            session-idle-seconds
+            session-idle-tick!
             note-new-tab-request!
             zoom
             switch-engine
@@ -200,6 +205,18 @@
 (define %view-hide
   "view.hide")
 
+;; Releasing a view's engine surface without losing its handle is how a tab is
+;; unloaded (M1-10).  The host keeps the view id, so the core's frame, panes and
+;; buffers can keep naming it, and `view.resume` rebuilds the surface under that
+;; same id when the tab comes back.  A manual unload and the automatic idle policy
+;; send the same pair; keeping the handle is what makes resume a navigation rather
+;; than a new view.
+(define %view-suspend
+  "view.suspend")
+
+(define %view-resume
+  "view.resume")
+
 ;; The strip is chrome the host draws; the core sends it only when a rendered row
 ;; changes, so a host that compares values can skip an unchanged redraw (M1-09).
 (define %tab-strip
@@ -235,7 +252,8 @@
 ;; would make every test's ids depend on the tests that ran before it.
 (define-record-type <session>
   (%make-session request close prompt send registry workspace history echo
-                 next-id stopping policy strip)
+                 next-id stopping policy strip idle-seconds clock stamps
+                 recent)
   %session?
   (request %session-request)
   (close %session-close)
@@ -267,7 +285,27 @@
   ;; Views whose current load the user asked to stop.  The engine ends such a
   ;; load with `failed' -- its word for a load that did not finish -- and that is
   ;; not a failure the error page should explain.
-  (stopping %session-stopping %set-session-stopping!))
+  (stopping %session-stopping %set-session-stopping!)
+  ;; The automatic unload policy (M1-10): how many seconds a hidden live tab may go
+  ;; unused before its views are suspended, or `#f' when the policy is off.  It is
+  ;; policy and not state, so the clock and the per-tab stamps below are the only
+  ;; mutable parts.
+  (idle-seconds %session-idle-seconds)
+  ;; The last moment the session's clock was read, in milliseconds, or `#f' before
+  ;; the first tick.  The first tick is a baseline: every tab starts with a stamp at
+  ;; that moment, so a session cannot unload its background tabs the instant a
+  ;; process starts merely because the clock's origin is far away.
+  (clock %session-clock %set-session-clock!)
+  ;; The last moment each tab was active, as `(id . milliseconds)` pairs.  It is
+  ;; session policy, not tab state: the tab's lifecycle says unloaded, while this
+  ;; says when the policy may make it so.  Kept as an alist because a workspace has
+  ;; tens of tabs and the list is read on a one-second tick, not a frame.
+  (stamps %session-idle-stamps %set-session-idle-stamps!)
+  ;; Tabs used since the previous tick, as ids.  A switch can happen between
+  ;; ticks, and this record has no clock to date it with; the next tick dates
+  ;; every entry at NOW.  That gives a tab left just before a tick a full interval
+  ;; from the moment the policy next ran, and makes back-and-forth switches safe.
+  (recent %session-recent-uses %set-session-recent-uses!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -290,8 +328,18 @@
 
 ;; ====== Building one ======
 
+(define (session-default-idle-seconds)
+  "Return the tab idle interval a session uses when its caller names none.
+
+The answer is 1800 seconds (half an hour), a whole number so that `make-session'
+can validate it like any other interval.  It is a procedure rather than a second
+constant so that the command line and the session cannot drift apart: both ask
+this one place."
+  1800)
+
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
-                       (engine %engine) (open-new-tab-policy 'child))
+                       (engine %engine) (open-new-tab-policy 'child)
+                       (idle-seconds (session-default-idle-seconds)))
   "Return a session, with the commands of the core registered in it.
 
 @var{request} is the procedure the session asks the host through: it is called
@@ -359,6 +407,12 @@ is reachable through `session-workspace' and the policy through
     (refuse-session 'make-session
                     "the session's open-new-tab-policy is child, sibling or window, not ~s"
                     open-new-tab-policy))
+  (unless (or (not idle-seconds)
+            (and (integer? idle-seconds) (>= idle-seconds 0)))
+    (refuse-session 'make-session
+                    (string-append "the session's idle-seconds is a whole number of "
+                                   "seconds, or #f to keep every tab live, not ~s")
+                    idle-seconds))
   (let* ((buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
                               #:engine engine))
@@ -366,7 +420,8 @@ is reachable through `session-workspace' and the policy through
          (session (%make-session request close prompt send
                                  (make-command-registry)
                                  (make-workspace #:frame frame)
-                                 (make-history) '() 2 '() open-new-tab-policy '())))
+                                 (make-history) '() 2 '() open-new-tab-policy '()
+                                 idle-seconds #f '() '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     session))
@@ -435,6 +490,10 @@ is reachable through `session-workspace' and the policy through
     (define-command registry 'tab-pin '()
                     "Pin or unpin the active tab."
                     tab-pin
+                    #:interactive '())
+    (define-command registry 'tab-unload '()
+                    "Release the active tab's views, keeping its page and layout."
+                    tab-unload
                     #:interactive '())
     (define-command registry 'zoom '(factor)
                     "Zoom the focused page, where 1.0 is the page's own size."
@@ -524,6 +583,15 @@ session has one window, and opening a second is not a tab).  It applies to a
 `view.new-tab-request' from the engine and to the `tab-new' command; a settings
 file sets it at M3-04."
   (%session-open-new-tab-policy session))
+
+(define (session-idle-seconds session)
+  "Return how long a hidden live tab may go unused before it is unloaded.
+
+The answer is a whole number of seconds, or @code{#f} when the automatic policy is
+off.  It is the interval `session-idle-tick!' measures against; the tick itself is
+the event loop's, because the core has no timer of its own outside the loop that
+waits on the host."
+  (%session-idle-seconds session))
 
 (define (session-history session)
   "Return the visit tree @var{session} records its navigations in.
@@ -700,9 +768,9 @@ both \"no spec\".
 (define (require-send session kind procedure event)
   (or (%session-send session)
     (refuse kind procedure
-            (string-append "~a has to tell the host where the views go with ~a, "
-                           "and this core has no way to send events: pass "
-                           "#:send to make-session")
+            (string-append "~a has to tell the host to place, hide or release "
+                           "views and send ~a, and this core has no way to send "
+                           "events: pass #:send to make-session")
             procedure
             event)))
 
@@ -831,6 +899,18 @@ both \"no spec\".
   (let ((window (window-for-view session view)))
     (and window (window-buffer window))))
 
+(define (session-view-tab-unloaded? session view)
+  "Answer whether VIEW belongs to a tab whose engine surfaces were released.
+
+A suspended view cannot produce a fresh report: the host destroyed its engine, so
+any event naming it was queued before the suspend.  The event loop asks this
+before it writes a URL, title or load state, so a late report cannot silently
+change the page a later resume would bring back."
+  (let ((window (window-for-view session view)))
+    (and window
+      (let ((tab (tab-for-window session window)))
+        (and tab (eq? (tab-lifecycle tab) 'unloaded))))))
+
 ;; Every view showing BUFFER, in frame order.  A page belongs to its buffer, so
 ;; an operation that changes the page -- zoom, showing an error page, retrying
 ;; one -- applies to all of them instead of only the pane that happened to have
@@ -945,6 +1025,19 @@ that lost the race with a destroy -- and @code{#f} is the honest answer."
   (find (lambda (window) (equal? (window-view window) view))
         (workspace-windows session)))
 
+;; Run a page's navigation, and if the host refuses it, publish the state that is
+;; already written before re-raising.  A command may set the page marker and title
+;; before it can navigate (the crash page must be marked even when the host refuses
+;; the document), so the lifecycle and strip cannot wait for a navigation that
+;; never happened.  On success the caller publishes once itself.
+(define (navigate-page-views! session buffer thunk)
+  (catch #t
+         thunk
+         (lambda (key . arguments)
+           (refresh-buffer-tab-lifecycle! session buffer)
+           (touch-buffer-tab! session buffer)
+           (apply throw key arguments))))
+
 (define (show-start-page session)
   "Show the start page in the focused window and return its buffer.
 
@@ -976,8 +1069,11 @@ A core with no @code{#:send} refuses before it creates a view, the same way
                    'show-start-page
                    window
                    (window-focus? window))
-    (navigate-buffer! session buffer page-url)
+    (navigate-page-views!
+     session buffer
+     (lambda () (navigate-buffer! session buffer page-url)))
     (note-visit! session buffer (buffer-url buffer))
+    (refresh-buffer-tab-lifecycle! session buffer)
     (touch-buffer-tab! session buffer)
     buffer))
 
@@ -993,28 +1089,41 @@ line printed on the same event says what happened rather than the old page's
 name, and every pane of that buffer is navigated so a split cannot keep showing
 the page that failed.
 
-@code{#f} is answered when there is no buffer for the view, when the view has
-already gone, or when the buffer is already showing the error page: a second
-failure page would replace the first one's reason with a failure to display it.
-A load event about the error page itself must not start that loop."
+@code{#f} is answered when there is no buffer for the view, when the tab has
+been unloaded (its engine surfaces were deliberately released, so a late report
+is about a document nobody can be showing), when the buffer is already showing
+the error page, or when it is showing the crash page: a second failure page would
+replace the first one's
+reason with a failure to display it, and a late load failure after a crash is a
+report about the dead document, not a new page.  A load event about the error
+page itself must not start that loop."
   (let* ((window (window-for-view session view))
-         (buffer (and window (window-buffer window))))
-    (and buffer
-      (not (eq? (buffer-page buffer) 'error))
+         (buffer (and window (window-buffer window)))
+         (tab (and window (tab-for-window session window))))
+    (and buffer tab
+      (not (eq? (tab-lifecycle tab) 'unloaded))
+      ;; A crash page is the explanation of a dead renderer and stays until
+      ;; restart; a failed load after it is a report about that dead document,
+      ;; not a new page.  An error page is equally sticky against a second one.
+      (not (memq (buffer-page buffer) '(error crash)))
       (string? url)
       (> (string-length url) 0)
       (let ((page-url (error-page-url url reason)))
         (set-buffer-page! buffer 'error page-url)
         (set-buffer-title! buffer "Page could not be loaded")
-        (touch-buffer-tab! session buffer)
         ;; The error document may be loading, but the thing the buffer stands for
         ;; is the address that failed.  A mode line that said `started' would
         ;; claim a retry nobody asked for, and the window would have no honest
         ;; state to show until the explanation itself finished.
         (set-buffer-load-state! buffer 'failed)
-        (for-each (lambda (pane-view)
-                    (navigate-view! session buffer pane-view page-url))
-                  (views-showing session buffer))
+        (navigate-page-views!
+         session buffer
+         (lambda ()
+           (for-each (lambda (pane-view)
+                       (navigate-view! session buffer pane-view page-url))
+                     (views-showing session buffer))))
+        (refresh-buffer-tab-lifecycle! session buffer)
+        (touch-buffer-tab! session buffer)
         buffer))))
 
 ;; Show the crash page in every pane of the buffer that VIEW belongs to.
@@ -1036,11 +1145,15 @@ becomes the buffer's at once, so the mode line says what happened rather than th
 dead page's name, and the load state stays @code{failed} -- the page never
 finished, and the explanation is not a new navigation.
 
-@code{#f} is answered when there is no buffer for the view, when the buffer has
-no address to name, or when it is already showing the crash page."
+@code{#f} is answered when there is no buffer for the view, when the tab has
+been unloaded (a suspended view cannot report a renderer that no longer exists),
+when the buffer has no address to name, or when it is already showing the crash
+page."
   (let* ((window (window-for-view session view))
-         (buffer (and window (window-buffer window))))
-    (and buffer
+         (buffer (and window (window-buffer window)))
+         (tab (and window (tab-for-window session window))))
+    (and buffer tab
+      (not (eq? (tab-lifecycle tab) 'unloaded))
       (not (eq? (buffer-page buffer) 'crash))
       (let ((url (buffer-url buffer)))
         (and (string? url)
@@ -1048,11 +1161,15 @@ no address to name, or when it is already showing the crash page."
           (let ((page-url (crash-page-url url reason)))
             (set-buffer-page! buffer 'crash page-url)
             (set-buffer-title! buffer "Renderer crashed")
-            (touch-buffer-tab! session buffer)
             (set-buffer-load-state! buffer 'failed)
-            (for-each (lambda (pane-view)
-                        (navigate-view! session buffer pane-view page-url))
-                      (views-showing session buffer))
+            (navigate-page-views!
+             session buffer
+             (lambda ()
+               (for-each (lambda (pane-view)
+                           (navigate-view! session buffer pane-view page-url))
+                         (views-showing session buffer))))
+            (refresh-buffer-tab-lifecycle! session buffer)
+            (touch-buffer-tab! session buffer)
             buffer))))))
 
 ;; ====== Opening a URL ======
@@ -1122,6 +1239,10 @@ is a request that bought nothing."
     (set-buffer-url! buffer url)
     (set-buffer-title! buffer #f)
     (note-visit! session buffer url)
+    ;; A URL opened in the active tab may replace a crash page, so the tab's
+    ;; lifecycle is derived from the pages its panes now show.
+    (let ((tab (workspace-active-tab (%session-workspace session))))
+      (refresh-tab-lifecycle! session tab))
     (touch-buffer-tab! session buffer)
     buffer))
 
@@ -1178,11 +1299,7 @@ says so rather than creating one without placing it.  The buffer is returned, as
         (cond
           [(eq? (buffer-page buffer) 'crash) (recover-buffer! session buffer)]
           [(eq? (buffer-page buffer) 'error)
-           (let ((retired (buffer-page-url buffer)))
-             (set-buffer-page! buffer #f #f)
-             (set-buffer-title! buffer #f)
-             (navigate-buffer! session buffer url)
-             (set-buffer-retired-page! buffer retired))]
+           (retry-internal-page! session buffer #f url)]
           [else (reload-buffer! session buffer)])
         buffer))))
 
@@ -1232,32 +1349,65 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
                         "window has no view")))
       (recover-buffer! session buffer))))
 
-;; Load the page BUFFER was on before its renderer ended.  The crash page is an
-;; internal document, so the buffer's readable address is still the place that
-;; crashed; the start page is the one whose address is not a document an engine
-;; can load, and its document is built again instead.  The buffer's id,
-;; variables and visit cursor are not touched, because recovery is the same visit
-;; and not a new one.  The crash document's URL is kept as the buffer's retired
-;; page: a load or URL report from it after this navigation belongs to a document
-;; nobody is seeing, and must not undo the recovery.
-(define (recover-buffer! session buffer)
-  (let* ((url (buffer-url buffer))
-         (retired (buffer-page-url buffer))
-         (start? (equal? url (start-page-address)))
-         (page-url (if start? (start-page-url) url)))
-    ;; The start page is the internal page whose address is not a document an
-    ;; engine can load; a future internal page with the same shape must extend
-    ;; this, or a crash on it would be recovered by navigating an unloadable name.
-    (if start?
-      (set-buffer-page! buffer 'start page-url)
-      (set-buffer-page! buffer #f #f))
-    (set-buffer-title! buffer #f)
-    (navigate-buffer! session buffer page-url)
-    (set-buffer-retired-page! buffer retired)
-    ;; The row's title fell back to the address and the load state moved: the
-    ;; strip must redraw even though the URL did not change.
+;; Load the page BUFFER was on before an internal document -- the crash page or
+;; the error page -- was put in front of it.  The readable address is still the
+;; place the person asked for; the start page is the one whose address is not a
+;; document an engine can load, and its document is built again instead.  The
+;; buffer's id, variables and visit cursor are not touched, because recovery is
+;; the same visit and not a new one.  The internal document's URL is kept as the
+;; buffer's retired page: a load or URL report from it after this navigation
+;; belongs to a document nobody is seeing, and must not undo the recovery.
+;;
+;; The page marker and title are part of the retry's transaction.  Clearing them
+;; before a navigation the host then refuses would leave the buffer claiming an
+;; ordinary page while the crash page is still on screen and `restart' refuses to
+;; run; the snapshot is restored on refusal, and panes the failed loop already
+;; reached are navigated back to the internal document, best effort.  A failure
+;; after the navigation succeeds (publishing the strip, say) is not undone: the
+;; page is committed and the caller sees the transport failure.
+(define (retry-internal-page! session buffer page page-url)
+  (let ((previous-page (buffer-page buffer))
+        (previous-page-url (buffer-page-url buffer))
+        (previous-title (buffer-title buffer))
+        (previous-retired (buffer-retired-page buffer))
+        (previous-load-state (buffer-load-state buffer))
+        (retired (buffer-page-url buffer)))
+    (catch #t
+           (lambda ()
+             (if page
+               (set-buffer-page! buffer page page-url)
+               (set-buffer-page! buffer #f #f))
+             (set-buffer-title! buffer #f)
+             (navigate-buffer! session buffer page-url)
+             (set-buffer-retired-page! buffer retired))
+           (lambda (key . arguments)
+             (set-buffer-page! buffer previous-page previous-page-url)
+             (set-buffer-title! buffer previous-title)
+             (set-buffer-retired-page! buffer previous-retired)
+             (set-buffer-load-state! buffer previous-load-state)
+             (when previous-page-url
+               (for-each
+                (lambda (view)
+                  (catch #t
+                         (lambda ()
+                           (navigate-view! session buffer view previous-page-url))
+                         (lambda ignored #f)))
+                (views-showing session buffer)))
+             (apply throw key arguments)))
+    ;; The retry leaves the internal page; the tab's lifecycle follows the pages
+    ;; its panes show.  The row's title fell back to the address and the load
+    ;; state moved too, so the strip must redraw even though the URL did not
+    ;; change.
+    (refresh-buffer-tab-lifecycle! session buffer)
     (touch-buffer-tab! session buffer)
     buffer))
+
+;; Load the page the crash page was covering.
+(define (recover-buffer! session buffer)
+  (let* ((url (buffer-url buffer))
+         (start? (equal? url (start-page-address)))
+         (page-url (if start? (start-page-url) url)))
+    (retry-internal-page! session buffer (and start? 'start) page-url)))
 
 ;; ====== Walking the visit tree (M1-08) ======
 
@@ -1297,6 +1447,9 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
              (set-buffer-visit-cursor! buffer previous-cursor)
              (apply throw key arguments)))
     (set-buffer-visit-cursor! buffer (history-node-id node))
+    ;; Walking to an ordinary visit leaves a crash page behind.  The page marker
+    ;; is the source of truth for the lifecycle, not the tab's previous state.
+    (refresh-buffer-tab-lifecycle! session buffer)
     (touch-buffer-tab! session buffer)))
 
 (define (back session)
@@ -1776,7 +1929,8 @@ the transport failure it is and ends the session."
         (cons "title" (strip-row-title row))
         (cons "active" (strip-row-active? row))
         (cons "pinned" (strip-row-pinned? row))
-        (cons "depth" (strip-row-depth row))))
+        (cons "depth" (strip-row-depth row))
+        (cons "lifecycle" (symbol->string (strip-row-lifecycle row)))))
 
 ;; Send the strip when a row differs from the last snapshot sent, and answer the
 ;; session.  This is what makes "the strip redraws only on a state change" true
@@ -1845,9 +1999,210 @@ the transport failure it is and ends the session."
   (let ((window (window-for-view session view)))
     (and window (tab-for-window session window))))
 
+;; Set TAB's lifecycle without publishing.  The caller either touches the buffer
+;; row or publishes once after its own mutation, so a crash that also changes the
+;; title sends one strip snapshot rather than two.
+(define (set-tab-lifecycle! session tab lifecycle)
+  (workspace-set-lifecycle! (%session-workspace session)
+                            (tab-id tab)
+                            lifecycle)
+  tab)
+
+;; The lifecycle a tab's pages imply, without considering unload: a tab with a
+;; crash page in any pane is crashed, and every other tab with views is live.
+;; Unloading is a separate transition because its views are gone on purpose and
+;; no buffer page can say so.
+(define (tab-page-lifecycle tab)
+  (if (find (lambda (window)
+              (let ((buffer (window-buffer window)))
+                (and buffer (eq? (buffer-page buffer) 'crash))))
+            (frame-windows (tab-frame tab)))
+    'crashed
+    'live))
+
+;; Bring a tab's lifecycle back in line with the pages it shows.  Navigation can
+;; leave a crash page (back, forward, an ordinary URL) or arrive at one, so the
+;; state is derived after the navigation rather than assumed by each caller.
+(define (refresh-tab-lifecycle! session tab)
+  (set-tab-lifecycle! session tab (tab-page-lifecycle tab))
+  tab)
+
+;; The same refresh for the tab showing BUFFER, or #f when no tab shows it.
+(define (refresh-buffer-tab-lifecycle! session buffer)
+  (let ((tab (workspace-tab-of-buffer (%session-workspace session) buffer)))
+    (when tab (refresh-tab-lifecycle! session tab))
+    tab))
+
 ;; Every view of TAB, including panes that have not been given one yet (skipped).
 (define (views-of-tab tab)
   (filter-map window-view (frame-windows (tab-frame tab))))
+
+;; Remember that TAB was used.  The session deliberately reads no clock outside
+;; the event loop, so this records the id and the next tick dates it: a tab
+;; activated and left between two ticks is still stamped at the tick that sees it,
+;; not at the stale clock the switch happened beside.  Before the first tick there
+;; is no stamp; the first tick establishes the baseline for every tab, which is
+;; what keeps a session from unloading every background tab at startup.
+(define (note-tab-used! session tab)
+  (let ((id (tab-id tab)))
+    (%set-session-recent-uses!
+     session
+     (cons id (delv id (%session-recent-uses session)))))
+  tab)
+
+;; Drop a closed tab's idle stamp.  The workspace owns the tab forest and this
+;; record owns the clock, so the close path is where the two meet: without this,
+;; every tab ever closed would leave a pair that the idle tick keeps scanning.
+(define (forget-tab-idle! session tab)
+  (let ((id (tab-id tab)))
+    (%set-session-idle-stamps!
+     session
+     (filter (lambda (stamp) (not (eqv? (car stamp) id)))
+             (%session-idle-stamps session)))
+    (%set-session-recent-uses! session (delv id (%session-recent-uses session))))
+  tab)
+
+;; Send EVENT for each VIEW, continuing after a refusal so one broken handle
+;; cannot leave the rest of a split live.  The first failure is returned as a
+;; `(key . arguments)' pair for the caller to re-raise once it has finished, which
+;; is the same post-commit cleanup rule `release-views-after-commit!' follows.
+(define (notify-views! session procedure event views)
+  (let ((failure #f))
+    (for-each
+     (lambda (view)
+       (catch #t
+              (lambda ()
+                (send-event! session 'command-error procedure event
+                             (list (cons "event" event)
+                                   (cons "view" view))))
+              (lambda (key . arguments)
+                (unless failure
+                  (set! failure (cons key arguments))))))
+     views)
+    failure))
+
+;; Release every VIEW's engine surface after an unload has committed, then
+;; publish the strip.  The handles stay in the panes: the core's frame and buffers
+;; still name them, and the host rebuilds them under the same ids on resume.  A
+;; suspend refusal is not rolled back -- the unload already happened -- and the
+;; remaining views are still released before the first failure is re-raised.
+(define (suspend-views-after-commit! session views)
+  (let ((failure (notify-views! session 'tab-unload %view-suspend views)))
+    (catch #t
+           (lambda () (publish-strip! session))
+           (lambda (key . arguments)
+             (unless failure
+               (set! failure (cons key arguments)))))
+    (when failure
+      (apply throw (car failure) (cdr failure)))
+    (values)))
+
+;; Rebuild one suspended VIEW under the handle it already has.  A resume is an
+;; event because it changes the host's surface and has no answer; the navigation
+;; that puts the page back is the separate `view.command' the caller sends once
+;; every pane is resumed.
+(define (resume-view! session view)
+  (send-event! session 'command-error 'tab-switch %view-resume
+               (list (cons "event" %view-resume)
+                     (cons "view" view))))
+
+;; The automatic unload policy (M1-10).  NOW is milliseconds from a non-decreasing
+;; clock; the caller supplies it, so the policy cannot read a clock of its own and
+;; a test can decide every moment.  A non-decreasing clock is the contract, not a
+;; promise about the operating system's wall clock, and the event loop is the one
+;; place that asks the operating system.  The first tick
+;; records NOW for every tab and unloads nothing.  Later ticks suspend the views of
+;; every live, unpinned, non-active tab whose last use is at least IDLE-SECONDS
+;; old.  A crashed tab is left alone: its crash page is a state the user can
+;; recover from, and unloading it would trade that state for a bare strip row.
+;;
+;; All eligible tabs are unloaded in one tick and the strip is published once, so
+;; the policy is one redraw no matter how many tabs crossed the threshold together.
+;; A host refusal is reported after every tab was attempted and the strip was
+;; published; the session's own state has already committed, as it has for a manual
+;; unload.  The answer is the tabs this tick unloaded, in strip order.
+(define (session-idle-tick! session now)
+  "Apply @var{session}'s idle unload policy at @var{now} and return the unloaded tabs.
+
+@var{now} is milliseconds from any non-decreasing origin.  The first tick is a
+baseline and unloads nothing.  A tab is eligible when it is not active, not
+pinned, live, still has views, and has not been used for
+@code{(session-idle-seconds session)} seconds.  The active tab is stamped as used
+on every tick, and a tab left since the previous tick is stamped then, so a page
+read for an hour before a switch still gets a full interval after it.  A disabled
+policy answers @code{'()} and reads nothing."
+  (unless (and (integer? now) (>= now 0))
+    (refuse-session 'session-idle-tick!
+                    "the idle clock is a whole number of milliseconds, not ~s"
+                    now))
+  (let ((idle-seconds (%session-idle-seconds session)))
+    (if idle-seconds
+      (let ((previous (%session-clock session)))
+        (%set-session-clock! session now)
+        (if previous
+          (let* ((workspace (%session-workspace session))
+                 (active (workspace-active-tab workspace))
+                 (stamps (%session-idle-stamps session))
+                 (threshold (* 1000 idle-seconds))
+                 ;; A tab with no stamp is one this session started tracking late;
+                 ;; start its clock now rather than treating a missing stamp as
+                 ;; infinite idleness.
+                 (missing (filter (lambda (tab)
+                                    (not (assoc-ref stamps (tab-id tab))))
+                                  (workspace-tabs workspace))))
+            (when (pair? missing)
+              (set! stamps
+                    (append (map (lambda (tab) (cons (tab-id tab) now)) missing)
+                            stamps))
+              (%set-session-idle-stamps! session stamps))
+            ;; The active tab is in use for the whole interval it stays active,
+            ;; and every tab a command touched since the previous tick was used
+            ;; then.  Both are dated NOW here, the one place the clock is read.
+            (let ((active-id (tab-id active)))
+              (for-each
+               (lambda (id)
+                 (when (workspace-tab workspace id)
+                   (set! stamps
+                         (cons (cons id now)
+                               (filter (lambda (stamp)
+                                         (not (eqv? (car stamp) id)))
+                                       stamps)))))
+               (cons active-id (%session-recent-uses session)))
+              (%set-session-recent-uses! session '())
+              (%set-session-idle-stamps! session stamps))
+            (let ((eligible
+                   (filter
+                    (lambda (tab)
+                      (and (not (eqv? (tab-id tab) (tab-id active)))
+                        (not (tab-pinned? tab))
+                        (eq? (tab-lifecycle tab) 'live)
+                        (pair? (views-of-tab tab))
+                        (let ((stamp (assoc-ref stamps (tab-id tab))))
+                          (and stamp (>= (- now stamp) threshold)))))
+                    (workspace-tabs workspace))))
+              (when (pair? eligible)
+                (let ((views (append-map views-of-tab eligible)))
+                  (for-each (lambda (tab)
+                              (set-tab-lifecycle! session tab 'unloaded))
+                            eligible)
+                  (let ((failure (notify-views! session 'tab-unload
+                                                %view-suspend views)))
+                    (catch #t
+                           (lambda () (publish-strip! session))
+                           (lambda (key . arguments)
+                             (unless failure
+                               (set! failure (cons key arguments)))))
+                    (when failure
+                      (apply throw (car failure) (cdr failure))))))
+              eligible))
+          (begin
+            (%set-session-idle-stamps!
+             session
+             (map (lambda (tab) (cons (tab-id tab) now))
+                  (workspace-tabs (%session-workspace session))))
+            (%set-session-recent-uses! session '())
+            '())))
+      '())))
 
 ;; Tell the host that every view of TAB is no longer in the window.  The views
 ;; and their engines stay alive; a later `view.show' brings them back.
@@ -1877,12 +2232,116 @@ the transport failure it is and ends the session."
               windows))
   tab)
 
+;; Rebuild every view of an unloaded TAB and put its page back in the host.
+;;
+;; The tab keeps its frame, split tree, windows, buffers, URLs, visits and
+;; variables while it is unloaded; its view handles stay too, because `tab-unload`
+;; suspends the surface rather than forgetting the id.  This is the other half:
+;; `view.resume` for each pane, a show and a focus for each, and a navigation back
+;; to the document the buffer was on -- the page's data URL for an internal page,
+;; its readable URL otherwise.  The buffer's title is deliberately kept until the
+;; engine reports one, because activation is the same visit and not a new one.
+;;
+;; A pane with no handle -- a session restored from an older shape, or one whose
+;; failed resume left a pane empty -- mints a fresh view, and only those fresh
+;; views are destroyed if the resume fails.  The handles already resumed are
+;; suspended again in the failure handler: they are the tab's own handles, and a
+;; later activation resumes them idempotently.  The buffer load and retired state are
+;; saved once per buffer and restored on any failure before the lifecycle commits,
+;; so a failed activation cannot leave a tab that is still unloaded claiming a load
+;; it no longer runs.  The caller's rollback then puts the old tab back on screen.
+(define (resume-tab! session tab)
+  "Rebuild @var{tab}'s views, place them, navigate their buffers and set its state."
+  (let ((created '())
+        (saved-buffers '())
+        (committed? #f))
+    (catch #t
+           (lambda ()
+             ;; A split can show the same buffer twice, but its load and retired
+             ;; page are one state; save it once before any pane navigates.
+             (for-each
+              (lambda (window)
+                (let ((buffer (window-buffer window)))
+                  (when (and buffer
+                          (not (memq buffer (map car saved-buffers))))
+                    (set! saved-buffers
+                          (cons (list buffer
+                                      (buffer-retired-page buffer)
+                                      (buffer-load-state buffer))
+                                saved-buffers)))))
+              (frame-windows (tab-frame tab)))
+             ;; Resume in frame order, so a transcript reads in pane order.  A
+             ;; pane with a handle resumes it; a pane without one asks the host for
+             ;; a new view, which is the only case a handle is minted.
+             (for-each
+              (lambda (window)
+                (let ((buffer (window-buffer window)))
+                  (when buffer
+                    (if (window-view window)
+                      (resume-view! session (window-view window))
+                      (let ((view (create-view! session 'tab-switch buffer
+                                                (buffer-engine buffer))))
+                        (set-window-view! window view)
+                        (set! created (cons view created)))))))
+              (frame-windows (tab-frame tab)))
+             (for-each
+              (lambda (window)
+                (let* ((view (window-view window))
+                       (buffer (window-buffer window))
+                       (address (and buffer (buffer-address buffer))))
+                  (when buffer
+                    (show-window! session 'command-error 'tab-switch window)
+                    (focus-window! session 'command-error 'tab-switch window
+                                   (window-focus? window))
+                    (when address
+                      (set-buffer-retired-page! buffer #f)
+                      (navigate-view! session buffer view address)
+                      (if (memq (buffer-page buffer) '(error crash))
+                        (set-buffer-load-state! buffer 'failed)
+                        (set-buffer-load-state! buffer 'started))))))
+              (frame-windows (tab-frame tab)))
+             ;; The restored buffers may still be on a crash page; a resumed
+             ;; unloaded tab is not live just because its views exist again.
+             (refresh-tab-lifecycle! session tab)
+             (set! committed? #t))
+           (lambda (key . arguments)
+             (unless committed?
+               ;; Only the views this call minted are this call's to destroy.  The
+               ;; tab's own handles were not replaced, and destroying them would
+               ;; turn a failed resume into a lost tab.
+               (destroy-views-quietly! session created)
+               ;; The handles that were resumed before the refusal are still
+               ;; suspended views' handles: release their surfaces again, or a
+               ;; failed activation would leave an unloaded tab holding every
+               ;; engine it had.  Suspending one that never got resumed is the
+               ;; host's no-op, so the whole set is safe to name.
+               (notify-views!
+                session 'tab-switch %view-suspend
+                (append-map
+                 (lambda (window)
+                   (let ((view (window-view window)))
+                     (if (and view (not (memq view created)))
+                       (list view)
+                       '())))
+                 (frame-windows (tab-frame tab))))
+               ;; Navigation writes the buffer's load state and retired page as
+               ;; it goes.  A failure on a later pane must not leave a tab that
+               ;; is still unloaded claiming a load it no longer runs.
+               (for-each (lambda (entry)
+                           (set-buffer-retired-page! (car entry) (cadr entry))
+                           (set-buffer-load-state! (car entry) (caddr entry)))
+                         saved-buffers))
+             (apply throw key arguments)))
+    tab))
+
 ;; Make TAB the active tab and tell the host, or answer it unchanged when it is
 ;; already active.  A switch destroys nothing: the tab being left keeps its
 ;; frame, panes, views, buffers and scroll anchors, and the host is told to hide
 ;; its views and to show the new tab's.  The new tab's frame takes the size the
 ;; frame just left had, so a window resized while this tab was hidden does not
-;; show stale rectangles.
+;; show stale rectangles.  An unloaded tab is resumed before it is shown: its
+;; stored page comes back on new views, which is what makes `tab-unload' a memory
+;; policy rather than a close.
 (define* (activate-tab! session tab #:key (command 'tab-switch) (publish? #t))
   (let* ((workspace (%session-workspace session))
          (old (workspace-active-tab workspace)))
@@ -1896,13 +2355,20 @@ the transport failure it is and ends the session."
       (let ((size (frame-size (tab-frame old))))
         (set-frame-size! (tab-frame tab) (car size) (cdr size)))
       (workspace-activate! workspace (tab-id tab))
+      ;; Leaving a tab is a use of it: otherwise a page read for an hour before
+      ;; a switch would carry its last activation stamp and be evicted on the
+      ;; first tick after the user looked away.
+      (note-tab-used! session old)
+      (note-tab-used! session tab)
       (catch #t
              (lambda ()
                (hide-tab! session old)
                (when (window-view (frame-focus (tab-frame old)))
                  (focus-window! session 'command-error command
                                 (frame-focus (tab-frame old)) #f))
-               (show-tab! session tab)
+               (if (eq? (tab-lifecycle tab) 'unloaded)
+                 (resume-tab! session tab)
+                 (show-tab! session tab))
                ;; Publication belongs inside the rollback: a host that takes the
                ;; switch but refuses the strip must not leave the old page
                ;; hidden.  With `publish? #f` the caller publishes once its own
@@ -1984,6 +2450,9 @@ the transport failure it is and ends the session."
                  (set-buffer-title! buffer #f)
                  (note-visit! session buffer url)
                  (workspace-touch! workspace)
+                 ;; A background tab has not been activated, but it is new and
+                 ;; the user asked for it; its idle clock starts now either way.
+                 (note-tab-used! session tab)
                  (if foreground?
                    (activate-tab! session tab #:command command)
                    (publish-strip! session))
@@ -1999,6 +2468,7 @@ the transport failure it is and ends the session."
                                (list (cons "view" view))))
                         (lambda (ignored . ignored-arguments) #f))
                  (workspace-close! workspace (tab-id tab))
+                 (forget-tab-idle! session tab)
                  (catch #t
                         (lambda () (publish-strip! session))
                         (lambda (ignored . ignored-arguments) #f))
@@ -2014,6 +2484,33 @@ the new tab a child of the active one, @code{sibling} puts it beside it, and
 and the tab it left keeps its split tree, its views and their scroll anchors,
 which is what a tab switch must never destroy.  The tab is returned."
   (open-new-tab! session (workspace-active-tab (%session-workspace session)) url))
+
+;; Destroy the views of a tab whose close or unload has already committed, then
+;; publish the strip.  Cleanup is not rolled back: every view is destroyed even
+;; when one destroy is refused, and the strip is published after the host has been
+;; told to forget them.  The first refusal is re-raised after the rest is done, so
+;; a partial host failure is reported without leaving views open or the strip
+;; stale.
+(define (release-views-after-commit! session views)
+  (let ((cleanup-failure #f))
+    (for-each (lambda (view)
+                (catch #t
+                       (lambda ()
+                         (ask session %view-destroy
+                              (list (cons "view" view))))
+                       (lambda (key . arguments)
+                         (unless cleanup-failure
+                           (set! cleanup-failure
+                                 (cons key arguments))))))
+              views)
+    (catch #t
+           (lambda () (publish-strip! session))
+           (lambda (key . arguments)
+             (unless cleanup-failure
+               (set! cleanup-failure (cons key arguments)))))
+    (when cleanup-failure
+      (apply throw (car cleanup-failure) (cdr cleanup-failure)))
+    (values)))
 
 (define (tab-close session)
   "Close the active tab and return the tab that becomes active.
@@ -2053,31 +2550,10 @@ Closing is a command, and a prefix argument (the subtree form) is M2-08's."
                             (lambda ()
                               (workspace-close! workspace (tab-id tab))))))
                (vector-set! closed? 0 #t)
-               ;; The close is committed when this block runs, so cleanup is not
-               ;; rolled back: every view is destroyed even if one destroy is
-               ;; refused, and the strip is published after the host has been
-               ;; told to forget the views.  A cleanup refusal is reported by
-               ;; re-raising it, but it never leaves the rest of the views open.
-               (let ((cleanup-failure #f))
-                 (for-each (lambda (view)
-                             (catch #t
-                                    (lambda ()
-                                      (ask session %view-destroy
-                                           (list (cons "view" view))))
-                                    (lambda (key . arguments)
-                                      (unless cleanup-failure
-                                        (set! cleanup-failure
-                                              (cons key arguments))))))
-                           views)
-                 (catch #t
-                        (lambda () (publish-strip! session))
-                        (lambda (key . arguments)
-                          (unless cleanup-failure
-                            (set! cleanup-failure (cons key arguments)))))
-                 (when cleanup-failure
-                   (apply throw (car cleanup-failure)
-                          (cdr cleanup-failure)))
-                 result)))
+               ;; The close is committed: cleanup cannot be rolled back.
+               (forget-tab-idle! session tab)
+               (release-views-after-commit! session views)
+               result))
            (lambda (key . arguments)
              ;; Activation failure already restored the old tab.  A failure
              ;; after the switch but before the close (the workspace mutation
@@ -2146,6 +2622,66 @@ would rewrite where the page came from."
                                          (%session-workspace session))))))))
     (publish-strip! session)
     tab))
+
+(define (tab-unload session)
+  "Unload the active tab, releasing its engine views and returning the tab.
+
+This is the @code{tab-unload} command (M1-10).  The tab is not closed: its frame,
+split tree, windows, buffers, URLs, visit cursors and variables stay in the
+workspace, and its views stay named by the panes.  What goes is each view's
+engine surface: the core sends @code{view.suspend}, the host destroys the engine
+browser and backend attachment but keeps the handle, and the tab is marked
+@code{unloaded}.  The survivor rule is the close rule without close's parent
+refusal: the tab before it in strip order becomes active, and the next tab takes
+over when the unloaded tab was first.  Activation then sends @code{view.resume}
+for each existing handle and navigates it to @code{buffer-address}, so an unloaded
+ordinary page comes back at the same URL under the same view and an internal page
+comes back as the same crash, error or start document.  Each window keeps its
+scroll anchor in the core; the rebuilt engine starts at its default until the
+protocol has a scroll command, and the kept anchor is what a later restore can
+use.
+
+A pinned tab is refused by name: the idle policy must never evict one, and a
+manual command that did would make the pin a promise it cannot keep.  The last
+tab is refused too, because there is no tab to switch to and a workspace with no
+live layout has nowhere to put the window.  Unloading an already unloaded tab is
+a no-op and sends nothing.
+
+Once the switch commits, a suspend or publication refusal is reported but does
+not undo the unload: the tab is already marked unloaded, and a later activation
+resumes every handle idempotently.  The remaining views are still suspended even
+when one refusal is reported, which is the same post-commit cleanup rule as
+@code{tab-close}."
+  (let* ((workspace (%session-workspace session))
+         (tab (workspace-active-tab workspace))
+         (count (workspace-tab-count workspace)))
+    (when (= count 1)
+      (refuse-command
+       'tab-unload
+       (string-append "the workspace has one tab, and there is no tab to "
+                      "switch to while it is unloaded")))
+    (when (tab-pinned? tab)
+      (refuse-command
+       'tab-unload
+       (string-append "the active tab ~s is pinned; the unload policy never "
+                      "evicts a pinned tab")
+       (tab-id tab)))
+    (if (eq? (tab-lifecycle tab) 'unloaded)
+      tab
+      (let ((survivor (workspace-unload-survivor workspace (tab-id tab)))
+            (views (views-of-tab tab)))
+        (require-send session 'command-error 'tab-unload %view-suspend)
+        ;; Show the survivor while the old tab still has its surfaces.  A refused
+        ;; switch rolls itself back and leaves the unload uncommitted.
+        (activate-tab! session survivor
+                       #:command 'tab-unload
+                       #:publish? #f)
+        ;; From here the unload is committed.  The handles stay where they are:
+        ;; activation resumes them, and a host that refused one suspend can still
+        ;; rebuild it when the tab comes back.
+        (set-tab-lifecycle! session tab 'unloaded)
+        (suspend-views-after-commit! session views)
+        tab))))
 
 (define (note-new-tab-request! session view url disposition)
   "Open a tab the engine asked for through VIEW, and return it or @code{#f}.

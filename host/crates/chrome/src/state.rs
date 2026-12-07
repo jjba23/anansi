@@ -332,6 +332,24 @@ impl Echo {
     }
 }
 
+/// What a tab's engine state is, as the core states it.
+///
+/// A tab is `live` while its views are attached, `unloaded` after the core has
+/// destroyed them and kept the buffer for a later activation, and `crashed`
+/// while it shows the core's crash page.  The host draws this and never decides
+/// it: unloading is the core's memory policy (M1-10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabLifecycle {
+    /// The tab has attached views.
+    #[default]
+    Live,
+    /// The tab's views were released; its buffer and layout were kept.
+    Unloaded,
+    /// The tab is showing the core's crash page.
+    Crashed,
+}
+
 /// One row of the horizontal tab strip, as the core stated it.
 ///
 /// The host draws this and never decides any of it: the id is the core's, the
@@ -347,18 +365,37 @@ pub struct TabRow {
     active: bool,
     pinned: bool,
     depth: u32,
+    /// Optional on the wire for one protocol version: a peer that predates the
+    /// lifecycle field sends a strip with live tabs, which is what a tab without
+    /// a stated lifecycle most honestly is.
+    #[serde(default)]
+    lifecycle: TabLifecycle,
 }
 
 impl TabRow {
-    /// A row for tab `id`.
+    /// A row for tab `id` whose views are live.
     #[must_use]
     pub fn new(id: u64, title: impl Into<String>, active: bool, pinned: bool, depth: u32) -> Self {
+        Self::with_lifecycle(id, title, active, pinned, depth, TabLifecycle::Live)
+    }
+
+    /// A row for tab `id` with the lifecycle the core stated.
+    #[must_use]
+    pub fn with_lifecycle(
+        id: u64,
+        title: impl Into<String>,
+        active: bool,
+        pinned: bool,
+        depth: u32,
+        lifecycle: TabLifecycle,
+    ) -> Self {
         Self {
             id,
             title: title.into(),
             active,
             pinned,
             depth,
+            lifecycle,
         }
     }
 
@@ -390,6 +427,12 @@ impl TabRow {
     #[must_use]
     pub const fn depth(&self) -> u32 {
         self.depth
+    }
+
+    /// Whether the core has this tab live, unloaded or crashed.
+    #[must_use]
+    pub const fn lifecycle(&self) -> TabLifecycle {
+        self.lifecycle
     }
 }
 

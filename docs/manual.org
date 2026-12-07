@@ -85,6 +85,7 @@ vendoring, no sandbox escape hatch — is [[file:adr/041-cef-distribution.md][AD
 | =maak build= | =cargo build --workspace --locked= | no | no |
 | =maak unit= | both test suites | no | no |
 | =maak bench= | the walking-skeleton benchmark artifact | no | no |
+| =maak bench-memory= | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |
 | =maak bakeoff= | both display backends measured; writes ADR-034's artifact | no | no |
 
 ** =maak demo= — the pipeline, no browser
@@ -136,11 +137,14 @@ drives the scripted double, so it needs no browser, display or network, and it i
 what =maak ci= runs.  =maak conformance-chromium= drives real Chromium through the
 adapter: the load's URL, title and terminal state, a reload's own load, an
 evaluation and its refusal, input reaching the page, a frame of the presented size,
-and the named refusals for an unknown view and a missing capability.  Without a
-pinned distribution the task fails with the named sentence, because a green run of
-it must mean the browser ran; =maak conformance= is the half that needs none.  On a
-headless machine it runs under =xvfb-run= when that is available, because CEF
-initialises an ozone platform even for an off-screen view.
+and the named refusals for an unknown view and a missing capability.  It also runs
+the whole popup path as its own process tree: a page clicks a =target=_blank=
+link, real CEF reports =on_before_popup=, and the host and core turn it into an
+active child tab.
+Without a pinned distribution the task fails with the named sentence, because a
+green run of it must mean the browser ran; =maak conformance= is the half that needs
+none.  On a headless machine it runs under =xvfb-run= when that is available,
+because CEF initialises an ozone platform even for an off-screen view.
 
 ** =maak browse= — a page of your choosing
 
@@ -356,12 +360,14 @@ pages and scroll positions, and the tab you enter puts its own back.
 | =C-x t O= | =tab-previous= | make the previous tab active, wrapping |
 | =C-x t m= | =tab-move= | move the active tab by a whole number of places |
 | =C-x t p= | =tab-pin= | pin or unpin the active tab |
+| =C-x t U= | =tab-unload= | release the active tab's views, keeping its page |
 
 Every one of them is also reachable from =M-x= with its docstring.  =tab-new=
 and =tab-move= ask for their argument, and this core has no prompt until M2-01,
 so today those two refuse by name when run from =M-x= or their key; a Scheme
 caller passes the URL or the offset directly.  =tab-close=, =tab-next=,
-=tab-previous= and =tab-pin= take no argument and work from the keyboard now.  A pinned
+=tab-previous=, =tab-pin= and =tab-unload= take no argument and work from the
+keyboard now.  A pinned
 root stays at the front of the strip; it does not move to a group, because
 groups do not exist yet.  A page that asks for a tab (=target=_blank=, a popup)
 gets one according to =open-new-tab-policy=: =child=, the default, makes the
@@ -371,16 +377,41 @@ not a tab; the refusal is reported in the core's transcript and the page that
 asked keeps running.  The setting is session state today and a
 configuration file key at M3-04.
 
+=tab-unload= is the other way to leave a tab: it releases every engine surface
+the tab owns, but not the tab.  Its frame, split tree, buffers, URLs, visit
+cursors, zoom, scroll anchors and view handles stay in the workspace, and the tab
+before it becomes active (or the next tab when it was first).  The host destroys
+the backend attachment and drops the control handle, so Chromium's browser and
+renderer can exit; the handle stays, and activating the tab sends =view.resume=
+for it before navigating back to the page the buffer was on.  An internal start,
+error or crash page comes back as the same document.  A pinned tab and the last
+tab are refused by name, because the idle policy must never evict a pinned tab
+and a workspace with no live layout has nowhere to put the window.  Unloading a
+tab that is already unloaded does nothing.  A failed resume destroys only the
+views it minted for panes that had no handle, re-suspends the handles it had
+already resumed, and leaves the tab unloaded.
+
+The same release happens without a command.  The core's event loop wakes once a
+second and unloads hidden, unpinned, live tabs whose last use is older than
+=NAVIGISTO_TAB_UNLOAD_IDLE= seconds; the default is 1800 (half an hour), and
+=NAVIGISTO_TAB_UNLOAD_IDLE=off= keeps every tab live.  The first tick after the
+core starts only records each tab's baseline, so starting the browser does not
+evict anything.  One tick that unloads several tabs publishes one strip
+snapshot.  This variable is the temporary session setting until M3-04's
+configuration file owns the interval.
+
 The strip is core state: =workspace-strip= composes a row per tab (id, title,
-active, pinned, depth) and a revision that moves only when a row can have changed
--- a navigation, a page's title, a switch, a close, a move or a pin.  Reading
+active, pinned, depth, lifecycle) and a revision that moves only when a row can have changed
+-- a navigation, a page's title, a switch, a close, a move, a pin, a crash or
+recovery, or an unload or resume.  Reading
 the strip redraws nothing.  The core publishes the whole strip as one =tab.strip=
 event only when a rendered row differs from the last snapshot -- a report that
 repeats the same title, or a URL hidden under a title, sends nothing even though
 the revision moved.  The host's chrome bar draws the rows in the order and with
-the activity, pin and depth the core stated; it never decides which tab is
-current.  An equal revision names the same strip, and a snapshot that goes
-backwards is refused.
+the activity, pin, depth and lifecycle the core stated; an unloaded or crashed
+row also says so in its text, so the state is visible without a stylesheet.  The
+host never decides which tab is current.  An equal revision names the same strip,
+and a snapshot that goes backwards is refused.
 
 Two v0 limits are deliberate.  Closing a tab with children is refused by name,
 because discarding a subtree before the reopen stack exists would lose pages
@@ -407,6 +438,7 @@ them for its children; you override them from your shell.
 | =NAVIGISTO_IPC_SOCKET=, =NAVIGISTO_IPC_TOKEN= | the socket and the handshake token | set by the launcher |
 | =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
 | =NAVIGISTO_WINDOW= | =1= opens the browser window; the session waits for it to close | unset: no window |
+| =NAVIGISTO_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
 
 A *Scheme* configuration file — one key table that is the inventory of every
 setting, with defaults, validation and documentation in one place — is M3-04, and

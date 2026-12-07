@@ -167,6 +167,10 @@ pub enum EventName {
     ViewNewTabRequest,
     /// `view.hide`: the core took a view out of the window without destroying it.
     ViewHide,
+    /// `view.suspend`: the core released a view's engine surface but kept its handle.
+    ViewSuspend,
+    /// `view.resume`: the core rebuilt a suspended view under the same handle.
+    ViewResume,
     /// `tab.strip`: the core's horizontal tab strip, in its current order.
     TabStrip,
 }
@@ -215,7 +219,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -226,6 +230,8 @@ impl EventName {
         Self::KeymapChanged,
         Self::ViewNewTabRequest,
         Self::ViewHide,
+        Self::ViewSuspend,
+        Self::ViewResume,
         Self::TabStrip,
     ];
 
@@ -243,6 +249,8 @@ impl EventName {
             Self::KeymapChanged => "keymap.changed",
             Self::ViewNewTabRequest => "view.new-tab-request",
             Self::ViewHide => "view.hide",
+            Self::ViewSuspend => "view.suspend",
+            Self::ViewResume => "view.resume",
             Self::TabStrip => "tab.strip",
         }
     }
@@ -261,6 +269,8 @@ impl EventName {
             | Self::ViewFocus
             | Self::KeymapChanged
             | Self::ViewHide
+            | Self::ViewSuspend
+            | Self::ViewResume
             | Self::TabStrip => EventDirection::CoreToHost,
         }
     }

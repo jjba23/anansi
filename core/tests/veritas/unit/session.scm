@@ -523,6 +523,21 @@
 (define (forget-sent! conversation)
   (vector-set! conversation 1 '()))
 
+;; Forget the requests a fake host recorded, so that a property about one
+;; command's protocol does not have to subtract the setup that got there.
+(define (forget-requests! conversation)
+  (vector-set! conversation 0 '()))
+
+;; The `view.suspend' events, as view handles, in the order the host read them.
+(define (suspends conversation)
+  (map (lambda (message) (assoc-ref message "view"))
+       (conversation-events conversation "view.suspend")))
+
+;; The `view.resume' events, as view handles, in the order the host read them.
+(define (resumes conversation)
+  (map (lambda (message) (assoc-ref message "view"))
+       (conversation-events conversation "view.resume")))
+
 ;; The `view.show' events as @code(@var{view} @var{rect})} pairs, in the order the
 ;; host read them, with the rectangle as a plain list so a property can spell it.
 (define (shows conversation)
@@ -564,10 +579,14 @@
     (vector-set! conversation 1 (cons message (vector-ref conversation 1)))))
 
 ;; A session over that scripted host.
-(define (conversation-session conversation)
+(define* (conversation-session conversation
+                               #:key (idle-seconds 1800)
+                               (open-new-tab-policy 'child))
   (make-session #:request (conversation-request conversation)
                 #:close (lambda () #t)
-                #:send (conversation-send conversation)))
+                #:send (conversation-send conversation)
+                #:idle-seconds idle-seconds
+                #:open-new-tab-policy open-new-tab-policy))
 
 ;; A session over the same scripted host, but one request is refused with a
 ;; `capability-missing' the way a real host refuses a capability.  The transport
@@ -1079,12 +1098,12 @@
         (assert-equal
           #:expect '(open-url reload stop restart back forward visit-tree
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
-                              zoom switch-engine quit
+                              tab-unload zoom switch-engine quit
                               split-window-below split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
-          #:expect '((url) () () () () () () (url) () () () (offset) () (factor)
+          #:expect '((url) () () () () () () (url) () () () (offset) () () (factor)
                      (engine) () () () ())
           #:got (map command-arguments commands)
           #:name "the URL, number and engine commands take one; the rest none")
@@ -1766,7 +1785,8 @@
     (test "back from a crash page leaves the crash marker behind"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
-             (tree (session-history session)))
+             (tree (session-history session))
+             (tab (workspace-active-tab (session-workspace session))))
         (session-dispatch session 'open-url (list "https://a.example/"))
         (session-dispatch session 'open-url (list "https://b.example/"))
         (show-crash-page session "v1" "the renderer process crashed")
@@ -1781,6 +1801,12 @@
           (assert-equal #:expect #f
             #:got (buffer-title buffer)
             #:name "the crash page's title is not the visit's")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle tab)
+            #:name "and the tab the crash page belonged to is live again")
+          (assert-equal #:expect "live"
+            #:got (assoc-ref (car (last (strips conversation))) "lifecycle")
+            #:name "the strip row follows the page, not the old crash")
           (assert-equal #:expect 2
             #:got (visit-count tree)
             #:name "and walking back records no visit"))))
@@ -3064,7 +3090,611 @@
           (session-dispatch session 'tab-previous '())
           (assert-equal #:expect (+ before 1)
             #:got (workspace-strip-revision workspace)
-            #:name "switching to the only tab changes nothing"))))))
+            #:name "switching to the only tab changes nothing"))))
+
+    (test "tab-unload releases every view and keeps the page, layout and cursor"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (tab-a (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'split-window-below '())
+        (let* ((panes (frame-windows (tab-frame tab-a)))
+               (bottom (second panes)))
+          (set-window-scroll! bottom 240)
+          (session-dispatch session 'zoom '(1.5))
+          (note-title! session (session-buffer session) "A")
+          (session-dispatch session 'tab-new (list "https://b.example/"))
+          (session-dispatch session 'tab-previous '())
+          (let ((url (buffer-url (tab-buffer tab-a)))
+                (cursor (buffer-visit-cursor (tab-buffer tab-a)))
+                (variables (buffer-variables (tab-buffer tab-a)))
+                (frame (tab-frame tab-a))
+                (old-views (map window-view panes)))
+            (forget-sent! conversation)
+            (let ((unloaded (session-dispatch session 'tab-unload '())))
+              (assert-true (eq? unloaded tab-a)
+                #:name "unload answers the tab it unloaded")
+              (assert-equal #:expect 'unloaded
+                #:got (tab-lifecycle tab-a)
+                #:name "the tab records that its views are gone")
+              (assert-equal #:expect 2
+                #:got (workspace-tab-count workspace)
+                #:name "the tab is still in the workspace")
+              (assert-equal #:expect 2
+                #:got (tab-id (workspace-active-tab workspace))
+                #:name "the tab before it is active while it is unloaded")
+              (assert-equal #:expect frame
+                #:got (tab-frame tab-a)
+                #:name "its frame and split tree are the same values")
+              (assert-equal #:expect old-views
+                #:got (map window-view panes)
+                #:name "every pane keeps the handle its view will resume under")
+              (assert-equal #:expect old-views
+                #:got (suspends conversation)
+                #:name "both pane surfaces are released, not only the focused one")
+              (assert-equal #:expect url
+                #:got (buffer-url (tab-buffer tab-a))
+                #:name "the URL is kept for the next activation")
+              (assert-equal #:expect cursor
+                #:got (buffer-visit-cursor (tab-buffer tab-a))
+                #:name "and so is its place in the visit tree")
+              (assert-equal #:expect variables
+                #:got (buffer-variables (tab-buffer tab-a))
+                #:name "zoom and every other buffer variable survive")
+              (assert-equal #:expect 240
+                #:got (window-scroll bottom)
+                #:name "the pane's scroll anchor is kept too")
+              (assert-length #:expect 0
+                #:got (filter (lambda (request)
+                                (equal? "view.destroy" (car request)))
+                              (conversation-requests conversation))
+                #:name "an unload destroys no view handle")
+              (assert-length #:expect 1
+                #:got (conversation-events conversation "tab.strip")
+                #:name "the unload publishes one strip snapshot")
+              (let ((rows (car (strips conversation))))
+                (assert-equal #:expect '("unloaded" "live")
+                  #:got (map (lambda (row) (assoc-ref row "lifecycle")) rows)
+                  #:name "the strip tells the host which tab is unloaded")
+                (assert-equal #:expect '(#f #t)
+                  #:got (map (lambda (row) (assoc-ref row "active")) rows)
+                  #:name "and the unloaded tab is not the active one")))
+            (forget-sent! conversation)
+            (forget-requests! conversation)
+            (session-dispatch session 'tab-previous '())
+            (assert-equal #:expect 'live
+              #:got (tab-lifecycle tab-a)
+              #:name "activating the unloaded tab makes it live again")
+            (assert-equal #:expect url
+              #:got (buffer-url (tab-buffer tab-a))
+              #:name "with the URL it kept")
+            (assert-equal #:expect cursor
+              #:got (buffer-visit-cursor (tab-buffer tab-a))
+              #:name "and the visit it was on")
+            (assert-equal #:expect variables
+              #:got (buffer-variables (tab-buffer tab-a))
+              #:name "and the variables it was using")
+            (assert-equal #:expect 240
+              #:got (window-scroll bottom)
+              #:name "and the scroll anchor it had")
+            (assert-length #:expect 2
+              #:got (frame-windows (tab-frame tab-a))
+              #:name "the split is still two panes")
+            (assert-equal #:expect old-views
+              #:got (map window-view panes)
+              #:name "every pane comes back under the handle it kept")
+            (assert-equal #:expect old-views
+              #:got (resumes conversation)
+              #:name "and each of those handles is resumed once")
+            (assert-equal #:expect `(("navigate" ,url) ("navigate" ,url))
+              #:got (map (lambda (request)
+                           (list (assoc-ref (cdr request) "command")
+                                 (assoc-ref (assoc-ref (cdr request) "arguments") "url")))
+                         (filter (lambda (request)
+                                   (and (equal? "view.command" (car request))
+                                     (equal? "navigate"
+                                             (assoc-ref (cdr request) "command"))))
+                                 (conversation-requests conversation)))
+              #:name "each resumed view is navigated back to the stored page")
+            (assert-length #:expect 1
+              #:got (conversation-events conversation "tab.strip")
+              #:name "the resume publishes the row change once")))))
+
+    (test "tab-unload refuses the last tab and a pinned tab"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (forget-sent! conversation)
+        (assert-matches #:pattern (make-regexp "one tab")
+          #:got (refusal-message (lambda () (session-dispatch session 'tab-unload '())))
+          #:name "the last tab has no survivor and is refused by name")
+        (assert-length #:expect 0
+          #:got (conversation-requests conversation)
+          #:name "and nothing was sent")
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-previous '())
+        (session-dispatch session 'tab-pin '())
+        (forget-sent! conversation)
+        (assert-matches #:pattern (make-regexp "pinned")
+          #:got (refusal-message (lambda () (session-dispatch session 'tab-unload '())))
+          #:name "a pinned tab is never evicted")
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle (workspace-active-tab workspace))
+          #:name "so it keeps its views")
+        (assert-length #:expect 0
+          #:got (filter (lambda (request)
+                          (equal? "view.destroy" (car request)))
+                        (conversation-requests conversation))
+          #:name "and the refusal sent no view.destroy")))
+
+    (test "a crashed tab is marked and restart makes it live again"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (tab (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (assert-equal #:expect 'crashed
+          #:got (tab-lifecycle tab)
+          #:name "the tab showing the crash page says so")
+        (assert-equal #:expect "crashed"
+          #:got (assoc-ref (car (last (strips conversation))) "lifecycle")
+          #:name "and the strip row carries the state")
+        (assert-equal #:expect #f
+          #:got (show-error-page session "v1" "https://a.example/"
+                                 "a late load failure")
+          #:name "a load failure after the crash cannot replace the crash page")
+        (assert-equal #:expect 'crash
+          #:got (buffer-page (tab-buffer tab))
+          #:name "the crash marker stays, so restart still knows where it is")
+        (forget-sent! conversation)
+        (session-dispatch session 'restart '())
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle tab)
+          #:name "restarting the page makes the tab live again")
+        (assert-equal #:expect "live"
+          #:got (assoc-ref (car (last (strips conversation))) "lifecycle")
+          #:name "and the strip says so in the same snapshot as the title")
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "recovery publishes once, not once for the state and once for the title")))
+
+    (test "a refused crash-page navigation still marks the tab crashed"
+      (let* ((conversation (make-conversation))
+             (fail? #f)
+             (session (refusing-session
+                       conversation
+                       (lambda (method parameters)
+                         (and fail?
+                           (equal? "view.command" method)
+                           (equal? "navigate"
+                                   (assoc-ref parameters "command"))))))
+             (workspace (session-workspace session))
+             (tab (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (set! fail? #t)
+        (let ((failure (caught (lambda ()
+                                 (show-crash-page session "v1"
+                                                  "the renderer process crashed")))))
+          (assert-true (ipc-error? failure)
+            #:name "the refused crash document reaches the event loop")
+          (assert-equal #:expect 'crash
+            #:got (buffer-page (tab-buffer tab))
+            #:name "the page marker says what the renderer did")
+          (assert-equal #:expect 'crashed
+            #:got (tab-lifecycle tab)
+            #:name "and the lifecycle was refreshed before the refusal")
+          (assert-equal #:expect "crashed"
+            #:got (assoc-ref (car (last (strips conversation))) "lifecycle")
+            #:name "the strip never says live while the page says crash"))))
+
+    (test "a crash in a background tab marks that tab, not the active one"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (first (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (let ((second (session-dispatch session 'tab-new (list "https://b.example/"))))
+          (show-crash-page session "v1" "the renderer process crashed")
+          (assert-equal #:expect 'crashed
+            #:got (tab-lifecycle first)
+            #:name "the tab that owned the dead view is marked")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle second)
+            #:name "the active tab is not blamed for another tab's crash")
+          (assert-equal #:expect '("crashed" "live")
+            #:got (map (lambda (row) (assoc-ref row "lifecycle"))
+                       (last (strips conversation)))
+            #:name "the strip states each tab's own lifecycle"))))
+
+    (test "an unloaded crash page resumes as crashed, and restart makes it live"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (tab-a (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect 'crashed
+          #:got (tab-lifecycle tab-a)
+          #:name "the crash page marks its tab before the unload")
+        (session-dispatch session 'tab-unload '())
+        (assert-equal #:expect 'unloaded
+          #:got (tab-lifecycle tab-a)
+          #:name "unloading keeps the crash page in the buffer, not the view")
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect tab-a
+          #:got (workspace-active-tab workspace)
+          #:name "activating the unloaded tab resumes it")
+        (assert-equal #:expect 'crashed
+          #:got (tab-lifecycle tab-a)
+          #:name "and it is still crashed, because the page is still a crash page")
+        (assert-equal #:expect 'crash
+          #:got (buffer-page (tab-buffer tab-a))
+          #:name "the restored page is the crash document")
+        (assert-equal #:expect '("crashed" "live")
+          #:got (map (lambda (row) (assoc-ref row "lifecycle"))
+                     (last (strips conversation)))
+          #:name "the strip never calls a crash page live")
+        (session-dispatch session 'restart '())
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle tab-a)
+          #:name "restarting the restored page makes it live")
+        (assert-equal #:expect #f
+          #:got (buffer-page (tab-buffer tab-a))
+          #:name "and the crash marker is gone")))
+
+    (test "late crash and failure reports do not revive an unloaded tab"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (tab-a (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-previous '())
+        (session-dispatch session 'tab-unload '())
+        (forget-sent! conversation)
+        (assert-equal #:expect #f
+          #:got (show-crash-page session "v1" "a late renderer report")
+          #:name "a crash report for a suspended view is ignored")
+        (assert-equal #:expect 'unloaded
+          #:got (tab-lifecycle tab-a)
+          #:name "and cannot mark the tab crashed")
+        (assert-equal #:expect #f
+          #:got (buffer-page (tab-buffer tab-a))
+          #:name "the buffer does not gain a crash page it never showed")
+        (assert-equal #:expect #f
+          #:got (show-error-page session "v1" "https://a.example/" "a late failure")
+          #:name "a failure report for the same suspended view is ignored")
+        (assert-equal #:expect 'unloaded
+          #:got (tab-lifecycle tab-a)
+          #:name "and cannot make the tab live again")
+        (assert-length #:expect 0
+          #:got (conversation-sent conversation)
+          #:name "neither report sent a command to a view that has no surface")
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle tab-a)
+          #:name "activation resumes the tab normally")
+        (assert-equal #:expect '("v1")
+          #:got (resumes conversation)
+          #:name "under the handle the tab kept")))
+
+    (test "leaving a tab counts as using it for the idle policy"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation #:idle-seconds 10))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-previous '())
+        (session-idle-tick! session 1000)
+        ;; A was active from the baseline until this switch, at 20 seconds.  Its
+        ;; old baseline stamp would make it look idle for 19 seconds already.
+        (session-dispatch session 'tab-previous '())
+        (forget-sent! conversation)
+        (assert-equal #:expect '()
+          #:got (session-idle-tick! session 21000)
+          #:name "the tab just left is not unloaded on the next tick")
+        (assert-equal #:expect '(live live)
+          #:got (map tab-lifecycle (workspace-tabs workspace))
+          #:name "both tabs keep their surfaces")
+        (assert-length #:expect 0
+          #:got (suspends conversation)
+          #:name "and nothing was suspended")))
+
+    (test "a failed resume destroys its new views and leaves the tab unloaded"
+      (let* ((conversation (make-conversation))
+             (fail? #f)
+             (navigations 0)
+             (session (refusing-session
+                       conversation
+                       (lambda (method parameters)
+                         (and fail?
+                           (equal? "view.command" method)
+                           (equal? "navigate"
+                                   (assoc-ref parameters "command"))
+                           (begin
+                             (set! navigations (+ navigations 1))
+                             (= navigations 2))))))
+             (workspace (session-workspace session))
+             (tab-a (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'split-window-below '())
+        (set-buffer-load-state! (tab-buffer tab-a) 'finished)
+        (let ((tab-b (session-dispatch session 'tab-new
+                                       (list "https://b.example/"))))
+          (session-dispatch session 'tab-previous '())
+          (session-dispatch session 'tab-unload '())
+          (forget-sent! conversation)
+          (set! fail? #t)
+          (let ((failure (caught (lambda () (session-dispatch session 'tab-previous '())))))
+            (assert-true (ipc-error? failure)
+              #:name "the host's refusal reaches the caller")
+            (assert-equal #:expect 'unloaded
+              #:got (tab-lifecycle tab-a)
+              #:name "the tab stays unloaded when its views cannot be prepared")
+            (assert-equal #:expect tab-b
+              #:got (workspace-active-tab workspace)
+              #:name "the tab that was on screen is active again")
+            (assert-equal #:expect '("v1" "v2")
+              #:got (map window-view (frame-windows (tab-frame tab-a)))
+              #:name "the unloaded tab keeps its own handles, not half a new layout")
+            (assert-equal #:expect '("v3")
+              #:got (map window-view (frame-windows (tab-frame tab-b)))
+              #:name "and the old tab still shows the view it had")
+            (assert-equal #:expect 'finished
+              #:got (buffer-load-state (tab-buffer tab-a))
+              #:name "the buffer keeps the load state it had before the resume")
+            (assert-length #:expect 0
+              #:got (filter (lambda (request)
+                              (equal? "view.destroy" (car request)))
+                            (conversation-requests conversation))
+              #:name "a failed resume destroys no handle the tab still owns")
+            (assert-equal #:expect '("v1" "v2")
+              #:got (resumes conversation)
+              #:name "both handles were resumed before the refusal reached them")
+            (assert-equal #:expect '("v1" "v2")
+              #:got (suspends conversation)
+              #:name "and released again when the resume rolls back"))
+          (set! fail? #f)
+          (forget-sent! conversation)
+          (forget-requests! conversation)
+          (session-dispatch session 'tab-previous '())
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle tab-a)
+            #:name "a later activation resumes the tab normally")
+          (assert-length #:expect 2
+            #:got (frame-windows (tab-frame tab-a))
+            #:name "the split is still two panes")
+          (assert-equal #:expect '("v1" "v2")
+            #:got (map window-view (frame-windows (tab-frame tab-a)))
+            #:name "with the same handles in every pane")
+          (assert-equal #:expect '("v1" "v2")
+            #:got (resumes conversation)
+            #:name "resuming an already-live handle is the host's no-op"))))
+
+    (test "tab-unload uses the close survivor, not a wrap to the last tab"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session))
+             (first (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (press session (key-scheme 'emacs) "C-x t O")
+        (press session (key-scheme 'emacs) "C-x t O")
+        (assert-equal #:expect first
+          #:got (workspace-active-tab workspace)
+          #:name "the first of three tabs is active")
+        (session-dispatch session 'tab-unload '())
+        (assert-equal #:expect "https://b.example/"
+          #:got (buffer-url (tab-buffer (workspace-active-tab workspace)))
+          #:name "the tab before it takes over, not the one at the end")
+        (assert-equal #:expect 'unloaded
+          #:got (tab-lifecycle first)
+          #:name "the first tab is unloaded")
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle (workspace-active-tab workspace))
+          #:name "and its successor keeps its views")))
+
+    (test "a refused restart restores the crash page and a later retry succeeds"
+      (let* ((conversation (make-conversation))
+             (fail? #f)
+             (session (refusing-session
+                       conversation
+                       (lambda (method parameters)
+                         (and fail?
+                           (equal? "view.command" method)
+                           (equal? "navigate"
+                                   (assoc-ref parameters "command"))
+                           (begin (set! fail? #f) #t)))))
+             (workspace (session-workspace session))
+             (tab (workspace-active-tab workspace)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (show-crash-page session "v1" "the renderer process crashed")
+        (let* ((buffer (tab-buffer tab))
+               (crash-url (buffer-page-url buffer)))
+          (set! fail? #t)
+          (assert-true (ipc-error? (caught (lambda () (session-dispatch session 'restart '()))))
+            #:name "the refused navigation reaches the caller")
+          (assert-equal #:expect 'crash
+            #:got (buffer-page buffer)
+            #:name "the crash marker is restored, not cleared")
+          (assert-equal #:expect crash-url
+            #:got (buffer-page-url buffer)
+            #:name "with the crash document the pane is still showing")
+          (assert-equal #:expect "Renderer crashed"
+            #:got (buffer-title buffer)
+            #:name "and the title that explains it")
+          (assert-equal #:expect 'crashed
+            #:got (tab-lifecycle tab)
+            #:name "the tab lifecycle stays crashed")
+          (assert-equal #:expect 'failed
+            #:got (buffer-load-state buffer)
+            #:name "and the load is still the dead page's failure")
+          (let ((params (cdr (last (conversation-requests conversation)))))
+            (assert-equal #:expect crash-url
+              #:got (assoc-ref (assoc-ref params "arguments") "url")
+              #:name "the failed pane was navigated back to the crash page"))
+          (session-dispatch session 'reload '())
+          (assert-equal #:expect #f
+            #:got (buffer-page buffer)
+            #:name "a later reload recovers the page")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle tab)
+            #:name "and makes the tab live"))))
+
+    (test "the idle policy unloads only a hidden, unpinned, live tab past its interval"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation
+                                            #:idle-seconds 10
+                                            #:open-new-tab-policy 'sibling))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (session-dispatch session 'tab-new (list "https://two.example/"))
+        (session-dispatch session 'tab-new (list "https://three.example/"))
+        (session-dispatch session 'tab-new (list "https://four.example/"))
+        (let* ((tabs (workspace-tabs workspace))
+               (one (list-ref tabs 0))
+               (two (list-ref tabs 1))
+               (three (list-ref tabs 2))
+               (four (list-ref tabs 3)))
+          (workspace-pin! workspace (tab-id two))
+          (show-crash-page session "v1" "the renderer process crashed")
+          ;; The first tick is the baseline: it must not unload the tabs that
+          ;; were already open when the session started.
+          (assert-equal #:expect '()
+            #:got (session-idle-tick! session 1000)
+            #:name "the first tick only starts every tab's clock")
+          (assert-equal #:expect '()
+            #:got (session-idle-tick! session 10999)
+            #:name "one millisecond before the interval nothing is unloaded")
+          (forget-sent! conversation)
+          (assert-equal #:expect (list three)
+            #:got (session-idle-tick! session 11000)
+            #:name "the hidden live tab is the one the policy unloads")
+          (assert-equal #:expect 'unloaded
+            #:got (tab-lifecycle three)
+            #:name "the chosen tab is marked unloaded")
+          (assert-equal #:expect 'crashed
+            #:got (tab-lifecycle one)
+            #:name "a crashed tab keeps its crash page for recovery")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle two)
+            #:name "a pinned tab is never evicted")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle four)
+            #:name "and the active tab is never evicted")
+          (assert-equal #:expect '("v3")
+            #:got (suspends conversation)
+            #:name "only the chosen tab's surface is released")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "tab.strip")
+            #:name "all policy unloads in one tick publish one strip")
+          (assert-equal #:expect '()
+            #:got (session-idle-tick! session 12000)
+            #:name "a tab already unloaded is not unloaded twice")
+          (forget-sent! conversation)
+          (session-dispatch session 'tab-previous '())
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle three)
+            #:name "activating the idle-unloaded tab resumes it")
+          (assert-equal #:expect '("v3")
+            #:got (resumes conversation)
+            #:name "under the handle it kept"))))
+
+    (test "one idle tick unloads every eligible tab and publishes one strip"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation
+                                            #:idle-seconds 10
+                                            #:open-new-tab-policy 'sibling))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (session-dispatch session 'tab-new (list "https://two.example/"))
+        (session-dispatch session 'tab-new (list "https://three.example/"))
+        (let* ((tabs (workspace-tabs workspace))
+               (one (list-ref tabs 0))
+               (two (list-ref tabs 1))
+               (three (list-ref tabs 2)))
+          (session-idle-tick! session 1000)
+          (forget-sent! conversation)
+          (assert-equal #:expect (list one two)
+            #:got (session-idle-tick! session 11000)
+            #:name "both hidden live tabs cross the threshold in one tick")
+          (assert-equal #:expect '(unloaded unloaded live)
+            #:got (map tab-lifecycle tabs)
+            #:name "the two hidden tabs are unloaded and the active one stays live")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle three)
+            #:name "the active tab keeps its engine surface")
+          (assert-equal #:expect '("v1" "v2")
+            #:got (suspends conversation)
+            #:name "both surfaces are released")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "tab.strip")
+            #:name "the whole tick is one strip snapshot"))))
+
+    (test "the idle policy can be disabled, and a bad interval is refused"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation #:idle-seconds #f)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect '()
+          #:got (session-idle-tick! session 1000000)
+          #:name "a disabled policy unloads nothing, however long the wait")
+        (assert-equal #:expect 'live
+          #:got (tab-lifecycle (workspace-active-tab (session-workspace session)))
+          #:name "the hidden tab stays live"))
+      (assert-matches #:pattern (make-regexp "whole number of seconds")
+        #:got (session-refusal-message
+               (lambda () (make-session #:request (lambda (method parameters) '())
+                                        #:close (lambda () #t)
+                                        #:idle-seconds -1)))
+        #:name "a negative interval is refused by name"))
+
+    (test "unloading nineteen of twenty tabs releases their views and keeps every page"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://tab-1.example/"))
+        (do ((index 2 (+ index 1)))
+          ((> index 20))
+          (session-dispatch session 'tab-new
+                            (list (format #f "https://tab-~a.example/" index))))
+        (assert-equal #:expect 20
+          #:got (workspace-tab-count workspace)
+          #:name "the scenario has twenty tabs")
+        (do ((index 0 (+ index 1)))
+          ((= index 19))
+          (session-dispatch session 'tab-unload '()))
+        (let ((tabs (workspace-tabs workspace)))
+          (assert-equal #:expect 19
+            #:got (length (filter (lambda (tab) (eq? (tab-lifecycle tab) 'unloaded))
+                                  tabs))
+            #:name "nineteen tabs are unloaded")
+          (assert-equal #:expect 1
+            #:got (length (filter (lambda (tab) (eq? (tab-lifecycle tab) 'live)) tabs))
+            #:name "one tab still has its view")
+          (assert-equal #:expect (tab-id (car tabs))
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "the first tab is the one left on screen")
+          (assert-equal #:expect 19
+            #:got (length (suspends conversation))
+            #:name "one view surface was released for each unloaded tab")
+          (assert-length #:expect 0
+            #:got (filter (lambda (request)
+                            (equal? "view.destroy" (car request)))
+                          (conversation-requests conversation))
+            #:name "and no tab lost the handle it will resume under")
+          (assert-equal #:expect (map (lambda (index)
+                                        (format #f "https://tab-~a.example/" index))
+                                      (iota 20 1))
+            #:got (map (lambda (tab) (buffer-url (tab-buffer tab))) tabs)
+            #:name "every buffer still names the page it was on"))))))
 
 (define (spec)
   (veritas-run session-suite))

@@ -472,6 +472,7 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x t O" 'tab-previous)
     (define-key keymap "C-x t m" 'tab-move)
     (define-key keymap "C-x t p" 'tab-pin)
+    (define-key keymap "C-x t U" 'tab-unload)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
     (define-passthrough keymap "C-z")

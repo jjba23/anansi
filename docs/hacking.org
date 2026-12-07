@@ -55,9 +55,22 @@ with the named sentence when no pinned distribution is available (a direct run
 of its binary still skips).  Its crash check is the M1-07 end-to-end test: after
 the scenario checks it loads a page, kills the renderer processes that are left
 under the test's own =/proc= subtree, waits for =view.crashed= and reloads the
-same view; on a platform without that kill it prints a named skip.  CI runs =maak ci= and =maak conformance-chromium=
+same view; on a platform without that kill it prints a named skip.  The same
+job also runs =host/crates/navigisto-host/tests/cef_popup.rs=: a real page clicks
+a =target=_blank= link, CEF's =on_before_popup= request crosses the host and the
+core, and the core's default =child= policy creates and activates the second tab.
+It is a separate process tree, not a conformance scenario, because the host and
+core are what the popup has to cross.  CI runs =maak ci= and =maak conformance-chromium=
 as two jobs, because the first must pass anywhere and the second must not pass
 without a browser.
+
+The GTK tab strip has its own display-backed check in
+=host/crates/chrome/tests/tabs.rs=.  It packs the real bar around a page, asks GTK
+for the widgets' bounds, and fails unless the strip is entirely above the page and
+the core's active row is mapped, classed, and has a non-empty allocation inside
+the strip.  It re-runs itself under =xvfb-run= when no display is named or the
+named display cannot be initialised, so a headless runner still checks it; when
+neither a display nor =xvfb-run= exists it prints a named skip.
 
 * Conventions the gate enforces, and why
 

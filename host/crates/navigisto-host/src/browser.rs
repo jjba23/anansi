@@ -430,6 +430,10 @@ struct OpenView {
     /// engine, page and scroll position when the core hides it for a tab switch; only
     /// the drawing (and the mode line's choice of a view) skips it.
     visible: bool,
+    /// Whether the core suspended this view: its engine surface and control handle are
+    /// gone, and only the record -- the handle, rectangle and last page facts -- remains
+    /// for `view.resume` to rebuild from (M1-10).  Suspension always clears focus.
+    suspended: bool,
     /// The URL the engine last reported, or the one the last navigation named: what
     /// the engine is showing, and `None` before the view has been anywhere.
     url: Option<String>,
@@ -838,6 +842,7 @@ impl Browser {
             // page a person is reading for as long as the create takes to reach
             // this host.
             visible: false,
+            suspended: false,
             url: None,
             display: None,
             display_state: None,
@@ -996,6 +1001,15 @@ impl Browser {
                 )
                 .with_reason("view")
             })?;
+        if view.suspended {
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!(
+                    "{handle} is suspended and has no engine surface; send view.resume before view.command"
+                ),
+            )
+            .with_reason("suspended"));
+        }
         match command.as_str() {
             "navigate" => {
                 let url = text(&arguments, "url", "navigate")?;
@@ -1109,7 +1123,11 @@ impl Browser {
         match self.views.iter().position(|open| open.handle == handle) {
             Some(index) => {
                 let open = self.views.remove(index);
-                let _ = self.backend.destroy(open.id);
+                // A suspended view has no backend attachment to release, but it keeps
+                // a page file and a record, and both go with it.
+                if !open.suspended {
+                    let _ = self.backend.destroy(open.id);
+                }
                 // The page belonged to the view: a destroyed view that left its file
                 // behind would be a megabyte the window can no longer be told to draw.
                 if let Some(pages) = self.pages.as_ref() {
@@ -1154,13 +1172,15 @@ impl Browser {
             EventName::KeymapChanged => self.set_keymap(payload),
             EventName::ViewShow => self.show(payload),
             EventName::ViewHide => self.hide(payload),
+            EventName::ViewSuspend => self.suspend(payload),
+            EventName::ViewResume => self.resume(payload),
             EventName::TabStrip => self.set_strip(payload),
             EventName::ViewFocus => self.focus_view(payload),
             other => Err(refusal(
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, moves focus with view.focus, replaces its grammar with keymap.changed and states its tab strip with tab.strip, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed and states its tab strip with tab.strip, and {other} is one the host reports"
                 ),
             )),
         }
@@ -1210,6 +1230,116 @@ impl Browser {
             announce(&format!("view.hide {handle} hidden"));
             self.refresh_window();
         }
+        Ok(())
+    }
+
+    /// Apply `view.suspend`: release the view's engine and surface, keep its handle.
+    ///
+    /// This is the memory policy M1-10's `tab-unload` sends.  The backend attachment is
+    /// destroyed -- for Chromium that closes the browser and lets its renderer exit -- and
+    /// the control handle is replaced with the refusing [`NoEngine`], so nothing in this
+    /// host can command a surface that is gone.  The record stays: the core's frame, panes
+    /// and buffers still name this handle, and `view.resume` rebuilds it at the rectangle
+    /// it had, unfocused.  The page file is forgotten too; the pixels belong to the engine
+    /// that painted them.  Suspending a view that is already suspended changes nothing,
+    /// because a coalesced suspend and a repeated one mean the same state.
+    fn suspend(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ViewSuspend;
+        let handle = event_text(event, payload, "view")?;
+        let index = self.open_index(event, &handle)?;
+        if self.views[index].suspended {
+            return Ok(());
+        }
+        let id = self.views[index].id;
+        self.backend.destroy(id).map_err(|error| {
+            refusal(
+                event,
+                "view",
+                format!("could not release {handle}'s surface: {error}"),
+            )
+        })?;
+        if let Some(pages) = self.pages.as_ref() {
+            pages.forget(id.get());
+        }
+        let open = &mut self.views[index];
+        open.engine = Box::new(NoEngine);
+        open.suspended = true;
+        open.visible = false;
+        open.focused = false;
+        open.frame = None;
+        open.pending.clear();
+        announce(&format!("view.suspend {handle} released"));
+        self.refresh_window();
+        Ok(())
+    }
+
+    /// Apply `view.resume`: rebuild a suspended view under the handle it already has.
+    ///
+    /// A fresh engine surface is attached at the rectangle and scale the host recorded.
+    /// Suspend clears focus, so the view comes back unfocused; the core follows with
+    /// `view.focus` as it does for any activation.  The page is not navigated here: its
+    /// address is the core's, and the core follows a resume with `view.command navigate`.
+    /// Resuming a live view is a no-op, which is what makes a retry safe.  If the engine
+    /// or backend refuses, the half-built attachment is destroyed and the view stays
+    /// suspended.
+    fn resume(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ViewResume;
+        let handle = event_text(event, payload, "view")?;
+        let index = self.open_index(event, &handle)?;
+        if !self.views[index].suspended {
+            return Ok(());
+        }
+        let (id, rect, focused) = {
+            let open = &self.views[index];
+            (open.id, open.rect, open.focused)
+        };
+        let (mut control, presented) = self.handles();
+        self.backend
+            .attach(id, presented, rect, window_scale())
+            .map_err(|error| {
+                refusal(
+                    event,
+                    "view",
+                    format!("could not rebuild {handle}'s surface: {error}"),
+                )
+            })?;
+        let attached = (|| -> Result<(), ErrorBody> {
+            control
+                .set_view_rect(id, rect, window_scale())
+                .map_err(|error| {
+                    refusal(
+                        event,
+                        "view",
+                        format!("could not tell {handle}'s engine its rectangle: {error}"),
+                    )
+                })?;
+            control.focus(id, focused).map_err(|error| {
+                refusal(
+                    event,
+                    "view",
+                    format!("could not restore {handle}'s focus: {error}"),
+                )
+            })?;
+            self.backend.focus(id, focused).map_err(|error| {
+                refusal(
+                    event,
+                    "view",
+                    format!("could not restore {handle}'s focus in the backend: {error}"),
+                )
+            })
+        })();
+        if let Err(error) = attached {
+            let _ = self.backend.destroy(id);
+            return Err(error);
+        }
+        let open = &mut self.views[index];
+        open.engine = control;
+        open.suspended = false;
+        open.visible = false;
+        open.frame = None;
+        open.pending.clear();
+        announce(&format!("view.resume {handle} attached"));
+        self.refresh_window();
         Ok(())
     }
 
@@ -1279,6 +1409,16 @@ impl Browser {
             .map(|open| open.visible)
     }
 
+    /// Whether the named view is suspended, or [`None`] when this host has no view
+    /// called `handle`.
+    #[must_use]
+    pub fn view_suspended(&self, handle: &str) -> Option<bool> {
+        self.views
+            .iter()
+            .find(|open| open.handle == handle)
+            .map(|open| open.suspended)
+    }
+
     /// The rectangle the core has placed the named view at, or [`None`] when this host
     /// has no view called `handle`.
     ///
@@ -1322,6 +1462,15 @@ impl Browser {
         let handle = event_text(event, payload, "view")?;
         let rect = rectangle(event, payload)?;
         let index = self.open_index(event, &handle)?;
+        if self.views[index].suspended {
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!(
+                    "{handle} is suspended and has no engine surface; send view.resume before view.show"
+                ),
+            )
+            .with_reason("suspended"));
+        }
         let id = self.views[index].id;
         self.backend.resize(id, rect).map_err(|error| {
             refusal(
@@ -1376,6 +1525,15 @@ impl Browser {
                 )
             })?;
         let index = self.open_index(event, &handle)?;
+        if self.views[index].suspended {
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!(
+                    "{handle} is suspended and has no engine surface; send view.resume before view.focus"
+                ),
+            )
+            .with_reason("suspended"));
+        }
         let id = self.views[index].id;
         self.backend.focus(id, focused).map_err(|error| {
             refusal(
@@ -3349,6 +3507,88 @@ mod tests {
         );
         assert_eq!(events[0].name, EventName::ViewTitleChanged);
         assert_eq!(events[0].payload["title"], "typed");
+    }
+
+    #[test]
+    fn suspending_a_view_releases_its_surface_and_resume_rebuilds_the_same_handle() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 640, 400] }),
+            )
+            .expect("a well-formed view.show is applied");
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+        let rect = browser.view_rect("v1").expect("the view exists");
+
+        browser
+            .apply_event(EventName::ViewSuspend, &json!({ "view": "v1" }))
+            .expect("the host releases the view");
+        assert_eq!(browser.view_suspended("v1"), Some(true));
+        assert_eq!(browser.view_visible("v1"), Some(false));
+        assert_eq!(
+            browser.view_rect("v1"),
+            Some(rect),
+            "the handle keeps the rectangle the core placed it at"
+        );
+        let refusal = browser
+            .command(
+                &json!({ "view": "v1", "command": "navigate", "arguments": { "url": "https://example.org/" } }),
+                &mut Vec::new(),
+            )
+            .expect_err("a suspended view has no engine to command");
+        assert_eq!(refusal.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refusal.reason.as_deref(), Some("suspended"));
+        let refusal = browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 640, 400] }),
+            )
+            .expect_err("a suspended view cannot be shown before it is resumed");
+        assert_eq!(refusal.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refusal.reason.as_deref(), Some("suspended"));
+        assert!(refusal.message.contains("view.resume"), "got {refusal:?}");
+        let refusal = browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect_err("a suspended view has no engine to focus");
+        assert_eq!(refusal.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refusal.reason.as_deref(), Some("suspended"));
+
+        browser
+            .apply_event(EventName::ViewResume, &json!({ "view": "v1" }))
+            .expect("the host rebuilds the view under its handle");
+        assert_eq!(browser.view_suspended("v1"), Some(false));
+        assert_eq!(browser.view_count(), 1, "resume did not mint a second view");
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 640, 400] }),
+            )
+            .expect("the resumed view is placed again");
+        assert_eq!(browser.view_visible("v1"), Some(true));
+        browser
+            .command(
+                &json!({ "view": "v1", "command": "navigate", "arguments": { "url": "https://example.org/" } }),
+                &mut Vec::new(),
+            )
+            .expect("the rebuilt view takes commands");
+        assert!(
+            engine.record().entries().contains(&Received::Navigated {
+                view: ViewId::new(1),
+                url: "https://example.org/".to_owned(),
+            }),
+            "the navigation reached the rebuilt engine"
+        );
     }
 
     #[test]

@@ -52,10 +52,11 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_five_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's nineteen bindings, as the core compiles them: the two
+    // The emacs scheme's twenty bindings, as the core compiles them: the two
     // that were there first, M1-01's three window commands, M1-04's stop, reload
     // and zoom, M1-07's restart, M1-08's `H` back, `L` forward and `C-x h`
-    // visit-tree, and M1-09's six tab commands under `C-x t`.  A `BTreeMap` is
+    // visit-tree, and M1-09's six tab commands plus M1-10's unload under
+    // `C-x t`.  A `BTreeMap` is
     // sorted by the chord's spelling, which is why `C-g` comes before the `C-x`
     // ones, the capital letters come before `g`, and `g` comes last; within
     // `C-x t` the digits sort before `O`, and `O` before the lower-case letters.
@@ -73,6 +74,7 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
             ("C-x t 0".to_owned(), "tab-close".to_owned()),
             ("C-x t 2".to_owned(), "tab-new".to_owned()),
             ("C-x t O".to_owned(), "tab-previous".to_owned()),
+            ("C-x t U".to_owned(), "tab-unload".to_owned()),
             ("C-x t m".to_owned(), "tab-move".to_owned()),
             ("C-x t o".to_owned(), "tab-next".to_owned()),
             ("C-x t p".to_owned(), "tab-pin".to_owned()),

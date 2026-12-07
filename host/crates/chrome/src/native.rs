@@ -71,7 +71,7 @@ use navigisto_view::Support;
 
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
-use crate::state::{ChromeState, Echo, EchoKind, Span, SpanRole, TabRow, TabStrip};
+use crate::state::{ChromeState, Echo, EchoKind, Span, SpanRole, TabLifecycle, TabRow, TabStrip};
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
 pub const NAME: &str = "native";
@@ -106,6 +106,12 @@ const TAB_ACTIVE: &str = "navigisto-tab-active";
 /// The CSS class a pinned tab row carries.
 const TAB_PINNED: &str = "navigisto-tab-pinned";
 
+/// The CSS class an unloaded tab row carries.
+const TAB_UNLOADED: &str = "navigisto-tab-unloaded";
+
+/// The CSS class a crashed tab row carries.
+const TAB_CRASHED: &str = "navigisto-tab-crashed";
+
 /// The CSS class an ordinary echoed message carries.
 const ECHO_MESSAGE: &str = "navigisto-message";
 
@@ -121,6 +127,11 @@ fn tab_row_text(row: &TabRow) -> String {
     let mut text = "  ".repeat(row.depth() as usize);
     if row.pinned() {
         text.push_str("[p] ");
+    }
+    match row.lifecycle() {
+        TabLifecycle::Live => {}
+        TabLifecycle::Unloaded => text.push_str("[unloaded] "),
+        TabLifecycle::Crashed => text.push_str("[crashed] "),
     }
     // The active row is marked in the text, not only by a CSS class: the chrome
     // crate ships no stylesheet, so a class alone would be an invisible decision
@@ -227,25 +238,33 @@ impl NativeChrome {
         })
     }
 
-    /// The box a window packs below its page area: the mode line, then the echo
-    /// area, and nothing else.
-    pub(crate) fn column(&self) -> &gtk::Box {
-        &self.column
-    }
-
-    /// The box a window packs above its page area: the horizontal tab strip.
+    /// A browser window with `page` between this bar's strip and bottom bar.
     ///
-    /// It is separate from [`NativeChrome::column`] because the strip is the top
-    /// chrome and the mode line and echo are the bottom chrome; keeping them in
-    /// one box would put the mode line at the top with it.
-    pub(crate) fn tabs(&self) -> &gtk::Box {
-        &self.tabs
+    /// It is the one window assembly the real browser window uses, so the strip is
+    /// above the page and the mode line and echo are below it in one place.  The
+    /// caller keeps the returned bar to feed it [`ChromeState`]s; the page widget
+    /// belongs to the window once this returns.
+    ///
+    /// # Errors
+    ///
+    /// [`ChromeError::ToolkitUnavailable`] when GTK cannot initialise on this thread.
+    pub fn page_window(page: &impl IsA<gtk::Widget>) -> Result<(Self, gtk::Window), ChromeError> {
+        let bar = Self::bar()?;
+        let window = gtk::Window::new();
+        window.set_title(Some(WINDOW_TITLE));
+        window.set_resizable(false);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(&bar.tabs);
+        column.append(page);
+        column.append(&bar.column);
+        window.set_child(Some(&column));
+        Ok((bar, window))
     }
 
     /// The window this backend draws into, for a host that embeds or positions it.
     ///
-    /// [`None`] for a bar built with [`NativeChrome::bar`]: that bar lives in whatever
-    /// window its owner puts it in.
+    /// [`None`] for a bar built without a window: that bar lives in whatever window
+    /// its owner puts it in.
     #[must_use]
     pub fn window(&self) -> Option<&gtk::Window> {
         self.window.as_ref()
@@ -283,6 +302,16 @@ impl NativeChrome {
                 label.add_css_class(TAB_PINNED);
             } else {
                 label.remove_css_class(TAB_PINNED);
+            }
+            if matches!(row.lifecycle(), TabLifecycle::Unloaded) {
+                label.add_css_class(TAB_UNLOADED);
+            } else {
+                label.remove_css_class(TAB_UNLOADED);
+            }
+            if matches!(row.lifecycle(), TabLifecycle::Crashed) {
+                label.add_css_class(TAB_CRASHED);
+            } else {
+                label.remove_css_class(TAB_CRASHED);
             }
         }
         for label in self.tab_labels.iter().skip(strip.rows().len()) {
@@ -418,7 +447,7 @@ mod tests {
     //! and a display exist (`tests/native.rs`).
 
     use super::tab_row_text;
-    use crate::state::TabRow;
+    use crate::state::{TabLifecycle, TabRow};
 
     #[test]
     fn the_active_row_starts_with_a_star() {
@@ -436,5 +465,13 @@ mod tests {
     fn an_ordinary_row_leaves_room_for_the_active_marker() {
         let row = TabRow::new(1, "Home", false, false, 0);
         assert_eq!(tab_row_text(&row), "  Home");
+    }
+
+    #[test]
+    fn unloaded_and_crashed_rows_say_so_without_a_stylesheet() {
+        let unloaded = TabRow::with_lifecycle(2, "Kept", false, false, 1, TabLifecycle::Unloaded);
+        let crashed = TabRow::with_lifecycle(3, "Dead", false, false, 0, TabLifecycle::Crashed);
+        assert_eq!(tab_row_text(&unloaded), "  [unloaded]   Kept");
+        assert_eq!(tab_row_text(&crashed), "[crashed]   Dead");
     }
 }

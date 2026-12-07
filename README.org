@@ -46,8 +46,9 @@ settings page; people who think a browser should be a program, not an appliance.
 
 * Status: experimental, and honest about it
 
-This checkout is tagged =v0.2.1=, an experimental snapshot.  The tags were reset
-while the tree is still moving; the plan towards =1.0.0= lives in the
+The last tag, =v0.2.1=, is an experimental snapshot; this checkout adds M1-10 on
+top of it.  The tags were reset while the tree is still moving; the plan towards
+=1.0.0= lives in the
 [[file:docs/milestones.org][milestone list]], and
 [[file:docs/release-notes.org][the release notes]] say what each snapshot added and what it is still missing.
 No tag promises anything yet.
@@ -107,11 +108,15 @@ No tag promises anything yet.
 
 **What does not exist yet:** there is no prompt, no modes, no bookmark tree, and
 the visit tree lives in memory rather than in a history file.  Tabs exist as a
-v0 tree; groups, collapse state, unloading and the four strip layouts are still
-the plan.  Those are designed, not built; each has a
-task id in the [[file:docs/milestones.org][milestones]] and an exit criterion that
-will prove it.  If a sentence in these docs describes something you cannot run,
-it is the plan talking, and the milestone is where it gets its number.
+v0 tree with a lifecycle: =C-x t U= releases a tab's engine surfaces while
+keeping its page, layout, cursor and view handles, activation resumes and
+reloads them, and an idle policy releases hidden tabs after half an hour
+(=NAVIGISTO_TAB_UNLOAD_IDLE=, =off= disables).  Groups, collapse, the four strip
+layouts and the per-workspace cap are still the plan.  Those are designed, not
+built; each has a task id in the [[file:docs/milestones.org][milestones]] and an
+exit criterion that will prove it.
+If a sentence in these docs describes something you cannot run, it is the plan
+talking, and the milestone is where it gets its number.
 
 * Features
 
@@ -134,10 +139,13 @@ it is the plan talking, and the milestone is where it gets its number.
 - **Tabs as a tree (v0).**  A tab owns a frame, a workspace owns the tab forest,
   and a =target=_blank= link opens a child tab by policy.  Switching tabs keeps
   each tab's split and scroll; =C-x t 2=, =C-x t 0=, =C-x t o=, =C-x t O=,
-  =C-x t m= and =C-x t p= are commands with docstrings and keys.  The strip is a
-  value that changes revision only when a row can have changed, and the host
+  =C-x t m=, =C-x t p= and =C-x t U= are commands with docstrings and keys.
+  Every tab is =live=, =unloaded= or =crashed=, and the strip says so.  The strip
+  is a value that changes revision only when a row can have changed, and the host
   draws it from one =tab.strip= snapshot per change without deciding which tab
-  is current.
+  is current.  =tab-unload= and the idle policy release a view's engine surface
+  and keep its handle, so activation resumes it under the same id; a real 20-tab
+  benchmark measured 2227 MiB released when nineteen were suspended.
 
 ** Designed (milestone in brackets)**
 
@@ -145,9 +153,10 @@ it is the plan talking, and the milestone is where it gets its number.
   (=M2=).
 - Modes: files that attach to a buffer, add keys and hook the events they
   declare (=M3=).
-- Tabs as a *tree*: v0 has parent and child tabs and pinned roots; groups as
-  interior nodes, collapse and reopening, unloading, and the four strip layouts
-  are =M1-10= and =M2=.
+- Tabs as a *tree*: v0 has parent and child tabs, pinned roots, manual and
+  automatic unloading with suspend/resume; groups as interior nodes, collapse
+  and reopening, the per-workspace unload cap, and the four strip layouts are
+  =M1-10= and =M2=.
 - History and bookmarks as s-expression *trees*, with SQLite as a rebuildable
   index (=M4=).
 - =M-x= over every command with docstrings, =C-h k=, a live REPL (=M1–M3=).
@@ -323,6 +332,7 @@ launcher for its children unless you override it:
 | =NAVIGISTO_IPC_SOCKET=, =NAVIGISTO_IPC_TOKEN= | set by the launcher for the two children | — |
 | =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
 | =NAVIGISTO_WINDOW= | =1= opens the browser window; the session then waits for it to close | unset: no window |
+| =NAVIGISTO_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it (=off= disables) | =1800= |
 
 Browser *policy* becomes a Scheme file at M3-04: one key table that is the
 inventory of every setting, its default, its validation and its documentation.
@@ -457,9 +467,11 @@ wants.
 
 The engine conformance suite has two halves: =maak conformance= drives the
 scripted double with no engine at all, and =maak conformance-chromium= drives real
-Chromium through the adapter.  CI runs =maak ci= and =maak conformance-chromium=
-as two jobs, so a change is green only when both the engine-free gate and the
-real engine's contract hold.
+Chromium through the adapter.  The Chromium job also runs the popup path as a real
+process tree: a page clicks a =target=_blank= link, CEF reports =on_before_popup=,
+and the request crosses the host and the core into an active child tab.  CI runs
+=maak ci= and =maak conformance-chromium= as two jobs, so a change is green only
+when both the engine-free gate and the real engine's contract hold.
 
 ** Good first tasks
 

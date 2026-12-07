@@ -121,6 +121,8 @@
         "keymap.changed",
         "view.new-tab-request",
         "view.hide",
+        "view.suspend",
+        "view.resume",
         "tab.strip"
       ]
     },
@@ -270,6 +272,8 @@
         { "$ref": "#/$defs/events/keymap.changed" },
         { "$ref": "#/$defs/events/view.new-tab-request" },
         { "$ref": "#/$defs/events/view.hide" },
+        { "$ref": "#/$defs/events/view.suspend" },
+        { "$ref": "#/$defs/events/view.resume" },
         { "$ref": "#/$defs/events/tab.strip" }
       ]
     },
@@ -619,8 +623,30 @@
           "view": { "$ref": "#/$defs/viewId" }
         }
       },
+      "view.suspend": {
+        "description": "Release the engine surface behind one view while keeping its handle. This is the memory policy M1-10 designs: a tab that is unloaded, or a hidden tab the idle policy has decided to release, has no engine browser, no renderer and no GPU surface, but its view id stays valid because the core's frame and buffer still name it. The host detaches the display backend, drops its control handle and records the view as suspended; a later view.resume rebuilds it under the same id and the core navigates it back to the page it kept. Coalescible: only the newest suspension state of a view matters, and a resume that follows makes an undelivered suspend harmless (README.org, Sections 4.6 and 5.3; M1-10).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view"],
+        "properties": {
+          "event": { "const": "view.suspend" },
+          "view": { "$ref": "#/$defs/viewId" }
+        }
+      },
+      "view.resume": {
+        "description": "Rebuild a suspended view under the handle it already has, so the core's frame, window and buffer keep naming the same view. The host attaches a fresh engine surface at the rectangle it recorded and marks the view live; the page itself comes from the core's next view.command navigate, because the address belongs to the core, and focus comes from the core's next view.focus, because a suspended view is always unfocused. Resuming a view that is already live is a no-op, which makes a retry after a lost answer safe. Coalescible: only the newest suspension state matters (README.org, Sections 4.6 and 5.3; M1-10).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view"],
+        "properties": {
+          "event": { "const": "view.resume" },
+          "view": { "$ref": "#/$defs/viewId" }
+        }
+      },
       "tab.strip": {
-        "description": "The horizontal strip as the core's workspace currently draws it. The core owns tab order, which tab is active, pinning and depth; the host draws the rows in a chrome bar and never decides which one is current. Sent only when a rendered row differs from the last snapshot the core sent (a tab added, closed, activated, moved or pinned, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.org, Section 4.6; M1-09).",
+        "description": "The horizontal strip as the core's workspace currently draws it. The core owns tab order, which tab is active, pinning, depth and each tab's lifecycle; the host draws the rows in a chrome bar and never decides which one is current. Sent only when a rendered row differs from the last snapshot the core sent (a tab added, closed, activated, moved, pinned or unloaded, a crash or recovery, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.org, Section 4.6; M1-09, M1-10).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -643,7 +669,12 @@
                 "title": { "type": "string" },
                 "active": { "type": "boolean" },
                 "pinned": { "type": "boolean" },
-                "depth": { "type": "integer", "minimum": 0 }
+                "depth": { "type": "integer", "minimum": 0 },
+                "lifecycle": {
+                  "type": "string",
+                  "enum": ["live", "unloaded", "crashed"],
+                  "description": "The tab's engine state when the snapshot was made: live views, views released for the unload policy, or the crash page (M1-10). Optional on the wire so a peer built before the lifecycle field still reads a strip; an absent value is live."
+                }
               }
             }
           }

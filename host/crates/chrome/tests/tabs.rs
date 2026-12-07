@@ -1,0 +1,408 @@
+// navigisto-chrome -- the tab strip, allocated by GTK above the page.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The horizontal strip's one visual contract, proved with real GTK widgets: the
+//! strip is allocated above the page, and the active row is mapped with a
+//! non-empty allocation.  `tests/native.rs` proves the row's text and the missing
+//! toolkit; this test proves the title row is actually on the window, above the
+//! page area, and that the row the core marked active is one of the labels GTK
+//! lays out.
+//!
+//! It is a `harness = false` binary because GTK must be initialised on the
+//! process's main thread, and libtest runs each test on a thread it spawns.  A
+//! display is required only for this check: when neither `DISPLAY` nor
+//! `WAYLAND_DISPLAY` names one, the binary re-runs itself under `xvfb-run` when
+//! that is available, and otherwise prints a named skip and exits successfully.
+//! A display that is named but cannot be initialised is retried under Xvfb when
+//! both `xvfb-run` and `Xvfb` are runnable; when no fallback exists it is the
+//! same named skip, because the machine has no usable screen.  GTK failing on
+//! the private Xvfb itself is a failure: a display was supplied.
+
+use std::env;
+use std::process::{Command, ExitCode, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use gtk::prelude::*;
+use gtk4 as gtk;
+use navigisto_chrome::{ChromeBackend, ChromeState, NativeChrome, TabRow, TabStrip};
+use navigisto_view::LoadState;
+
+/// A page area large enough that the strip gets its natural height above it.
+const PAGE_WIDTH: i32 = 640;
+const PAGE_HEIGHT: i32 = 480;
+
+/// The row title the active label must carry.
+const ACTIVE_TITLE: &str = "Active";
+
+/// The CSS class the active row carries.
+const ACTIVE_CLASS: &str = "navigisto-tab-active";
+
+/// How long GTK may take to map and allocate the window.
+const SETTLE_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long `xvfb-run` may take to run the child before the test calls it wedged.
+const XVFB_PATIENCE: Duration = Duration::from_secs(60);
+
+/// Set in the child so a failed Xvfb attempt is a failure, not another retry.
+const XVFB_MARKER: &str = "NAVISTO_TABS_TEST_XVFB";
+
+/// The two kinds of ending: a toolkit that could not start (the machine may
+/// have no usable display) and a layout that did not hold (the code is wrong).
+enum Failure {
+    Toolkit(String),
+    Check(String),
+}
+
+impl From<String> for Failure {
+    fn from(problem: String) -> Self {
+        Self::Check(problem)
+    }
+}
+
+fn main() -> ExitCode {
+    if !has_display() {
+        return without_display();
+    }
+    match run() {
+        Ok(()) => {
+            println!("tab strip layout: the strip is above the page and the active row is visible");
+            ExitCode::SUCCESS
+        }
+        Err(Failure::Toolkit(reason)) if env::var_os(XVFB_MARKER).is_none() => {
+            if xvfb_run_is_available() {
+                println!(
+                    "the named display did not initialise ({reason}); retrying under `xvfb-run`"
+                );
+                under_xvfb()
+            } else {
+                println!(
+                    "skipped: no usable display is available ({reason}) and `xvfb-run` \
+                     is not on PATH, so GTK cannot allocate the tab strip and the page"
+                );
+                ExitCode::SUCCESS
+            }
+        }
+        Err(Failure::Toolkit(reason)) => {
+            eprintln!(
+                "tab strip layout: GTK could not initialise even on the private display: \
+                 {reason}"
+            );
+            ExitCode::FAILURE
+        }
+        Err(Failure::Check(problem)) => {
+            eprintln!("tab strip layout: {problem}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Whether this process has a display the toolkit can try to use.
+fn has_display() -> bool {
+    ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// A display-less run: give the check a private Xvfb when one is available,
+/// otherwise say why it cannot run.
+fn without_display() -> ExitCode {
+    if !xvfb_run_is_available() {
+        println!(
+            "skipped: no DISPLAY or WAYLAND_DISPLAY is set and `xvfb-run` is not on \
+             PATH, so GTK cannot allocate the tab strip and the page"
+        );
+        return ExitCode::SUCCESS;
+    }
+    under_xvfb()
+}
+
+/// Re-run this binary on a private Xvfb.  A child marks itself so a display that
+/// still cannot initialise is reported as a toolkit failure rather than retried.
+fn under_xvfb() -> ExitCode {
+    let Ok(current) = env::current_exe() else {
+        println!(
+            "skipped: no display is available and this binary cannot find itself to \
+             re-run under `xvfb-run`"
+        );
+        return ExitCode::SUCCESS;
+    };
+    // Xvfb is X11, so the child must not be lured back to a Wayland compositor
+    // that happened to be named in the parent's environment.
+    let mut child = match Command::new("xvfb-run")
+        .args(["-a"])
+        .arg(current)
+        .env(XVFB_MARKER, "1")
+        .env("GDK_BACKEND", "x11")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            println!(
+                "skipped: no display is available and `xvfb-run` could not be started: \
+                 {error}"
+            );
+            return ExitCode::SUCCESS;
+        }
+    };
+    let deadline = Instant::now() + XVFB_PATIENCE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return ExitCode::from(status.code().unwrap_or(1) as u8),
+            Ok(None) if Instant::now() < deadline => sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!("tab strip layout: xvfb-run did not finish within {XVFB_PATIENCE:?}");
+                return ExitCode::FAILURE;
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!("tab strip layout: xvfb-run could not be waited for: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+}
+
+/// Whether both halves of `xvfb-run` are runnable, not merely named on `PATH`.
+fn xvfb_run_is_available() -> bool {
+    let runner = Command::new("xvfb-run")
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let server = Command::new("Xvfb")
+        .arg("-help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    runner && server
+}
+
+/// Build the bar, place a page under it, and measure what GTK allocated.
+fn run() -> Result<(), Failure> {
+    // The page widget is built before `page_window` can initialise GTK, so this
+    // process initialises the toolkit first; a second init on one thread is
+    // allowed and is what `NativeChrome::bar` does in its own callers.
+    gtk::init().map_err(|error| Failure::Toolkit(error.to_string()))?;
+    let page = gtk::DrawingArea::new();
+    page.set_size_request(PAGE_WIDTH, PAGE_HEIGHT);
+    page.set_hexpand(true);
+    page.set_vexpand(true);
+    // The page is empty in this check; a no-op gives the DrawingArea a draw
+    // function even though there is no page frame to composite.
+    page.set_draw_func(|_area, _context, _width, _height| {});
+
+    // The real browser-window assembly, not a test-local arrangement: the same
+    // call `window.rs::build` makes, with only the page widget supplied here.
+    let (mut bar, window) =
+        NativeChrome::page_window(&page).map_err(|error| Failure::Toolkit(error.to_string()))?;
+    window.present();
+    let (body, strip_box) = window_parts(&window)?;
+
+    let state = ChromeState::mode_line("https://example.org/", "Example", LoadState::Finished)
+        .with_tabs(TabStrip::new(
+            1,
+            vec![
+                TabRow::new(1, "Home", false, false, 0),
+                // The active row is pinned and nested, so the marker check sees
+                // the real row format and not only its depth-0, unpinned case.
+                TabRow::new(2, ACTIVE_TITLE, true, true, 1),
+                TabRow::new(3, "Pinned", false, true, 0),
+            ],
+        ));
+    bar.render(&state)
+        .map_err(|error| format!("the tab strip could not be rendered: {error}"))?;
+    bar.present()
+        .map_err(|error| format!("the tab strip could not be presented: {error}"))?;
+
+    // GTK allocates on its frame clock; the wait ends as soon as the strip and
+    // page are mapped with non-empty bounds, and is bounded so a toolkit that
+    // never maps is a failure with the allocations below rather than a hang.
+    settle(&strip_box, &page, &body);
+
+    if !window.is_visible() {
+        return Err(Failure::Check(
+            "the test window was not visible after present".to_owned(),
+        ));
+    }
+    if !strip_box.is_visible() {
+        return Err(Failure::Check(
+            "the tab strip was not visible after it received three rows".to_owned(),
+        ));
+    }
+
+    let strip = bounds(&strip_box, &body, "the tab strip")?;
+    let pane = bounds(&page, &body, "the page")?;
+    if strip.height() <= 0.0 || strip.width() <= 0.0 {
+        return Err(Failure::Check(format!(
+            "the tab strip has no allocated area: {strip:?}"
+        )));
+    }
+    if pane.height() <= 0.0 || pane.width() <= 0.0 {
+        return Err(Failure::Check(format!(
+            "the page has no allocated area: {pane:?}"
+        )));
+    }
+    let strip_bottom = strip.y() + strip.height();
+    if strip.y() >= pane.y() || strip_bottom > pane.y() {
+        return Err(Failure::Check(format!(
+            "the strip is not entirely above the page: strip {strip:?} (bottom \
+             {strip_bottom}) and page {pane:?}"
+        )));
+    }
+
+    let labels = tab_labels(&strip_box)?;
+    if labels.len() != 3 {
+        return Err(Failure::Check(format!(
+            "the strip has {} labels for three rows: {labels:?}",
+            labels.len()
+        )));
+    }
+    for label in &labels {
+        let marked = has_active_marker(label.text().as_str());
+        let classed = label.has_css_class(ACTIVE_CLASS);
+        if marked != classed {
+            return Err(Failure::Check(format!(
+                "the strip's text and CSS disagree about the active row: {:?} \
+                 (marker {marked}, class {classed})",
+                label.text()
+            )));
+        }
+    }
+    let classed: Vec<&gtk::Label> = labels
+        .iter()
+        .filter(|label| label.has_css_class(ACTIVE_CLASS))
+        .collect();
+    if classed.len() != 1 {
+        return Err(Failure::Check(format!(
+            "the strip must mark exactly one row active, got {}: {labels:?}",
+            classed.len()
+        )));
+    }
+    let active = classed[0];
+    if !has_active_marker(active.text().as_str()) {
+        return Err(Failure::Check(format!(
+            "the active class is not accompanied by the active marker: {:?}",
+            active.text()
+        )));
+    }
+    if !active.text().contains(ACTIVE_TITLE) {
+        return Err(Failure::Check(format!(
+            "the active marker is on the wrong row: {:?}",
+            active.text()
+        )));
+    }
+    if !active.is_visible() || !active.is_mapped() {
+        return Err(Failure::Check(format!(
+            "the active row is not visible and mapped: visible {}, mapped {}, text {:?}",
+            active.is_visible(),
+            active.is_mapped(),
+            active.text()
+        )));
+    }
+    if !active.has_css_class(ACTIVE_CLASS) {
+        return Err(Failure::Check(
+            "the active row does not carry the active CSS class".to_owned(),
+        ));
+    }
+    let row = bounds(active, &strip_box, "the active row")?;
+    if row.width() <= 0.0 || row.height() <= 0.0 {
+        return Err(Failure::Check(format!(
+            "the active row has an empty allocation: {row:?}"
+        )));
+    }
+    if row.y() < 0.0 || row.y() + row.height() > strip.height() {
+        return Err(Failure::Check(format!(
+            "the active row is outside the strip's allocated area: row {row:?}, \
+             strip {strip:?}"
+        )));
+    }
+    if row.x() < 0.0 || row.x() + row.width() > strip.width() {
+        return Err(Failure::Check(format!(
+            "the active row is clipped horizontally: row {row:?}, strip {strip:?}"
+        )));
+    }
+
+    println!(
+        "strip {strip:?} above page {pane:?}; active row {row:?} for {:?}",
+        active.text()
+    );
+    Ok(())
+}
+
+/// Whether a row's drawn text carries the `*` after its indentation and pin.
+fn has_active_marker(text: &str) -> bool {
+    let after_indent = text.trim_start_matches(' ');
+    let after_pin = after_indent.strip_prefix("[p] ").unwrap_or(after_indent);
+    after_pin.starts_with("* ")
+}
+
+/// The window's page column and its first child, the tab strip.
+fn window_parts(window: &gtk::Window) -> Result<(gtk::Box, gtk::Box), String> {
+    let body = window
+        .child()
+        .and_then(|child| child.downcast::<gtk::Box>().ok())
+        .ok_or_else(|| "the browser window has no page column".to_owned())?;
+    let strip = body
+        .first_child()
+        .and_then(|child| child.downcast::<gtk::Box>().ok())
+        .ok_or_else(|| "the page column does not start with the tab strip".to_owned())?;
+    Ok((body, strip))
+}
+
+/// The bounds of `widget` in `parent`'s coordinate space.
+fn bounds(
+    widget: &impl IsA<gtk::Widget>,
+    parent: &impl IsA<gtk::Widget>,
+    what: &str,
+) -> Result<gtk::graphene::Rect, String> {
+    widget
+        .compute_bounds(parent)
+        .ok_or_else(|| format!("{what} has no bounds in its parent"))
+}
+
+/// Turn GTK's main loop until the strip and page are mapped with non-empty bounds.
+fn settle(tabs: &gtk::Box, page: &gtk::DrawingArea, column: &gtk::Box) {
+    let deadline = Instant::now() + SETTLE_PATIENCE;
+    while Instant::now() < deadline {
+        if tabs.is_mapped() && page.is_mapped() && sized(tabs, column) && sized(page, column) {
+            return;
+        }
+        let main_loop = gtk::glib::MainLoop::new(None, false);
+        let quit = main_loop.clone();
+        gtk::glib::timeout_add_local_once(Duration::from_millis(20), move || quit.quit());
+        main_loop.run();
+    }
+}
+
+/// Whether `widget` has a non-empty bound in `parent`.
+fn sized(widget: &impl IsA<gtk::Widget>, parent: &impl IsA<gtk::Widget>) -> bool {
+    widget
+        .compute_bounds(parent)
+        .is_some_and(|bounds| bounds.width() > 0.0 && bounds.height() > 0.0)
+}
+
+/// The strip's direct label children, in drawing order.
+fn tab_labels(tabs: &gtk::Box) -> Result<Vec<gtk::Label>, String> {
+    let mut labels = Vec::new();
+    let mut child = tabs.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        let label = widget
+            .downcast::<gtk::Label>()
+            .map_err(|_| "the strip contains a widget that is not a label".to_owned())?;
+        labels.push(label);
+    }
+    Ok(labels)
+}

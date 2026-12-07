@@ -116,7 +116,7 @@ pub const METHODS: &[&str] = &["view.create", "view.command", "view.destroy", "q
 /// may drop an undelivered one in favour of a newer one of the same kind, since
 /// only the latest title, URL, load state, rectangle, focus answer or keymap is
 /// meaningful.  `command` is reliable because a dropped keystroke is a command the
-/// user gave and the core never ran.  Five travel host to core and three core to
+/// user gave and the core never ran.  Six travel host to core and seven core to
 /// host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
@@ -130,6 +130,8 @@ pub const EVENTS: &[&str] = &[
     "keymap.changed",
     "view.new-tab-request",
     "view.hide",
+    "view.suspend",
+    "view.resume",
     "tab.strip",
 ];
 

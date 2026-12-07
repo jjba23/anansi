@@ -41,8 +41,12 @@ documentation map in the README says which file holds which section.
 - The IPC server is async; commands are validated then handled or forwarded.
 - Every engine call has a timeout, a cancellation and a crash path.
 - Only the visible tab of a frame is attached; hidden tabs are hidden by the
-  host and unloaded tabs are suspended, so a view backend never holds a GPU
-  surface for a tab nobody is looking at.
+  host, and an unloaded tab has no engine surface at all.  The idle policy
+  (1800 seconds by default, =NAVIGISTO_TAB_UNLOAD_IDLE=) and =tab-unload= send
+  =view.suspend=, which destroys the backend attachment and drops the control
+  handle; =view.resume= rebuilds it under the same view id.  A hidden live tab
+  keeps its engine until one of those releases it, which is what makes a tab
+  switch instant and an idle tab cheap.
 - The WebKit helper (when used) runs its own GLib/WebKit loop and sandboxed
   web/network processes; the host only speaks its control socket.  Servo runs
   behind its own crate boundary or helper process.
@@ -105,13 +109,22 @@ documentation map in the README says which file holds which section.
 - Jobs are started with =job.start= (kind, arguments, budget) and report
   coalescible =job.progress= events plus one reliable =job.finished=; =job.cancel=
   sends a signal and waits for the exit.
-- Tab visibility and the strip are host-visible but core-owned: =view.show=,
-  =view.hide=, =view.suspend= and =view.resume= move a tab's view between
-  attached, hidden and released; the core publishes the whole horizontal strip
-  with =tab.strip= (revision, and a row per tab with id, title, active, pinned
-  and depth) only when a rendered row changes; the engine may ask for a tab with a
-  =view.new-tab-request= event (=target=_blank=, popups), and the core decides
-  where it lands (=open-new-tab-policy=).
+- Tab visibility and the strip are host-visible but core-owned: =view.show= and
+  =view.hide= move a tab's view between attached and hidden, and
+  =view.suspend=/=view.resume= release and rebuild its engine surface without
+  changing its view id.  The host keeps the handle, rectangle and last page
+  facts while suspended; suspend clears focus, and the core follows a resume
+  with =view.focus= as it does for any activation.  =view.command= and
+  =view.show= answer
+  =capability-missing= with reason =suspended= until the core resumes it.
+  Resuming a live view is a no-op, so a retry after a refused activation is
+  safe.  The core publishes the whole horizontal strip with =tab.strip=
+  (revision, and a row per tab with id, title, active, pinned, depth and
+  lifecycle) only when a rendered row changes; the engine may ask for a tab with
+  a =view.new-tab-request= event (=target=_blank=, popups), and the core decides
+  where it lands (=open-new-tab-policy=).  =tab-unload= and the idle policy both
+  send =view.suspend=; activation sends =view.resume= for the handles the tab
+  kept.
 
 #+begin_example
 core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"9f2a…"}}
@@ -130,8 +143,15 @@ host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://exampl
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
-core -> host   {"event":"tab.strip","revision":7,"tabs":[{"id":1,"title":"A","active":false,"pinned":true,"depth":0},{"id":2,"title":"B","active":true,"pinned":false,"depth":1}]}
+core -> host   {"event":"tab.strip","revision":7,"tabs":[{"id":1,"title":"A","active":false,"pinned":true,"depth":0,"lifecycle":"live"},{"id":2,"title":"B","active":true,"pinned":false,"depth":1,"lifecycle":"live"}]}
 #+end_example
+
+The =view.suspend= line above is a release, not a close: the handle stays in
+the core's frame and buffers, and the next activation sends =view.resume= with
+the same id before navigating it back to its page.  A repeated suspend is a
+no-op, and a suspend of the active tab is something the core does not send --
+the idle policy skips the active tab and =tab-unload= first makes the survivor
+active.
 
 The engine named in =hello-ack= is the one =view.create= accepts, when the host
 has its adapter.  A request naming another engine is answered

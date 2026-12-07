@@ -204,10 +204,11 @@ in the layout, and a frame is what a tab shows.
   tab, so switching tabs never destroys a layout.
 - *A tab* has: id, title, favicon, load state, its frame, a parent tab or
   group, a group, pinned and muted flags, and a lifecycle state: =live= (an
-  engine view is attached), =unloaded= (buffer, cursor and modes kept, view
-  destroyed, reloaded on activation) or =crashed= (crash page; =R= reloads).
-  Unloading is the only real defence against memory, so it is a command, a
-  policy (idle time, per-workspace cap) and a visible state in the strip.
+  engine view is attached), =unloaded= (buffer, cursor, modes and view handles
+  kept, engine surface suspended, reloaded on activation) or =crashed= (crash
+  page; =R= reloads).  Unloading is the only real defence against memory, so it
+  is a command, a policy (idle time, per-workspace cap) and a visible state in
+  the strip.
 - *A tab group* is a named, coloured, collapsible interior node that owns
   tabs.  It carries no engine state, so moving a tab into or out of a group
   never reloads a page.
@@ -243,6 +244,7 @@ Commands and keys (Emacs =tab-bar=, so muscle memory transfers):
 | =C-x t TAB= | =tab-toggle-collapse= | groups and parent tabs |
 | =C-x t v= | =tab-strip-position= | cycle horizontal / left / right / off |
 | =C-x t p= | =tab-pin= | pinned tabs stay at the front, outside groups |
+| =C-x t U= | =tab-unload= | release the tab's views; activation reloads the page (M1-10) |
 
 M1-09 delivered the v0 subset of this section: a workspace holding a forest of
 tabs, each tab owning one frame; the parent/child relation built by =tab-new=,
@@ -254,20 +256,29 @@ tab being left with =view.hide= and shows and focuses the new tab's views, so a
 hidden tab keeps its layout, its views and their scroll.  The strip reaches the
 host as one =tab.strip= snapshot only when a rendered row differs from the last
 snapshot, and a new tab's views are created hidden and shown only by the switch
-that makes the tab current.  Not yet built from the
-design below: groups and group commands, =tab-switch=, rename, reopen, detach,
-collapse, =tab-strip-position=, unload state, favicons and the vertical strip
-layouts.  Closing a tab with children or the last tab is refused by name until
-M2-08's close/reopen stack exists, and =tab-move= moves among siblings by a
-whole-number offset rather than re-parenting.
+that makes the tab current.  M1-10 adds =tab-unload= under =C-x t U= and a
+per-tab lifecycle: =live=, =unloaded= or =crashed= travels in the strip row,
+=tab-unload= sends =view.suspend= and keeps every view handle, activation sends
+=view.resume= for those handles and reloads their stored pages, and navigation
+derives the state from the page so leaving a crash page makes the tab live
+again.  The idle policy is core-owned: the event loop wakes every second and
+suspends hidden, unpinned, live tabs past =NAVIGISTO_TAB_UNLOAD_IDLE= seconds
+(1800 by default, =off= disables), marking them unloaded in one strip snapshot.
+The first tick only sets each tab's baseline, so a freshly started session
+evicts nothing.  Not yet built from the design below: groups and group commands,
+=tab-switch=, rename, reopen, detach, collapse, =tab-strip-position=, the
+per-workspace cap, favicons and the vertical strip layouts.  Closing a tab with
+children or the last tab is refused by name until M2-08's close/reopen stack
+exists, and =tab-move= moves among siblings by a whole-number offset rather than
+re-parenting.
 
 Rules:
 
 1. *Tabs are core state.*  The host draws the strip and shows or hides views;
    it never decides which tab is current.
 2. *A switch destroys nothing.*  A hidden live tab keeps its view, scroll and
-   media state; an unloaded tab keeps buffer, cursor, modes and history, and
-   reloads on activation.
+   media state; an unloaded tab keeps buffer, cursor, modes, history and view
+   handles, and resumes and reloads on activation.
 3. *New-tab routing is policy*, =open-new-tab-policy=: =child= (default),
    =sibling= or =window=.  It applies to =target=_blank=, to popups and to
    commands, and it is reported by =describe-variable=.

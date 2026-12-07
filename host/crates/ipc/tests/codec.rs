@@ -222,6 +222,8 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewFocus,
             EventName::KeymapChanged,
             EventName::ViewHide,
+            EventName::ViewSuspend,
+            EventName::ViewResume,
             EventName::TabStrip
         ]
     );

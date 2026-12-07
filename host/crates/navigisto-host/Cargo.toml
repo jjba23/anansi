@@ -38,6 +38,17 @@ name = "navigisto"
 path = "src/bin/navigisto.rs"
 doc = false
 
+[[test]]
+# M1-09's real popup path: a CEF `on_before_popup` request crosses the real host
+# and the real core and becomes a second tab.  `harness = false` because the test
+# supervises a process tree and CEF owns the thread it runs on.  The target is
+# built without the feature so `maak ci` still compiles it, and its first check
+# prints a named skip until `maak conformance-chromium` enables `cef-runtime`;
+# a direct run with the feature but no `NAVIGISTO_CEF` skips for that reason.
+name = "cef-popup"
+path = "tests/cef_popup.rs"
+harness = false
+
 [features]
 # ADR-042: CEF runs on the thread that initialised it, so a build that drives
 # Chromium needs its own runtime shape.  The feature forwards to the adapter's and

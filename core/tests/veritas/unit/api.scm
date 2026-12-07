@@ -115,16 +115,17 @@ the set, not the walk."
     session-workspace session-open-new-tab-policy
     session-command session-dispatch call-interactively open-url reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
-    zoom switch-engine quit-session show-start-page
+    tab-unload zoom switch-engine quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
-    ;; strip rows and the six commands above.  The mutators stay internal; a tab
-    ;; is changed by running a command.
+    ;; strip rows and the seven commands above.  M1-10 adds the lifecycle a mode
+    ;; reads; the mutators stay internal, because a tab is changed by a command.
     tab? tab-id tab-parent tab-frame tab-buffer tab-title tab-load-state tab-pinned?
+    tab-lifecycle
     workspace? workspace-tab workspace-tab-count workspace-tabs workspace-active-tab
     workspace-tab-depth workspace-tab-of-buffer workspace-strip
     workspace-strip-revision
     strip-row? strip-row-tab-id strip-row-title strip-row-active? strip-row-pinned?
-    strip-row-depth
+    strip-row-depth strip-row-lifecycle
     ;; M1-08: the visit tree every buffer holds a cursor into, and the four
     ;; readers a mode may use.  The s-expression stays internal until M4-02
     ;; writes it to a file.

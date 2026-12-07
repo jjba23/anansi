@@ -424,6 +424,8 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         | EventName::Command
         | EventName::ViewShow
         | EventName::ViewHide
+        | EventName::ViewSuspend
+        | EventName::ViewResume
         | EventName::ViewFocus
         | EventName::KeymapChanged
         | EventName::TabStrip => None,

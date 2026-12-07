@@ -2,20 +2,47 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
-* v0.2.1 -- experimental M1 snapshot (2026-12-07)
+* Unreleased M1-10 -- experimental M1 snapshot (2026-12-07)
 
-This is an experimental source snapshot, not an installable release.  It adds
-tabs, the real browser window and the M1 command/navigation work on top of the
-walking skeleton tagged =v0.2.0=.  Nothing here promises an interface: the
-milestones in [[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
+This is the unreleased M1-10 tree; it builds on the snapshot tagged =v0.2.1=,
+not an installable release.  It adds tabs, tab unloading, the real browser window
+and the M1 command/navigation work on top of the walking skeleton tagged
+=v0.2.0=.  Nothing here promises an interface: the milestones in
+[[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
 
-** Tabs (M1-09)
+** Tabs and unloading (M1-09 to M1-10)
 
 - A tab owns a frame; the workspace holds a forest of tabs in strip order.  A
   switch hides the tab being left and shows and focuses the tab being entered,
   so every tab keeps its own split tree, views, buffers and scroll anchors.
-- =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move= and =tab-pin=
-  are documented commands under =C-x t= in the emacs scheme.
+- =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move=, =tab-pin= and
+  =tab-unload= are documented commands under =C-x t= in the emacs scheme.
+- A tab carries =live=, =unloaded= or =crashed=, and =tab.strip= publishes it
+  (optional on the wire, so an older peer reads an absent lifecycle as live).
+  A crash marks the tab that owned the dead view, including a background tab,
+  and recovery makes it live again in the same snapshot as its title.
+- =tab-unload= releases every engine surface of the active tab but keeps its
+  frame, split tree, buffers, URLs, visit cursors, zoom, scroll anchors and view
+  handles; activation resumes those handles and reloads each pane's page.  The
+  host destroys the backend attachment and drops the control handle, so
+  Chromium's browser and renderer can exit, and =view.resume= rebuilds a fresh
+  attachment under the same view id.  The close survivor rule applies without
+  close's parent refusal: the tab before it takes over, or the next tab when it
+  was first.  Pinned and last tabs are refused, and unloading an already
+  unloaded tab is a no-op.  A failed resume destroys the views it created,
+  re-suspends the handles it had already resumed, and leaves the tab unloaded.
+- The idle policy is core-owned and on by default at 1800 seconds: every second
+  the event loop unloads hidden, unpinned, live tabs whose last use is older
+  than =NAVIGISTO_TAB_UNLOAD_IDLE=, publishing one strip for the whole tick.  The
+  first tick only starts each tab's clock, so starting the browser evicts
+  nothing.  =NAVIGISTO_TAB_UNLOAD_IDLE=off= keeps every tab live until M3-04's
+  settings file owns the setting.
+- The lifecycle follows the page: walking back from a crash page makes its tab
+  live again, and resuming an unloaded crash page keeps it crashed until
+  =restart= clears the marker.  A crash page is sticky against a later load
+  failure, and a refused =restart= or =reload= restores the crash marker, title
+  and lifecycle and repaints the crash document instead of leaving an ordinary
+  page marked crashed.
 - =target=_blank= links and popups arrive as =view.new-tab-request= and open a
   child tab under =open-new-tab-policy= (=child= by default, =sibling= or the
   refused-in-v0 =window=).
@@ -25,8 +52,11 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   survivor, destroys the closed tab's views, then publishes the new strip; a
   post-commit destroy or publication refusal is reported but does not undo the
   close or leak the remaining views.
-- Closing a parent or the last tab is refused until M2-08.  Groups, collapse,
-  unloading, vertical strips and the four strip layouts are later milestones.
+- Closing a parent or the last tab is refused until M2-08.  The 20-tab memory
+  benchmark ([[file:../host/crates/navigisto-host/examples/memory.rs][examples/memory.rs]], =maak bench-memory=) measured 3206.0 MiB
+  in 28 processes with twenty real Chromium tabs and 978.7 MiB in 9 processes
+  after suspending nineteen: 2227.3 MiB released (69.5%) on 2026-12-07.  Groups,
+  collapse, vertical strips and the four strip layouts remain later work.
 
 ** Window and navigation (M1-01 to M1-08)
 
@@ -40,15 +70,18 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Verification
 
-=maak ci= is green with 219 tests and 1049 assertions across the Scheme and Rust
-suites.  =maak demo= runs the real launcher, host and core end to end; the
-Chromium adapter's clippy and conformance runs are green when CEF is present.
-The GUI window's drawing itself still needs a display; CI proves the state,
-input routing and protocol, not the pixels.
+=maak ci= is green: the core suite runs 238 tests and 1183 assertions, and every
+Rust crate's tests pass.  =maak demo= runs the real launcher, host and core end to
+end; the Chromium adapter's clippy and conformance runs are green when CEF is
+present.  The GUI window's drawing itself still needs a display; CI proves the
+state, input routing and protocol, not the pixels.
 
 ** Known limitations
 
 There is no prompt, modes, bookmark tree, history file or installable packaging
-yet.  Tabs are v0 (no unload, groups, restore or strip layouts), the CEF popup
-callback is covered in mapping and protocol tests rather than one end-to-end
-Chromium popup run, and the old =v0.2.0= tag remains the previous snapshot.
+yet.  Tabs are v0: manual and automatic unloading exist, but groups, restore and
+the strip layouts do not.  The browser keeps one live view per pane, so a hidden
+tab is only cheap after the idle policy or =tab-unload= has released it.  The released
+=v0.2.1= tag predates the end-to-end CEF popup test that this tree runs in
+=host/crates/navigisto-host/tests/cef_popup.rs=, and the old =v0.2.0= tag remains
+the previous snapshot.
