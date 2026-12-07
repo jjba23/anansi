@@ -72,6 +72,20 @@ the strip.  It re-runs itself under =xvfb-run= when no display is named or the
 named display cannot be initialised, so a headless runner still checks it; when
 neither a display nor =xvfb-run= exists it prints a named skip.
 
+The =M-x= palette has a display-backed check with the whole process tree in
+=host/crates/navigisto-host/tests/palette.rs=.  It starts a private =Xvfb= and
+the real launcher, host, core and window with the scripted double, then types
+with XTest: =Alt+x= must reach the core as =command execute-extended-command=
+and reach the host as =prompt "Execute command" with 10 rows=, and the pixels of
+the band below the page must change, so the window is proved to have drawn the
+palette rather than only received it; typing =reload= and =Return= must narrow
+the palette to one row and produce =view.command v1 reload= from the core; and
+=C-x C-c= must end the session through =command quit=, the host's quit path and
+status 0.  It skips by name when =Xvfb=, the X client library, XTest, a free
+display number, the window program or a Guile that can load the core is missing,
+and fails when a private display starts but never answers or the session misses
+one of those lines.
+
 * Conventions the gate enforces, and why
 
 - **Every user-visible behaviour is a command**, with a docstring, reachable by

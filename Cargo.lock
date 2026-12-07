@@ -1270,6 +1270,7 @@ dependencies = [
 name = "navigisto-host"
 version = "0.2.1"
 dependencies = [
+ "libloading",
  "navigisto-chrome",
  "navigisto-engine-chromium-cef",
  "navigisto-engine-mock",

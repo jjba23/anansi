@@ -49,6 +49,23 @@ name = "cef-popup"
 path = "tests/cef_popup.rs"
 harness = false
 
+[[test]]
+# The M-x path with a window: Alt+x in the real GTK window opens the core's
+# command palette, and typing a name and Return runs the chosen command in the
+# real core.  `harness = false` because the test starts a private Xvfb and
+# supervises the real launcher, host, core and window; it prints a named skip
+# when Xvfb, the X client library, XTest, a free display number, the window
+# program or a Guile that can load the core is missing.  See `tests/palette.rs`.
+name = "palette"
+path = "tests/palette.rs"
+harness = false
+
+[dev-dependencies]
+# The palette check drives the window with XTest, loading the X11 libraries at
+# run time the same way the chrome crate's windowed proof does: a build without
+# X11 still builds this test, and a machine without XTest gets a named skip.
+libloading = "0.9"
+
 [features]
 # ADR-042: CEF runs on the thread that initialised it, so a build that drives
 # Chromium needs its own runtime shape.  The feature forwards to the adapter's and
