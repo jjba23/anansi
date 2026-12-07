@@ -70,6 +70,18 @@
 ;; command has a use for; the tab strip is M1-09's and travels as `tab.strip`.
 ;; The session does not pretend the host already draws arbitrary rows.
 ;;
+;; *The page search is the session's (M2-04).*  A buffer's find is a value of
+;; `(navigisto find)' kept in the buffer's variables, beside its zoom factor; the
+;; session is what turns a command or a keystroke into the protocol's
+;; `view.command' `find', and what takes the engine's `view.find-changed' report
+;; and writes the count the echo area shows.  The find commands open a prompt like
+;; M2-03's, but a find prompt is the session's own: it has no rows, so a typed
+;; character in it is the query rather than a filter, and
+;; `session-prompt-input!' recognises it by identity rather than by its title.
+;; The search itself -- what a query and its options are, and the one sentence
+;; they amount to -- is the find module's, because a value that needs no socket
+;; should not need a session to be tested.
+;;
 ;; *Tabs are the workspace's, and each one owns a frame (M1-09).*  The session
 ;; reads its current buffer and frame through the active tab instead of holding
 ;; them in slots of its own, so a tab switch cannot leave the two disagreeing.  A
@@ -108,6 +120,7 @@
   #:use-module (navigisto frame)
   #:use-module (navigisto tab)
   #:use-module (navigisto prompt)
+  #:use-module (navigisto find)
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -136,6 +149,7 @@
             session-workspace
             session-open-new-tab-policy
             session-prompt-buffer
+            session-find-prompt
             session-show-prompt!
             session-submit-prompt!
             session-prompt-input!
@@ -189,7 +203,15 @@
             split-window-below
             split-window-right
             other-window
-            resize-frame!))
+            resize-frame!
+            buffer-find-state
+            set-buffer-find-state!
+            note-find-report!
+            find-in-page
+            find-next
+            find-previous
+            find-toggle-case
+            find-toggle-regex))
 
 ;; The engine a session starts on when its caller names none.  It is the schema's
 ;; required engine (`$defs.engine') and one constant on purpose: the core has no
@@ -278,7 +300,7 @@
 (define-record-type <session>
   (%make-session request close prompt send registry workspace history bookmarks
                  echo next-id stopping policy strip idle-seconds clock stamps
-                 recent prompt-buffer prompt-sent)
+                 recent prompt-buffer prompt-sent find-prompt)
   %session?
   (request %session-request)
   (close %session-close)
@@ -337,7 +359,14 @@
   ;; from the moment the policy next ran, and makes back-and-forth switches safe.
   (recent %session-recent-uses %set-session-recent-uses!)
   (prompt-buffer %session-prompt-buffer %set-session-prompt-buffer!)
-  (prompt-sent %session-prompt-sent %set-session-prompt-sent!))
+  (prompt-sent %session-prompt-sent %set-session-prompt-sent!)
+  ;; The prompt the find commands opened, or `#f` (M2-04).  A find prompt is
+  ;; recognised by identity and not by its title, because a title is text a mode
+  ;; may reuse: this field is what lets `session-prompt-input!' tell a page
+  ;; search's keystrokes from a prompt that answers something else.  It is the
+  ;; record's last field because it is the newest, and a session that never
+  ;; searched answers `#f` -- there is no such prompt to edit.
+  (find-prompt %session-find-prompt %set-session-find-prompt!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -453,7 +482,10 @@ is reachable through `session-workspace' and the policy through
                                  (make-command-registry)
                                  (make-workspace #:frame frame)
                                  (make-history) '() '() 2 '() open-new-tab-policy '()
-                                 idle-seconds #f '() '() #f #f)))
+                                 idle-seconds #f '() '() #f #f
+                                 ;; No find prompt: a session starts having
+                                 ;; searched for nothing.
+                                 #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     session))
@@ -495,6 +527,12 @@ failure."
 ;; and DOWN.  An edit that arrives after the prompt closed is ignored: it lost a
 ;; race with the close, and reopening a prompt the user dismissed would be worse
 ;; than dropping one keystroke.
+;;
+;; A find prompt (M2-04) is the one prompt whose edits mean something else: it has
+;; no rows, so text is the query itself and the session searches as it is typed.
+;; It is recognised by identity against `session-find-prompt' -- not by its title,
+;; which a mode may reuse -- and it is the first arm here, because every arm below
+;; is about a prompt with rows to submit and a find prompt has none.
 (define (session-prompt-input! session kind value)
   "Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
 
@@ -504,7 +542,12 @@ VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN}.
 closes it; @code{BS} removes one character; the arrows move the selection.  A
 session with no open prompt ignores the edit rather than refusing a keystroke that
 raced a close.  The refreshed prompt is published, so the host draws the new rows
-and input from the same value the core will act on."
+and input from the same value the core will act on.
+
+The find prompt is the exception the session owns: it has no rows, so text and
+@code{BS} edit the page search and send it as it changes, @code{RET} keeps the
+search and closes, and @code{ESC} stops the search before closing.  Every other
+prompt is edited exactly as it was before M2-04."
   (unless (and (string? kind) (string? value))
     (refuse-command 'session-prompt-input!
                     "a prompt edit is a string kind and a string value, not ~s and ~s"
@@ -512,6 +555,8 @@ and input from the same value the core will act on."
   (let ((prompt (%session-prompt-buffer session)))
     (when prompt
       (cond
+        [(eq? prompt (%session-find-prompt session))
+         (find-prompt-input! session prompt kind value)]
         [(equal? kind "text")
          (prompt-set-input! prompt (string-append (prompt-input prompt) value))
          (publish-prompt! session)]
@@ -875,6 +920,29 @@ instead of asking for input the native core cannot collect yet."
                     "Zoom the focused page, where 1.0 is the page's own size."
                     zoom
                     #:interactive '(number))
+    ;; The page search (M2-04).  None of the five asks for an argument: the query
+    ;; is typed into the prompt `find-in-page' opens, and the options are toggles,
+    ;; so `#:interactive '()` is the spec that says M-x can reach every one.
+    (define-command registry 'find-in-page '()
+                    "Search the focused page for text, reading the query in a prompt."
+                    find-in-page
+                    #:interactive '())
+    (define-command registry 'find-next '()
+                    "Move to the next match of the focused buffer's last search."
+                    find-next
+                    #:interactive '())
+    (define-command registry 'find-previous '()
+                    "Move to the previous match of the focused buffer's last search."
+                    find-previous
+                    #:interactive '())
+    (define-command registry 'find-toggle-case '()
+                    "Make the page search distinguish upper and lower case, or fold case again."
+                    find-toggle-case
+                    #:interactive '())
+    (define-command registry 'find-toggle-regex '()
+                    "Read the page search as a regular expression, or as literal text."
+                    find-toggle-regex
+                    #:interactive '())
     (define-command registry 'switch-engine '(engine)
                     "Recreate the focused buffer's views on another rendering engine."
                     switch-engine
@@ -1009,9 +1077,10 @@ The registry is a value the session owns: `M-x' reads
 `define-command'.  It holds the core's own commands -- @code{open-url},
 @code{open}, @code{switch-buffer}, @code{history-search}, @code{bookmark-jump},
 @code{execute-extended-command}, @code{reload}, @code{stop}, @code{restart},
-@code{back}, @code{forward}, @code{visit-tree}, @code{zoom},
-@code{switch-engine}, @code{quit}, the tab commands, @code{split-window-below},
-@code{split-window-right} and @code{other-window} -- and nothing else."
+@code{back}, @code{forward}, @code{visit-tree}, @code{zoom}, the five find
+commands, @code{switch-engine}, @code{quit}, the tab commands,
+@code{split-window-below}, @code{split-window-right} and @code{other-window} --
+and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -1172,6 +1241,17 @@ both \"no spec\".
   "Return the prompt this session has open, or #f when none is."
   (%session-prompt-buffer session))
 
+(define (session-find-prompt session)
+  "Return the page search's prompt @var{session} has open, or @code{#f}.
+
+It is the prompt `find-in-page' opened, kept apart from the session's general
+prompt field so that `session-prompt-input!' can tell a search from a list of
+rows: a find prompt has no rows, and a character typed into it is the query rather
+than a filter.  The field is @code{#f} when no find is open, and it is cleared
+whenever the prompt it names is closed -- accepted, cancelled, or replaced by
+another prompt -- so it never names a prompt a keystroke may not edit."
+  (%session-find-prompt session))
+
 (define (session-show-prompt! session buffer)
   "Show BUFFER as the session's prompt and publish its snapshot.
 
@@ -1189,7 +1269,13 @@ sends nothing, which is what a headless test needs."
                     buffer))
   (let ((replaced (%session-prompt-buffer session)))
     (when (and replaced (not (eq? replaced buffer)))
-      (prompt-close! replaced)))
+      (prompt-close! replaced)
+      ;; A replaced find prompt is no longer open, so the session must stop
+      ;; calling it the find prompt: `session-prompt-input!' compares against this
+      ;; field, and a stale value would send the next keystroke of the prompt that
+      ;; replaced it to the page search.
+      (when (eq? replaced (%session-find-prompt session))
+        (%set-session-find-prompt! session #f))))
   (%set-session-prompt-buffer! session buffer)
   (%set-session-prompt-sent! session #f)
   (publish-prompt! session))
@@ -1217,7 +1303,11 @@ it."
         (send-event! session 'command-error 'close-prompt "prompt.close"
                      (prompt-close-event)))
       (%set-session-prompt-buffer! session #f)
-      (%set-session-prompt-sent! session #f)))
+      (%set-session-prompt-sent! session #f)
+      ;; The find prompt's own field points at a prompt that is now closed: a find
+      ;; nobody is looking at must not keep a claim on the next keystroke.
+      (when (eq? buffer (%session-find-prompt session))
+        (%set-session-find-prompt! session #f))))
   session)
 
 ;; The rectangle WINDOW occupies in the session's frame, as the list
@@ -2200,6 +2290,364 @@ the host has not created says so too, because there is no engine view to zoom."
                   views)
         (set-buffer-zoom! buffer checked)
         buffer))))
+
+;; ====== Searching the page (M2-04) ======
+
+;; The buffer-variable a buffer's find lives under, beside `zoom'.  It is a
+;; variable and not a slot on the buffer record because a search is a property of
+;; the page and its value belongs to `(navigisto find)': the buffer carries it, as
+;; it carries its zoom factor, and the module above decides what it means.
+(define %find-variable
+  'find)
+
+(define (buffer-find-state buffer)
+  "Return @var{buffer}'s page search, as a `(navigisto find)' state.
+
+The search lives in the buffer's variables under @code{find}, because it is a
+property of the page and not of the pane: two windows showing one buffer show the
+same matches, and a person who narrows the search in one pane narrows it in both.
+A buffer nobody has searched answers a fresh state -- an empty query, no options
+and no count -- so a caller never has to test for @code{#f} before asking a
+question about the search."
+  (let ((entry (assq %find-variable (buffer-variables buffer))))
+    (if entry (cdr entry) (make-find-state))))
+
+(define (set-buffer-find-state! buffer state)
+  "Set @var{buffer}'s page search to @var{state} and return @var{buffer}.
+
+The whole variable list is replaced, as `set-buffer-zoom!' does: one writer per
+state, and nothing has to know whether the old list was shared.  This is the only
+writer of a buffer's search, which is why `find-apply-report' can promise to be the
+one procedure that writes a match count -- it answers the state, and this stores
+it."
+  (unless (find-state? state)
+    (refuse-session 'set-buffer-find-state!
+                    "a buffer's find state is what make-find-state answers, not ~s"
+                    state))
+  (set-buffer-variables!
+   buffer
+   (cons (cons %find-variable state)
+         (filter (lambda (entry) (not (eq? (car entry) %find-variable)))
+                 (buffer-variables buffer))))
+  buffer)
+
+;; The arguments of one `find', as the protocol spells them: the query the person
+;; typed, the orientation, and the two options.  One place builds them, so the
+;; search a command sends, the one a keystroke sends and the stop a cancel sends
+;; cannot disagree about a field's name.
+(define (find-arguments state forward)
+  (list (cons "query" (find-query state))
+        (cons "forward" forward)
+        (cons "matchCase" (find-match-case? state))
+        (cons "regex" (find-regex? state))))
+
+;; Send one find to VIEW, in the buffer's own terms.
+;;
+;; A host that refuses the search is the one failure a find can meet: no engine's
+;; native find takes a regular expression, so a host without a content script
+;; answers `capability-missing', and a page that forbids injection may answer
+;; anything.  That refusal is raised as the command's own `command-error' naming
+;; the host's sentence, so the caller that ran the command can report it and keep
+;; serving.  A *closed* socket is not a refusal, it is the host going away: that
+;; one is re-raised, because a core that carried on would be pretending a host was
+;; there.
+(define (find-send! session procedure view state forward)
+  (catch 'ipc-error
+         (lambda ()
+           (ask session
+                %view-command
+                (list (cons "view" view)
+                      (cons "command" "find")
+                      (cons "arguments" (find-arguments state forward)))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (refuse-command procedure
+                             "the command find could not search the page: ~a"
+                             (ipc-error-message error))))))
+
+(define (find-search! session buffer forward)
+  "Search @var{buffer}'s page for the query it stores, forward or backward.
+
+Every view showing the buffer is told, because a buffer can be in two panes and the
+engine keeps one match state per view: a search in one pane and not the other would
+leave a match highlighted in a window whose count disagrees.
+
+A buffer with no open search refuses by name: a next or previous with nothing to
+move to is not a command that could do what its name says.  A host that refuses the
+request is re-raised as a `command-error' naming the host's sentence, so a
+capability the host does not have is a reported refusal rather than a dead core; a
+closed socket is re-raised unchanged, because that ends the session as it always
+does."
+  (let ((state (buffer-find-state buffer)))
+    (unless (find-open? state)
+      (refuse-command
+       'find-search!
+       (string-append "there is no page search to move to in the buffer ~s: "
+                      "search for text first")
+       (buffer-id buffer)))
+    (for-each (lambda (view) (find-send! session 'find-search! view state forward))
+              (views-showing session buffer))
+    buffer))
+
+(define (find-cancel! session buffer)
+  "Stop @var{buffer}'s page search in every view showing it, and return the buffer.
+
+The stop is the protocol's empty query: the engine clears whatever it had selected
+and reports zero matches, which is how a cancelled search is told apart from one
+that found nothing.  The stored state is the buffer's query replaced by the empty
+one, with the counts cleared, so a next or previous after a cancel refuses by name
+instead of searching for text nobody is looking at.  The options are kept, so
+searching again after a cancel searches the way the person last set it."
+  (let ((stopped (find-with-query (buffer-find-state buffer) "")))
+    (for-each (lambda (view) (find-send! session 'find-cancel! view stopped #t))
+              (views-showing session buffer))
+    (set-buffer-find-state! buffer stopped)))
+
+(define (note-find-report! session view query matches active final?)
+  "Record one `view.find-changed' report for the buffer @var{view} shows.
+
+This is the whole of what an event does to a search.  The report names a view, and
+the buffer for it is what a search belongs to (`session-buffer-for-view'); a report
+for a view no window shows is ignored, because there is no buffer whose count it
+could be.
+
+Three things are ignored rather than raised, because a report is an event and an
+event that arrives late or malformed is not a bug a person can act on: a report
+whose query, counts or active ordinal are not of their kinds (a peer's mistake,
+and nothing here writes a transcript to argue with); a report for a query the
+buffer is not searching (`find-apply-report' answers @code{#f}, which is what the
+echoed query is for); and a report that names a buffer no window shows.
+
+What is *not* ignored is the count: it is stored, and when @var{final?} is true the
+`find-summary' sentence goes into the session's echo, so the person reads the
+engine's answer once instead of once per partial count.  The answer is the buffer
+the report was applied to, or @code{#f} when it was ignored."
+  (let ((buffer (session-buffer-for-view session view)))
+    (and buffer
+      (let ((reported (and (string? query)
+                        (integer? matches)
+                        (>= matches 0)
+                        (integer? active)
+                        (>= active 0)
+                        (find-apply-report (buffer-find-state buffer)
+                                           query
+                                           matches
+                                           active))))
+        (and reported
+          (set-buffer-find-state! buffer reported)
+          (when final?
+            (%set-session-echo!
+             session
+             (append (%session-echo session) (list (find-summary reported)))))
+          buffer)))))
+
+;; The buffer the find commands act on: the focused window's.  A find is a page
+;; operation, so it needs a page; the refusal has the shape `zoom' uses, because
+;; the two commands fail for the same reason and a person who ran either should
+;; read the same kind of sentence.
+(define (find-buffer session procedure)
+  (let* ((window (session-window session))
+         (buffer (and window (window-buffer window))))
+    (unless buffer
+      (refuse-command
+       procedure
+       (string-append "the command ~a has nothing to search: the focused window "
+                      "is not showing a page")
+       procedure))
+    buffer))
+
+(define (find-in-page session)
+  "Search the focused page for text, reading the query in a prompt.
+
+This is the @code{find-in-page} command.  Running it again continues the search a
+buffer already has instead of starting from the text: the stored query is sent
+forward first, the way an incremental search moves to its next match, and the
+prompt then opens with that query in it so the person can narrow or extend it
+rather than retype it.
+
+The prompt is titled @code{Find in page} and is kept as the session's find prompt,
+which is what makes `session-prompt-input!' search as the person types.  Accepting
+it with @code{RET} keeps the search; @code{ESC} stops it.  A window with no page
+says so before it sends anything, and so does a window with no view: a search is
+addressed to an engine view, and there is nothing to search without one."
+  (let* ((buffer (find-buffer session 'find-in-page))
+         (window (session-window session)))
+    (unless (and window (window-view window))
+      (refuse-command
+       'find-in-page
+       (string-append "the command find-in-page has nothing to search: the "
+                      "focused window has no view")))
+    (let ((state (buffer-find-state buffer)))
+      ;; A second run of the command is "next", the way a repeated isearch key is:
+      ;; the same query again moves the engine's match state instead of restarting
+      ;; it.
+      (unless (string-null? (find-query state))
+        (find-search! session buffer #t))
+      (let ((prompt (make-prompt #:title "Find in page")))
+        (prompt-set-input! prompt (find-query state))
+        (session-show-prompt! session prompt)
+        (%set-session-find-prompt! session prompt)
+        prompt))))
+
+(define (find-next session)
+  "Move to the next match of the focused buffer's last search.
+
+This is the @code{find-next} command.  It re-sends the query the buffer stored --
+forward, with the buffer's own match options -- so the engine moves the match state
+it keeps for the page rather than starting a new search.  A buffer with no open
+search refuses by name, because next-of-nothing is not something a command could
+do."
+  (find-search! session (find-buffer session 'find-next) #t))
+
+(define (find-previous session)
+  "Move to the previous match of the focused buffer's last search.
+
+This is the @code{find-previous} command.  It is `find-next' with the orientation
+the other way round: the same query, the same options, and the engine walking its
+match state backwards.  A buffer with no open search refuses by name, for the same
+reason `find-next' does."
+  (find-search! session (find-buffer session 'find-previous) #f))
+
+;; Flip one option of the focused buffer's search, re-send the query when there is
+;; one -- the old count described the old search -- and say what changed.
+;; Both toggle commands share this body so that the two options cannot drift about
+;; what flipping one means.
+;;
+;; What a toggle says out loud depends on what it can be sure of.  With a query,
+;; the search is re-sent and the engine's report is the next thing the person
+;; reads: its sentence carries the count *and* the options that counted it, so a
+;; summary printed here would be a number nobody has sent -- "no match" for a page
+;; nobody has counted.  With no query there is no report coming and no count to
+;; state, so the echo names the options instead, and the next search uses them.
+(define (toggle-find-option session procedure flip)
+  (let* ((buffer (find-buffer session procedure))
+         (state (flip (buffer-find-state buffer))))
+    (set-buffer-find-state! buffer state)
+    (if (find-open? state)
+      (find-search! session buffer #t)
+      (note-find-options! session state))
+    buffer))
+
+;; The sentence a toggle leaves in the echo area when no search is running: the two
+;; options, in their fixed order, so a person can read what the next search will do
+;; without a count to go with it.
+(define (note-find-options! session state)
+  (%set-session-echo!
+   session
+   (append (%session-echo session)
+           (list (format #f "find: ~a, ~a"
+                         (if (find-match-case? state)
+                           "case-sensitive"
+                           "case-insensitive")
+                         (if (find-regex? state)
+                           "regular expressions"
+                           "literal text"))))))
+
+(define (find-toggle-case session)
+  "Make the page search distinguish upper and lower case, or fold case again.
+
+This is the @code{find-toggle-case} command.  The option is the buffer's, so it
+outlives the prompt: a person who searched case-sensitively and then opens the find
+prompt again finds the same choice waiting.  Flipping it resets the count and
+re-sends the stored query -- the old number described the old search -- and leaves
+`find-summary' in the echo area, so the new option and the new state of the search
+are both said out loud."
+  (toggle-find-option session
+                      'find-toggle-case
+                      (lambda (state)
+                        (find-with-match-case state (not (find-match-case? state))))))
+
+(define (find-toggle-regex session)
+  "Read the page search as a regular expression, or as literal text.
+
+This is the @code{find-toggle-regex} command.  The same text read as an expression
+matches different things than it does as literal text, so the count is reset and
+the stored query is sent again with the flag, and `find-summary' is left in the
+echo area as `find-toggle-case' does.  The core does not interpret the expression:
+it is the host that searches with a content script when the flag is true, and a
+host without one refuses by name rather than matching nothing."
+  (toggle-find-option session
+                      'find-toggle-regex
+                      (lambda (state)
+                        (find-with-regex state (not (find-regex? state))))))
+
+;; ====== The find prompt's keystrokes (M2-04) ======
+
+;; The find prompt is the session's own prompt, and its edits are the search.  It
+;; has no rows, so there is nothing to filter and nothing to submit: a character is
+;; the query, `BS' is the query one character shorter, `RET' keeps the search and
+;; `ESC' stops it.  `session-prompt-input!' routes here by identity -- the prompt
+;; this session recorded as its find prompt -- so no title is compared and a mode
+;; that opened a prompt called "Find in page" is still a prompt with rows.
+
+;; Replace the find prompt's query with QUERY and search for it.
+;;
+;; The prompt is updated and published first, so what the person sees is what the
+;; search is about; then the buffer's state is replaced (counts cleared, because a
+;; new query has no count yet) and the search is sent.  A host that refuses the
+;; search leaves the prompt open and puts the sentence in the echo area, the way a
+;; refused row is reported: the person can keep typing, and the core keeps serving.
+;; An empty QUERY is the protocol's stop rather than a search for nothing, so it
+;; goes through `find-cancel!' -- which is also what makes a `BS' back to nothing
+;; clear the engine's highlights.
+(define (find-prompt-query! session prompt query)
+  (prompt-set-input! prompt query)
+  (publish-prompt! session)
+  (let ((buffer (session-buffer session)))
+    (when buffer
+      (set-buffer-find-state! buffer
+                              (find-with-query (buffer-find-state buffer) query))
+      (catch 'command-error
+             (lambda ()
+               (if (string-null? query)
+                 (find-cancel! session buffer)
+                 (find-search! session buffer #t)))
+             (lambda (key procedure message arguments data)
+               (%set-session-echo!
+                session
+                (append (%session-echo session)
+                        (list (apply format #f message arguments))))
+               #f))))
+  session)
+
+;; One keystroke in the find prompt.  The buffer the prompt searched is the
+;; session's focused buffer: `find-in-page' opens the prompt for the page the
+;; person is looking at, and opening another prompt -- `switch-buffer', `M-x' --
+;; closes this one, so a find prompt is only ever open on the buffer it was made
+;; for.
+(define (find-prompt-input! session prompt kind value)
+  ;; KIND and VALUE are the protocol's prompt edit, already checked by the caller.
+  (cond
+    [(equal? kind "text")
+     (find-prompt-query! session prompt (string-append (prompt-input prompt) value))]
+    [(and (equal? kind "key") (equal? value "BS"))
+     (let ((input (prompt-input prompt)))
+       (if (string-null? input)
+         session
+         (find-prompt-query! session prompt
+                             (substring input 0 (- (string-length input) 1)))))]
+    [(and (equal? kind "key") (equal? value "RET"))
+     ;; Accepting is keeping: the count is the engine's and there is no row to run,
+     ;; so closing the prompt is the whole of what Return means here.
+     (session-close-prompt! session)]
+    [(and (equal? kind "key") (equal? value "ESC"))
+     ;; Cancelling is a command, not a close: the engine has to be told to stop and
+     ;; the buffer has to forget the query, or a later next would search for text
+     ;; the person just dismissed.  A refused stop is reported in the echo area and
+     ;; the prompt closes anyway, because the person asked for it to go.
+     (let ((buffer (session-buffer session)))
+       (when buffer
+         (catch 'command-error
+                (lambda () (find-cancel! session buffer))
+                (lambda (key procedure message arguments data)
+                  (%set-session-echo!
+                   session
+                   (append (%session-echo session)
+                           (list (apply format #f message arguments))))
+                  #f))))
+     (session-close-prompt! session)]
+    [else #f]))
 
 ;; ====== Switching engines (M1-05) ======
 

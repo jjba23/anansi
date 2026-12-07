@@ -32,11 +32,11 @@
 //!
 //! The engine is a process plus an adapter (README.org, Section 6).  This trait is the
 //! seam the *view* layer needs and nothing more: navigating, reloading, stopping,
-//! zooming, evaluating script and reporting events are here because a view cannot be
-//! driven without them, while find, downloads, permissions, cookies, print and
-//! devtools belong to the control
-//! plane (Section 3.1) and the engine's own richer trait, which the engine adapters own
-//! (M0-06 onwards).
+//! zooming, evaluating script, finding text and reporting events are here because a view
+//! cannot be driven without them -- a find is a property of one page in one view, and its
+//! count is worthless without the view it was counted in (M2-04) -- while downloads,
+//! permissions, cookies, print and devtools belong to the control plane (Section 3.1) and
+//! the engine's own richer trait, which the engine adapters own (M0-06 onwards).
 
 use std::fmt;
 
@@ -65,6 +65,9 @@ pub enum EngineCapability {
     Zoom,
     /// The engine can run a script in the page and answer with a value.
     Evaluate,
+    /// The engine can search the view's page for text, move to a match and report how
+    /// many matches the page has.
+    Find,
     /// The engine accepts forwarded pointer, wheel, key, text, IME and scroll input.
     ForwardedInput,
     /// The engine produces frames to present.
@@ -77,12 +80,13 @@ pub enum EngineCapability {
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Navigate,
         Self::Reload,
         Self::Stop,
         Self::Zoom,
         Self::Evaluate,
+        Self::Find,
         Self::ForwardedInput,
         Self::Frames,
         Self::Video,
@@ -98,6 +102,7 @@ impl EngineCapability {
             Self::Stop => "stop",
             Self::Zoom => "zoom",
             Self::Evaluate => "evaluate",
+            Self::Find => "find",
             Self::ForwardedInput => "forwarded-input",
             Self::Frames => "frames",
             Self::Video => "video",
@@ -113,10 +118,11 @@ impl EngineCapability {
             Self::Stop => 2,
             Self::Zoom => 3,
             Self::Evaluate => 4,
-            Self::ForwardedInput => 5,
-            Self::Frames => 6,
-            Self::Video => 7,
-            Self::AccessibilityTree => 8,
+            Self::Find => 5,
+            Self::ForwardedInput => 6,
+            Self::Frames => 7,
+            Self::Video => 8,
+            Self::AccessibilityTree => 9,
         }
     }
 }
@@ -281,9 +287,96 @@ impl fmt::Display for TabDisposition {
     }
 }
 
+/// What one find asks an engine's page for.
+///
+/// It is the contract's own value and not a set of arguments on [`Engine::find`] so that
+/// a caller, an engine adapter and a test all spell a search the same way, and so that
+/// the host can record the query it last sent to a view (which is what a report echoes
+/// back).
+///
+/// # What a request is not
+///
+/// It carries no regular-expression flag.  No engine's native find takes one -- Chromium's
+/// is literal text, as WebKit's and Servo's are (README.org, Section 3.6) -- so a regular
+/// expression is not something an engine is asked for: a host that must support one
+/// searches with a content script in the page instead, and that decision belongs to the
+/// host, not to the engine's contract (M2-04).
+///
+/// An empty query is not a search: it *stops* the find, which is how a cancelled search is
+/// told apart from one that found nothing, and why [`FindRequest::is_clear`] exists.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FindRequest {
+    query: String,
+    forward: bool,
+    match_case: bool,
+}
+
+impl FindRequest {
+    /// A forward, case-insensitive search for `query`.
+    ///
+    /// Those are the defaults a browser's find bar starts with: a person typing into it
+    /// expects the next match, and expects "the" to find "The".
+    #[must_use]
+    pub fn new(query: impl Into<String>) -> Self {
+        Self {
+            query: query.into(),
+            forward: true,
+            match_case: false,
+        }
+    }
+
+    /// The same search, run backward from the current match.
+    #[must_use]
+    pub fn backwards(mut self) -> Self {
+        self.forward = false;
+        self
+    }
+
+    /// The same search, run forward or backward as `forward` says.
+    ///
+    /// It is what a caller that decoded the orientation from a message uses; the two
+    /// named constructors above are for callers that know which way they mean.
+    #[must_use]
+    pub fn forward(mut self, forward: bool) -> Self {
+        self.forward = forward;
+        self
+    }
+
+    /// The same search, distinguishing upper and lower case when `match_case` is true.
+    #[must_use]
+    pub fn with_match_case(mut self, match_case: bool) -> Self {
+        self.match_case = match_case;
+        self
+    }
+
+    /// The text to search for, as the person typed it.
+    #[must_use]
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Whether the search runs forward from the current match.
+    #[must_use]
+    pub const fn is_forward(&self) -> bool {
+        self.forward
+    }
+
+    /// Whether the search distinguishes upper and lower case.
+    #[must_use]
+    pub const fn is_match_case(&self) -> bool {
+        self.match_case
+    }
+
+    /// Whether this request stops the find instead of starting one.
+    #[must_use]
+    pub fn is_clear(&self) -> bool {
+        self.query.is_empty()
+    }
+}
+
 /// Something that happened in a view, for the host to pass to the core.
 ///
-/// The five variants are the protocol's five view events (README.org, Section 5.3)
+/// The variants are the protocol's view events (README.org, Section 5.3)
 /// and their fields are the schema's, spelled the same way, because the host's whole
 /// job with one of these is to put it in a `view.*` message.  They are events and not
 /// return values: an engine reports them when it learns them, which is not when a
@@ -292,7 +385,9 @@ impl fmt::Display for TabDisposition {
 ///
 /// A URL can change without a load starting (a same-document `pushState`) and a load
 /// can start without the URL changing (a reload); that is why the URL event and the
-/// load event are separate, exactly as the schema says.
+/// load event are separate, exactly as the schema says.  A find's count is an event for
+/// the same reason: an engine counts a page it is still searching, so the number arrives
+/// when the engine knows it and not as the answer to the find that caused it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ViewEvent {
     /// The view's current URL changed.
@@ -338,6 +433,27 @@ pub enum ViewEvent {
         /// status, when it has one.
         reason: Option<String>,
     },
+    /// The engine counted the page's matches for a find and knows which one it is on.
+    ///
+    /// It is an event and not the answer to [`Engine::find`] because a find is
+    /// asynchronous in a real engine: Chromium counts as it searches and can revise the
+    /// number, so a count sent when the call returned would be the host's guess rather
+    /// than the engine's answer.  A scroll is not a find: the engine keeps its match
+    /// state for the page, so a view that is scrolled keeps the count and the active
+    /// match it reported (M2-04).
+    FindChanged {
+        /// The view whose page was searched.
+        view: ViewId,
+        /// The query the counts belong to, echoed from the request so that a core which
+        /// has typed past it can drop the report.
+        query: String,
+        /// How many matches the engine found in the page.
+        matches: u32,
+        /// The one-based ordinal of the match the engine is on, or 0 for none.
+        active: u32,
+        /// Whether the engine has finished counting for this query.
+        final_update: bool,
+    },
     /// The engine asked for a new tab: a `target=_blank` link, a popup or a script's
     /// `window.open`.  The request is not a navigation of the view that made it --
     /// that page stays where it is -- and the core decides the tab's parent and
@@ -361,6 +477,7 @@ impl ViewEvent {
             Self::TitleChanged { .. } => "view.title-changed",
             Self::LoadChanged { .. } => "view.load-changed",
             Self::Crashed { .. } => "view.crashed",
+            Self::FindChanged { .. } => "view.find-changed",
             Self::NewTabRequest { .. } => "view.new-tab-request",
         }
     }
@@ -373,6 +490,7 @@ impl ViewEvent {
             | Self::TitleChanged { view, .. }
             | Self::LoadChanged { view, .. }
             | Self::Crashed { view, .. }
+            | Self::FindChanged { view, .. }
             | Self::NewTabRequest { view, .. } => *view,
         }
     }
@@ -383,11 +501,12 @@ impl ViewEvent {
 /// The host puts these strings in a `view.*` message, so they are part of the contract
 /// and not an implementation detail; `tests/protocol.rs` asserts that this list and
 /// `protocol/schema.json`'s host-to-core view events are the same strings.
-pub const EVENT_NAMES: [&str; 5] = [
+pub const EVENT_NAMES: [&str; 6] = [
     "view.load-changed",
     "view.title-changed",
     "view.url-changed",
     "view.crashed",
+    "view.find-changed",
     "view.new-tab-request",
 ];
 
@@ -515,6 +634,24 @@ pub trait Engine: fmt::Debug {
 
     /// Run `script` in `view`'s page and answer with the result, as text.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError>;
+
+    /// Search `view`'s page for `request`'s text and report the matches.
+    ///
+    /// The call returns when the engine has accepted the search; the count and the active
+    /// match arrive as [`ViewEvent::FindChanged`], which is also how a repeated search for
+    /// the same text moves to the next or the previous match: the engine keeps one match
+    /// state per view, so `forward` decides the direction of that move rather than
+    /// restarting the search.
+    ///
+    /// A request with an empty query stops the find: the engine clears whatever it had
+    /// selected and reports zero matches, which is how a cancelled search is told from one
+    /// that found nothing.  Stopping a find that is not running is not an error.
+    ///
+    /// An engine that cannot search its page refuses with
+    /// [`EngineError::Unsupported`] naming [`EngineCapability::Find`]; the host then
+    /// searches with a content script when the engine can evaluate one, or reports the
+    /// capability as missing (M2-04).
+    fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError>;
 
     /// The next frame the engine produced for `view`, if it produced one.
     ///

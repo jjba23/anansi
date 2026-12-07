@@ -22,7 +22,9 @@
 ;; page and `restart'; M1-08 added the visit tree and the three commands that walk
 ;; it -- `back', `forward' and `visit-tree' -- with the four visit readers a mode
 ;; may use; M1-09 added the tab forest, its strip rows and the six tab commands;
-;; M2-01 added the prompt buffer, its rows, sources, selection and action runner.
+;; M2-01 added the prompt buffer, its rows, sources, selection and action runner;
+;; M2-04 added the page search as a value a mode reads, with the sentence a
+;; search amounts to.
 ;; The expected list below is therefore what those tasks promise and nothing more --
 ;; the four gates of M0-01 are unchanged, and the fourth one is what makes
 ;; "widen it on purpose" a rule instead of a hope.
@@ -145,6 +147,12 @@ the set, not the walk."
     session-history session-buffers session-add-bookmark! session-bookmarks
     session-prompt-buffer session-show-prompt! session-submit-prompt!
     session-prompt-input! session-close-prompt! session-prompt-tick!
+    ;; M2-04: the page search as a value a mode reads -- what was searched for,
+    ;; with which options, and what the engine counted -- and the one sentence the
+    ;; echo area shows for it.  The five commands that run a search are reached
+    ;; through the registry, and the buffer's writer stays internal.
+    make-find-state find-state? find-query find-match-case? find-regex?
+    find-matches find-active find-open? find-summary
     history-node history-node-id history-node-url history-node-title
     split-window-below split-window-right other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,

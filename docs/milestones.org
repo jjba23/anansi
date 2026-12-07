@@ -27,20 +27,22 @@ documentation map in the README says which file holds which section.
   milestone.  Nothing else is required to start.
 - *Stop and write an ADR* before: changing the renderer interface, the
   tab/frame hierarchy, making a breaking IPC schema change, changing the public
-  Scheme API after M3, adding an engine or a platform, or moving a performance
-  budget.
+  Scheme API after M3, adding an engine, a platform or a client peer, or moving
+  a performance budget.
 - *Never*, in any task: put Scheme on the input or frame path; add an OS
   conditional outside =platform/=, =view/= or an engine adapter; add an
   engine branch in the core; disable the CEF/WebKit sandbox; edit a budget to
   make a gate pass; assert on pixels for engine rendering; copy
   =lenkesamler= or =araneola= code into the core instead of calling the
-  wrapper; write a tree node only to SQLite.
+  wrapper; write a tree node only to SQLite; let a client render a page, read
+  page text or write a tree node.
 - Blocked, ambiguous or bigger than a week: stop and write the question in
   =docs/adr/= or ping the maintainer, do not guess.
 
-M0-M8 lead to 1.0 on Linux.  M9-M12 are post-1.0 and may add only an adapter,
-a platform crate or a view backend.  If a post-1.0 engine or platform forces
-a core change, the interface was wrong and that change is an ADR first.
+M0-M8 lead to 1.0 on Linux.  M9-M13 are post-1.0 and may add only an adapter,
+a platform crate, a view backend or a client of the core.  If a post-1.0
+engine, platform or client forces a core change, the interface was wrong and
+that change is an ADR first.
 
 ** M0 -- Walking skeleton (4-6 weeks)
 
@@ -373,6 +375,54 @@ a second; a key lookup never evaluates Scheme.
    with match count, next/previous, case and regex options.  Done when the
    count comes from the engine, survives scroll, and a missing capability is
    a named error.
+   Delivered: the contract grew one engine capability and one view report.  A
+   buffer's search is a value of `(navigisto find)' kept in its variables beside
+   `zoom': the query, the match-case and regex options, and the engine's answer
+   -- how many matches the page has and the one-based ordinal of the match the
+   engine is on.  `find-apply-report' is the one writer of a count, and it
+   refuses a report for a query the buffer is not searching, so a coalesced or
+   late report can never overwrite the number on screen.  The engine reports
+   `view.find-changed` (host to core, coalescible, carrying the echoed query, the
+   count, the ordinal and whether the count is settled), because an engine counts
+   a page it is still searching and the answer to the call would be the host's
+   guess; the answer to `view.command find` is an accepted empty object, exactly
+   as a navigation's is.  A find is per buffer and per view: `find-in-page`,
+   `find-next`, `find-previous`, `find-toggle-case` and `find-toggle-regex` are
+   commands with docstrings, empty interactive specs and keys in both schemes
+   (`C-s`, `M-n`, `C-r`, `M-c`, `M-r` in emacs; `C-f`, `F3`, `S-F3`, `M-c`, `M-r`
+   in cua -- all modifier chords, so the page keeps its letters).  `find-in-page`
+   opens the session's own prompt; what a person types there is the search, `RET`
+   accepts and `ESC` stops it, and running the command again is a *next* because
+   the prompt opens with the buffer's query and the page is asked for the same
+   text again.  A repeated search is the same query with the other orientation,
+   which is what next and previous are: an engine keeps one match state per view,
+   so a scroll leaves the count and the active match where they were.  No
+   engine's native find takes a regular expression, so `regex` is searched by a
+   content script the host evaluates in the page (`navigisto-host`'s `find`
+   module): it counts non-overlapping matches literally or with `RegExp`, moves
+   the match into view, highlights through the browser's Custom Highlight API and
+   never mutates the DOM; the same script searches an engine that cannot find but
+   can evaluate one.  Chromium's own find is the adapter's: `FindHandler::on_find_result`
+   becomes `ViewEvent::FindChanged` with the query the adapter last sent, an empty
+   query is `StopFinding` plus an immediate zero-match report (CEF calls no
+   callback for a stop), and a repeated query is CEF's `findNext`.  A search the
+   host cannot do is `capability-missing` with `find` in the reason and a sentence
+   naming the capability the engine lacks; the core turns that into a named
+   command refusal and keeps serving.  Tests: the find value's own spec; the
+   session's `M-4` group (the prompt, typing, the report, a stale report, next and
+   previous, the two toggles, ESC, a capability refusal, the keys); the host's
+   `tests/m2_04.rs` (the engine's own find, the clear, a scroll, the content-script
+   fallback, a regex search that goes through the script even when the engine can
+   find, the capability refusal and a malformed request by field); the engine
+   double's 16 find tests; the conformance suite's check "a find reports the page's
+   match count, and a scroll keeps it", which the scripted double and real
+   Chromium both pass; and the CEF probe's three find checks.  Two limits are
+   known and not hidden: the count is shown in the core's echo area, which a
+   windowless session prints and the window's chrome draws when M3-06's chrome-row
+   message lands, and a Chromium search settles its count with no match active
+   (`active` 0) and reports the ordinal on the next pass, so the contract says an
+   ordinal may not exceed the count rather than that a fresh search is on match
+   one.
 5. *M2-05 Link hints.*  Content script returns element rectangles; chrome
    draws badges; a label clicks.  Done when labels stay correct under scroll,
    zoom and fractional scale, and a test asserts the page DOM is not mutated.
@@ -649,6 +699,123 @@ Exit criteria: a page loads, scrolls and evaluates script through the same
 commands as Chromium; every gap is a tested, named limitation; removing the
 adapter leaves the browser intact.
 
+** M13 -- Editor clients: the Emacs Lisp client (3-4 weeks, post-1.0)
+
+Goal: one more reader of the core, not one more browser.  An Emacs Lisp client
+connects to the core's own client socket, sees the session a person is using --
+buffers, tabs, the mode line, the echo, the two trees -- and runs the same
+commands a keypress runs, while the page stays in navigisto's window and its
+keys stay with that window (ADR-049).  Nothing here is an engine, a platform or
+a chrome backend, so the milestone adds one endpoint in the core and a directory
+of Elisp: no renderer, no page text, no second writer of a tree.  If it needs
+more than that, the client protocol was wrong and that is an ADR before it is
+code.
+
+It is blocked by M8 -- a client can only be written against a frozen core
+contract, which is M8-03's job -- and by M4-03 for =client.search=, and by
+nothing else.  It does not wait for M9-M12, so it may be taken in any post-1.0
+slot.
+
+1. *M13-01 The client protocol.*  =protocol/client-schema.json= beside the
+   host's =schema.json=: its own version number, the same framing (one
+   newline-delimited JSON message per line, the 1 MiB line bound, an unknown
+   field ignored and an unknown method an error naming it), a handshake
+   (=client.hello= / =client.hello-ack= carrying the protocol version, the
+   core's version and the browser's) and a closed table of four methods and two
+   events.  =client.state= answers one snapshot: workspace, tabs with depth and
+   lifecycle, buffers, the focused frame's windows, mode line, echo and prompt.
+   =client.registry= answers every command with its docstring, its interactive
+   spec and the keys the current scheme binds to it.  =client.command= takes a
+   name and answers with the command's value or a named refusal
+   (=unknown-command=, =needs-arguments=, =refused= with the core's reason).
+   =client.search= takes a query and a limit over the visit tree and the
+   bookmark tree and answers from the index, so a tree is never sent to an
+   editor.  The two events, =client.state-changed= and
+   =client.registry-changed=, are coalescible.  Nothing else gets a method: a
+   fact an editor wants is a field of the snapshot, and the snapshot is the same
+   diff the chrome already renders (ADR-010, ADR-040).  Done when fixtures
+   validate in both directions, an unknown method fails by name, an unknown
+   field is ignored, and a stale snapshot is replaced rather than queued.
+2. *M13-02 The core's client endpoint.*  =core/navigisto/client.scm=: an
+   opt-in socket in the runtime directory (=NAVIGISTO_CLIENT_SOCKET=, mode
+   =0600=, the launcher's minted token compared in the handshake), several
+   concurrent clients, the REPL's marshalling rule (ADR-018) and a different
+   shape from the REPL: a client gets state and commands, never an evaluator.
+   Each client holds one pending snapshot that is replaced, never a queue --
+   ADR-047's rule pointed at the other pipe -- so a client that stops reading
+   loses intermediate states, and one that cannot accept a reliable message is
+   disconnected; nothing in the loop ever waits on a client.
+   =client.command= runs a name through =call-interactively=, so a command
+   reached from Emacs is the command a key reaches; a command that needs
+   arguments is refused by name, because the core's own =M-x= cannot collect
+   them yet (M2-03) and the editor must not become a second way to call things.
+   A config reload closes the endpoint and re-accepts it instead of leaving a
+   half-dead socket, and the client reconnects.  Done when a client that never
+   reads cannot delay a keypress, a command or a load (measured, and the number
+   is M13's row in =docs/quality.org=), two clients see the same revision, a
+   wrong token closes the socket, and a killed core is replaced by one the same
+   client reconnects to.
+3. *M13-03 The Elisp client.*  =editors/emacs/navigisto-client.el= (transport,
+   protocol, reconnect) and =editors/emacs/navigisto.el= (commands, the session
+   buffer, its header line).  Emacs 28.1 is the floor, so
+   =make-network-process= with =:family 'local=, =json-serialize= and
+   =json-parse-buffer= are all there; a process filter assembles lines, and a
+   line over the schema's bound is a named protocol error rather than a hang.
+   =client.state-changed= feeds a =tabulated-list= session buffer whose header
+   line carries the mode line and the echo, because Emacs's echo area belongs to
+   Emacs.  =M-x= offers the live core's registry, read with =client.registry=
+   and refreshed on =client.registry-changed=, and never a docstring copied into
+   Elisp; completion is =completing-read=, so the editor filters with its own
+   scoring and the core grows no ranker for it.  A killed core is a banner and a
+   retry with backoff, not a wedged buffer.  Done when the client byte-compiles
+   with warnings as errors, connects, lists the live registry, runs a
+   no-argument command, and reconnects to a restarted core with a fresh snapshot
+   and no lost buffer.
+4. *M13-04 The commands an Emacs user wants next.*  =navigisto-open= and the
+   =browse-url-browser-function= handler; an org link type that =org-store-link=
+   stores with the page's title and URL and =org-insert-link= follows; an
+   =org-capture= template for the page being read; the tab tree as an
+   =org-mode= outline whose =RET= switches tabs, with indentation, collapse and
+   the group path read from the snapshot so the outline is the tree and not a
+   second model; history and bookmarks through =completing-read= over
+   =client.search=; and the bookmark file read, never written, because the core
+   is the only writer of a tree (ADR-006, ADR-035) and an edit from outside is
+   the one change an index rebuild cannot see.  Done when =browse-url= from
+   dired and org opens in navigisto, a capture carries the title and the URL,
+   =RET= in the outline switches a tab, and the bookmark file's checksum is
+   unchanged after a whole client session.
+5. *M13-05 The double, the gate, the package, the manual.*
+   =scripts/client-double.scm= speaks the schema's fixtures as a deterministic
+   core -- no browser, no engine, no display, no network, the standing
+   =engine-mock= has -- so the Elisp suite runs anywhere; =maak emacs=
+   byte-compiles with =byte-compile-error-on-warn= and runs the ERT suite
+   against the double, and =maak ci= runs =maak emacs=.  The package is
+   =editors/emacs/= with a =Package-Requires= header (=emacs "28.1"=), a
+   version synced by M8-05's version source and an install path in
+   =editors/emacs/README.org=; =docs/manual.org= gains the section that says
+   what the client is and, one sentence each, what it is not.  Done when =maak
+   emacs= passes with no core and no display, =maak ci= includes it, the package
+   version equals =navigisto --version=, and the manual's non-goals are the ones
+   ADR-049 decides.
+
+Exit criteria:
+
+- From Emacs, against a live session: open a URL, switch a buffer, run every
+  no-argument command the live core documents without a second copy of any
+  docstring, store an org link to the page and switch a tab from the outline --
+  with the page keeping its keys, because the window that owns them has focus.
+- A client that stops reading delays nothing in the window, the socket is
+  =0600=, a wrong token is refused, and killing the core leaves Emacs's buffer
+  and last state intact and reconnects.
+- The milestone's diff to =core/= is one endpoint module, its wiring in
+  =core.scm= and the schema mirror, and nothing else: no engine, no host crate,
+  no chrome change, no command rewritten.  A client that needs more is an ADR
+  before it is code.
+- =maak ci= byte-compiles the client with warnings as errors and runs ERT
+  against the double with no core, no engine, no display and no network.
+- Emacs is never the renderer, and the manual, =docs/design.org='s non-goals
+  and ADR-049 say so in the same words.
+
 ** Release line
 
 | Tag | What it is | Installable |
@@ -662,8 +829,12 @@ adapter leaves the browser intact.
 | =1.2.0= | M10: macOS | yes |
 | =1.3.0= | M11: Windows | yes |
 | =1.4.0= | M12: Servo, experimental | experimental |
+| =1.5.0= | M13: the Emacs Lisp client | yes |
 
 Tags were reset while the tree is still experimenting: =v0.2.0= and =v0.2.1= are
 snapshots, not promises.  A release is a real release: tagged, with notes,
-saying what it is not.  1.0 does not wait for M9-M12; a slip moves the tag, not
-the release.
+saying what it is not.  1.0 does not wait for M9-M13; a slip moves the tag, not
+the release.  M13's row is a place in the plan, not a dependency: an editor
+client needs a frozen core, not WebKit, macOS or Windows, so it can ship in
+whichever post-1.0 slot is ready, and the Elisp package can be released against
+whichever browser version is current.

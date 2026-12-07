@@ -535,6 +535,7 @@ fn attach_rectangle_changes_and_focus_are_recorded() {
             Received::Stopped { .. } => "stopped".to_owned(),
             Received::Zoomed { .. } => "zoomed".to_owned(),
             Received::Evaluated { .. } => "evaluated".to_owned(),
+            Received::Found { .. } => "found".to_owned(),
             Received::Input { .. } => "input".to_owned(),
         })
         .collect();

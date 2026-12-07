@@ -217,8 +217,9 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
     let lines = fixture_lines(&file);
     assert_eq!(
         lines.len(),
-        4,
-        "{} must keep the prompt-selection, zero-limit, non-string-title and key-spelling rejections",
+        7,
+        "{} must keep the prompt-selection, zero-limit, non-string-title, key-spelling, \
+         find-without-query, negative-find-count and find-without-final rejections",
         file.display()
     );
 
@@ -248,6 +249,31 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
     assert_eq!(
         bad_key["value"], "Backspace",
         "the fourth M2 rejection is still a key spelling the core does not define"
+    );
+
+    let no_query: Value =
+        serde_json::from_str(&lines[4].1).expect("the find-without-query line is JSON");
+    assert_eq!(no_query["method"], "view.command");
+    assert_eq!(no_query["params"]["command"], "find");
+    assert!(
+        no_query["params"]["arguments"]["query"].is_null(),
+        "the fifth M2 rejection is still a find whose arguments name no query"
+    );
+
+    let negative_count: Value =
+        serde_json::from_str(&lines[5].1).expect("the negative-count line is JSON");
+    assert_eq!(negative_count["event"], "view.find-changed");
+    assert_eq!(
+        negative_count["matches"], -1,
+        "the sixth M2 rejection is still a negative match count"
+    );
+
+    let no_final: Value =
+        serde_json::from_str(&lines[6].1).expect("the find-without-final line is JSON");
+    assert_eq!(no_final["event"], "view.find-changed");
+    assert!(
+        no_final["final"].is_null(),
+        "the seventh M2 rejection is still a find report with no final flag"
     );
 }
 

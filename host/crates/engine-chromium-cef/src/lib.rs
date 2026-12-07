@@ -52,6 +52,17 @@ pub const EXAMPLE_SCRIPT: &str = "document.getElementById('heading').textContent
 /// What [`EXAMPLE_SCRIPT`] answers on [`EXAMPLE_URL`].
 pub const EXAMPLE_ANSWER: &str = "navigisto";
 
+/// The text the probe searches for, and the number of matches that page has.
+///
+/// The body holds the word once, in its heading.  The `<title>` holds it too, and the
+/// count is still one: an engine's find searches the *rendered* text, and a document's
+/// title is not rendered, which is why a find's count is the engine's answer and not a
+/// count of characters in a string (M2-04).
+pub const EXAMPLE_FIND_QUERY: &str = "navigisto";
+
+/// How many matches [`EXAMPLE_FIND_QUERY`] has in [`EXAMPLE_URL`].
+pub const EXAMPLE_FIND_MATCHES: u32 = 1;
+
 mod bitmap;
 
 pub use bitmap::{Bitmap, BitmapError};

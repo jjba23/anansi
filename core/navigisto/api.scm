@@ -109,6 +109,16 @@
 ;;          host routes its keys; `call-interactively' still reads arguments
 ;;          through the session's prompt *capability*, which the native core
 ;;          does not supply, so M-x argument commands remain API-only.
+;;   M2-04  the page search as a value a mode reads: `make-find-state' and its
+;;          readers (`find-state?', `find-query', `find-match-case?',
+;;          `find-regex?', `find-matches', `find-active', `find-open?'), and
+;;          `find-summary', the one sentence the echo area shows.  The commands
+;;          that run a search (`find-in-page', `find-next', `find-previous',
+;;          `find-toggle-case', `find-toggle-regex') are reached through the
+;;          registry like every other command, and the buffer's writer
+;;          (`set-buffer-find-state!') stays internal for the reason no buffer
+;;          setter is here: a mode reads a search and changes it by running the
+;;          command that owns it.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  There are still no faces, no modes and no hooks, because each is a
@@ -152,6 +162,7 @@
   #:use-module (navigisto history)
   #:use-module (navigisto tab)
   #:use-module (navigisto prompt)
+  #:use-module (navigisto find)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
   #:export (navigisto-version)
@@ -303,6 +314,15 @@
                prompt-row-action
                prompt-row-preview
                zoom
+               make-find-state
+               find-state?
+               find-query
+               find-match-case?
+               find-regex?
+               find-matches
+               find-active
+               find-open?
+               find-summary
                switch-engine
                show-start-page
                quit-session

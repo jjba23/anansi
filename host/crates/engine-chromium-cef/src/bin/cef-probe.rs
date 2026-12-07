@@ -22,11 +22,12 @@ use std::time::{Duration, Instant};
 mod stop;
 
 use navigisto_engine_chromium_cef::{
-    ChromiumEngine, EXAMPLE_ANSWER, EXAMPLE_SCRIPT, EXAMPLE_URL, bootstrap,
+    ChromiumEngine, EXAMPLE_ANSWER, EXAMPLE_FIND_MATCHES, EXAMPLE_FIND_QUERY, EXAMPLE_SCRIPT,
+    EXAMPLE_URL, bootstrap,
 };
 use navigisto_view::{
-    Engine, EngineCapability, ImeEvent, KeyEvent, LoadState, Point, PointerButton, PointerEvent,
-    Rect, Scale, Size, ViewEvent, ViewId,
+    Engine, EngineCapability, FindRequest, ImeEvent, KeyEvent, LoadState, Point, PointerButton,
+    PointerEvent, Rect, Scale, Size, ViewEvent, ViewId,
 };
 
 fn main() {
@@ -197,7 +198,8 @@ fn run(stop_only: bool) -> i32 {
                 ViewEvent::UrlChanged { .. }
                 | ViewEvent::TitleChanged { .. }
                 | ViewEvent::Crashed { .. }
-                | ViewEvent::NewTabRequest { .. } => true,
+                | ViewEvent::NewTabRequest { .. }
+                | ViewEvent::FindChanged { .. } => true,
             })
             .then_some(())
             .ok_or_else(|| format!("a load event had an empty URL in {events:?}")),
@@ -261,6 +263,68 @@ fn run(stop_only: bool) -> i32 {
             .map_err(|error| error.to_string())
             .and_then(|()| {
                 wait_for_inner_width(&mut engine, view, |width| width > 700.0, "a page at 100%")
+            }),
+    );
+
+    // The page's text is searched through Chromium's own find.  The count is the
+    // engine's -- the body has the word once and the document's title, which holds it
+    // too, is not rendered, so a count of one is the engine's answer and not a count of
+    // characters (M2-04).
+    report.check(
+        "the page's text is found, with the engine's match count",
+        wait_for_find(&mut engine, view, EXAMPLE_FIND_QUERY).and_then(|(matches, active)| {
+            // Whether a fresh search marks its first match active is the engine's
+            // business -- Chromium reports the count and moves on the next pass -- so the
+            // count is what this check owns, and the ordinal may only name a match the
+            // page has.
+            (matches == EXAMPLE_FIND_MATCHES && active <= matches)
+                .then_some(())
+                .ok_or_else(|| format!("the page reported {active} of {matches} matches"))
+        }),
+    );
+    // The same query again is a *next*: the engine keeps the page's match state, so a
+    // repeated search wraps to the same single match instead of losing the count.
+    report.check(
+        "a repeated search keeps the match the page has",
+        wait_for_find(&mut engine, view, EXAMPLE_FIND_QUERY).and_then(|(matches, active)| {
+            (matches == EXAMPLE_FIND_MATCHES && active >= 1)
+                .then_some(())
+                .ok_or_else(|| format!("the second search reported {active} of {matches}"))
+        }),
+    );
+    // The stop is the protocol's empty query: Chromium clears its selection and answers
+    // no matches, and the adapter reports that answer itself because `StopFinding` calls
+    // no handler.
+    report.check(
+        "an empty query stops the find and reports no match",
+        engine
+            .find(view, &FindRequest::new(""))
+            .map_err(|error| error.to_string())
+            .and_then(|()| {
+                let events = drain_events(&mut engine);
+                events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match event {
+                        ViewEvent::FindChanged {
+                            query,
+                            matches,
+                            active,
+                            final_update,
+                            ..
+                        } if query.is_empty() => Some((*matches, *active, *final_update)),
+                        _ => None,
+                    })
+                    .ok_or_else(|| format!("no stop report arrived: {events:?}"))
+                    .and_then(|(matches, active, final_update)| {
+                        (matches == 0 && active == 0 && final_update)
+                            .then_some(())
+                            .ok_or_else(|| {
+                                format!(
+                                    "the stop reported {active} of {matches}, final {final_update}"
+                                )
+                            })
+                    })
             }),
     );
 
@@ -459,6 +523,45 @@ fn drain_events(engine: &mut ChromiumEngine) -> Vec<ViewEvent> {
     events
 }
 
+/// Ask the page for `query` and wait for the engine's settled count.
+///
+/// CEF counts as it searches, so the report arrives through the find handler rather than
+/// from the call: this waits for the one whose `final_update` is set, which is the number
+/// a person reads.  A timeout says what it saw instead of hanging, because a probe that
+/// never returns is worse than one that fails.
+fn wait_for_find(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    query: &str,
+) -> Result<(u32, u32), String> {
+    engine
+        .find(view, &FindRequest::new(query))
+        .map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
+    loop {
+        engine.drain_events(&mut events);
+        if let Some((matches, active)) = events.iter().rev().find_map(|event| match event {
+            ViewEvent::FindChanged {
+                view: reported,
+                query: reported_query,
+                matches,
+                active,
+                final_update,
+            } if *reported == view && reported_query == query && *final_update => {
+                Some((*matches, *active))
+            }
+            _ => None,
+        }) {
+            return Ok((matches, active));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("no settled find report arrived: {events:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn terminal_load(event: &ViewEvent) -> Option<LoadState> {
     match event {
         ViewEvent::LoadChanged {
@@ -469,7 +572,8 @@ fn terminal_load(event: &ViewEvent) -> Option<LoadState> {
         | ViewEvent::UrlChanged { .. }
         | ViewEvent::TitleChanged { .. }
         | ViewEvent::Crashed { .. }
-        | ViewEvent::NewTabRequest { .. } => None,
+        | ViewEvent::NewTabRequest { .. }
+        | ViewEvent::FindChanged { .. } => None,
     }
 }
 

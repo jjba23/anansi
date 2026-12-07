@@ -113,7 +113,8 @@ navigate, back/forward, reload, command dispatch, prompt at 100k and 1M rows,
 a branch-heavy visit tree, tree export/import/rebuild, config reload, policy
 diff, mode enable, tab switching with 100 tabs, session restore of 20 tabs and
 20 buffers, engine switch, crash recovery, scroll/video pacing, memory after
-1,000 navigations.  Method: 30+
+1,000 navigations, and one state publication with ten editor clients attached.
+Method: 30+
 runs, p50/p95/p99 plus histogram, cold and warm, hardware and governor
 recorded, JSON artifacts committed by CI.  A >10% regression fails the gate
 unless the PR re-approves the budget.
@@ -129,6 +130,7 @@ unless the PR re-approves the budget.
 | M9 | WebKit budgets on Linux |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |
+| M13 | the client socket delays nothing: a state publication to ten attached clients inside the chrome budget, and a client that stops reading provably free (no keypress, command or load waits on it) |
 
 * 8. Security and privacy
 

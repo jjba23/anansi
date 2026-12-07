@@ -299,6 +299,62 @@ does not supply yet, so it refuses by name until that path is wired.  The
 no-argument bindings -- the splits, =other-window=, =stop=, =restart=, =back=,
 =forward=, =visit-tree= and =quit= -- run as they do from the core.
 
+* Finding text in a page
+
+| Key (emacs) | Key (cua) | Command | What it does |
+|-------------+-----------+---------+--------------|
+| =C-s= | =C-f= | =find-in-page= | search the focused page, reading the query in a prompt |
+| =M-n= | =F3= | =find-next= | move to the next match of the last search |
+| =C-r= | =S-F3= | =find-previous= | move to the previous match of the last search |
+| =M-c= | =M-c= | =find-toggle-case= | tell upper and lower case apart, or fold case again |
+| =M-r= | =M-r= | =find-toggle-regex= | read the query as a regular expression, or as literal text |
+
+=C-s= opens the =Find in page= prompt.  What you type there *is* the search: every
+character replaces the buffer's query and asks the page again, so the count you
+read belongs to the text in the prompt and not to the text before it.  =RET=
+accepts -- the search stays, its matches stay highlighted -- and =ESC= cancels
+it: the engine is told to stop, the highlights go, and the buffer forgets the
+query, so a later =find-next= refuses instead of searching for text you
+dismissed.
+
+Running =find-in-page= again is a *next*, the way a repeated incremental search
+key is: the buffer keeps its query, the prompt opens with that query in it, and
+the page is asked for the same text again, which moves the engine's match rather
+than restarting the search.  =M-n= and =C-r= do the same without the prompt, so
+you can walk the matches with the prompt closed.  =M-c= and =M-r= change the two
+options; the option is the buffer's, so it outlives the prompt and the next
+search uses it.  With a query the engine's next report says the count *and* the
+options that counted it ("2 of 5 matches for \"nix\" (case-sensitive)"); with no
+query the echo area says what the options now are.
+
+The count is the engine's, never the browser's.  A page is a document the engine
+laid out -- only it knows whether a match is in a hidden element or a shadow root
+-- so the engine reports "3 of 17" and the core stores that answer beside the URL
+and the zoom factor.  A scroll does not change it: the engine keeps its match
+state for the page, so scrolling to read the match you are on leaves the number
+where it was.  The sentence is printed once the engine says the count is settled,
+which for Chromium is after it has finished counting rather than on the first
+partial number.
+
+A regular expression is nobody's native find, so =M-r= switches that search to a
+content script the host runs inside the page: it walks the page's text, counts
+the matches and shows them through the browser's highlight API without changing
+the document.  An engine that cannot search its page at all but can evaluate a
+script is searched the same way; an engine that can do neither refuses by name and
+names the capability it lacks, and the browser keeps the page and the previous
+count.
+
+A find is refused by name, and the session keeps serving, when there is nothing to
+search: a focused pane with no page, a pane with no engine view, a =find-next= or
+=find-previous= with no query, and a host whose engine cannot find.  A find is a
+property of the page a buffer is showing, so each buffer has its own query and
+options, and each pane showing that buffer is told the same search.
+
+The count is shown in the core's echo area, which a windowless session prints as
+a =chrome= line.  The window's chrome draws the mode line, the tab strip and the
+prompt from state it is sent; the counts join it with the chrome-row message of
+M3-06, the same task the visit tree's rows wait for.
+
 * The visit tree
 
 History is a tree, not a stack.  A node is one navigation; opening a page from

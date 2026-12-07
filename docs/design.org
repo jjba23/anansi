@@ -73,7 +73,9 @@ Hard constraints:
   the selection.
 - The page renders in the buffer's engine view.  Scrolling, typing into
   fields, video and canvas behave exactly as in that engine.
-- =f= labels every visible link and button; =s= opens find; =M-x= lists every
+- =f= labels every visible link and button; =C-s= opens find in the page
+  (=M-n= and =C-r= walk the matches, =M-c= and =M-r= switch case and regular
+  expressions); =M-x= lists every
   command with its docstring; =C-h k= says what a key runs.
 - =C-x b= lists buffers, =C-x 2= splits, each pane with its own engine view
   and mode line.  A mode is a file you can read: it attaches to a buffer,
@@ -132,6 +134,10 @@ above is what the milestones add to the same three messages.
 - Pixel-identical chrome across platforms.  Same state, different renderers.
 - A terminal renderer, WebExtension compatibility in v1, and any young
   engine as a 1.0 blocker.
+- A browser inside Emacs, and page text rendered in an editor buffer.
+  xwidgets are not a supported embedding and never will be: the Emacs client
+  (M13, ADR-049) is a remote control that reads the browser's state and runs its
+  commands, and the engine still renders in navigisto's window.
 - Crawling the web, building a search index, or ranking pages.  A crawl is a
   user-requested walk of one site, for an outline and a sitemap.
 - Scraping page content for display.  The engine renders; background jobs read

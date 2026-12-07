@@ -49,6 +49,11 @@ documentation map in the README says which file holds which section.
 - =hook=: named, ordered, error-isolated handlers with a policy for aborting.
 - =prompt=: synchronous or asynchronous sources, filter, actions,
   attributes, multi-selection, preview.
+- =find=: one buffer's page search -- the query, the match-case and
+  regular-expression options, and the engine's answer (its match count and the
+  ordinal of the match it is on).  It lives in the buffer's variables beside
+  =zoom=, because it is a property of the page and not of the pane, and the
+  count is the engine's (M2-04).
 - =visit=: one navigation node (id, parent, URL, canonical URL, title, time,
   engine, visit count).  A buffer's back/forward is a cursor over a path in
   the visit tree (Section 4.5).

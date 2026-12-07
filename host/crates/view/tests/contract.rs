@@ -19,9 +19,9 @@
 
 use navigisto_view::{
     Attachments, BackendCapabilities, BackendError, Capability, Damage, Engine, EngineCapabilities,
-    EngineCapability, EngineError, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState, Point,
-    PointerEvent, Presented, RecordingSurface, Rect, Scale, ScrollEvent, Size, Support, Surface,
-    ViewEvent, ViewId, WheelEvent, device_size,
+    EngineCapability, EngineError, FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState,
+    Point, PointerEvent, Presented, RecordingSurface, Rect, Scale, ScrollEvent, Size, Support,
+    Surface, ViewEvent, ViewId, WheelEvent, device_size,
 };
 
 /// The shortest reason that could plausibly name a missing thing.
@@ -127,6 +127,10 @@ impl Engine for TestEngine {
 
     fn evaluate(&mut self, _view: ViewId, _script: &str) -> Result<String, EngineError> {
         Ok(String::new())
+    }
+
+    fn find(&mut self, _view: ViewId, _request: &FindRequest) -> Result<(), EngineError> {
+        Ok(())
     }
 
     fn take_frame(&mut self, _view: ViewId) -> Result<Option<Frame>, EngineError> {

@@ -6,9 +6,10 @@ newline-delimited JSON, one message per line, exactly as it would appear on the
 wire (README.org, Section 5.3), and every line is validated against
 =protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
 files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
-one prompt snapshot, two =prompt.input= edits, a close, and one =prompt.rank=
-request and answer, because the prompt events need no request and the ranking
-needs no open prompt.
+one prompt snapshot, two =prompt.input= edits, a close, one =prompt.rank=
+request and answer, and the find request and the =view.find-changed= reports it
+causes, because the prompt events need no request and the ranking needs no open
+prompt.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message
@@ -93,17 +94,26 @@ M2-02's =prompt.rank= request and its answer: the core sent two cursorily
 matching rows (a word-start and a mid-word match), and the host answered the
 best ids and the scores the ported scorer gives them without copying a row's
 text back.  The scores are exact: a test pins the scorer's formula so a fixture
-does not quietly become fiction.
+does not quietly become fiction.  The last three pairs are M2-04's find: a
+=view.command= =find= for =navigisto= and its empty answer (a find is accepted,
+not awaited); the two =view.find-changed= reports the engine sends while and
+after it counts; and a =find= whose =query= is empty with all three options
+spelled out, which is how a cancelled search stops the engine's find.  The count
+travels in the event because an engine counts a page it is still searching, so
+the answer could only ever be the host's guess.
 
 * invalid-m2.jsonl
 
-Four lines, each rejected for a different reason: a =prompt= with a negative
+Seven lines, each rejected for a different reason: a =prompt= with a negative
 =selected= index (the host's prompt deserializer must not receive a selection no
 row can satisfy); a =prompt.rank= with a zero =limit= (the method's range starts
 at one); a =prompt.rank= whose row =title= is a number, not text (the scorer
-must not be handed a row it cannot read); and a =prompt.input= whose =kind= is
-=key= but whose =value= is =Backspace=, which is not one of the five canonical
-key names the core handles.
+must not be handed a row it cannot read); a =prompt.input= whose =kind= is
+=key= but whose =value= =Backspace=, which is not one of the five canonical
+key names the core handles; a =view.command= =find= with no =query=, because
+the query is what the command is; a =view.find-changed= whose =matches= is
+negative, because a count is not; and a =view.find-changed= with no =final=
+flag, because a reader could not tell a partial count from a settled one.
 
 * invalid-m0.jsonl
 

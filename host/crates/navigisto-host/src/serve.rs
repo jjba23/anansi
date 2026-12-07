@@ -441,6 +441,12 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         // send and never reaches this outbox, but the name is still in the
         // schema's list and the match is exhaustive.
         EventName::ViewNewTabRequest => None,
+        // A find's report echoes the query it belongs to, so the core can drop the
+        // one it has typed past itself: coalescing here by view would replace a
+        // report for one query with a report for another, and two integers are
+        // cheaper than a rule the core already implements (M2-04).  The schema
+        // permits coalescing it, which is what makes that a choice and not a duty.
+        EventName::ViewFindChanged => None,
     }
 }
 

@@ -2,13 +2,13 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
-* Unreleased M2-03 -- experimental M2 snapshot (2026-12-07)
+* Unreleased M2-04 -- experimental M2 snapshot
 
-This is the unreleased M2-03 tree; it builds on the snapshot tagged =v0.2.1=,
-not an installable release.  It adds the first prompt commands on top of the
-M2-01 prompt buffer and M2-02 host-side ranking, and all of it sits on the M1
-tabs, tab unloading, real browser window and command/navigation work, which
-builds on the walking skeleton tagged =v0.2.0=.  Nothing here promises an
+This is the unreleased M2-04 tree; it builds on the snapshot tagged =v0.2.1=,
+not an installable release.  It adds find in page on top of the first prompt
+commands, the M2-01 prompt buffer and M2-02 host-side ranking, and all of it sits
+on the M1 tabs, tab unloading, real browser window and command/navigation work,
+which builds on the walking skeleton tagged =v0.2.0=.  Nothing here promises an
 interface: the milestones in [[file:milestones.org][the milestone list]] are the
 plan towards =1.0.0=.
 
@@ -111,6 +111,53 @@ plan towards =1.0.0=.
   `open` in the two schemes, so the native window can fill and submit the prompt
   it opens.
 
+** Find in page (M2-04)
+
+- A buffer's search is a value of `(navigisto find)' kept in its variables beside
+  `zoom': the query, the match-case and regular-expression options, and the
+  engine's answer -- how many matches the page has and which one the engine is
+  on.  `find-apply-report' is the only writer of a count, and a report for a
+  query the buffer is not searching is dropped, so a coalesced or late report can
+  never overwrite the number on screen.
+- The engine reports the count as `view.find-changed` (host to core, coalescible,
+  carrying the echoed query, the count, the ordinal and whether the count is
+  settled).  `view.command` `find` is accepted and not awaited, like a
+  navigation: an engine counts a page it is still searching, and an answer to the
+  call would be the host's guess.  An empty query is the protocol's *stop*, which
+  is how a cancelled search is told from one that found nothing.
+- `find-in-page` (`C-s`, `C-f` in cua) opens the session's own prompt; what you
+  type is the search, `RET` accepts it, `ESC` stops it, and running the command
+  again continues the search instead of retyping.  `find-next` (`M-n`, `F3`) and
+  `find-previous` (`C-r`, `S-F3`) re-send the stored query with the other
+  orientation, which is the whole of next and previous because an engine keeps
+  one match state per view -- so a scroll leaves the count and the active match
+  where they were.  `find-toggle-case` (`M-c`) and `find-toggle-regex` (`M-r`)
+  flip the buffer's options; with a query the engine's next report says the count
+  *and* the options that counted it, and with no query the echo area says what the
+  options now are.
+- Chromium's own find is the adapter's: `FindHandler::on_find_result` becomes the
+  event with the query the adapter last sent, an empty query is `StopFinding`
+  plus an immediate zero-match report (CEF calls no callback for a stop), and a
+  repeated query is CEF's `findNext`.  A regular expression is nobody's native
+  find, so the host searches with a content script it evaluates in the page: it
+  counts non-overlapping matches literally or with `RegExp`, moves the match into
+  view, highlights through the browser's Custom Highlight API, and never mutates
+  the document.  The same script searches an engine that cannot find but can
+  evaluate one.
+- A search the host cannot do is `capability-missing` with `find` in the reason
+  and a sentence naming what the engine lacks.  The core turns that into a named
+  refusal -- from the command path and from typing in the find prompt -- and
+  keeps serving, with the page and the previous count untouched.
+- Tests: the find value's spec; the session's `M-4` group; the host's
+  `tests/m2_04.rs`; 16 engine-double tests; the conformance check "a find reports
+  the page's match count, and a scroll keeps it" (which the scripted double and
+  real Chromium both pass); and the CEF probe's find checks.
+- Known limits: the count is printed in the core's echo area, which a windowless
+  session shows and the window's chrome draws when M3-06's chrome-row message
+  lands; and Chromium settles a fresh search's count with no match active and
+  reports the ordinal on the next pass, so the contract promises that an ordinal
+  names a match the page has rather than that a fresh search is on match one.
+
 ** Tabs and unloading (M1-09 to M1-10)
 
 - A tab owns a frame; the workspace holds a forest of tabs in strip order.  A
@@ -171,12 +218,14 @@ plan towards =1.0.0=.
 
 ** Verification
 
-=maak ci= is green: the core suite runs the M2-03 command and classifier tests
-beside the earlier suites, and every Rust crate's tests pass.  =maak demo= runs the real launcher, host and core end to
+=maak ci= is green: the core suite runs the M2-04 find tests and the M2-03 command
+and classifier tests beside the earlier suites, and every Rust crate's tests
+pass.  =maak demo= runs the real launcher, host and core end to
 end; =maak bench= ranks 100,000 prompt rows and runs the 4,096-row handler,
 writing the ranker's p95 beside the startup, IPC and present numbers (roughly
 5–12 ms across runs, inside the 16 ms budget).  The Chromium adapter's clippy and conformance
-runs are green when CEF is present.  The GUI window's drawing itself still needs
+runs are green when CEF is present, and the conformance suite's find check passes
+against both the scripted double and real Chromium.  The GUI window's drawing itself still needs
 a display; CI proves the state, input routing and protocol, not the pixels.
 
 ** Known limitations
@@ -184,7 +233,10 @@ a display; CI proves the state, input routing and protocol, not the pixels.
 The prompt buffer exists as core state and chrome rows, four commands open it,
 the host routes typing and keys into an open prompt, and it can rank up to 4,096
 inline rows; no command asks for a ranking yet.  A source larger than one line
-waits for the host index (M4-03).  There are no modes, bookmark tree, history file or installable
+waits for the host index (M4-03).  Find in page is the core's and the engine's,
+and its count is printed where the core's text goes; the window's chrome shows it
+when M3-06's chrome-row message lands, and a mode cannot yet add a find of its
+own.  There are no modes, bookmark tree, history file or installable
 packaging.  Tabs are v0: manual and automatic unloading exist, but groups, restore and
 the strip layouts do not.  The browser keeps one live view per pane, so a hidden
 tab is only cheap after the idle policy or =tab-unload= has released it.  The released

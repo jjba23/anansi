@@ -90,9 +90,12 @@ navigisto                launcher: paths, env, engine probe, restart policy
 │   ├── store            derived SQLite index: visits, bookmarks, outlines
 │   ├── jobs             spawns and supervises the job children below
 │   └── ipc              protocol types + codec
-└── jobs (on demand)     navigisto crawl | check-bookmarks | import-history:
-                         supervised Guile children.  Own HTTP client, own user
-                         agent, no cookies, no engine, cancellable by signal.
+├── jobs (on demand)     navigisto crawl | check-bookmarks | import-history:
+│                        supervised Guile children.  Own HTTP client, own user
+│                        agent, no cookies, no engine, cancellable by signal.
+└── clients (opt-in)     navigisto-emacs: Emacs Lisp over the core's client
+                         socket; reads the browser and runs its commands, and
+                         renders nothing (M13, ADR-049).
 #+end_example
 
 Why more than one process: the core can crash or be reloaded from source without
@@ -110,6 +113,14 @@ host and the host cannot live in the window.
 An engine is not a branch in the core.  It is a process plus an adapter that
 implements the renderer interface; adding one adds a crate and a capability
 table, not a condition in =buffer-load=.
+
+A client is not a branch in the core either.  An editor connects to the core's
+client socket, is fed a projection of the state the chrome already computes, and
+runs commands by name through the same =call-interactively= a keypress reaches
+(ADR-049).  It owns no page, gets no pixels, reads no page text and writes no
+tree, and its pipe cannot block: a slow or wedged client is a stale client, never
+a slow browser.  That is why the Emacs Lisp client (M13) costs an endpoint and a
+directory of Elisp, and not a renderer.
 
 ** 3.3 Display backends
 

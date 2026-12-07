@@ -37,11 +37,22 @@
 //!
 //! # Its capability set
 //!
-//! The double navigates, reloads, stops, zooms, evaluates, accepts forwarded input and
-//! produces frames, so those are `yes`.  It plays no video and exports no accessibility
-//! tree, because it renders nothing and has no page to describe: reporting those as `yes` would let a test believe
+//! The double navigates, reloads, stops, zooms, evaluates, finds text in its page,
+//! accepts forwarded input and produces frames, so those are `yes`.  It plays no video and
+//! exports no accessibility tree, because it renders nothing and has no page to describe:
+//! reporting those as `yes` would let a test believe
 //! a negotiation had happened when it had not.  [`without`] takes one capability away, so
 //! a test can drive the "the engine cannot do X" path a real engine adapter will also have.
+//!
+//! # What it can search, and what that costs
+//!
+//! A find is a property of a page (M2-04), and the double's page is the *title* its script
+//! gave the URL: it has no body, no DOM and no HTML parser (README.org, Section 9), so the
+//! count is the number of non-overlapping occurrences of the query in that title,
+//! ASCII-case-insensitively unless the search distinguishes case.  A test that wants
+//! seventeen matches scripts a title with seventeen in it, and a test that wants a real
+//! page's count runs a real engine.  That is a test double's honest limit and not a hidden
+//! behaviour: a count from anywhere else would be the double pretending to have a page.
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
@@ -53,9 +64,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use navigisto_view::{
-    Engine, EngineCapabilities, EngineCapability, EngineError, Frame, FrameSerial, ImeEvent,
-    KeyEvent, LoadState, PointerEvent, Rect, Scale, ScrollEvent, Support, ViewEvent, ViewId,
-    WheelEvent, device_size,
+    Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, Frame, FrameSerial,
+    ImeEvent, KeyEvent, LoadState, PointerEvent, Rect, Scale, ScrollEvent, Support, ViewEvent,
+    ViewId, WheelEvent, device_size,
 };
 
 pub use record::{Input, Received, Record};
@@ -86,6 +97,30 @@ struct KnownView {
     /// Whether the next load should be held instead of finished at once.
     hold: bool,
     serial: FrameSerial,
+    /// The view's current search, or `None` when no find is running.  It is the whole of
+    /// what a repeated search needs: the query it belongs to, whether it distinguished
+    /// case, and the ordinal the double moved to, which is where the next search of the
+    /// same text advances from (M2-04).
+    ///
+    /// A scroll does not touch it: an engine keeps one match state per page, so a view
+    /// that is scrolled keeps the count and the active match it reported
+    /// ([`ViewEvent::FindChanged`]).
+    find: Option<Search>,
+}
+
+/// One view's current find, as the double remembers it.
+///
+/// The count is not kept: it is a property of the page, and the double recomputes it from
+/// the title the script gave the current URL every time, so a page whose title changed
+/// under a search reports its new count instead of a number nothing on the page supports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Search {
+    /// The text the find was for, exactly as the request spelled it.
+    query: String,
+    /// Whether the find distinguished upper and lower case.
+    match_case: bool,
+    /// The one-based ordinal of the match the double is on, or 0 for none.
+    active: u32,
 }
 
 /// Everything a handle shares.
@@ -208,6 +243,22 @@ impl State {
         self.require(view)?;
         self.record.push(Received::Input { view, input });
         Ok(())
+    }
+
+    /// The text of the page `view` is on: the double's whole page, which is its title.
+    ///
+    /// A view that has not navigated is on no page, so it has no text and a find in it
+    /// matches nothing.  A scripted failure is a page with an empty title, which is the
+    /// same answer for the same reason: the double has nothing else to offer (README.org,
+    /// Section 9).
+    fn page_title(&self, view: ViewId) -> String {
+        self.views
+            .iter()
+            .find(|known| known.id == view)
+            .and_then(|known| known.url.as_deref())
+            .and_then(|url| self.script.page(url))
+            .map(|page| page.title().to_owned())
+            .unwrap_or_default()
     }
 }
 
@@ -385,6 +436,7 @@ impl Engine for MockEngine {
             loading: false,
             hold: false,
             serial: FrameSerial::new(0),
+            find: None,
         });
         state.record.push(Received::Attached { view, rect, scale });
         // A view that is attached has a surface, so it has a first frame even before
@@ -517,6 +569,32 @@ impl Engine for MockEngine {
         }
     }
 
+    fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Find)?;
+        state.require(view)?;
+        state.record.push(Received::Found {
+            view,
+            query: request.query().to_owned(),
+            forward: request.is_forward(),
+            match_case: request.is_match_case(),
+        });
+        let title = state.page_title(view);
+        let (matches, active) = search(state.view_mut(view)?, request, &title);
+        // The double knows its whole page at once -- a title is not a document it has to
+        // walk -- so its first report for a query is already final.
+        state.events.push(ViewEvent::FindChanged {
+            view,
+            query: request.query().to_owned(),
+            matches,
+            active,
+            final_update: true,
+        });
+        // A find paints nothing: the page is the same page, and what a find moves is the
+        // selection inside it, which is not a frame.
+        Ok(())
+    }
+
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
         let mut state = self.state.borrow_mut();
         state.require(view)?;
@@ -583,6 +661,7 @@ pub fn capability(capability: EngineCapability) -> Support {
         EngineCapability::Stop => Support::Yes,
         EngineCapability::Zoom => Support::Yes,
         EngineCapability::Evaluate => Support::Yes,
+        EngineCapability::Find => Support::Yes,
         EngineCapability::ForwardedInput => Support::Yes,
         EngineCapability::Frames => Support::Yes,
         EngineCapability::Video => Support::No { reason: VIDEO },
@@ -606,6 +685,72 @@ pub fn without(removed: EngineCapability) -> EngineCapabilities {
             capability(each)
         }
     })
+}
+
+/// Search `known`'s page for `request`'s text: the count, the ordinal the search moves to,
+/// and the state a later search of the same text advances from.
+///
+/// The rules are the contract's, written once here so that the double and its tests cannot
+/// disagree about them: a first search starts at the first match forward and at the last
+/// one backwards, a repeated search of the same text moves one match and wraps, and a
+/// search for different text starts again.  A page with no match is on no match whatever
+/// the direction, because there is no match to be on.
+fn search(known: &mut KnownView, request: &FindRequest, title: &str) -> (u32, u32) {
+    // An empty query stops the find: that is how a cancelled search is told apart from
+    // one that found nothing ([`FindRequest::is_clear`]), so it leaves no state behind
+    // for a later search of the same text to advance from.
+    if request.is_clear() {
+        known.find = None;
+        return (0, 0);
+    }
+    let matches = occurrences(title, request.query(), request.is_match_case());
+    // The same text searched with a different case rule is a different search: a find
+    // bar that switches match-case asks a new question, and a new question starts at the
+    // beginning (or, backwards, at the end).
+    let previous = known.find.as_ref().filter(|search| {
+        search.query == request.query() && search.match_case == request.is_match_case()
+    });
+    let active = match previous {
+        _ if matches == 0 => 0,
+        None if request.is_forward() => 1,
+        None => matches,
+        Some(search) if request.is_forward() => search.active % matches + 1,
+        Some(search) if search.active <= 1 => matches,
+        // A page that lost matches since the last search can leave the ordinal past the
+        // count, and a report never names a match the page does not have.
+        Some(search) => (search.active - 1).min(matches),
+    };
+    known.find = Some(Search {
+        query: request.query().to_owned(),
+        match_case: request.is_match_case(),
+        active,
+    });
+    (matches, active)
+}
+
+/// How many non-overlapping occurrences of `needle` `haystack` has, ASCII-case-insensitively
+/// unless `match_case` is on.
+///
+/// ASCII folding and not Unicode's: the double is a test double, and a test that needs a
+/// page's real casing rules runs a real engine (README.org, Section 9).  Folding ASCII is
+/// also what keeps the byte offsets of the scan valid, since it maps one ASCII byte to one
+/// ASCII byte and leaves every other byte alone.
+fn occurrences(haystack: &str, needle: &str, match_case: bool) -> u32 {
+    if needle.is_empty() {
+        return 0;
+    }
+    let (haystack, needle) = if match_case {
+        (haystack.to_owned(), needle.to_owned())
+    } else {
+        (haystack.to_ascii_lowercase(), needle.to_ascii_lowercase())
+    };
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(found) = haystack[from..].find(needle.as_str()) {
+        count += 1;
+        from += found + needle.len();
+    }
+    count
 }
 
 /// The sentence a navigation to an unknown URL fails with.

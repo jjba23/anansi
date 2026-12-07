@@ -2,3 +2,6 @@
 {"id":52,"method":"prompt.rank","params":{"query":"q","limit":0,"rows":[]}}
 {"id":53,"method":"prompt.rank","params":{"query":"q","limit":1,"rows":[{"id":"x","title":4}]}}
 {"event":"prompt.input","kind":"key","value":"Backspace"}
+{"id":56,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"forward":true}}}
+{"event":"view.find-changed","view":"v7","query":"x","matches":-1,"active":0,"final":true}
+{"event":"view.find-changed","view":"v7","query":"x","matches":1,"active":1}

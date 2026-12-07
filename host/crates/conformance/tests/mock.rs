@@ -34,6 +34,13 @@ const SCRIPT: &str = "document.title";
 /// What it answers with.
 const ANSWER: &str = "Example Domain";
 
+/// The text the suite searches for: the letter "a", which [`TITLE`] has twice.
+const FIND: &str = "a";
+
+/// How many times [`FIND`] occurs in [`TITLE`], which is the whole page the double has:
+/// the "a" of "Example" and the "a" of "Domain".
+const MATCHES: u32 = 2;
+
 /// A script the double was not told about, which is how its failure path is reached.
 const UNANSWERABLE: &str = "document.noSuchThing";
 
@@ -54,7 +61,8 @@ impl MockDriver {
             engine: MockEngine::new(script),
             scenario: Scenario::new(URL, SCRIPT)
                 .with_title(TITLE)
-                .with_answer(ANSWER),
+                .with_answer(ANSWER)
+                .with_find(FIND, MATCHES),
         }
     }
 
@@ -63,6 +71,17 @@ impl MockDriver {
     fn with_wrong_title() -> Self {
         let mut driver = Self::new();
         driver.scenario.title = Some("A Title Nobody Rendered".to_owned());
+        driver
+    }
+
+    /// The same double, but with a find scenario whose count the page does not have: the
+    /// suite must notice that too, and notice it in the find's own check.
+    fn with_wrong_find() -> Self {
+        let mut driver = Self::new();
+        driver.scenario.find = Some(navigisto_conformance::Find {
+            query: FIND.to_owned(),
+            matches: MATCHES + 1,
+        });
         driver
     }
 }
@@ -157,6 +176,26 @@ fn a_wrong_expectation_fails_the_check_it_belongs_to() {
 }
 
 #[test]
+fn a_wrong_find_count_fails_the_find_check() {
+    // A count the page does not have has to fail the check that compares it, and that
+    // check only: a suite whose find check could not fail would be reporting a pass it
+    // never earned.
+    let report = run(&MockDriver::with_wrong_find());
+    println!("{}", report.summary());
+    assert_eq!(
+        report.failures().len(),
+        1,
+        "one expectation was wrong, so one check fails:\n{}",
+        report.summary()
+    );
+    assert_eq!(
+        report.failures()[0].name,
+        "a find reports the page's match count, and a scroll keeps it",
+        "and the check that fails is the one about the find's count"
+    );
+}
+
+#[test]
 fn the_checks_the_suite_runs_are_the_milestones_contract() {
     // A guard against the suite quietly shrinking: M1-06's "done when" is that the
     // contract is checked, and a suite that lost a check would still be green.
@@ -172,6 +211,7 @@ fn the_checks_the_suite_runs_are_the_milestones_contract() {
         "evaluating a script the engine cannot answer is refused, by name",
         "pointer, key, wheel, scroll, text and IME input reach the engine",
         "a view presented at a rectangle produces a frame of that size",
+        "a find reports the page's match count, and a scroll keeps it",
         "a call about a view the engine does not have is refused, naming it",
         "a capability the engine lacks is refused with the capability's name",
     ] {

@@ -69,10 +69,10 @@
       "enum": ["started", "finished", "failed"]
     },
     "viewCommand": {
-      "description": "A command addressed to one view. v0 declares the five the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, and \"evaluate\" runs a script in the page. Every other engine operation (back, forward, find) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
+      "description": "A command addressed to one view. v0 declares the six the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page, and \"find\" searches the page for text and counts the matches. Every other engine operation (back, forward) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
       "type": "string",
       "minLength": 1,
-      "enum": ["navigate", "reload", "stop", "zoom", "evaluate"]
+      "enum": ["navigate", "reload", "stop", "zoom", "evaluate", "find"]
     },
     "errorKind": {
       "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). A failure that is none of these is a schema change, made in this file first.",
@@ -108,13 +108,14 @@
       "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, a routed command and prompt input to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, and what its tab strip and prompt show through view.show, view.focus, keymap.changed, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command and prompt.input are reliable, because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command and prompt input to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, and what its tab strip and prompt show through view.show, view.focus, keymap.changed, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command and prompt.input are reliable, because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
         "view.title-changed",
         "view.url-changed",
         "view.crashed",
+        "view.find-changed",
         "command",
         "prompt.input",
         "view.show",
@@ -280,6 +281,7 @@
         { "$ref": "#/$defs/events/view.title-changed" },
         { "$ref": "#/$defs/events/view.url-changed" },
         { "$ref": "#/$defs/events/view.crashed" },
+        { "$ref": "#/$defs/events/view.find-changed" },
         { "$ref": "#/$defs/events/command" },
         { "$ref": "#/$defs/events/prompt.input" },
         { "$ref": "#/$defs/events/view.show" },
@@ -317,7 +319,7 @@
         }
       },
       "view.command": {
-        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares five commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, and \"evaluate\" runs a script in the page and answers with its result.",
+        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares six commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page and answers with its result, and \"find\" searches the page for text and reports its match count as a view.find-changed event.",
         "params": {
           "type": "object",
           "required": ["view", "command", "arguments"],
@@ -326,7 +328,7 @@
             "command": { "$ref": "#/$defs/viewCommand" },
             "arguments": {
               "type": "object",
-              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload and stop take {}, zoom takes {\"factor\": ...}, and evaluate takes {\"script\": ...}. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
+              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload and stop take {}, zoom takes {\"factor\": ...}, evaluate takes {\"script\": ...}, and find takes {\"query\": ...} with its optional orientation and match options. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
             }
           },
           "allOf": [
@@ -429,6 +431,40 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": ["command"],
+                "properties": { "command": { "const": "find" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["query"],
+                    "properties": {
+                      "query": {
+                        "type": "string",
+                        "maxLength": 4096,
+                        "description": "The text to search the page for, as the person typed it. An empty string is not a search: it stops the find, clears whatever the engine had selected and reports zero matches, which is how a cancelled search is told apart from one that found nothing."
+                      },
+                      "forward": {
+                        "type": "boolean",
+                        "description": "Whether the search runs forward from the current match (true, the default) or backward (false). It is how next and previous are the same command: the engine keeps one match state per view, so a repeated query moves that state rather than starting again."
+                      },
+                      "matchCase": {
+                        "type": "boolean",
+                        "description": "Whether the search distinguishes upper and lower case. Absent means false, which is the case-insensitive search a person expects from a browser's find bar."
+                      },
+                      "regex": {
+                        "type": "boolean",
+                        "description": "Whether the query is a regular expression rather than literal text. Absent means false. No engine's native find takes one, so this is the option that makes the host search with a content script instead (README.org, Section 6.1; M2-04)."
+                      }
+                    },
+                    "description": "The arguments of find: the query, and the orientation and match options that decide how it searches."
+                  }
+                }
+              }
             }
           ]
         },
@@ -439,7 +475,7 @@
               "description": "For evaluate, the script's result when it can be represented as JSON; absent when the result was undefined, a function or otherwise not representable. The schema deliberately does not constrain this value: what a page returns is the page's business."
             }
           },
-          "description": "navigate, reload, stop and zoom answer with an empty object once the host has accepted the command.  A load's progress and final state travel as view.load-changed events on the host's own clock, not in the answer, so a stop can be handled while the load is still running.  stop returns as soon as the engine accepted the cancellation.  evaluate answers with the script's result under \"value\"."
+          "description": "navigate, reload, stop, zoom and find answer with an empty object once the host has accepted the command.  A load's progress and final state travel as view.load-changed events on the host's own clock, not in the answer, so a stop can be handled while the load is still running.  stop returns as soon as the engine accepted the cancellation.  find returns as soon as the engine accepted the search for the same reason: an engine counts a page it is still searching, so the count arrives as a view.find-changed event and never as this answer.  evaluate answers with the script's result under \"value\"."
         }
       },
       "view.destroy": {
@@ -599,6 +635,35 @@
           "reason": {
             "type": "string",
             "description": "The engine's own sentence about why the renderer ended, for example its termination status. Optional, because an engine that reports a crash without a reason still reported it."
+          }
+        }
+      },
+      "view.find-changed": {
+        "description": "The match count and the active match of the page's last find, as the engine reports them. Coalescible: an engine counts a page it is still searching incrementally, so an undelivered count for the same query is superseded by the newer one, and the core only ever shows the latest. The query is repeated so that a core that has typed past it can drop the report instead of showing a count for text nobody is looking for. matches is the number of matches the engine found in the page, which is the engine's answer and never the host's or the core's guess; active is the one-based ordinal of the match the engine moved to, or 0 when it is on none. final says the engine has finished counting: a report with final false may be followed by another for the same query, and a report with final true is the answer for it. A scroll does not clear a find: the engine keeps its match state for the page, so the count a person sees after scrolling is the count they saw before (README.org, Section 3.6; M2-04).",
+        "direction": "host-to-core",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view", "query", "matches", "active", "final"],
+        "properties": {
+          "event": { "const": "view.find-changed" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "query": {
+            "type": "string",
+            "description": "The text the find was for, exactly as the core sent it. An empty query is a find that was stopped, which reports zero matches and no active match."
+          },
+          "matches": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many matches the engine found in the page. It is the engine's count, so a page that changed under the search can make it grow between two reports for one query."
+          },
+          "active": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The one-based ordinal of the match the engine is on, or 0 when no match is selected. It is what a person reads as \"3 of 17\", and it stays put across a scroll."
+          },
+          "final": {
+            "type": "boolean",
+            "description": "Whether the engine has finished counting for this query. An incremental engine sends a report with final false while it counts, and one with final true when the count is settled."
           }
         }
       },

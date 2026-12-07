@@ -20,10 +20,10 @@ use cef::args::Args;
 use cef::*;
 
 use navigisto_view::{
-    Engine, EngineCapabilities, EngineCapability, EngineError, Frame, FrameSerial, ImeEvent,
-    KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction, PointerButton,
-    PointerEvent, Rect, Scale, ScrollEvent, Size, Support, TabDisposition, ViewEvent, ViewId,
-    WheelEvent, device_size,
+    Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, Frame, FrameSerial,
+    ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction,
+    PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, Support, TabDisposition,
+    ViewEvent, ViewId, WheelEvent, device_size,
 };
 
 use crate::Bitmap;
@@ -102,6 +102,13 @@ struct View {
     /// The button that is down, when one is: a drag is a move with a button flag, and
     /// CEF needs the flag on the move to know it is a drag.
     pressed: Option<PointerButton>,
+    /// The query this view's last find asked for, echoed in every report CEF makes
+    /// for it.  CEF's find reports carry no text of their own, and a report whose
+    /// query a core cannot recognise is a count for text nobody is looking at, so
+    /// the adapter remembers the text it sent and attaches it here (M2-04).  It is
+    /// also what makes a repeat a *next*: the same text asks CEF to move to the next
+    /// occurrence instead of searching from the beginning.
+    find: Option<String>,
 }
 
 /// One paint, as CEF handed it over: the size it was painted at and its pixels.
@@ -194,6 +201,51 @@ wrap_render_handler! {
                 if let Some(known) = state.borrow_mut().views.get_mut(&view) {
                     known.painted = Some(Paint { size, bytes });
                 }
+            });
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct NavigatorFind {
+        view: ViewId,
+    }
+
+    impl FindHandler {
+        /// CEF finished a counting pass over the page, or moved to another match.
+        ///
+        /// The report carries no text: an engine counts a page, not a query, and the
+        /// query is the core's.  So the adapter attaches the one it last sent this
+        /// view, which is also what lets a core drop a report for text it has typed
+        /// past.  `count` is how many matches the page has and
+        /// `active_match_ordinal` which one the engine is on (0 for none);
+        /// `final_update` says CEF has stopped counting, so a person sees one
+        /// settled number instead of every partial count.
+        fn on_find_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            _identifier: i32,
+            count: i32,
+            _selection_rect: Option<&cef::Rect>,
+            active_match_ordinal: i32,
+            final_update: i32,
+        ) {
+            let view = self.view;
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                // A report for a view that is gone is not about anything: the browser
+                // was destroyed between the call and this callback.
+                let Some(known) = state.views.get(&view) else {
+                    return;
+                };
+                let query = known.find.clone().unwrap_or_default();
+                state.events.push(ViewEvent::FindChanged {
+                    view,
+                    query,
+                    matches: u32::try_from(count).unwrap_or(0),
+                    active: u32::try_from(active_match_ordinal).unwrap_or(0),
+                    final_update: final_update != 0,
+                });
             });
         }
     }
@@ -535,6 +587,7 @@ wrap_client! {
         load: LoadHandler,
         life: LifeSpanHandler,
         request: RequestHandler,
+        find: FindHandler,
     }
 
     impl Client {
@@ -556,6 +609,10 @@ wrap_client! {
 
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(self.request.clone())
+        }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(self.find.clone())
         }
     }
 }
@@ -728,6 +785,7 @@ impl Engine for ChromiumEngine {
             | EngineCapability::Stop
             | EngineCapability::Zoom
             | EngineCapability::Evaluate
+            | EngineCapability::Find
             | EngineCapability::ForwardedInput
             | EngineCapability::Frames => Support::Yes,
             EngineCapability::Video => Support::Negotiated {
@@ -752,6 +810,7 @@ impl Engine for ChromiumEngine {
             NavigatorLoad::new(view),
             NavigatorLife::new(view),
             NavigatorRequest::new(view),
+            NavigatorFind::new(view),
         );
         let window_info = WindowInfo::default().set_as_windowless(0);
         let browser_settings = BrowserSettings {
@@ -787,6 +846,7 @@ impl Engine for ChromiumEngine {
                     bitmap: None,
                     pointer: navigisto_view::Point::ORIGIN,
                     pressed: None,
+                    find: None,
                 },
             );
         }
@@ -962,6 +1022,65 @@ impl Engine for ChromiumEngine {
         Err(EngineError::Refused {
             reason: "the page's report disappeared before it could be read".to_owned(),
         })
+    }
+
+    /// Search the page this view rendered, through CEF's own find.
+    ///
+    /// CEF counts as it searches: [`Engine::find`] returns once the search is accepted
+    /// and the count arrives later through `FindHandler::on_find_result`, which this
+    /// adapter turns into [`ViewEvent::FindChanged`].  That is the contract's shape and
+    /// not a shortcut -- a count sent from here would be the host's guess about a page
+    /// the engine has not finished counting (M2-04).
+    ///
+    /// A repeated search for the same text is CEF's `findNext`: the engine keeps one
+    /// match state per page, so "the same query again" moves that state instead of
+    /// searching from the beginning, which is exactly what next and previous are.  An
+    /// empty query is the protocol's stop: CEF is told to stop finding with the
+    /// selection cleared, and the adapter reports the zero-match answer itself, because
+    /// `StopFinding` calls no callback.
+    ///
+    /// A regular expression is refused by name: CEF's find compares literal text, and a
+    /// host that offers one searches with its content script instead
+    /// (`navigisto-host`'s `find` module).  Refusing here rather than matching the
+    /// expression as literal text is what keeps the count honest.
+    fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError> {
+        let host = self.host(view)?;
+        if request.is_clear() {
+            host.stop_finding(1);
+            let mut state = self.state.borrow_mut();
+            if let Some(known) = state.views.get_mut(&view) {
+                known.find = None;
+            }
+            state.events.push(ViewEvent::FindChanged {
+                view,
+                query: String::new(),
+                matches: 0,
+                active: 0,
+                final_update: true,
+            });
+            return Ok(());
+        }
+        // Whether this is a *next* is decided by the text, and the text is read and
+        // written under a borrow that ends before CEF is called: `find` pumps the
+        // message loop, and the find handler writes to this state.
+        let repeated = {
+            let mut state = self.state.borrow_mut();
+            let known = state
+                .views
+                .get_mut(&view)
+                .ok_or(EngineError::NoView { view })?;
+            let repeated = known.find.as_deref() == Some(request.query());
+            known.find = Some(request.query().to_owned());
+            repeated
+        };
+        let text = CefString::from(request.query());
+        host.find(
+            Some(&text),
+            i32::from(request.is_forward()),
+            i32::from(request.is_match_case()),
+            i32::from(repeated),
+        );
+        Ok(())
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {

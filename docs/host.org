@@ -145,6 +145,9 @@ core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a"
 core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
 core -> host   {"id":45,"method":"prompt.rank","params":{"query":"code","limit":2,"rows":[{"id":"b1","title":"Codeberg"}]}}
 host -> core   {"id":45,"ok":true,"value":{"rows":[{"id":"b1","score":77}]}}
+core -> host   {"id":46,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"query":"lisp","forward":true,"matchCase":false,"regex":false}}}
+host -> core   {"id":46,"ok":true,"value":{}}
+host -> core   {"event":"view.find-changed","view":"v7","query":"lisp","matches":17,"active":3,"final":true}
 core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks","budget_s":600}}
 host -> core   {"event":"job.progress","job":"j2","done":120,"total":480}
 host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
@@ -175,7 +178,8 @@ views untouched (M1-05); a host that gains a second adapter answers by switching
 
 Two shapes in that transcript are worth reading twice.  A command's own
 parameters travel under =arguments= -- =navigate= takes ={"url"}=, =reload= and
-=stop= take ={}=, =evaluate= takes ={"script"}= -- so that each command is validated against
+=stop= take ={}=, =evaluate= takes ={"script"}=, =find= takes
+={"query","forward","matchCase","regex"}= -- so that each command is validated against
 its own schema
 instead of against a bag of fields, and a command that grows an argument does
 not grow the envelope.  And =view.load-changed= carries =state= (=started=,
@@ -187,6 +191,20 @@ engine's optional sentence about how.  The view handle stays valid -- the host
 accepts a navigation on it and creates a new renderer -- and the adapter
 suppresses the dead document's trailing load reports until that navigation, so a
 sad tab cannot overwrite the core's crash page.
+
+A find is the third shape, and it is an event for the same reason a load is
+(M2-04): an engine counts a page it is still searching, so the call is accepted
+and the number arrives when the engine knows it --
+={"event":"view.find-changed","view":"v7","query":"lisp","matches":17,"active":3,"final":true}=.
+=matches= is how many the page has, =active= is the one-based ordinal of the
+match the engine moved to (0 for none), and =final= says the count is settled, so
+a core shows one number instead of every partial one.  The query is echoed
+because the core owns it: a report for text the person has typed past is dropped
+rather than shown.  An empty query is the protocol's *stop* -- the engine clears
+its selection and reports zero matches -- which is how a cancelled search is told
+apart from one that found nothing, and why next and previous are the same command
+with the other orientation instead of a second method.  A scroll is not a find:
+the engine keeps its match state per view, so the count survives one.
 
 *The two processes find each other through the environment the launcher sets.*
 =NAVIGISTO_IPC_SOCKET= is the socket the host binds and the core connects to;
@@ -298,6 +316,23 @@ expressed in host terms and surfaced in Scheme as generics:
 Capability negotiation is mandatory.  The interface is deliberately wider
 than any one engine: an adapter implements a capability natively or reports
 it missing, and the core never asks which engine is underneath.
+
+=find= is the first of those generics with a negotiation that is more than a
+yes-or-no, so it is worth stating as the pattern the rest will follow (M2-04).  A
+literal search is the engine's when the engine claims
+=EngineCapability::Find=: Chromium's own find counts the page's matches and
+reports them as =view.find-changed=, and the adapter only echoes the query it
+sent.  Two searches no engine's native find can take -- a regular expression,
+and any search at all on an engine that cannot find -- are the host's, run as a
+*content script* the engine evaluates inside the page: it walks the page's text
+nodes, counts non-overlapping matches (literally or with =RegExp=), moves the
+active match into view and shows the matches through the browser's highlight API,
+and it never mutates the document, because a find that rewrote the page would
+search something else the second time.  It answers ={"matches":n,"active":k}= and
+that is what the host puts on the wire as the same event.  When the engine can do
+neither, the refusal is =capability-missing= with =find= in the reason and a
+sentence that says what the engine lacks -- never a silent no-op, and never a
+count the host invented.
 
 ** 6.2 Chromium (required, M0)
 

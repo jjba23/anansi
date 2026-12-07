@@ -28,6 +28,20 @@
 //! engine stays `chromium`, an absent one still answers `capability-missing` with the
 //! reason that names M0-06, and the double is reached only by asking for it by name.
 //!
+//! # The find, and the two ways of answering it (M2-04)
+//!
+//! `view.command find` is the one command with two implementations.  An engine that
+//! claims [`navigisto_view::EngineCapability::Find`] searches its own page -- Chromium's
+//! own find, or the double's title -- and reports its count as `view.find-changed` on the
+//! frame clock, because a real engine counts as it searches and can revise the number.
+//! The two searches no engine's native find takes are the host's: a regular expression
+//! (README.org, Section 3.6 says nobody's native find takes one) and any search at all on
+//! an engine that can only evaluate a script.  Those are counted by the content script in
+//! [`crate::find`], which is engine-neutral host code that runs inside the page, counts
+//! text and highlights it without mutating the document.  An engine with neither
+//! capability is refused with the capability's own name -- `find` -- because a missing
+//! capability is a named error and never a silent no-op (invariant 6).
+//!
 //! # The events the core sends (M1-01, M1-09)
 //!
 //! The other direction of the same conversation is the core's to start: frames,
@@ -73,8 +87,8 @@ use navigisto_engine_mock::{MockEngine, Script};
 use navigisto_input::{Chord, Focus, Key, Route, Router, Snapshot};
 use navigisto_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use navigisto_view::{
-    Damage, Frame, FrameSerial, KeyEvent, KeyState, LoadState, RecordingSurface, Rect, Scale, Size,
-    ViewBackend as _, ViewEvent, ViewId,
+    Damage, EngineCapability, FindRequest, Frame, FrameSerial, KeyEvent, KeyState, LoadState,
+    RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use navigisto_view_native::NativeBackend;
 
@@ -290,6 +304,7 @@ impl navigisto_view::Engine for NoEngine {
                 | navigisto_view::EngineCapability::Stop
                 | navigisto_view::EngineCapability::Zoom
                 | navigisto_view::EngineCapability::Evaluate
+                | navigisto_view::EngineCapability::Find
                 | navigisto_view::EngineCapability::ForwardedInput
                 | navigisto_view::EngineCapability::Frames
                 | navigisto_view::EngineCapability::Video
@@ -349,6 +364,14 @@ impl navigisto_view::Engine for NoEngine {
         view: ViewId,
         _script: &str,
     ) -> Result<String, navigisto_view::EngineError> {
+        Err(navigisto_view::EngineError::NoView { view })
+    }
+
+    fn find(
+        &mut self,
+        view: ViewId,
+        _request: &navigisto_view::FindRequest,
+    ) -> Result<(), navigisto_view::EngineError> {
         Err(navigisto_view::EngineError::NoView { view })
     }
 
@@ -561,6 +584,20 @@ impl Browser {
             Some(Box::new(move |state| window.show(state))),
             Some(pages),
         )
+    }
+
+    /// A host driving `engine`, with no window, for a harness that must read the engine's
+    /// own record.
+    ///
+    /// [`Browser::new`] reads the engine from the environment, which is what a session
+    /// wants and what a test that asserts on the engine cannot use: it would drive
+    /// whichever engine the machine names and hold no handle to ask what the engine was
+    /// told.  This constructor takes the engine the caller built, and `view.create` still
+    /// checks the name it is asked for against this engine's, so a host built this way
+    /// refuses a view of another engine exactly as one built from the environment does.
+    #[must_use]
+    pub fn with_engine(engine: Engines) -> Self {
+        Self::with_sink(engine, None, None)
     }
 
     /// The body of the constructors: the engine, the window's sink and page surface, and
@@ -1010,7 +1047,7 @@ impl Browser {
         ));
     }
 
-    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom` and `evaluate`,
+    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom`, `evaluate` and `find`,
     /// and the events a command drains immediately.
     ///
     /// The events this call gathers are returned rather than sent, because sending is
@@ -1018,11 +1055,18 @@ impl Browser {
     /// frame clock queues them and [`Browser::take_events`] hands them to the serving
     /// loop, so a command's answer never has to wait for a page to finish loading.
     ///
+    /// `find` is the one command with two paths: an engine that can search its own page
+    /// takes the search itself, and an engine that cannot -- or a regular expression,
+    /// which no engine's native find accepts -- is searched with the content script in
+    /// [`crate::find`], whose count is queued as `view.find-changed`.  Either way the
+    /// answer is an empty object: a find is accepted, never awaited (M2-04).
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`] for a command the schema does not declare, a missing
     /// argument, or a view this host does not have; [`ErrorKind::CapabilityMissing`]
-    /// when there is no engine at all.  A refusal an engine gives is reported as
+    /// when there is no engine at all, or when the engine can neither find nor evaluate
+    /// (whose reason is `find`).  A refusal an engine gives is reported as
     /// `malformed` when the request named something the page cannot do and preserved in
     /// the reason: the schema's error kinds are a closed list (Section 5.3), and a new
     /// one is a protocol change, not a convenience.
@@ -1155,10 +1199,98 @@ impl Browser {
                 self.collect(&handle, events)?;
                 Ok(json!({ "value": value }))
             }
+            "find" => {
+                // The query is required and may be empty: an empty one is how a
+                // cancelled search is told from one that found nothing, so it is a
+                // value and not an absent field (M2-04).
+                let query = find_query(&arguments, "find")?;
+                let forward = optional_boolean(&arguments, "forward", "find", true)?;
+                let match_case = optional_boolean(&arguments, "matchCase", "find", false)?;
+                let regex = optional_boolean(&arguments, "regex", "find", false)?;
+                announce(&format!(
+                    "view.command {handle} find {query:?} forward={forward} matchCase={match_case} regex={regex}"
+                ));
+                let index = self
+                    .views
+                    .iter()
+                    .position(|open| open.handle == handle)
+                    .expect("the view was found before its command was read");
+                let (id, capabilities) = (
+                    self.views[index].id,
+                    self.views[index].engine.capabilities(),
+                );
+                if !regex && capabilities.supports(EngineCapability::Find) {
+                    // The engine's own find is the search.  It knows the page it is
+                    // rendering, so its count is the engine's answer and arrives as
+                    // `view.find-changed` on the frame clock, like a page's other
+                    // reports (README.org, Section 3.6).  The call is accepted, never
+                    // awaited: a real engine counts as it searches and can revise the
+                    // number, which is why the count is an event and not this answer.
+                    self.views[index]
+                        .engine
+                        .find(
+                            id,
+                            &FindRequest::new(&query)
+                                .forward(forward)
+                                .with_match_case(match_case),
+                        )
+                        .map_err(|error| refused(&handle, &error))?;
+                    Ok(json!({}))
+                } else if capabilities.supports(EngineCapability::Evaluate) {
+                    // The two searches no engine's native find can take: a regular
+                    // expression (nobody's native find is one) and any search at all on
+                    // an engine that cannot find.  The page searches itself with the one
+                    // script the host owns ([`crate::find`]), and answers two integers.
+                    let script = crate::find::content_script(&query, forward, match_case, regex);
+                    let answer = self.views[index]
+                        .engine
+                        .evaluate(id, &script)
+                        .map_err(|error| refused(&handle, &error))?;
+                    let (matches, active) =
+                        crate::find::parse_answer(&answer).map_err(|sentence| {
+                            ErrorBody::new(ErrorKind::Malformed, sentence)
+                                .with_reason("find-script")
+                        })?;
+                    self.queue_find(index, &query, matches, active);
+                    // The report travels on the queue every engine event travels on, and
+                    // this answer carries it as well, the way the `evaluate` arm carries
+                    // what the engine produced: a core that asked for a count gets it.
+                    self.collect(&handle, events)?;
+                    Ok(json!({}))
+                } else {
+                    // A missing capability is a named error and never a silent no-op
+                    // (invariant 6): the sentence says the engine cannot search the page
+                    // and which capability it lacks, and the *reason* is the capability a
+                    // person acts on.  It is `find` on both paths -- a core asks for a
+                    // find and is told the engine cannot do it, whatever the host would
+                    // have needed to fake it -- so the two sentences differ and the
+                    // reason does not.
+                    let missing = if regex {
+                        EngineCapability::Evaluate
+                    } else {
+                        EngineCapability::Find
+                    };
+                    Err(ErrorBody::new(
+                        ErrorKind::CapabilityMissing,
+                        if regex {
+                            format!(
+                                "the engine cannot search the page for a regular expression: no engine's native find takes one, and this engine does not claim the {} capability a content script would need",
+                                missing.name()
+                            )
+                        } else {
+                            format!(
+                                "the engine cannot search the page: it does not claim the {} capability, and it cannot evaluate a content script either",
+                                missing.name()
+                            )
+                        },
+                    )
+                    .with_reason("find"))
+                }
+            }
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom and evaluate"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate and find"
                 ),
             )
             .with_reason("command")),
@@ -1769,6 +1901,29 @@ impl Browser {
         events
     }
 
+    /// Queue one find report for the core, on the view's own bounded queue.
+    ///
+    /// It pushes the same [`Outgoing`] [`Browser::pump_events`] would push, and respects
+    /// the same [`PENDING_EVENTS`] bound, because a count the host itself produced with a
+    /// content script is a report like any other: it reaches the core through the one path
+    /// that carries events, and not as something the core had to ask for again.
+    fn queue_find(&mut self, index: usize, query: &str, matches: u32, active: u32) {
+        let report = outgoing(&ViewEvent::FindChanged {
+            view: self.views[index].id,
+            query: query.to_owned(),
+            matches,
+            active,
+            // The content script counts the whole page in one pass, so its first report
+            // for a query is already the settled one.
+            final_update: true,
+        });
+        let view = &mut self.views[index];
+        if view.pending.len() == PENDING_EVENTS {
+            view.pending.pop_front();
+        }
+        view.pending.push_back(report);
+    }
+
     /// Drain the engine's events for the view at `index`, update the facts the window
     /// draws, and queue them for the serving loop.
     ///
@@ -1808,6 +1963,11 @@ impl Browser {
                 // asked stays where it is, and the request travels to the core,
                 // which owns whether a tab appears and which tab is its parent.
                 ViewEvent::NewTabRequest { .. } => {}
+                // A find's count is not a fact the window draws: the mode line has
+                // three facts (address, title, state) and none of them is a match
+                // count, so the report travels to the core, which decides where a
+                // count is shown (M2-04).
+                ViewEvent::FindChanged { .. } => {}
             }
             let pending = &mut self.views[index].pending;
             if pending.len() == PENDING_EVENTS {
@@ -2007,6 +2167,22 @@ fn outgoing(event: &ViewEvent) -> Outgoing {
                 "disposition": disposition.name(),
             }),
         ),
+        ViewEvent::FindChanged {
+            view,
+            query,
+            matches,
+            active,
+            final_update,
+        } => (
+            EventName::ViewFindChanged,
+            json!({
+                "view": view_handle(*view),
+                "query": query,
+                "matches": matches,
+                "active": active,
+                "final": final_update,
+            }),
+        ),
     };
     Outgoing::new(name, payload)
 }
@@ -2093,6 +2269,53 @@ fn number(object: &Value, field: &str, method: &str) -> Result<f64, ErrorBody> {
         )
         .with_reason(field)
     })
+}
+
+/// A text field of `object` whose empty value is a value, or the refusal naming the field.
+///
+/// It is [`text`]'s twin for the one field where an empty string is a command and not a
+/// missing value: `view.command find` with an empty query *stops* a find, which is how a
+/// cancelled search is told apart from one that found nothing (M2-04).  So unlike [`text`]
+/// this helper accepts `""`, and only a request with no `query` at all -- or one whose
+/// `query` is not a string -- is refused, by the field's own name.
+fn find_query(object: &Value, method: &str) -> Result<String, ErrorBody> {
+    match object.get("query") {
+        Some(Value::String(query)) => Ok(query.clone()),
+        Some(_) => Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{method} needs query to be text, and this request has something else there"),
+        )
+        .with_reason("query")),
+        None => Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{method} needs a query, and this request has none; an empty query is a find that stops, but the field still has to be there"),
+        )
+        .with_reason("query")),
+    }
+}
+
+/// An optional boolean field of `object`, or `default` when it is absent.
+///
+/// `find`'s three flags are the schema's optional booleans, and their defaults are a find
+/// bar's own: `forward` is true (the next match), `matchCase` and `regex` are false.  A
+/// field that is present and is not a boolean is refused instead of quietly taking the
+/// default, because `"forward": "yes"` would otherwise be a request the host silently
+/// answered differently (invariant 6).
+fn optional_boolean(
+    object: &Value,
+    field: &str,
+    method: &str,
+    default: bool,
+) -> Result<bool, ErrorBody> {
+    match object.get(field) {
+        None => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("{method} needs {field} to be true or false, and this request has something else there"),
+        )
+        .with_reason(field)),
+    }
 }
 
 /// Refuse a command that accepts no arguments only when `arguments` is not the empty

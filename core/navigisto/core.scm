@@ -73,7 +73,8 @@
                                        session-view-tab-unloaded?
                                        apply-buffer-zoom!
                                        note-view-load! note-title! note-url!
-                                       note-new-tab-request! show-start-page
+                                       note-new-tab-request! note-find-report!
+                                       show-start-page
                                        show-error-page show-crash-page
                                        session-echo clear-session-echo!
                                        session-prompt-input!
@@ -193,6 +194,13 @@
 ;; dropped RET is a command that never ran, so both travel reliably.
 (define %prompt-input-event
   "prompt.input")
+
+;; The event the host sends while and after it counts a page search (M2-04).  The
+;; count is the engine's answer and it arrives as an event rather than in the
+;; request's reply, because an engine counts a page it is still searching; the
+;; query is echoed so a report for text the person has typed past can be dropped.
+(define %find-changed-event
+  "view.find-changed")
 
 ;; The event name that ends the process cleanly.
 ;;
@@ -379,6 +387,26 @@
       ;; that; applying one would rewrite the page a later resume brings back.
       [(and view (session-view-tab-unloaded? session view))
        (trace "~a ~a (unloaded tab, report ignored)" name view)
+       #f]
+      ;; The engine's count for a page search (M2-04).  The session owns the whole
+      ;; decision -- which buffer the view shows, whether the report is for the
+      ;; query that buffer is searching, and whether it is final -- so this arm only
+      ;; hands the four fields over and says what crossed the socket.  It answers
+      ;; `#f`: a count is never a load report, so a windowless demo does not quit
+      ;; because a page was searched.
+      [(equal? name %find-changed-event)
+       (note-find-report! session
+                          view
+                          (assoc-ref event "query")
+                          (assoc-ref event "matches")
+                          (assoc-ref event "active")
+                          (assoc-ref event "final"))
+       (trace "view.find-changed ~a ~s ~a of ~a~a"
+              view
+              (assoc-ref event "query")
+              (assoc-ref event "active")
+              (assoc-ref event "matches")
+              (if (assoc-ref event "final") " (final)" ""))
        #f]
       [(not buffer) #f]
       [(equal? name "view.url-changed")
@@ -700,6 +728,13 @@ before printing.  A timeout is normal: a page without a title has none to report
                  [(equal? %quit-event (assoc-ref event "event")) 0]
                  [else
                    (let ((settled (apply-event! session event)))
+                     ;; A row an *event* wrote is drawn once and cleared, exactly
+                     ;; as a command's rows are: a find's final count is written by
+                     ;; `view.find-changed', and the command path is not the only
+                     ;; writer of the echo area any more.  The rows a command or a
+                     ;; prompt already printed were cleared by their own call, so
+                     ;; this prints nothing twice.
+                     (print-echo session)
                      (when (and settled open? (not window?)
                              (not (buffer-title (session-buffer session))))
                        (settle-title! connection session))

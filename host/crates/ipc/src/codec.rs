@@ -159,6 +159,8 @@ pub enum EventName {
     ViewUrlChanged,
     /// `view.crashed`: the renderer behind a view ended.
     ViewCrashed,
+    /// `view.find-changed`: the page's match count and active match for a find.
+    ViewFindChanged,
     /// `command`: the host routed a key and the core must run the command.
     Command,
     /// `prompt.input`: the host routed text or a named key into the open prompt.
@@ -229,11 +231,12 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
         Self::ViewCrashed,
+        Self::ViewFindChanged,
         Self::Command,
         Self::PromptInput,
         Self::ViewShow,
@@ -256,6 +259,7 @@ impl EventName {
             Self::ViewTitleChanged => "view.title-changed",
             Self::ViewUrlChanged => "view.url-changed",
             Self::ViewCrashed => "view.crashed",
+            Self::ViewFindChanged => "view.find-changed",
             Self::Command => "command",
             Self::PromptInput => "prompt.input",
             Self::ViewShow => "view.show",
@@ -279,6 +283,7 @@ impl EventName {
             | Self::ViewTitleChanged
             | Self::ViewUrlChanged
             | Self::ViewCrashed
+            | Self::ViewFindChanged
             | Self::Command
             | Self::PromptInput
             | Self::ViewNewTabRequest => EventDirection::HostToCore,

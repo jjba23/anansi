@@ -184,6 +184,8 @@
           #:got (key-schemes)
           #:name "the schemes are the two the milestone names")
         (assert-equal #:expect '(("C-g" . stop)
+                                 ("C-r" . find-previous)
+                                 ("C-s" . find-in-page)
                                  ("C-x 2" . split-window-below)
                                  ("C-x 3" . split-window-right)
                                  ("C-x C-+" . zoom)
@@ -201,18 +203,34 @@
                                  ("F5" . reload)
                                  ("H" . back)
                                  ("L" . forward)
+                                 ("M-c" . find-toggle-case)
+                                 ("M-n" . find-next)
+                                 ("M-r" . find-toggle-regex)
                                  ("M-x" . execute-extended-command)
                                  ("R" . restart)
                                  ("g" . reload))
           #:got (keymap-bindings emacs)
-          #:name "emacs binds every command, plus C-g, H, L, R, g, F5 and the tab tree")
-        (assert-equal #:expect '(("C-+" . zoom) ("C-g" . stop)
-                                 ("C-o" . open) ("C-q" . quit)
-                                 ("F5" . reload) ("M-LEFT" . back)
+          #:name
+          (string-append "emacs binds every command, plus C-g, H, L, R, g, F5, the "
+                         "tab tree and the page search's five chords"))
+        (assert-equal #:expect '(("C-+" . zoom)
+                                 ("C-f" . find-in-page)
+                                 ("C-g" . stop)
+                                 ("C-o" . open)
+                                 ("C-q" . quit)
+                                 ("F3" . find-next)
+                                 ("F5" . reload)
+                                 ("M-LEFT" . back)
                                  ("M-RIGHT" . forward)
-                                 ("M-x" . execute-extended-command) ("R" . restart))
+                                 ("M-c" . find-toggle-case)
+                                 ("M-r" . find-toggle-regex)
+                                 ("M-x" . execute-extended-command)
+                                 ("R" . restart)
+                                 ("S-F3" . find-previous))
           #:got (keymap-bindings cua)
-          #:name "cua binds them with no prefix at all, plus C-g, H, L, R and F5")
+          #:name
+          (string-append "cua binds them with no prefix at all, plus C-g, H, L, R, "
+                         "F5 and the find bar's C-f, F3 and S-F3"))
         (assert-equal #:expect '("C-z")
           #:got (let ((first (keymap-passthrough emacs)))
                   (define-passthrough emacs "C-w")
@@ -224,6 +242,90 @@
         (assert-matches #:pattern (make-regexp "not a key scheme")
           #:got (refusal-message (lambda () (key-scheme 'vim)))
           #:name "a scheme nobody defines is refused by name, listing the two")))
+    (test "the page search is bound, and C-h k names each command"
+      (let ((emacs (key-scheme 'emacs))
+            (cua (key-scheme 'cua)))
+        (assert-equal #:expect 'find-in-page
+          #:got (keymap-ref emacs "C-s")
+          #:name "C-s starts or continues a search, as it does in Emacs")
+        (assert-equal #:expect 'find-next
+          #:got (keymap-ref emacs "M-n")
+          #:name "M-n is the next match")
+        (assert-equal #:expect 'find-previous
+          #:got (keymap-ref emacs "C-r")
+          #:name "C-r is the previous match, Emacs' other search chord")
+        (assert-equal #:expect 'find-toggle-case
+          #:got (keymap-ref emacs "M-c")
+          #:name "M-c flips case sensitivity")
+        (assert-equal #:expect 'find-toggle-regex
+          #:got (keymap-ref emacs "M-r")
+          #:name "M-r flips the regular-expression reading")
+        (assert-equal #:expect 'find-in-page
+          #:got (keymap-ref cua "C-f")
+          #:name "C-f opens the find bar in a CUA scheme")
+        (assert-equal #:expect 'find-next
+          #:got (keymap-ref cua "F3")
+          #:name "F3 walks forward through the matches")
+        (assert-equal #:expect 'find-previous
+          #:got (keymap-ref cua "S-F3")
+          #:name "and S-F3 walks back")
+        (assert-equal #:expect 'find-toggle-case
+          #:got (keymap-ref cua "M-c")
+          #:name "the two option toggles are the same chords in both schemes")
+        (assert-equal #:expect 'find-toggle-regex
+          #:got (keymap-ref cua "M-r")
+          #:name "because an option belongs to the search, not to the scheme")
+        (assert-equal #:expect #t
+          #:got (if (member "M-n" (keymap-prefixes emacs)) #f #t)
+          #:name "no find chord is also a prefix: a chord is a binding or it is not"))
+      (let* ((registry (make-command-registry))
+             (emacs (key-scheme 'emacs))
+             (cua (key-scheme 'cua)))
+        (define-command registry 'find-in-page '()
+                        "Search the focused page for text, reading the query in a prompt."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'find-next '()
+                        "Move to the next match of the focused buffer's last search."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'find-previous '()
+                        "Move to the previous match of the focused buffer's last search."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'find-toggle-case '()
+                        (string-append "Make the page search distinguish upper "
+                                       "and lower case, or fold case again.")
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'find-toggle-regex '()
+                        "Read the page search as a regular expression, or as literal text."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (for-each
+         (lambda (keymap sequence command)
+           ;; The sequences here are letters, digits and dashes, and a dash is
+           ;; literal outside a character class, so the sentence can be matched
+           ;; without quoting the key.
+           (assert-matches
+             #:pattern (make-regexp
+                        (string-append "^"
+                                       sequence
+                                       " runs "
+                                       (symbol->string command)
+                                       "\\."))
+             #:got (describe-key registry keymap sequence)
+             #:name (string-append sequence
+                                   " is reported as the command the binding names")))
+         (list emacs emacs emacs emacs emacs cua cua cua)
+         '("C-s" "M-n" "C-r" "M-c" "M-r" "C-f" "F3" "S-F3")
+         '(find-in-page find-next find-previous
+                        find-toggle-case find-toggle-regex
+                        find-in-page find-next find-previous))
+        (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
+          #:got (describe-key registry emacs "C-s")
+          #:name "and says the find command asks nothing, which is how M-x reaches it")))
+
     (test "describe-key says what a key does, in its four ways"
       (let* ((registry (make-command-registry))
              (emacs (key-scheme 'emacs)))
@@ -325,6 +427,8 @@
           #:got (assoc-ref snapshot "mode")
           #:name "the mode names the grammar the bindings apply in")
         (assert-equal #:expect '(("C-g" . "stop")
+                                 ("C-r" . "find-previous")
+                                 ("C-s" . "find-in-page")
                                  ("C-x 2" . "split-window-below")
                                  ("C-x 3" . "split-window-right")
                                  ("C-x C-+" . "zoom")
@@ -342,6 +446,9 @@
                                  ("F5" . "reload")
                                  ("H" . "back")
                                  ("L" . "forward")
+                                 ("M-c" . "find-toggle-case")
+                                 ("M-n" . "find-next")
+                                 ("M-r" . "find-toggle-regex")
                                  ("M-x" . "execute-extended-command")
                                  ("R" . "restart")
                                  ("g" . "reload"))

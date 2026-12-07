@@ -8,9 +8,9 @@
 //! A test double's second job after replaying its script is to *testify*: a harness that
 //! sends six input events through a view backend and asserts the engine saw them has to
 //! be able to read the engine's own account, not the backend's.  So every call the double
-//! receives is recorded here -- commands, rectangles, focus changes and input -- and the
-//! record is ordered, because "the key reached the engine" and "the key reached the engine
-//! after the focus change" are different claims.
+//! receives is recorded here -- commands, rectangles, focus changes, finds and input -- and
+//! the record is ordered, because "the key reached the engine" and "the key reached the
+//! engine after the focus change" are different claims.
 //!
 //! The record is a log of *calls into the engine*, never of anything the engine produced:
 //! events the double queued for the host are asserted through
@@ -125,6 +125,21 @@ pub enum Received {
         /// The script, verbatim.
         script: String,
     },
+    /// The engine was asked to search the view's page.
+    ///
+    /// The query is recorded verbatim, including the empty query that stops a find, and
+    /// the two flags with it: "the find reached the engine, forward, case-sensitively" is
+    /// a different claim from "something asked it to search" (M2-04).
+    Found {
+        /// The view.
+        view: ViewId,
+        /// The text to search for, exactly as the request spelled it.
+        query: String,
+        /// Whether the search runs forward from the current match.
+        forward: bool,
+        /// Whether the search distinguishes upper and lower case.
+        match_case: bool,
+    },
     /// An input event arrived.
     Input {
         /// The view.
@@ -148,6 +163,7 @@ impl Received {
             | Self::Stopped { view }
             | Self::Zoomed { view, .. }
             | Self::Evaluated { view, .. }
+            | Self::Found { view, .. }
             | Self::Input { view, .. } => *view,
         }
     }
@@ -193,7 +209,8 @@ impl Record {
             | Received::Reloaded { .. }
             | Received::Stopped { .. }
             | Received::Zoomed { .. }
-            | Received::Evaluated { .. } => None,
+            | Received::Evaluated { .. }
+            | Received::Found { .. } => None,
         })
     }
 

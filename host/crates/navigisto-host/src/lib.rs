@@ -42,6 +42,10 @@
 //! - [`browser`] is the view table and engine control plane, and the crate's
 //!   window, chrome, input and view-backend modules are the M1 platform work
 //!   those methods drive.
+//! - [`find`] is the content-script half of a find: the one script and the one
+//!   parser for the searches no engine's native find can take (a regular
+//!   expression, and an engine that can only evaluate a script), so the
+//!   engine-neutral half lives here and not in an adapter (M2-04).
 //! - [`rank`] answers M2-02's `prompt.rank`: fuzzy scoring and top-N selection
 //!   for prompt rows a core source offers, with the candidate list on the wire.
 //!
@@ -57,6 +61,7 @@
 pub mod bakeoff;
 pub mod browser;
 pub mod cli;
+pub mod find;
 pub mod launcher;
 pub mod rank;
 pub mod serve;

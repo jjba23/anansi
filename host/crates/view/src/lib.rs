@@ -86,7 +86,7 @@ pub mod input;
 pub use backend::{Attachment, Attachments, BackendError, ViewBackend};
 pub use capabilities::{BackendCapabilities, Capability, Support};
 pub use engine::{
-    EVENT_NAMES, Engine, EngineCapabilities, EngineCapability, EngineError, LoadState,
+    EVENT_NAMES, Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, LoadState,
     TabDisposition, ViewEvent, device_size,
 };
 pub use frame::{Damage, Frame, Presented, RecordingSurface, Surface};

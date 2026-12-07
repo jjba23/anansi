@@ -46,9 +46,10 @@
 ;; `key-scheme` setting picks, and a mode adds to it with the same `define-key` a
 ;; user would (Section 4.2: "modes compose in priority order").  The bindings are
 ;; the commands the core actually has -- `open-url`, `reload`, `stop`, `restart`,
-;; `back`, `forward`, `visit-tree`, `zoom`, `quit`, the two splits and
-;; `other-window` -- because a keymap that bound a command nobody had defined
-;; would be a snapshot the host could route to a name the core would refuse.
+;; `back`, `forward`, `visit-tree`, `zoom`, the five page-search commands, `quit`,
+;; the two splits and `other-window` -- because a keymap that bound a command nobody
+;; had defined would be a snapshot the host could route to a name the core would
+;; refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).
@@ -452,7 +453,12 @@ is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
 spelled as Emacs spells text scale; it is compiled, but its factor needs an
 argument prompt the native core does not supply yet, so it refuses by name.
 `C-z' is passed through to the page, so a site that binds it keeps it --
-Section 5.4's `passthrough' row.
+Section 5.4's `passthrough' row.  M2-04 adds the page search with the chords
+Emacs itself uses for an incremental search and for its match toggles: `C-s'
+starts or continues a search forward, `C-r' walks the matches backwards, `M-n'
+moves to the next one, and `M-c' and `M-r' flip the two match options.  All five
+are modifier chords, so no page letter is taken, and none of them stands in a
+prefix relation with a binding already here.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
@@ -478,6 +484,11 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x t U" 'tab-unload)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
+    (define-key keymap "C-s" 'find-in-page)
+    (define-key keymap "M-n" 'find-next)
+    (define-key keymap "C-r" 'find-previous)
+    (define-key keymap "M-c" 'find-toggle-case)
+    (define-key keymap "M-r" 'find-toggle-regex)
     (define-passthrough keymap "C-z")
     keymap))
 
@@ -492,7 +503,15 @@ same gesture the emacs scheme spells with its prefix, because a CUA user expects
 the zoom shortcut without a prefix; `M-LEFT' and `M-RIGHT' go back and forward in
 the visit tree, the chords a browser on this side of the fence already taught.
 There is no prefix, so a user of this scheme never waits for a second chord --
-which is the difference the two schemes exist to show."
+which is the difference the two schemes exist to show.
+
+The page search is bound the way a browser on this side of the fence binds a find
+bar (M2-04): `C-f' opens the prompt, `F3' moves to the next match and `S-F3' to
+the previous one, the way the function keys are spelled on a keyboard that has
+them; `M-c' and `M-r' flip the two match options, the chords the emacs scheme uses
+as well, because an option is a property of the search and not of the scheme.
+None of the five is a letter, so no page letter is taken, and `S-F3' is not a
+prefix of `F3': a chord either is a sequence of its own or it is not."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "M-x" 'execute-extended-command)
     (define-key keymap "C-o" 'open)
@@ -502,6 +521,11 @@ which is the difference the two schemes exist to show."
     (define-key keymap "M-RIGHT" 'forward)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-+" 'zoom)
+    (define-key keymap "C-f" 'find-in-page)
+    (define-key keymap "F3" 'find-next)
+    (define-key keymap "S-F3" 'find-previous)
+    (define-key keymap "M-c" 'find-toggle-case)
+    (define-key keymap "M-r" 'find-toggle-regex)
     (define-key keymap "C-q" 'quit)
     (define-passthrough keymap "C-z")
     keymap))

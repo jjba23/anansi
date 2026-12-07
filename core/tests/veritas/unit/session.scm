@@ -62,6 +62,7 @@
   #:use-module (navigisto history)
   #:use-module (navigisto tab)
   #:use-module (navigisto prompt)
+  #:use-module (navigisto find)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -632,6 +633,23 @@
       (error "the emacs keymap binds no command to" sequence))
     (session-dispatch session name '())))
 
+;; Every `view.command' the session sent for `find', oldest first, as
+;; `(view . arguments)' pairs (M2-04).  A find is read by its arguments -- the
+;; query, the orientation and the two options -- so the request is taken apart here
+;; instead of at every property.
+(define (find-requests conversation)
+  (filter-map (lambda (request)
+                (and (equal? "view.command" (car request))
+                  (equal? "find" (assoc-ref (cdr request) "command"))
+                  (cons (assoc-ref (cdr request) "view")
+                        (assoc-ref (cdr request) "arguments"))))
+              (conversation-requests conversation)))
+
+;; The arguments of the newest find the session sent, or #f when it sent none.
+(define (last-find-arguments conversation)
+  (let ((requests (find-requests conversation)))
+    (and (pair? requests) (cdr (last requests)))))
+
 ;; How many visits HISTORY holds: the adjacency list is the kind, the version and
 ;; then one clause per visit, so the count is what follows the two.
 (define (visit-count history)
@@ -1117,16 +1135,22 @@
                               execute-extended-command
                               reload stop restart back forward visit-tree
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
-                              tab-unload zoom switch-engine quit
+                              tab-unload zoom
+                              find-in-page find-next find-previous
+                              find-toggle-case find-toggle-regex
+                              switch-engine quit
                               split-window-below split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((url) () () () () ()
                      () () () () () () (url) () () () (offset)
-                     () () (factor) (engine) () () () ())
+                     () () (factor) () () () ()
+                     () (engine) () () () ())
           #:got (map command-arguments commands)
-          #:name "the URL, number and engine commands take one; the rest none")
+          #:name
+          (string-append "the URL, number and engine commands take one; the rest "
+                         "none, and the page search's five ask nothing at all"))
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))
@@ -3806,11 +3830,11 @@
         (assert-equal #:expect 10
           #:got (prompt-limit prompt)
           #:name "and shows the ten rows its documentation promises")
-        (assert-true (and (find (lambda (row) (equal? (prompt-row-title row) "open"))
-                                rows)
-                       #t)
-          #:name "the location command is offered")
-
+        ;; Which commands open on screen follows the alphabet, not a list a person
+        ;; has in mind: the core now has thirty of them and the palette shows ten.
+        ;; The two that sort into those ten are read from the unfiltered rows; the
+        ;; rest are reached by typing, which is what a filter is for and what the
+        ;; asserts below do.
         (assert-true (and (find (lambda (row) (equal? (prompt-row-title row)
                                                       "history-search"))
                                 rows)
@@ -3821,14 +3845,19 @@
                                 rows)
                        #t)
           #:name "and the bookmark command is offered")
-        (let ((open-url (find (lambda (row)
-                                (equal? (prompt-row-title row) "open-url"))
-                              rows)))
+        (prompt-set-input! prompt "open-url")
+        (let ((open-url (prompt-selected-row prompt)))
           (assert-true (and open-url
                          (string-contains (prompt-row-detail open-url)
                                           "argument prompt not available yet")
                          #t)
             #:name "an argument command is listed and marked, not hidden"))
+        (assert-true (and (memq 'find-in-page
+                                (map (lambda (row)
+                                       (string->symbol (prompt-row-title row)))
+                                     rows))
+                       #t)
+          #:name "and the page search the core just gained is offered too")
         (prompt-set-input! prompt "open")
         (assert-equal #:expect "open"
           #:got (prompt-row-title (prompt-selected-row prompt))
@@ -4028,7 +4057,293 @@
                                         (format #f "https://tab-~a.example/" index))
                                       (iota 20 1))
             #:got (map (lambda (tab) (buffer-url (tab-buffer tab))) tabs)
-            #:name "every buffer still names the page it was on"))))))
+            #:name "every buffer still names the page it was on"))))
+
+    ;; ====== M-4: finding in the page ======
+
+    (test "M-4 find-in-page opens a prompt that carries the buffer's last query"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (let* ((first (session-dispatch session 'find-in-page '()))
+               (buffer (session-buffer session)))
+          (assert-true (prompt? first)
+            #:name "the command answers the prompt it opened")
+          (assert-equal #:expect "Find in page"
+            #:got (prompt-title first)
+            #:name "the prompt says what it is for")
+          (assert-equal #:expect ""
+            #:got (prompt-input first)
+            #:name "a buffer that has never searched starts on no query")
+          (assert-eq #:expect first
+            #:got (session-find-prompt session)
+            #:name "the session records it as its find prompt")
+          (assert-length #:expect 0
+            #:got (find-requests conversation)
+            #:name "opening the prompt with no query sends no search")
+          (session-prompt-input! session "text" "navigisto")
+          (assert-equal #:expect "navigisto"
+            #:got (prompt-input first)
+            #:name "typing into the find prompt is the query, not a filter")
+          (session-prompt-input! session "key" "RET")
+          (assert-false (session-prompt-buffer session)
+            #:name "RET accepts the search and closes the prompt")
+          (assert-false (session-find-prompt session)
+            #:name "and the session no longer calls it its find prompt")
+          (assert-true (find-open? (buffer-find-state buffer))
+            #:name "while the buffer keeps the search open")
+          (let ((again (session-dispatch session 'find-in-page '())))
+            (assert-equal #:expect "navigisto"
+              #:got (prompt-input again)
+              #:name "running the command again starts from the stored query")
+            (assert-equal #:expect "navigisto"
+              #:got (assoc-ref (last-find-arguments conversation) "query")
+              #:name "and sends it first, the way a repeated search key does")
+            (assert-equal #:expect #t
+              #:got (assoc-ref (last-find-arguments conversation) "forward")
+              #:name "as a forward search")))))
+
+    (test "M-4 typing in the find prompt sends the search the protocol spells"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (session-dispatch session 'find-in-page '())
+        (session-prompt-input! session "text" "navigisto")
+        (let ((requests (find-requests conversation))
+              (arguments (last-find-arguments conversation)))
+          (assert-length #:expect 1
+            #:got requests
+            #:name "one typed query is one view.command find")
+          (assert-equal #:expect "v1"
+            #:got (car (car requests))
+            #:name "and it is addressed to the pane's own view")
+          (assert-equal #:expect "navigisto"
+            #:got (assoc-ref arguments "query")
+            #:name "the query is the text as it was typed")
+          (assert-equal #:expect #t
+            #:got (assoc-ref arguments "forward")
+            #:name "typing searches forward")
+          (assert-equal #:expect #f
+            #:got (assoc-ref arguments "matchCase")
+            #:name "and case-insensitively, which is the default")
+          (assert-equal #:expect #f
+            #:got (assoc-ref arguments "regex")
+            #:name "as literal text, which is the other default"))
+        ;; A second view of the same buffer: every pane is told, as a search is a
+        ;; property of the page.
+        (forget-requests! conversation)
+        (press session (key-scheme 'emacs) "C-x 2")
+        (session-prompt-input! session "text" "x")
+        (assert-equal #:expect '("v1" "v2")
+          #:got (map car (find-requests conversation))
+          #:name "a buffer in two panes is searched in both")))
+
+    (test "M-4 a view.find-changed report stores the count and says it once"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (session-dispatch session 'find-in-page '())
+        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "key" "RET")
+        (let* ((buffer (session-buffer session))
+               (view (window-view (session-window session)))
+               (applied (note-find-report! session view "navigisto" 17 3 #t)))
+          (assert-eq #:expect buffer
+            #:got applied
+            #:name "the report is applied to the buffer the view shows")
+          (assert-equal #:expect 17
+            #:got (find-matches (buffer-find-state buffer))
+            #:name "the engine's count is the buffer's")
+          (assert-equal #:expect 3
+            #:got (find-active (buffer-find-state buffer))
+            #:name "and so is the match it moved to")
+          (assert-equal #:expect (list "3 of 17 matches for \"navigisto\"")
+            #:got (session-echo session)
+            #:name "the final report leaves its sentence in the echo area")
+          (clear-session-echo! session)
+          (note-find-report! session view "navigisto" 20 4 #f)
+          (assert-equal #:expect 20
+            #:got (find-matches (buffer-find-state buffer))
+            #:name "a partial report is still the count so far")
+          (assert-equal #:expect '()
+            #:got (session-echo session)
+            #:name "but it says nothing until the engine has finished counting")
+          (assert-false (note-find-report! session view "navi" 4 1 #t)
+            #:name "a report for another query is dropped")
+          (assert-equal #:expect 20
+            #:got (find-matches (buffer-find-state buffer))
+            #:name "and the buffer keeps the count it had")
+          (assert-equal #:expect '()
+            #:got (session-echo session)
+            #:name "with nothing said about a search nobody is looking at")
+          (assert-false (note-find-report! session view "navigisto" "17" 3 #t)
+            #:name "a malformed report is ignored rather than raised")
+          (assert-false (note-find-report! session "v99" "navigisto" 17 3 #t)
+            #:name "and so is a report for a view no window shows")
+          (assert-equal #:expect 20
+            #:got (find-matches (buffer-find-state buffer))
+            #:name "neither of them changed the buffer"))))
+
+    (test "M-4 find-next and find-previous move the same query, and refuse alone"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (assert-matches #:pattern (make-regexp "no page search to move to")
+          #:got (caught-command (lambda () (session-dispatch session 'find-next '())))
+          #:name "find-next refuses by name when the buffer has no search")
+        (assert-matches #:pattern (make-regexp "no page search to move to")
+          #:got (caught-command (lambda ()
+                                  (session-dispatch session 'find-previous '())))
+          #:name "and so does find-previous")
+        (session-dispatch session 'find-in-page '())
+        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "key" "RET")
+        (forget-requests! conversation)
+        (session-dispatch session 'find-next '())
+        (assert-equal #:expect "navigisto"
+          #:got (assoc-ref (last-find-arguments conversation) "query")
+          #:name "find-next sends the query the buffer stored")
+        (assert-equal #:expect #t
+          #:got (assoc-ref (last-find-arguments conversation) "forward")
+          #:name "forward")
+        (session-dispatch session 'find-previous '())
+        (assert-equal #:expect "navigisto"
+          #:got (assoc-ref (last-find-arguments conversation) "query")
+          #:name "find-previous sends the same query")
+        (assert-equal #:expect #f
+          #:got (assoc-ref (last-find-arguments conversation) "forward")
+          #:name "the other way round, which is how the engine walks back")
+        (assert-length #:expect 2
+          #:got (find-requests conversation)
+          #:name "two moves, two searches: a move never starts a third")))
+
+    (test "M-4 the two option toggles flip the buffer's option and re-send the query"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (session-dispatch session 'find-in-page '())
+        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "key" "RET")
+        (forget-requests! conversation)
+        (session-dispatch session 'find-toggle-case '())
+        (let ((state (buffer-find-state (session-buffer session))))
+          (assert-true (find-match-case? state)
+            #:name "the case option is flipped on")
+          (assert-equal #:expect "navigisto"
+            #:got (find-query state)
+            #:name "the query is kept")
+          (assert-equal #:expect 0
+            #:got (find-matches state)
+            #:name "and the count is the new search's, which is no count yet"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name
+          (string-append "the echo area stays silent, because the count the "
+                         "engine reports next is the sentence a person reads"))
+        (assert-equal #:expect #t
+          #:got (assoc-ref (last-find-arguments conversation) "matchCase")
+          #:name "the search the toggle sent carries the new option")
+        (session-dispatch session 'find-toggle-regex '())
+        (assert-true (find-regex? (buffer-find-state (session-buffer session)))
+          #:name "the regex option is flipped on too")
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "and nothing is claimed before the engine has counted")
+        (let ((arguments (last-find-arguments conversation)))
+          (assert-equal #:expect #t
+            #:got (assoc-ref arguments "regex")
+            #:name "the search carries the regex option")
+          (assert-equal #:expect #t
+            #:got (assoc-ref arguments "matchCase")
+            #:name "and keeps the case option the first toggle set"))))
+
+    (test "M-4 a toggle with no search running says what the options now are"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (forget-requests! conversation)
+        (session-dispatch session 'find-toggle-case '())
+        (assert-equal #:expect (list "find: case-sensitive, literal text")
+          #:got (session-echo session)
+          #:name "there is no count to state, so the echo names the options")
+        (assert-equal #:expect '()
+          #:got (find-requests conversation)
+          #:name "and nothing is sent, because there is no query to send")
+        (session-dispatch session 'find-toggle-regex '())
+        (assert-equal #:expect "find: case-sensitive, regular expressions"
+          #:got (car (reverse (session-echo session)))
+          #:name "the same order, with the expression option on")))
+
+    (test "M-4 ESC on the find prompt stops the search and closes it"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-buffer session)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (session-dispatch session 'find-in-page '())
+        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "key" "ESC")
+        (assert-equal #:expect ""
+          #:got (assoc-ref (last-find-arguments conversation) "query")
+          #:name "cancelling sends the empty query, which is the protocol's stop")
+        (assert-false (find-open? (buffer-find-state (session-buffer session)))
+          #:name "and the buffer keeps no open search")
+        (assert-false (session-prompt-buffer session)
+          #:name "the prompt is closed")
+        (assert-false (session-find-prompt session)
+          #:name "and the session forgets it was a find prompt")
+        (assert-matches #:pattern (make-regexp "no page search to move to")
+          #:got (caught-command (lambda () (session-dispatch session 'find-next '())))
+          #:name "so a next after a cancel refuses by name")
+        ;; Backspace down to nothing is the same stop, and the query is stored as
+        ;; empty the moment it becomes empty rather than when ESC follows it.
+        (session-dispatch session 'find-in-page '())
+        (session-prompt-input! session "text" "ab")
+        (session-prompt-input! session "key" "BS")
+        (session-prompt-input! session "key" "BS")
+        (assert-equal #:expect ""
+          #:got (assoc-ref (last-find-arguments conversation) "query")
+          #:name "BS down to an empty input sends the stop")
+        (assert-false (find-open? (buffer-find-state (session-buffer session)))
+          #:name "and leaves no open search to move through")
+        (assert-eq #:expect buffer
+          #:got (session-buffer session)
+          #:name "the session is still on the page it was searching")))
+
+    (test "M-4 a host that cannot find makes the command refuse by name"
+      (let* ((conversation (make-conversation))
+             (session (refusing-session
+                       conversation
+                       (lambda (method parameters)
+                         (and (equal? "view.command" method)
+                           (equal? "find"
+                                   (assoc-ref parameters "command"))))))
+             (prompt #f))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (set! prompt (session-dispatch session 'find-in-page '()))
+        (session-prompt-input! session "text" "navigisto")
+        (assert-true (prompt-open? prompt)
+          #:name "a refused search leaves the find prompt open for the next key")
+        (assert-matches #:pattern (make-regexp "the command find could not search")
+          #:got (car (session-echo session))
+          #:name "and the refusal names the command the host could not run")
+        (assert-matches #:pattern (make-regexp "this host refuses the request")
+          #:got (car (session-echo session))
+          #:name "in the host's own words")
+        (let ((failure (caught-command
+                        (lambda () (session-dispatch session 'find-next '())))))
+          (assert-matches #:pattern (make-regexp "the command find could not search")
+            #:got failure
+            #:name "a next the host refuses is a named command error, not a dead core"))
+        (assert-true (find-open? (buffer-find-state (session-buffer session)))
+          #:name "the buffer keeps the search it typed, so the key can be pressed again")
+        (session-prompt-input! session "key" "RET")
+        (assert-false (session-prompt-buffer session)
+          #:name "and the session still answers its own prompt")
+        (session-dispatch session 'reload '())
+        (assert-equal #:expect "reload"
+          #:got (assoc-ref (cdr (last (conversation-requests conversation)))
+                           "command")
+          #:name "the session keeps working: the next command reaches the host")))))
 
 (define (spec)
   (veritas-run session-suite))

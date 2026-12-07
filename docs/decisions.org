@@ -21,6 +21,7 @@ documentation map in the README says which file holds which section.
 | Servo API instability and web compatibility | high | medium | pin a version, isolate in its own crate, experimental label, no release dependency |
 | WebKit API gaps and no Windows | medium | medium | optional engine, capability probe, documented absence |
 | Scope creep toward reimplementing Nyxt | high | high | non-goals, milestone exit criteria, delete features that need a custom renderer |
+| The editor client grows into a browser inside Emacs | medium | medium | ADR-049 fixes it as a remote control: no pixels, no page text, no argument protocol in v0; a client that needs one is a new ADR, not a widened socket |
 | Guile GC/latency in the core | medium | medium | core out of the hot path, benchmark, SBCL escape hatch |
 | Native chrome IME/a11y gaps | medium | medium | native chrome first, page chrome as fallback, CJK IME tests |
 | Security regression in the bridge | medium | high | typed allowlist, fuzzing, threat-model review, no sandbox bypass |
@@ -90,6 +91,11 @@ M0 questions must be answered before the architecture is frozen.
     to a group when its last tab closes?
 23. *Tree in a horizontal strip* (M2): indentation, a breadcrumb of ancestry,
     or a flat strip with the tree only in the prompt?
+24. *The client protocol* (M13): does one socket carry both the state stream and
+    the commands, or does an editor get a read-only stream and a separate
+    command channel?  What is the reconnect contract when a reload closes the
+    endpoint mid-session?  How much of the prompt is the client's (Emacs ranks
+    with =completing-read=) and how much must still be answered by the core?
 
 * 14. Decision log
 
@@ -142,3 +148,4 @@ surface backend) and ADR-033 (Gecko) are retired, not revisited.
 | ADR-046 | The state pipe cannot block: one pending state and a writer thread, so a stalled window never freezes the session; and a page file names its frame in a 24-byte header, so a resize between the state and the read is a skipped frame, not another picture's rows (`docs/adr/046-the-state-pipe-never-waits.md`) | proposed | if a GPU import (ADR-034) makes either half unnecessary |
 | ADR-047 | The window's inbox is one pending state and one ending: its reader replaces the state instead of queueing it, so a wedged GTK loop keeps only the newest state, and the ending follows the last state (`docs/adr/047-the-window-keeps-one-pending-state.md`) | proposed | if the window ever needs state acknowledgements or flow control |
 | ADR-048 | The live window has no page keyboard grammar (one empty-window `C-x C-c` fallback): the core pushes a compiled keymap, the host routes page keys against it, and a bound chord returns as a reliable `command` event the core runs interactively (`docs/adr/048-the-live-window-routes-the-compiled-keymap.md`) | proposed | when a mode-specific or per-view keymap needs more than the one normal snapshot |
+| ADR-049 | An editor client is a remote control, not a second browser: the core serves an opt-in client socket that publishes a projection of the state the chrome already computes and runs commands by name through `call-interactively`, one pending snapshot per client so the loop never waits on one, no pixels and no page text, and the core stays the only writer of a tree (`docs/adr/049-the-editor-client-is-a-remote-control.md`) | proposed | M13; a client needing page text, argument collection or per-frame state is a new ADR |

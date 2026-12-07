@@ -38,8 +38,8 @@ use std::time::{Duration, Instant};
 use navigisto_conformance::{Driver, Scenario, run};
 use navigisto_engine_chromium_cef::{ChromiumEngine, bootstrap};
 use navigisto_view::{
-    Engine, EngineCapabilities, EngineError, Frame, ImeEvent, KeyEvent, LoadState, PointerEvent,
-    Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent, device_size,
+    Engine, EngineCapabilities, EngineError, FindRequest, Frame, ImeEvent, KeyEvent, LoadState,
+    PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent, device_size,
 };
 
 /// The page the suite loads: a `data:` URL, so a run needs no network, no server and
@@ -64,6 +64,17 @@ const UNLOADABLE: &str = "https://navigisto.invalid/conformance";
 /// refusal is the page's own sentence and not a timeout.
 const UNANSWERABLE: &str = "document.getElementById('navigisto-conformance-missing').textContent";
 
+/// The text the suite searches the page for, and the number of matches it must report.
+///
+/// The page's title holds the word and so does its heading, and the count is one: a find
+/// searches the *rendered* text, and a document's title is not rendered.  That is exactly
+/// why a find's count is the engine's answer rather than a count of characters in a
+/// string (M2-04).
+const FIND_QUERY: &str = "conformance";
+
+/// How many matches [`FIND_QUERY`] has in [`URL`].
+const FIND_MATCHES: u32 = 1;
+
 /// A page whose own load finishes while a subframe in it fails.
 const FRAMED: &str = "data:text/html,<title>navigisto framed</title><h1>page</h1><iframe src='https://navigisto.invalid/frame'></iframe>";
 
@@ -87,7 +98,8 @@ impl ChromiumDriver {
             engine: ChromiumEngine::new().map_err(str::to_owned)?,
             scenario: Scenario::new(URL, SCRIPT)
                 .with_title(TITLE)
-                .with_answer(ANSWER),
+                .with_answer(ANSWER)
+                .with_find(FIND_QUERY, FIND_MATCHES),
         })
     }
 }
@@ -153,6 +165,8 @@ struct SettlingEngine {
     last_url: Option<(ViewId, String)>,
     /// The reload the suite is waiting for: its view and its URL.
     reload: Option<(ViewId, String)>,
+    /// The find the suite is waiting for: its view and its query.
+    find: Option<(ViewId, String)>,
 }
 
 impl SettlingEngine {
@@ -167,6 +181,7 @@ impl SettlingEngine {
             settle: None,
             last_url: None,
             reload: None,
+            find: None,
         }
     }
 
@@ -243,10 +258,31 @@ fn loaded(events: &[ViewEvent], view: ViewId, url: &str, title: Option<&str>) ->
             | ViewEvent::UrlChanged { .. }
             | ViewEvent::TitleChanged { .. }
             | ViewEvent::Crashed { .. }
-            | ViewEvent::NewTabRequest { .. } => {}
+            | ViewEvent::NewTabRequest { .. }
+            | ViewEvent::FindChanged { .. } => {}
         }
     }
     false
+}
+
+/// Whether `view` has reported a settled find of `query`.
+///
+/// A find is accepted, not answered, so the count arrives through the find handler: the
+/// wait is for the report whose `final_update` is set and whose echoed query is the one
+/// the suite sent.  A partial count is a real report and is kept in the journal; it is
+/// simply not the answer yet.
+fn found(events: &[ViewEvent], view: ViewId, query: &str) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            ViewEvent::FindChanged {
+                view: reported,
+                query: reported_query,
+                final_update: true,
+                ..
+            } if *reported == view && reported_query == query
+        )
+    })
 }
 
 /// Whether `view` has reported a reload of `url` from start to terminal.
@@ -318,6 +354,9 @@ impl Engine for SettlingEngine {
         {
             self.reload = None;
         }
+        if self.find.as_ref().is_some_and(|(known, _)| *known == view) {
+            self.find = None;
+        }
         Ok(())
     }
 
@@ -362,6 +401,17 @@ impl Engine for SettlingEngine {
 
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
         self.inner.evaluate(view, script)
+    }
+
+    fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError> {
+        self.inner.find(view, request)?;
+        // A find that carries text is answered later, through the find handler, so the
+        // next drain waits for its settled report.  The stop (the empty query) is
+        // answered at once by the adapter and needs no wait.
+        if !request.is_clear() {
+            self.find = Some((view, request.query().to_owned()));
+        }
+        Ok(())
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
@@ -421,6 +471,10 @@ impl Engine for SettlingEngine {
         if let Some((view, url)) = self.reload.clone() {
             self.pump_until(|events| reloaded(events, view, &url), LOAD_DEADLINE);
             self.reload = None;
+        }
+        if let Some((view, query)) = self.find.clone() {
+            self.pump_until(|events| found(events, view, &query), LOAD_DEADLINE);
+            self.find = None;
         }
         if let Some((view, url)) = self.load.clone() {
             // The scenario's title is worth waiting for; a URL the driver named as

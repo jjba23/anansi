@@ -37,10 +37,11 @@
 //! # What v0 checks
 //!
 //! The load path (`load`, `load_failure`, `reload`), evaluation and its refusal,
-//! input, a frame at the presented size, and the two refusals every engine owes.  Not
-//! yet here: `stop` needs a driver that can hold a page open, so the CEF probe covers
-//! it today (M1-04), and find/download are not methods of this contract yet.  A suite
-//! that named them would be asserting an interface the tree does not have.
+//! input, a frame at the presented size, a find's count and its survival across a
+//! scroll, and the two refusals every engine owes.  Not yet here: `stop` needs a driver
+//! that can hold a page open, so the CEF probe covers it today (M1-04), and download is
+//! not a method of this contract yet.  A suite that named them would be asserting an
+//! interface the tree does not have.
 //!
 //! # Waiting belongs to the driver
 //!
@@ -66,10 +67,24 @@
 #![forbid(unsafe_code)]
 
 use navigisto_view::{
-    Engine, EngineCapabilities, EngineCapability, EngineError, LoadState, Modifiers, Point,
-    PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent,
-    device_size,
+    Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, LoadState, Modifiers,
+    Point, PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId,
+    WheelEvent, device_size,
 };
+
+/// What one find should report on the scenario's page.
+///
+/// The count is the *driver's*, never the suite's: a conformance suite has no HTML and no
+/// parser (README.org, Section 9 forbids giving it one), so it cannot count a page it has
+/// never seen.  The driver that knows the page says how many matches its text has, and the
+/// check compares the engine's own count against that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Find {
+    /// The text the suite searches for.
+    pub query: String,
+    /// How many matches the page has for [`Find::query`], as the driver counted them.
+    pub matches: u32,
+}
 
 /// What one engine is expected to do, written down by the driver.
 ///
@@ -88,10 +103,13 @@ pub struct Scenario {
     pub script: String,
     /// The answer [`Scenario::script`] produces, when the driver knows it.
     pub answer: Option<String>,
+    /// The find the suite makes, and the count it should report, when the driver knows
+    /// what the page contains.
+    pub find: Option<Find>,
 }
 
 impl Scenario {
-    /// A scenario with no title and no answer: the shape a driver starts from.
+    /// A scenario with no title, no answer and no find: the shape a driver starts from.
     #[must_use]
     pub fn new(url: impl Into<String>, script: impl Into<String>) -> Self {
         Self {
@@ -99,6 +117,7 @@ impl Scenario {
             title: None,
             script: script.into(),
             answer: None,
+            find: None,
         }
     }
 
@@ -113,6 +132,20 @@ impl Scenario {
     #[must_use]
     pub fn with_answer(mut self, answer: impl Into<String>) -> Self {
         self.answer = Some(answer.into());
+        self
+    }
+
+    /// The same scenario, whose page has `matches` matches for `query`.
+    ///
+    /// The query has to be text the page the driver named actually contains, and the
+    /// count is the driver's own: a driver that guesses would make the suite check its
+    /// guess against the engine instead of checking the engine against the page.
+    #[must_use]
+    pub fn with_find(mut self, query: impl Into<String>, matches: u32) -> Self {
+        self.find = Some(Find {
+            query: query.into(),
+            matches,
+        });
         self
     }
 }
@@ -354,6 +387,10 @@ pub fn run(driver: &dyn Driver) -> Report {
         Check {
             name: "a view presented at a rectangle produces a frame of that size",
             outcome: frames(driver),
+        },
+        Check {
+            name: "a find reports the page's match count, and a scroll keeps it",
+            outcome: find(driver, &scenario),
         },
         Check {
             name: "a call about a view the engine does not have is refused, naming it",
@@ -890,6 +927,123 @@ fn frames(driver: &dyn Driver) -> Outcome {
                 "the engine claims it produces frames and produced none after a navigation in {id}"
             )),
         }
+    })())
+}
+
+/// One find, and the report the engine made for it.
+///
+/// A driver settles its engine inside `drain_events` (a real engine counts as it
+/// searches), so the loop below is what waits for the count: the call returns when the
+/// engine accepted the search, and the numbers arrive as the engine's own event.
+fn find_report(
+    engine: &mut dyn Engine,
+    id: ViewId,
+    request: &FindRequest,
+) -> Result<(u32, u32, bool), String> {
+    engine.find(id, request).map_err(|error| {
+        format!(
+            "a find for {:?} was refused: {}",
+            request.query(),
+            describe(error)
+        )
+    })?;
+    for _ in 0..64 {
+        let events = events_of(engine);
+        let events = events_of_view(&events, id);
+        if let Some(report) = events.iter().rev().find_map(|event| match event {
+            ViewEvent::FindChanged {
+                query,
+                matches,
+                active,
+                final_update,
+                ..
+            } if query == request.query() => Some((*matches, *active, *final_update)),
+            _ => None,
+        }) {
+            return Ok(report);
+        }
+    }
+    Err(format!(
+        "a find for {:?} reported no count: the engine accepted the search and never said what the page has",
+        request.query()
+    ))
+}
+
+fn find(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
+    let Some(want) = &scenario.find else {
+        return Outcome::Skip(
+            "the driver names no find scenario, and a suite that counted a page it has never seen would be checking its own invention (README.org, Section 9)"
+                .to_owned(),
+        );
+    };
+    if !driver.capabilities().supports(EngineCapability::Find) {
+        return Outcome::Skip(format!(
+            "this engine does not claim the {} capability, so it has no count of its own to compare the page's against",
+            EngineCapability::Find.name()
+        ));
+    }
+    let mut engine = driver.engine();
+    settle((|| {
+        let id = attached(engine.as_mut(), 11)?;
+        // What the engine reported while it was being attached is not the find's doing: a
+        // real browser creates its first page, and this check is about the page it
+        // navigates to.
+        events_of(engine.as_mut());
+        engine.navigate(id, &scenario.url).map_err(|error| {
+            format!("navigating to {} failed: {}", scenario.url, describe(error))
+        })?;
+        // The drain is what waits for that page: a find counts the document the view is
+        // showing, and a driver for an asynchronous engine settles the load inside it.
+        events_of(engine.as_mut());
+        let request = FindRequest::new(&want.query);
+        let (matches, active, final_update) = find_report(engine.as_mut(), id, &request)?;
+        if matches != want.matches {
+            return Err(format!(
+                "the page has {} match(es) for {:?} and the engine reported {matches}",
+                want.matches, want.query
+            ));
+        }
+        if !final_update {
+            return Err(format!(
+                "the count of {matches} for {:?} is not final, and this driver settles its engine before the suite reads it",
+                want.query
+            ));
+        }
+        // The active ordinal is the engine's answer too, and a settled count may arrive
+        // before the engine has moved to a match: Chromium reports a fresh search's count
+        // with none active and the ordinal on the next pass.  So the rule is that an
+        // ordinal names a match the page has, never a match it does not.
+        if active > matches {
+            return Err(format!(
+                "a search of {:?} in a page with {matches} match(es) reported match {active}, which names a match the page does not have",
+                want.query
+            ));
+        }
+        // A scroll is not a new page: the engine keeps its match state per view, so the
+        // count a person sees after scrolling is the count they saw before (M2-04).
+        engine
+            .scroll(id, &ScrollEvent::changed(0.0, 40.0))
+            .map_err(|error| format!("a scroll was refused: {}", describe(error)))?;
+        events_of(engine.as_mut());
+        let (matches, active, _) = find_report(engine.as_mut(), id, &request)?;
+        if matches != want.matches {
+            return Err(format!(
+                "a scroll lost the find: the page still has {} match(es) for {:?} and the engine reported {matches}",
+                want.matches, want.query
+            ));
+        }
+        // The same query again is the contract's *next*: the engine moves its match state
+        // rather than starting over, so a page with matches is on one of them.
+        if matches > 0 && active == 0 {
+            return Err(format!(
+                "a repeated search of {:?} after a scroll left the engine on no match, with {matches} on the page",
+                want.query
+            ));
+        }
+        engine
+            .destroy(id)
+            .map_err(|error| format!("destroying {id} failed: {}", describe(error)))?;
+        Ok(())
     })())
 }
 
