@@ -316,8 +316,8 @@ a second; a key lookup never evaluates Scheme.
    `session-close-prompt!`), so the model has one owner on the way out.
    Attributes are metadata a mode can use for its own rendering; the native
    renderer draws title, detail, selection, marks and preview.  Opening a prompt
-   from a command and routing keys into it is M2-03's, so `call-interactively'
-   still uses the session's prompt capability.
+   from a command and routing keys into it is M2-03's; at M2-01,
+   `call-interactively' still used the session's prompt capability.
 2. *M2-02 Host-side ranking.*  =host/crates/prompt-rank/= (the =hittir=
    =fuzzy.rs= scorer, ported with its tests) and its IPC method.  Debounce,
    top-N, 100k-row benchmark.  Done when the prompt p95 budget holds at 100k.
@@ -359,9 +359,13 @@ a second; a key lookup never evaluates Scheme.
    can fill.  Each command has an empty interactive spec, a docstring, and a
    fake-host test that filters its prompt and asserts the navigation it sends.
    =session-submit-prompt!= runs the selected or marked actions and closes the
-   prompt.  The host owns an open prompt's keyboard: while one is open it sends
-   typing and the named editing keys as reliable =prompt.input= events, and the
-   core publishes the refreshed prompt after each one.  =C-x C-f= and =C-o= run
+   prompt.  =execute-extended-command= is =M-x=: it offers every command with an
+   interactive spec, shows ten rows and filters by command name, and runs the
+   chosen row through =call-interactively=; commands that need arguments are
+   marked and refuse by name because the native core has no argument prompt yet.  The host owns an
+   open prompt's keyboard: while one is open it sends typing and the named
+   editing keys as reliable =prompt.input= events, and the core publishes the
+   refreshed prompt after each one.  =C-x C-f= and =C-o= run
    =open= in the emacs and cua schemes, so the native window fills and submits
    the prompt it opens; the host test proves the page receives neither the keys
    nor the text.

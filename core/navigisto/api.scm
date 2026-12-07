@@ -27,8 +27,9 @@
 ;;   M1-02  the interactive spec and the `M-x' path: `command-interactive-spec'
 ;;          (what a command asks a user for), `argument-kinds',
 ;;          `argument-kind-prompt' and `argument-value-valid?' (the vocabulary a
-;;          mode author writes a spec in), `command-registry-completions' (the
-;;          names `M-x' completes), `describe-command' (what `C-h f' shows),
+;;          mode author writes a spec in), `command-registry-completions' (prefix
+;;          completion over command names), `describe-command' (what `C-h f'
+;;          shows),
 ;;          `command-documentation-findings' (the docs gate, so a mode author can
 ;;          run over their own registry what `maak docs' runs over the core's),
 ;;          and `call-interactively' (the `M-x' verb itself: a name in,
@@ -232,6 +233,7 @@
                switch-buffer
                history-search
                bookmark-jump
+               execute-extended-command
                reload
                stop
                restart

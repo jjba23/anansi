@@ -204,6 +204,7 @@ page changes while you type shows up in the mode line at once.
 
 | Key (emacs) | Key (cua) | Command | What it does |
 |-------------+-----------+---------+--------------|
+| =M-x= | =M-x= | =execute-extended-command= | choose a command by name; argument commands are marked unavailable |
 | =C-x C-f= | =C-o= | =open= | ask for a URL or search and open it in the focused pane |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =R= | =R= | =restart= | restart the focused page after its renderer crashed |
@@ -211,7 +212,13 @@ page changes while you type shows up in the mode line at once.
 | =H= | =M-LEFT= | =back= | go to the visit before this page |
 | =L= | =M-RIGHT= | =forward= | go to the newest visit from this page |
 | =C-x h= | =—= | =visit-tree= | show this page's branch of the visit tree |
-| =C-x C-+= | =C-+= | =zoom= | ask for a factor and zoom the page, 0.25 to 5.0 |
+| =C-x C-+= | =C-+= | =zoom= | set the page's zoom factor (argument prompt not wired yet) |
+
+=M-x= opens the command palette over every command with an interactive spec.  It
+shows ten matches, filters by command name as you type, and runs the chosen row
+through the same =call-interactively= a key uses.  A command that needs an
+argument is listed and marked; choosing it refuses by name because the native
+core does not supply an argument prompt yet.
 
 The tab commands live under =C-x t= in the emacs scheme; the table and what each
 one does are in [[*Tabs][Tabs]].
@@ -243,12 +250,12 @@ no load state.
 focused buffer on that engine.  The name is one of =chromium=, =webkit=,
 =servo= and =mock=, the schema's engine vocabulary; any other name is refused
 before a request is written, because a =view.create= naming it would not be a
-valid message.  A Scheme caller can run it today; =M-x= asks for its argument
-through the session's prompt capability, not through the M2-03 prompt buffer.  The buffer is the same buffer -- same id, URL, title, load
-state, page and variables (where zoom and, later, modes live), and the same
-visit cursor -- and only its engine and its panes'
-view handles change; every new view is created
-before any old one is destroyed, then placed, focused, navigated to the page the
+valid message.  A Scheme caller can run it today; =M-x= lists it but marks it as
+needing an argument prompt, which the native core does not supply yet.  The
+buffer is the same buffer -- same id, URL, title, load state, page and variables
+(where zoom and, later, modes live), and the same visit cursor -- and only its
+engine and its panes' view handles change; every new view is created before any
+old one is destroyed, then placed, focused, navigated to the page the
 buffer is on and given the buffer's zoom.  The running host drives one adapter
 (the one it named in its handshake), so asking it for another is a
 =capability-missing= refusal whose reason names the engine: the browser keeps the
@@ -287,7 +294,8 @@ The live window routes these bindings through the compiled keymap (ADR-048), so
 stops a load.  =C-x C-f= and =C-x C-+= are compiled too: =open= runs as it does
 from =M-x= and opens the prompt, and the host routes typing, =RET=, =ESC=,
 =BS= and the arrows into it, so the prompt is usable from the native window.
-=zoom= still asks for its factor through the session's prompt capability.  The
+=zoom= is compiled too, but its factor is an argument prompt the native core
+does not supply yet, so it refuses by name until that path is wired.  The
 no-argument bindings -- the splits, =other-window=, =stop=, =restart=, =back=,
 =forward=, =visit-tree= and =quit= -- run as they do from the core.
 
@@ -338,8 +346,9 @@ The core owns the layout, so it decides the rectangles and tells the host with
 =view.show=; focus is core state too, so moving it sends =view.focus= for both
 the pane that lost the keyboard and the one that gained it.  The host applies
 each rectangle to the display backend and the engine, which is what makes a
-split resize both views.  Every command is reachable from =M-x= with its
-docstring, and =C-x 2=, =C-x o= and =g= are in the emacs key scheme.
+split resize both views.  Every command is listed in =M-x= with its docstring;
+commands that need arguments are marked until an argument prompt exists, and
+=C-x 2=, =C-x o= and =g= are in the emacs key scheme.
 
 The window draws those rectangles and the page inside each one: =maak window=
 shows the split the core stated, with the focused pane marked, its mode line
@@ -356,19 +365,19 @@ pages and scroll positions, and the tab you enter puts its own back.
 
 | Key | Command | What it does |
 |-----+---------+--------------|
-| =C-x t 2= | =tab-new= | ask for a URL and open it in a new tab |
+| =C-x t 2= | =tab-new= | open a URL in a new tab (argument prompt not wired yet) |
 | =C-x t 0= | =tab-close= | close the active tab |
 | =C-x t o= | =tab-next= | make the next tab active, wrapping |
 | =C-x t O= | =tab-previous= | make the previous tab active, wrapping |
-| =C-x t m= | =tab-move= | move the active tab by a whole number of places |
+| =C-x t m= | =tab-move= | move the active tab (argument prompt not wired yet) |
 | =C-x t p= | =tab-pin= | pin or unpin the active tab |
 | =C-x t U= | =tab-unload= | release the active tab's views, keeping its page |
 
-Every one of them is also reachable from =M-x= with its docstring.  =tab-new=
-and =tab-move= ask for their argument through the session's prompt capability,
-which the native core does not wire to the prompt buffer yet, so those two are
-not yet a keyboard path.  A Scheme caller passes the
-URL or the offset directly.  =tab-close=, =tab-next=, =tab-previous=, =tab-pin=
+Every one of them appears in =M-x= with its docstring.  =tab-new= and
+=tab-move= take an argument; =M-x= lists them but marks them unavailable and
+refuses them by name, and their key bindings cannot supply the argument either,
+so those two are not yet a keyboard path.  A Scheme caller passes the URL or the
+offset directly.  =tab-close=, =tab-next=, =tab-previous=, =tab-pin=
 and =tab-unload= take no argument and work from the keyboard now.  A pinned
 root stays at the front of the strip; it does not move to a group, because
 groups do not exist yet.  A page that asks for a tab (=target=_blank=, a popup)

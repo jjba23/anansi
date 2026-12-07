@@ -3014,7 +3014,7 @@ mod tests {
     }
 
     #[test]
-    fn the_compiled_keymap_routes_g_f5_and_c_x_c_c_to_the_core_and_not_the_page() {
+    fn the_compiled_keymap_routes_navigation_and_palette_keys_to_the_core() {
         let engine = double();
         let control = engine.clone();
         let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
@@ -3030,7 +3030,12 @@ mod tests {
                 &json!({
                     "event": "keymap.changed",
                     "mode": "normal",
-                    "bindings": { "C-x C-c": "quit", "g": "reload", "F5": "reload" },
+                    "bindings": {
+                        "C-x C-c": "quit",
+                        "M-x": "execute-extended-command",
+                        "g": "reload",
+                        "F5": "reload"
+                    },
                     "prefixes": ["C-x"],
                     "passthrough": [],
                     "leader": "ESC"
@@ -3048,6 +3053,13 @@ mod tests {
             assert_eq!(event.payload["command"], "reload");
             assert_eq!(event.payload["sequence"], key);
         }
+
+        // The palette's M-x chord is compiled like any other command binding.
+        let meta_x = KeyEvent::pressed("x").with_modifiers(Modifiers::NONE.with_alt());
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(meta_x)));
+        let palette = routed.try_recv().expect("M-x routed the command palette");
+        assert_eq!(palette.payload["command"], "execute-extended-command");
+        assert_eq!(palette.payload["sequence"], "M-x");
 
         // A prefix is held, not sent, and the key that completes it routes too: the
         // window no longer owns `C-x C-c`, so quitting is one more compiled chord.

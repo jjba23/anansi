@@ -79,6 +79,7 @@
             command-registry-commands
             command-registry-completions
             command-documentation-findings
+            command-documentation-summary
             describe-command
             command?
             command-name
@@ -322,16 +323,17 @@ because a command without a docstring is a command a user cannot discover
 the default, means the command has none: it is reachable from the REPL and from
 another command but not from `M-x', which is what a helper wants.
 @code{'()} means `M-x' can run it and there is nothing to ask for.
-@code{'(url)} means `M-x' asks one question -- a URL -- whose answer becomes the
-command's one argument; one kind per declared argument, in the same order, and
-the kinds are @code{argument-kinds}.  It has to be one per argument: a spec with
-fewer questions would leave the last argument unasked, and a spec with more would
-ask for something no implementation receives.
+@code{'(url)} declares one argument kind -- a URL -- and `call-interactively'
+asks for it when the session has an argument prompt; the answer becomes the
+command's one argument.  There is one kind per declared argument, in the same
+order, and the kinds are @code{argument-kinds}.  The native core does not supply
+an argument prompt yet, so `M-x' lists such a command but marks it unavailable
+and refuses it by name.
 
 The registry never calls @var{implementation}: what a command is called with is
 the dispatcher's business.  `(navigisto session)'s `session-dispatch' calls it
 with the session and then the command's arguments, and its `call-interactively'
-is the `M-x' path that turns an interactive spec into those arguments.
+turns an interactive spec into those arguments when it can.
 
 Registering the same name twice is refused: a registry that kept both would make
 `M-x' show one and a key binding run the other, and the difference would depend
@@ -383,22 +385,23 @@ answer (completion) or a refusal (`session-dispatch')."
   "Return every command @var{registry} holds, in the order they were defined.
 
 The order is the one the definitions happened in and not the order the alist
-keeps them (newest first): it is the order a human wrote them, which is the order
-`M-x' lists them in and what a generated manual reads (Section 4.4).  The result
-is a fresh list, so a caller may sort or filter it without changing the
-registry."
+keeps them (newest first): it is the order a human wrote them, which is what a
+generated manual reads (Section 4.4).  `M-x' sorts the commands it shows by
+name.  The result is a fresh list, so a caller may sort or filter it without
+changing the registry."
   (check-registry 'command-registry-commands registry)
   (reverse (map cdr (%command-registry-entries registry))))
 
 (define (command-registry-completions registry prefix)
   "Return the commands of @var{registry} whose name starts with @var{prefix}.
 
-This is what `M-x' filters as a name is typed, and it answers *commands* rather
-than names so that a caller can show each one's docstring beside it -- the whole
-point of `M-x' being the same data as the manual (Section 4.2).  The comparison
-is a case-sensitive prefix on the printed name: fuzzy ranking over a hundred
-thousand rows is M2-02's business in Rust, and a completion here that guessed at
-it would be a ranking the prompt would have to undo.
+This is the registry's prefix completion, and it answers *commands* rather than
+names so that a caller can show each one's docstring beside it -- the whole point
+of `M-x' being the same data as the manual (Section 4.2).  `M-x' itself filters
+by substring over command names and sorts the matches.  The comparison here is a
+case-sensitive prefix on the printed name: fuzzy ranking over a hundred thousand
+rows is M2-02's business in Rust, and a completion here that guessed at it would
+be a ranking the prompt would have to undo.
 
 A prefix nobody's name starts with answers the empty list, which is an empty
 completion and not an error -- the caller decides whether to show \"no match\" or
@@ -429,6 +432,10 @@ to keep typing.
 (define (first-line text)
   (let ((end (string-index text #\newline)))
     (if end (substring text 0 end) text)))
+
+(define (command-documentation-summary documentation)
+  "Return the first line of DOCUMENTATION, which is what M-x shows by a name."
+  (first-line documentation))
 
 ;; Whether LINE is a complete sentence: it ends with a full stop, a question mark
 ;; or an exclamation mark, after any trailing whitespace.  Checkdoc's rule, and
@@ -515,8 +522,8 @@ data is what `describe-command' and the generated manual read.
   "Return a description of the command @var{registry} holds as @var{name}.
 
 The description is a string with three paragraphs: what the command is called
-and what arguments it takes, its docstring, and how it can be reached -- which
-question `M-x' asks for each argument, or that it is not reachable there.  It is
+and what arguments it takes, its docstring, and how it can be reached -- what it
+asks for when a prompt is available, or that it is not reachable from `M-x'.  It is
 what `describe-command' shows and what a generated manual prints for one entry,
 so it reads like the command, not like the record: the record is what a program
 wants and this is what a user wants (Section 4.2).
@@ -531,7 +538,8 @@ useful answer.
 
          Open URL in the current buffer, creating its buffer and view.
 
-         Interactively it asks for URL (url).
+         Interactively it asks for URL (url); this core does not provide an
+         argument prompt yet.
 @end example"
   (check-registry 'describe-command registry)
   (let ((command (command-registry-ref registry name)))
@@ -567,7 +575,7 @@ useful answer.
                  (display (format #f "~a (~a)" (argument-kind-prompt (car kinds))
                                   (car names)))
                  (loop (cdr names) (cdr kinds) #f)))
-             (display ".")
+             (display "; this core does not provide an argument prompt yet.")
              (newline)]))))))
 
 ;; ====== Reading one command ======

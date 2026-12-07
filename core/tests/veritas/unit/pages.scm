@@ -64,9 +64,14 @@
           #:name "the page names the retry binding that works today")
         (assert-equal #:expect #f
           #:got (contains? (page->html page) "C-x C-+")
-          #:name "and leaves out the zoom binding, which waits for the M2 prompt")
+          #:name "and leaves out the zoom binding, which waits for an argument prompt")
         (assert-true (contains? (page->html page) "C-x C-f")
           #:name "and the prompt command that opens a URL or search")
+        (assert-true (contains? (page->html page) "M-x")
+          #:name "and the command palette")
+        (assert-true (contains? (page->html page)
+                                "argument commands are marked")
+          #:name "and says that argument commands are marked, not runnable")
         (assert-true (contains? (page->html page) "<title>navigisto</title>")
           #:name "and its title is the name the mode line shows")
         (assert-equal #:expect "navigisto:start"

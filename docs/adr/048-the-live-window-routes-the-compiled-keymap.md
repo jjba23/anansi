@@ -54,9 +54,11 @@ their own main thread (ADR-043), not because it should know what `C-x` means.
   falls through as an unbound key.
 - **The core runs the command through `call-interactively`.** That is the same
   path `M-x` takes: a no-argument command such as `reload`, `quit` or a split runs
-  at once, and a command with an interactive spec asks the core's prompt for its
-  arguments. A `command-error` is caught and reported; a bad command does not end
-  the session. The event carries no arguments because the host does not know
+  at once; a command with an interactive spec asks the core's prompt capability
+  for its arguments when one is supplied, and otherwise refuses by name. The
+  native core does not supply one yet, so `M-x` marks those commands and a key
+  path reports the same refusal. A `command-error` is caught and reported; a bad
+  command does not end the session. The event carries no arguments because the host does not know
   them and must not invent them.
 - **With a page, `C-x C-c` is the core's `quit`.** The window's private recogniser
   is gone with its tests, so every prefix the snapshot lists -- splits,
@@ -97,5 +99,6 @@ their own main thread (ADR-043), not because it should know what `C-x` means.
   `keymap.changed` event already replaces the old map. No new wire shape is
   needed for that step.
 - The command event has no arguments. A command whose arguments the host cannot
-  know is asked for in the core; a future host-side prompt would add a request,
+  know is refused by name until the core can ask for them; a future host-side
+  prompt would add a request,
   not widen this event into a bag of untyped fields.

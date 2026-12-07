@@ -38,9 +38,9 @@ plan towards =1.0.0=.
   renderer draws title, detail, selected/marked state and preview, not arbitrary
   attribute keys.
 - The prompt API is re-exported from `(navigisto api)' so a mode can add a
-  source and read what the prompt shows.  Interactive invocation still uses
-  the session's prompt capability for command arguments; the M2-03 commands
-  open the prompt buffer itself.
+  source and read what the prompt shows.  Interactive invocation cannot collect
+  command arguments yet: M-x marks those commands and refuses them by name,
+  while the session's `#:prompt` capability remains for callers that supply one.
 
 ** Prompt ranking (M2-02)
 
@@ -93,8 +93,14 @@ plan towards =1.0.0=.
 - Every row's action is the same procedure the direct command uses, and
   `session-submit-prompt!` runs the selected or marked actions and closes the
   prompt.  The four commands are in `M-x` with docstrings and empty interactive
-  specs: they ask through their own prompt, not through `M-x`'s argument
-  capability.
+  specs: they ask through their own prompt, not through an argument capability.
+- `execute-extended-command` is the `M-x` palette over the registry: it offers
+  every command with an interactive spec, shows its first ten matches, filters
+  by command name as you type, and runs the chosen command through
+  `call-interactively`.  `M-x` is bound in both key schemes.
+  Commands that take arguments are listed with an explicit mark and refuse by
+  name when chosen, because the native core still has no argument prompt; this
+  includes `open-url`, `zoom`, `tab-new`, `tab-move` and `switch-engine`.
 - The fake-host suite proves each command opens its prompt, filters its rows,
   and sends the expected navigation; the classifier has its own properties for
   schemes, host-shaped tokens, ports, encoding and blank input.

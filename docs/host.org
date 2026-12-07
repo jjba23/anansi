@@ -222,7 +222,7 @@ first request:
 #+begin_example
 {"event":"keymap.changed",
  "mode":"normal",
- "bindings":{"C-x C-f":"open","f":"hint-links","g":"reload"},
+ "bindings":{"C-x C-f":"open","M-x":"execute-extended-command","g":"reload"},
  "prefixes":["C-x","C-c","M-g"],
  "passthrough":["C-z"],
  "leader":"ESC"}
@@ -252,7 +252,8 @@ is sent back to the core as a reliable command event:
 
 =sequence= is the chord as it was typed, for a diagnostic; =command= is the name
 the core runs through the same interactively-called path =M-x= uses.  The host
-sends no arguments: a command that needs a prompt asks for it in the core.  The
+sends no arguments: a no-argument command runs, while a command that needs an
+argument refuses by name because the native core has no argument prompt yet.  The
 press and its release and text are consumed for a bound chord, so the page never
 sees a =g= that reloaded; everything the snapshot does not claim takes the
 direct-to-engine path above.  A prefix alone is held, not sent.

@@ -428,10 +428,11 @@ snapshot's `passthrough' list something the host can test before its own lookup.
 (define (emacs-scheme)
   "Return the emacs key scheme, as a fresh keymap.
 
-`C-x' is the prefix and the commands the core has are behind it: `C-x C-f' opens a
-URL and `C-x C-c' quits, which the live window now routes to the core like every
-other compiled chord (ADR-048).  M1-01 adds the three chords a split browser needs, spelled as
-Emacs spells them so the muscle memory transfers: `C-x 2' splits the focused pane
+`M-x' opens the command palette over the registry, and `C-x' is the prefix: `C-x
+C-f' opens a URL or search and `C-x C-c' quits, which the live window routes to
+the core like every other compiled chord (ADR-048).  M1-01 adds the three chords
+a split browser needs, spelled as Emacs spells them so the muscle memory
+transfers: `C-x 2' splits the focused pane
 below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
 `g' reloads the page, one of the navigation commands M1-04 adds, and
 `F5' is the same command: the window has one live keymap until a settings file
@@ -448,13 +449,15 @@ closes one, `C-x t o' and `C-x t O' walk the strip, `C-x t m' moves the active
 tab and `C-x t p' pins it.  `C-g' stops the load in progress,
 the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
 is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
-spelled as Emacs spells text scale; it asks for the factor through the prompt,
-because there is no numeric prefix argument yet.  `C-z' is passed through to the
-page, so a site that binds it keeps it -- Section 5.4's `passthrough' row.
+spelled as Emacs spells text scale; it is compiled, but its factor needs an
+argument prompt the native core does not supply yet, so it refuses by name.
+`C-z' is passed through to the page, so a site that binds it keeps it --
+Section 5.4's `passthrough' row.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
   (let ((keymap (make-keymap 'emacs)))
+    (define-key keymap "M-x" 'execute-extended-command)
     (define-key keymap "C-x C-f" 'open)
     (define-key keymap "C-x C-c" 'quit)
     (define-key keymap "C-x 2" 'split-window-below)
@@ -481,15 +484,17 @@ a mode that bound a key into the shared map would change every later session."
 (define (cua-scheme)
   "Return the CUA key scheme, as a fresh keymap.
 
-The chords a user of a common-user-access application already knows: `C-o' opens,
-`F5' reloads, `R' restarts a crashed page, `C-g' stops the load, `C-q' quits,
-and `C-z' goes to the page as it does in the emacs scheme.  `C-+' zooms, the
+The chords a user of a common-user-access application already knows: `M-x' opens
+the command palette, `C-o' opens, `F5' reloads, `R' restarts a crashed page,
+`C-g' stops the load, `C-q' quits, and `C-z' goes to the page as it does in the
+emacs scheme.  `C-+' zooms, the
 same gesture the emacs scheme spells with its prefix, because a CUA user expects
 the zoom shortcut without a prefix; `M-LEFT' and `M-RIGHT' go back and forward in
 the visit tree, the chords a browser on this side of the fence already taught.
 There is no prefix, so a user of this scheme never waits for a second chord --
 which is the difference the two schemes exist to show."
   (let ((keymap (make-keymap 'cua)))
+    (define-key keymap "M-x" 'execute-extended-command)
     (define-key keymap "C-o" 'open)
     (define-key keymap "F5" 'reload)
     (define-key keymap "R" 'restart)
@@ -537,8 +542,8 @@ answer is one of four things, and all four name the keymap so that a reader know
 *which* grammar answered:
 
 - a command -- the sequence, the command's name, and then the whole of
-  @code{describe-command}: what it takes, what it does and what `M-x' would ask
-  for.  A binding that names a command the registry does not hold is reported as
+  @code{describe-command}: what it takes, what it does and what it asks for.  A
+  binding that names a command the registry does not hold is reported as
   such, because that is a bug in a keymap and not something to paper over;
 - a prefix -- the bindings under it, so the user can see the rest of the grammar;
 - a passthrough -- that the page gets the key;

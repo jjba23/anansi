@@ -1114,6 +1114,7 @@
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
           #:expect '(open-url open switch-buffer history-search bookmark-jump
+                              execute-extended-command
                               reload stop restart back forward visit-tree
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom switch-engine quit
@@ -1121,7 +1122,8 @@
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
-          #:expect '((url) () () () () () () () () () () (url) () () () (offset)
+          #:expect '((url) () () () () ()
+                     () () () () () () (url) () () () (offset)
                      () () (factor) (engine) () () () ())
           #:got (map command-arguments commands)
           #:name "the URL, number and engine commands take one; the rest none")
@@ -1235,13 +1237,13 @@
           #:name "and neither refusal sent the host anything"))
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation)))
-        (assert-matches #:pattern (make-regexp "no prompt to ask with")
+        (assert-matches #:pattern (make-regexp "does not provide an argument prompt")
           #:got (refusal-message (lambda () (call-interactively session 'open-url)))
-          #:name "a core with no prompt says so instead of guessing an argument")
+          #:name "a core with no argument prompt says so instead of guessing")
         (show-start-page session)
-        (assert-matches #:pattern (make-regexp "no prompt to ask with")
+        (assert-matches #:pattern (make-regexp "does not provide an argument prompt")
           #:got (refusal-message (lambda () (call-interactively session 'zoom)))
-          #:name "and zoom waits for the same prompt rather than inventing a factor")))
+          #:name "and zoom refuses by name rather than inventing a factor")))
     (test "M-x checks the answer against the kind of the question"
       (let* ((recorded (make-requests))
              (script (make-prompt-script (list "")))
@@ -3792,6 +3794,75 @@
           #:name "RET opens the URL the prompt showed")
         (assert-false (session-prompt-buffer session)
           #:name "and closes the prompt")))
+
+    (test "M-3 M-x lists every reachable command and runs a chosen one"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (prompt (call-interactively session 'execute-extended-command))
+             (rows (prompt-rows prompt)))
+        (assert-equal #:expect "Execute command"
+          #:got (prompt-title prompt)
+          #:name "M-x opens the command palette")
+        (assert-equal #:expect 10
+          #:got (prompt-limit prompt)
+          #:name "and shows the ten rows its documentation promises")
+        (assert-true (and (find (lambda (row) (equal? (prompt-row-title row) "open"))
+                                rows)
+                       #t)
+          #:name "the location command is offered")
+
+        (assert-true (and (find (lambda (row) (equal? (prompt-row-title row)
+                                                      "history-search"))
+                                rows)
+                       #t)
+          #:name "the history command is offered")
+        (assert-true (and (find (lambda (row) (equal? (prompt-row-title row)
+                                                      "bookmark-jump"))
+                                rows)
+                       #t)
+          #:name "and the bookmark command is offered")
+        (let ((open-url (find (lambda (row)
+                                (equal? (prompt-row-title row) "open-url"))
+                              rows)))
+          (assert-true (and open-url
+                         (string-contains (prompt-row-detail open-url)
+                                          "argument prompt not available yet")
+                         #t)
+            #:name "an argument command is listed and marked, not hidden"))
+        (prompt-set-input! prompt "open")
+        (assert-equal #:expect "open"
+          #:got (prompt-row-title (prompt-selected-row prompt))
+          #:name "an exact command name is selected ahead of its longer prefix")
+        (prompt-set-input! prompt "switch-buffer")
+        (assert-equal #:expect "switch-buffer"
+          #:got (prompt-row-title (prompt-selected-row prompt))
+          #:name "typing a name outside the first ten rows reaches its command")
+        (prompt-set-input! prompt "open-url")
+        (session-prompt-input! session "key" "RET")
+        (assert-true (and (session-prompt-buffer session)
+                       (string-contains (car (session-echo session))
+                                        "argument prompt")
+                       #t)
+          #:name "choosing it refuses by name and keeps the palette open")
+        (assert-true (and (string-contains (car (session-echo session)) "(url)")
+                       #t)
+          #:name "and the refusal names the argument the command needs")
+        (prompt-set-input! prompt "switch-buffer")
+        (session-prompt-input! session "key" "RET")
+        (assert-equal #:expect "Switch buffer"
+          #:got (prompt-title (session-prompt-buffer session))
+          #:name "choosing a no-argument command opens the command's own prompt")
+        (for-each
+         (lambda (name title)
+           (let ((palette (call-interactively session
+                                              'execute-extended-command)))
+             (prompt-set-input! palette name)
+             (session-prompt-input! session "key" "RET")
+             (assert-equal #:expect title
+               #:got (prompt-title (session-prompt-buffer session))
+               #:name (string-append "M-x reaches " name " through its prompt"))))
+         '("open" "switch-buffer" "history-search" "bookmark-jump")
+         '("Open URL or search" "Switch buffer" "History" "Bookmark"))))
 
     (test "M-3 a refusing row keeps the prompt open and reports in the echo"
       (let* ((conversation (make-conversation))

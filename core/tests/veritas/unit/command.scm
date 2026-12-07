@@ -261,9 +261,10 @@
                                 "open-url (url)\n\n"
                                 "Open URL in the current buffer, creating its buffer"
                                 " and view.\n\n"
-                                "Interactively it asks for URL (url).\n")
+                                "Interactively it asks for URL (url); this core does "
+                                "not provide an argument prompt yet.\n")
           #:got (describe-command registry 'open-url)
-          #:name "a command with an argument shows its signature and its question")
+          #:name "a command with an argument says what it asks for and its limit")
         (assert-equal #:expect (string-append
                                 "quit\n\n"
                                 "Ask the host to shut down.\n\n"
@@ -279,6 +280,13 @@
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message (lambda () (describe-command registry 'reload)))
           #:name "an unknown name is refused rather than described as nothing")))
+    (test "the documentation summary is the first line M-x shows"
+      (assert-equal #:expect "Open a URL."
+        #:got (command-documentation-summary "Open a URL.\n\nIt does more.")
+        #:name "a multi-line docstring is cut at its first newline")
+      (assert-equal #:expect "Open a URL."
+        #:got (command-documentation-summary "Open a URL.")
+        #:name "and a one-line docstring is unchanged"))
     (test "the docs gate names a command a user cannot discover"
       (let ((registry (make-command-registry)))
         (define-command registry 'open-url '(url)

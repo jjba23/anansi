@@ -148,12 +148,17 @@ talking, and the milestone is where it gets its number.
 - **One gate.**  =maak ci= formats, lints, documents, builds and tests — and
   fails on an undocumented command, an OS conditional outside its crate, or a
   docstring a user cannot read in one line.
+- **A command palette.**  =M-x= lists the interactive commands by name, filters
+  as you type, and runs the chosen one through the same =call-interactively= a
+  key uses; commands that need an argument are marked and refuse by name until
+  the argument prompt exists.
 - **A spec that is a living document.**  This README plus =docs/= is the design;
   when code and spec disagree, both change in the same commit.
 - **Tabs as a tree (v0).**  A tab owns a frame, a workspace owns the tab forest,
   and a =target=_blank= link opens a child tab by policy.  Switching tabs keeps
-  each tab's split and scroll; =C-x t 2=, =C-x t 0=, =C-x t o=, =C-x t O=,
-  =C-x t m=, =C-x t p= and =C-x t U= are commands with docstrings and keys.
+  each tab's split and scroll; =C-x t 0=, =C-x t o=, =C-x t O=, =C-x t p= and
+  =C-x t U= are commands with docstrings and keys.  =tab-new= and =tab-move=
+  take arguments: M-x lists and marks them until the argument prompt exists.
   Every tab is =live=, =unloaded= or =crashed=, and the strip says so.  The strip
   is a value that changes revision only when a row can have changed, and the host
   draws it from one =tab.strip= snapshot per change without deciding which tab
@@ -173,7 +178,7 @@ talking, and the milestone is where it gets its number.
   =M1-10= and =M2=.
 - History and bookmarks as s-expression *trees*, with SQLite as a rebuildable
   index (=M4=).
-- =M-x= over every command with docstrings, =C-h k=, a live REPL (=M1–M3=).
+- =C-h k= and a live REPL (=M1–M3=).
 - A background crawl and link checker that never touch your pages (=M6=).
 
 * Requirements

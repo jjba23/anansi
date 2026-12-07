@@ -111,9 +111,9 @@ data URL.
 (define (start-page)
   "Return the start page, as an SXML document.
 
-The page names the keys that work without an interactive prompt, so a person who
-opens the browser with no URL sees something they can do rather than an empty
-pane and a list of actions that refuse.  It is a value, not a
+The page names the keys that start a session, including the two that open a
+prompt, so a person who opens the browser with no URL sees something they can do
+rather than an empty pane and a list of actions that refuse.  It is a value, not a
 file: the session builds it when it shows the start buffer, so changing it needs
 no file and no new engine scheme."
   (document
@@ -122,7 +122,8 @@ no file and no new engine scheme."
      (p (@ (class "lede"))
         "A keyboard-driven browser whose policy is Guile Scheme.")
      (h2 "Keys")
-     (dl (dt (kbd "C-x C-f")) (dd "Open a URL or search")
+     (dl (dt (kbd "M-x")) (dd "Choose a command by name (argument commands are marked)")
+         (dt (kbd "C-x C-f")) (dd "Open a URL or search")
          (dt (kbd "g") " / " (kbd "F5")) (dd "Reload the page")
          (dt (kbd "C-g")) (dd "Stop the load in progress")
          (dt (kbd "C-x 2") " / " (kbd "C-x 3")) (dd "Split the pane")

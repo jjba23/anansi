@@ -115,7 +115,7 @@ the set, not the walk."
     make-session session? session-buffer session-window session-frame
     session-workspace session-open-new-tab-policy
     session-command session-dispatch call-interactively open-url open-location switch-buffer
-    history-search bookmark-jump reload stop restart back
+    history-search bookmark-jump execute-extended-command reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
     tab-unload zoom switch-engine quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the

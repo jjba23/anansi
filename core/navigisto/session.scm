@@ -36,13 +36,14 @@
 ;; event it could not send, because "this core cannot do that" is not an answer a
 ;; reader can act on.
 ;;
-;; *`#:prompt` is the third, and it is what M1-02 needed.*  A command reached from
-;; `M-x` is one whose arguments have to be *asked for*, and asking is the prompt's
-;; job (M2-01) -- so the session takes a `#:prompt` procedure exactly as it takes
-;; `#:request` and `#:close`, and `call-interactively` is the one procedure that
-;; uses it: it looks the command up by name, asks for one answer per entry of the
-;; command's interactive spec, checks each answer against its kind, and dispatches
-;; with the answers as arguments.
+;; *`#:prompt` is the third, and it is what M1-02 needed.*  A command whose
+;; arguments have to be *asked for* uses a `#:prompt` procedure exactly as it
+;; takes `#:request` and `#:close`, and `call-interactively` is the one procedure
+;; that uses it: it looks the command up by name, asks for one answer per entry
+;; of the command's interactive spec, checks each answer against its kind, and
+;; dispatches with the answers as arguments.  The native core does not supply
+;; that procedure yet, so `M-x` marks argument commands and refuses them by
+;; name; a key-bound argument command refuses with the same sentence.
 ;;
 ;; *`quit-session', not `quit'.*  The command is named `quit' -- that is what
 ;; `M-x' lists and what a key binding stores -- but the procedure is called
@@ -79,8 +80,9 @@
 ;; owns the loop over the socket, the REPL socket and timers).  The prompt *model*
 ;; is M2-01's `(navigisto prompt)'; the session owns the one open prompt and the
 ;; bridge that publishes, ticks and closes it, while M1-02's `#:prompt'
-;; capability remains how `call-interactively' asks; the native core does not
-;; wire that capability to the buffer yet, and M2-03's commands open it directly.
+;; capability remains how `call-interactively' asks when a caller supplies one;
+;; the native core does not, so argument commands refuse by name, and M2-03's
+;; commands open the buffer directly.
 ;; Nothing here is on a timer and
 ;; nothing here reads input: a command runs when somebody calls it, and
 ;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the seven tab
@@ -160,6 +162,7 @@
             switch-buffer
             history-search
             bookmark-jump
+            execute-extended-command
             reload
             stop
             restart
@@ -460,8 +463,8 @@ is reachable through `session-workspace' and the policy through
 ;; A prompt whose source is ROWS, a procedure of the query that answers the
 ;; rows for it.  Every command below uses this one path, so close, refresh and
 ;; publish cannot drift between commands.
-(define (show-command-prompt! session title source rows)
-  (let ((prompt (make-prompt #:title title)))
+(define* (show-command-prompt! session title source rows #:key (limit 10))
+  (let ((prompt (make-prompt #:title title #:limit limit)))
     (prompt-add-source! prompt source
                         (lambda (query deliver) (rows query)))
     (prompt-refresh! prompt)
@@ -723,17 +726,73 @@ M4's, and this command does not invent a second place to keep them."
    session "Bookmark" 'bookmark
    (lambda (query) (bookmark-choice-rows session))))
 
-;; The commands the core ships, in the order `M-x' lists them.  Each one is an
-;; ordinary command: a name, an argument spec, a docstring, an interactive spec
-;; and an implementation, and each is registered through the same
+;; Every command M-x can reach, as prompt rows.  A command whose interactive spec
+;; asks for arguments is listed too, because hiding it would make M-x disagree
+;; with the registry and the manual; its row says so, and choosing it refuses by
+;; name until the native core supplies an argument prompt.
+(define (command-choice-rows session query)
+  (let ((registry (session-registry session)))
+    (sort
+     (map (lambda (command)
+            (let* ((name (command-name command))
+                   (interactive (command-interactive-spec command))
+                   (arguments? (pair? interactive))
+                   (summary (command-documentation-summary
+                             (command-documentation command))))
+              (make-prompt-row
+               #:id (string-append "command-" (symbol->string name))
+               #:title (symbol->string name)
+               #:detail (if arguments?
+                          (string-append summary
+                                         " (argument prompt not available yet)")
+                          summary)
+               #:preview (command-documentation command)
+               #:action (if arguments?
+                          (lambda (row)
+                            (refuse-command
+                             'execute-extended-command
+                             (string-append
+                              "the command ~s asks for ~s, and this core does "
+                              "not provide an argument prompt yet")
+                             name interactive))
+                          (lambda (row) (call-interactively session name))))))
+          (filter (lambda (command)
+                    (and (command-interactive-spec command)
+                      (string-contains
+                       (string-downcase (symbol->string (command-name command)))
+                       (string-downcase query))))
+                  (command-registry-completions registry "")))
+     (lambda (left right)
+       (string<? (prompt-row-title left) (prompt-row-title right))))))
+
+(define (execute-extended-command session)
+  "Read a command name and run the command the registry holds.
+
+This is the @code{M-x} command.  It opens a prompt listing every command with an
+interactive spec, in alphabetical order and with the first line of each
+docstring beside its name.  It shows the prompt's first ten matches, and typing
+filters by command name, so an exact name sorts ahead of its longer prefixes and
+a command past the first ten is one prefix away.  Choosing a row runs the same
+@code{call-interactively} a key or M-x runs.  A command that takes arguments is
+listed but marked as needing an argument prompt, and choosing it refuses by name
+instead of asking for input the native core cannot collect yet."
+  (show-command-prompt!
+   session "Execute command" 'command
+   (lambda (query) (command-choice-rows session query))
+   #:limit 10))
+
+;; The commands the core ships.  Each one is an ordinary command: a name, an
+;; argument spec, a docstring, an interactive spec and an implementation, and
+;; each is registered through the same
 ;; `define-command' a mode will use, so neither the docs rule nor the
 ;; interactive rule has an exception for the core's own commands.
 ;;
 ;; `open-url' asks for a URL, `zoom' asks for a factor, and `reload', `stop',
-;; `restart' and the three layout commands ask for nothing, which is exactly what their
-;; interactive specs say; they still carry `#:interactive '()` and not the
-;; default, because the difference is whether `M-x' can reach them at all
-;; (Section 4.9, item 4).
+;; `restart' and the three layout commands ask for nothing, which is exactly what
+;; their interactive specs say; they still carry `#:interactive '()` and not the
+;; default, because the difference is whether `M-x' can offer them at all
+;; (Section 4.9, item 4).  Commands whose specs take arguments are offered too,
+;; marked and refusing by name until an argument prompt exists.
 (define (register-built-in-commands! session)
   (let ((registry (session-registry session)))
     (define-command registry 'open-url '(url)
@@ -755,6 +814,10 @@ M4's, and this command does not invent a second place to keep them."
     (define-command registry 'bookmark-jump '()
                     "Choose a bookmark and open it."
                     bookmark-jump
+                    #:interactive '())
+    (define-command registry 'execute-extended-command '()
+                    "Read a command name and run it from the registry."
+                    execute-extended-command
                     #:interactive '())
     (define-command registry 'reload '()
                     "Load the focused window's URL again, replacing the page it shows."
@@ -944,10 +1007,11 @@ The registry is a value the session owns: `M-x' reads
 `command-registry-commands' and `command-registry-completions' from it,
 `describe-command' describes what it holds, and a mode will add to it with
 `define-command'.  It holds the core's own commands -- @code{open-url},
-@code{reload}, @code{stop}, @code{restart}, @code{back}, @code{forward},
-@code{visit-tree}, @code{zoom}, @code{switch-engine}, @code{quit},
-@code{split-window-below}, @code{split-window-right} and @code{other-window} --
-and nothing else."
+@code{open}, @code{switch-buffer}, @code{history-search}, @code{bookmark-jump},
+@code{execute-extended-command}, @code{reload}, @code{stop}, @code{restart},
+@code{back}, @code{forward}, @code{visit-tree}, @code{zoom},
+@code{switch-engine}, @code{quit}, the tab commands, @code{split-window-below},
+@code{split-window-right} and @code{other-window} -- and nothing else."
   (%session-registry session))
 
 ;; ====== Dispatching by name ======
@@ -1005,9 +1069,8 @@ silently ignored its arguments would be a command whose test proves nothing.
     (unless prompt
       (refuse-command
        'call-interactively
-       (string-append "the command ~s asks for a ~a and this core has no prompt "
-                      "to ask with: pass #:prompt to make-session; the native "
-                      "core does not wire an argument prompt to the prompt buffer yet")
+       (string-append "the command ~s asks for a ~a, and this core does not "
+                      "provide an argument prompt yet")
        (command-name command)
        (argument-kind-prompt kind)))
     (let ((value (prompt name kind (argument-kind-prompt kind))))
