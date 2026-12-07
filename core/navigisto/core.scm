@@ -78,10 +78,25 @@
                                        show-error-page show-crash-page
                                        session-echo clear-session-echo!
                                        session-prompt-input!
+                                       ;; The loop polls the prompt's asynchronous
+                                       ;; deliveries on its own clock (M2-01), so the
+                                       ;; tick and the open-prompt test that picks the
+                                       ;; interval are as necessary here as the input
+                                       ;; path is.  Both were missing from this list
+                                       ;; until M2-04: reaching one raised
+                                       ;; `unbound-variable`, and the loop's own catch
+                                       ;; swallowed it, so in a running browser a slow
+                                       ;; source's rows never arrived and a session
+                                       ;; with the idle policy off could not shorten
+                                       ;; its tick.  `(veritas unit core)' now resolves
+                                       ;; each name the loop calls, so a `#:select'
+                                       ;; list cannot drift again without a red gate.
+                                       session-prompt-tick!
+                                       session-prompt-buffer
                                        session-default-idle-seconds
                                        session-idle-seconds session-idle-tick!))
   #:use-module ((navigisto tab) #:select (tab-id tab-parent))
-  #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
+  #:use-module ((navigisto keys) #:select (key-scheme key-schemes keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
                           buffer-url
@@ -125,6 +140,36 @@
 ;; session must not drift about what "unset" means.
 (define %default-idle-seconds
   (session-default-idle-seconds))
+
+;; The variable that names the key scheme this session compiles until M3-04's
+;; settings file owns it.
+;;
+;; It is one of `key-schemes` -- `emacs`, `cua` or `vi` -- and unset means
+;; `emacs`, which is the grammar the manual's tables are written in.  A scheme is
+;; a *keymap*, not a mode: it is compiled once and pushed to the host as one
+;; snapshot, and nothing about routing a key comes back to the core (invariant
+;; 2).  The core parses the name before connecting, so a typo is one sentence and
+;; no host is bothered; M3-04 replaces the variable with the documented setting,
+;; and M3-03 adds the insert/normal modes the `vi` scheme's other half needs.
+(define %keys-variable
+  "NAVIGISTO_KEYS")
+
+;; The scheme a session starts on when nothing names one.
+(define %default-key-scheme
+  'emacs)
+
+;; Read the key scheme from the environment: a scheme this build has, or
+;; `'invalid` for a name it will not guess at.
+;;
+;; The name is compared as a symbol against `key-schemes`, so `emacs`, `cua` and
+;; `vi` are the only three words that mean anything here, and a refusal can list
+;; them.  Case matters: a shell that sets `EMACS` meant something else.
+(define (key-scheme-from-environment)
+  (let ((given (getenv %keys-variable)))
+    (if given
+      (let ((name (string->symbol given)))
+        (if (memq name (key-schemes)) name 'invalid))
+      %default-key-scheme)))
 
 ;; Read the idle policy from the environment.  `#f` is the disabled policy,
 ;; `'invalid` is a word this parser will not guess at, and a non-negative integer
@@ -603,20 +648,23 @@
          #f)]
       [else #f])))
 
-;; Give the host the grammar it routes keys with.  The snapshot is the emacs scheme
-;; (the default until a settings file picks one) and it binds both `g' and `F5' to
-;; reload, so the window can dispatch the command without a per-key core request.
-(define (send-keymap connection)
+;; Give the host the grammar it routes keys with.  The snapshot is the scheme the
+;; session chose -- `emacs` unless =NAVIGISTO_KEYS= names another -- and the emacs
+;; scheme binds both `g' and `F5' to reload, so the window can dispatch the command
+;; without a per-key core request.  One snapshot, one grammar: the host replaces
+;; its router wholesale, so a prefix half-typed against another scheme has no
+;; meaning here.
+(define (send-keymap connection scheme)
   (ipc-send connection
             (cons (cons "event" %keymap-event)
-                  (keymap-snapshot (key-scheme 'emacs)))))
+                  (keymap-snapshot (key-scheme scheme)))))
 
 ;; Send the keymap, treating a host that has already gone as the clean end `serve'
 ;; would report a line later.  The write is the first thing after the handshake, so a
 ;; host that hangs up immediately meets it rather than a request.
-(define (send-keymap! connection)
+(define (send-keymap! connection scheme)
   (catch 'ipc-error
-         (lambda () (send-keymap connection))
+         (lambda () (send-keymap connection scheme))
          (lambda (key error)
            (unless (eq? (ipc-error-kind error) 'closed)
              (throw key error)))))
@@ -791,12 +839,19 @@ it returned; the launcher is what turns the number into a process status."
          (open-url (let ((given (getenv %open-url-variable)))
                      (and given (> (string-length given) 0) given)))
          (window? (equal? %window-requested (getenv %window-variable)))
-         (idle-seconds (idle-seconds-from-environment)))
+         (idle-seconds (idle-seconds-from-environment))
+         (keys (key-scheme-from-environment)))
     (cond
       [(eq? idle-seconds 'invalid)
        (stop-with
         (format #f "~a is ~s, and the tab idle policy is a whole number of seconds or off"
                 %idle-variable (getenv %idle-variable)))]
+      [(eq? keys 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and the key schemes are ~s"
+                %keys-variable
+                (getenv %keys-variable)
+                (key-schemes)))]
       [(not socket-path)
        (stop-with
         (format #f "the launcher did not set ~a, so there is no socket to connect to"
@@ -825,7 +880,7 @@ it returned; the launcher is what turns the number into a process status."
                                           (connection-session
                                            connection window?
                                            #:idle-seconds idle-seconds)))
-                                     (send-keymap! connection)
+                                     (send-keymap! connection keys)
                                      (cond
                                        [open-url
                                          (trace "opening ~a" open-url)

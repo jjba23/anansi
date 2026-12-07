@@ -97,7 +97,12 @@ Sketch only; names will change:
 - *One key table is the inventory.*  A key-spec (Scheme name, type, default,
   clamp, documentation) is the single source of defaults, validation names,
   the starter config, completion choices and the manual.  Adding a key edits
-  one place.
+  one place.  Until that table exists (M3-04) the two settings it names first are
+  environment variables the core reads before it connects: =NAVIGISTO_KEYS= (the
+  key scheme: =emacs=, the default, or =cua= or =vi=) and
+  =NAVIGISTO_TAB_UNLOAD_IDLE= (the idle unload interval, =off= to disable).  Both
+  are refused with one sentence naming the variable when the value is not one this
+  build has, which is the shape the key table will keep.
 - *Scheme validates; Rust fills defaults.*  The config module accepts the
   keys it knows, keeps unknown keys as diagnostics rather than errors,
   normalises ='dark= and ="dark"=, and returns what the file *said*.  The

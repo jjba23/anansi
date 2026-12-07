@@ -464,6 +464,21 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    routing: insert/normal/passthrough and the vi scheme.  Done when every row
    of the Section 5.4 table passes for both schemes and =C-h k= names the
    command.
+   Started early, with M2-04's find work and at the maintainer's request: the
+   three schemes exist as values, all of them are *selectable*, and =emacs= is
+   the default.  =vi= is the normal-mode half -- =h=/=l= the visit tree, =j=/=k=
+   the tab strip, =r= reload, =R= restart, =/=/=n=/=N= the page search, =:= and
+   =M-x= the command palette, =C-w= the window prefix, =Z Z= quit -- and it is a
+   keymap like the other two, compiled into the same five-field snapshot, with
+   =C-h k= describing it.  `key-schemes' names all three, `key-scheme' builds any
+   of them, and the core reads =NAVIGISTO_KEYS= before it connects (M3-04's
+   settings file replaces the variable) and refuses a name it does not have in
+   one sentence that lists them.  What is *not* here is the other half of a modal
+   grammar: the `insert` and `normal` engine modes, the `i` that enters one and
+   the `ESC` that leaves it, and host routing that switches maps by mode.  That is
+   why =vi= is not the default, and why the manual says so where it lists the
+   schemes; the milestone stays open until the modes and the Section 5.4 table
+   pass for all three.
 4. *M3-04 Config file, key table, decoder.*  =core/navigisto/config.scm=,
    =config/key-specs.scm=, the host decoder, =--check-config=,
    =--dump-default-config=, =--print-config=, includes with cycle detection.

@@ -299,6 +299,50 @@ does not supply yet, so it refuses by name until that path is wired.  The
 no-argument bindings -- the splits, =other-window=, =stop=, =restart=, =back=,
 =forward=, =visit-tree= and =quit= -- run as they do from the core.
 
+* Key schemes
+
+The browser has one grammar at a time, and it is a *value*: a keymap the core
+compiles into one snapshot and hands to the host, which routes every key against
+it without asking the core anything (invariant 2).  Three schemes ship:
+
+| Scheme | What it is | Selected with |
+|--------+------------+---------------|
+| =emacs= | the default: =C-x= prefixes, =M-x=, =C-s= for the page search | =NAVIGISTO_KEYS=emacs= or unset |
+| =cua= | the chords a common-user-access application already taught | =NAVIGISTO_KEYS=cua= |
+| =vi= | a modal grammar's normal-mode half: single letters, =:= for commands | =NAVIGISTO_KEYS=vi= |
+
+#+begin_src shell
+NAVIGISTO_KEYS=cua maak window     # or maak browse, or your own launcher
+#+end_src
+
+=emacs= is the default because the tables in this manual are written in it, and
+because a scheme is a promise: a person who never sets anything should get the
+keys the documentation describes.  The environment variable is what chooses until
+the settings file owns the setting (M3-04); a name this build does not have stops
+the core before it connects, with one sentence that lists the three.
+
+The three bind the commands the core actually has, and nothing else.  The emacs
+scheme is in the [[*Navigation][Navigation]] and [[*Finding text in a page][find]]
+tables above; =cua= puts =C-o= on open, =F5= on reload, =C-f= / =F3= / =S-F3= on
+the find bar, =M-LEFT= and =M-RIGHT= on the visit tree and =C-q= on quit; =vi=
+gives =h= and =l= to the visit tree, =j= and =k= to the tab strip, =r= to reload,
+=R= to restart, =/= / =n= / =N= to the page search, =:= and =M-x= to the command
+palette, =C-w s= / =C-w v= / =C-w o= to the panes and =Z Z= to quit.
+
+=vi='s letters are the point and also its cost: =h=, =j=, =k=, =l=, =n=, =N=, =r=,
+=R= and =:= belong to the browser in that scheme, so a page receives them only in
+insert mode -- and insert mode, the =i= that enters it and the =ESC= that leaves
+it, is M3-03's.  Until then =vi= is a normal-mode map without a way out of normal
+mode: it is supported, selectable and compiled, it is not the default, and a key
+it does not bind still goes to the page.  That is the honest state of it, and
+=M-x= is one of the chords bound there so a person can always ask what a letter
+does.
+
+=C-h k= answers for whichever scheme a session compiled, because it reads the same
+keymap: it says whether a sequence is a command, a prefix, a passthrough or
+unbound.  The passthrough chord (=C-z= in the emacs and cua schemes) is the one
+chord a page keeps whatever the grammar says.
+
 * Finding text in a page
 
 | Key (emacs) | Key (cua) | Command | What it does |

@@ -41,15 +41,23 @@
 ;; which makes "press a prefix" and "run a command" two different states, exactly
 ;; as Section 5.4's table describes them.
 ;;
-;; *The schemes are the two the milestone names.*  `emacs' and `cua` are ordinary
-;; keymaps built by `define-key', not special cases: a scheme is what a user's
-;; `key-scheme` setting picks, and a mode adds to it with the same `define-key` a
-;; user would (Section 4.2: "modes compose in priority order").  The bindings are
-;; the commands the core actually has -- `open-url`, `reload`, `stop`, `restart`,
-;; `back`, `forward`, `visit-tree`, `zoom`, the five page-search commands, `quit`,
-;; the two splits and `other-window` -- because a keymap that bound a command nobody
-;; had defined would be a snapshot the host could route to a name the core would
-;; refuse.
+;; *The three schemes, and which one is the default.*  `emacs`, `cua` and `vi`
+;; are ordinary keymaps built by `define-key', not special cases: a scheme is
+;; what a user's `key-scheme` setting picks (the session reads =NAVIGISTO_KEYS=
+;; until a settings file owns it, M3-04), and a mode adds to it with the same
+;; `define-key` a user would (Section 4.2: "modes compose in priority order").
+;; `emacs` is the default because it is this tree's own grammar -- the chords
+;; `C-x C-f`, `C-x C-c` and `M-x` are what the manual's tables are written in --
+;; and because a scheme is a promise: a person who never opens a settings file
+;; should get the keys the documentation describes.  `cua` is the same commands
+;; spelled the way a common-user-access application spells them, and `vi` is a
+;; *modal* grammar's normal-mode half, whose insert mode is M3-03's: it is
+;; supported, selectable and compiled, and it is not the default until a page can
+;; be typed into under it.  The bindings are the commands the core actually has
+;; -- `open-url`, `reload`, `stop`, `restart`, `back`, `forward`, `visit-tree`,
+;; `zoom`, the five page-search commands, `quit`, the two splits and
+;; `other-window` -- because a keymap that bound a command nobody had defined
+;; would be a snapshot the host could route to a name the core would refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).
@@ -530,12 +538,67 @@ prefix of `F3': a chord either is a sequence of its own or it is not."
     (define-passthrough keymap "C-z")
     keymap))
 
+(define (vi-scheme)
+  "Return the vi key scheme, as a fresh keymap.
+
+Vim's grammar is *modal*: a letter is a command in normal mode and text in insert
+mode, and the two are different keymaps with a mode between them.  This is the
+normal-mode half of it, compiled like every other scheme -- the whole map travels
+to the host in one snapshot and no key asks the core which mode it is in
+(invariant 2) -- and its bindings are the browser commands that exist: `h' and
+`l' walk the visit tree, `j' and `k' move between tabs, `r' reloads and `R'
+restarts, `C-g' stops a load, `/', `n' and `N' are the page search, `:' is the
+command palette, `C-w' is the window prefix (`C-w s' splits below, `C-w v' splits
+to the right, `C-w o' moves focus) and `Z Z' quits.
+
+The letters are the point, and so is what they cost: in this scheme `h', `j',
+`k', `l', `n', `N', `r', `R' and `:' belong to the browser, so a page receives
+them only when the browser is in insert mode -- and insert mode, the `i' that
+enters it and the `ESC' that leaves it, is M3-03's.  Until then this scheme is a
+normal-mode map without a way out of normal mode, which is why it is not the
+default and why the manual says so in the same breath.  A key that is not bound
+here still goes to the page (Section 5.4's unbound row), so a page is not
+unreachable, only narrowed.
+
+The find options keep the `M-c' and `M-r' chords every scheme uses: an option is
+a property of the search and not of the scheme, and vim has no chord for it that
+would not become a prefix of something else.  `M-x' stays bound too, because a
+command palette is how a person finds out what the letters do.
+
+The map is fresh on every call, as the other two schemes' maps are."
+  (let ((keymap (make-keymap 'vi)))
+    (define-key keymap "h" 'back)
+    (define-key keymap "l" 'forward)
+    (define-key keymap "j" 'tab-next)
+    (define-key keymap "k" 'tab-previous)
+    (define-key keymap "r" 'reload)
+    (define-key keymap "R" 'restart)
+    (define-key keymap "C-g" 'stop)
+    (define-key keymap "/" 'find-in-page)
+    (define-key keymap "n" 'find-next)
+    (define-key keymap "N" 'find-previous)
+    (define-key keymap "M-c" 'find-toggle-case)
+    (define-key keymap "M-r" 'find-toggle-regex)
+    (define-key keymap ":" 'execute-extended-command)
+    (define-key keymap "M-x" 'execute-extended-command)
+    (define-key keymap "C-w s" 'split-window-below)
+    (define-key keymap "C-w v" 'split-window-right)
+    (define-key keymap "C-w o" 'other-window)
+    (define-key keymap "Z Z" 'quit)
+    keymap))
+
 (define (key-schemes)
   "Return the names of the key schemes a session can be started with.
 
-They are @code{emacs} and @code{cua}; `key-scheme` turns either name into the
-keymap, and a settings file names one of these (Section 4.4)."
-  '(emacs cua))
+They are @code{emacs} (the default), @code{cua} and @code{vi}; `key-scheme'
+turns any of the three names into the keymap, and the session's scheme is chosen
+by the @code{NAVIGISTO_KEYS} setting until a settings file owns it (Section 4.4,
+M3-04).
+
+The order is the order a report prints them and the order a refusal lists them,
+and @code{emacs} is first because it is the default: a scheme list that did not
+say which one a session starts on would leave a reader to guess."
+  '(emacs cua vi))
 
 (define (key-scheme name)
   "Return the key scheme called @var{name}, as a fresh keymap.
@@ -545,6 +608,7 @@ mode or a user that binds a key into it cannot reach the next session's copy."
   (case name
     [(emacs) (emacs-scheme)]
     [(cua) (cua-scheme)]
+    [(vi) (vi-scheme)]
     [else (refuse 'key-scheme
                   "~s is not a key scheme; the schemes are ~s"
                   name

@@ -123,7 +123,9 @@ No tag promises anything yet.
   Chromium's own find through the adapter, or a content script the host runs in
   the page for a regular expression or an engine without native find -- and a
   search nobody can do is a named =capability-missing= refusal (=M2-04=);
-- the *command registry*, the *key grammar*, the *window/buffer records* and the
+- the *command registry*, the *key grammar* (three schemes -- emacs, cua and vi --
+  each one compiled snapshot the host routes without asking the core), the
+  *window/buffer records* and the
   *event vocabulary* with unit tests at every layer.
 
 **What does not exist yet:** there are no modes, no bookmark tree and no
@@ -152,6 +154,11 @@ talking, and the milestone is where it gets its number.
   in a separate, restartable process.
 - **No Lisp in the fast path.**  Pointer, wheel, text, IME and unbound keys go
   straight to the engine; the compiled keymap lives in Rust.
+- **Three key schemes, one compiled snapshot.**  =emacs= is the default; =cua=
+  and =vi= are the same commands spelled the way those users expect, chosen with
+  =NAVIGISTO_KEYS= until the settings file owns it.  The core compiles one map
+  and the host routes every key against it, so a scheme never puts Scheme on the
+  input path.
 - **Capabilities, not guesses.**  Every engine and platform feature is reported
   as =yes=, =negotiated= or =no= *with a reason*, and the tests assert the
   absence, not just the presence.
@@ -369,6 +376,7 @@ launcher for its children unless you override it:
 | =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
 | =NAVIGISTO_WINDOW= | =1= opens the browser window; the session then waits for it to close | unset: no window |
 | =NAVIGISTO_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it (=off= disables) | =1800= |
+| =NAVIGISTO_KEYS= | the key scheme the core compiles and the host routes: =emacs=, =cua= or =vi= | =emacs= |
 
 Browser *policy* becomes a Scheme file at M3-04: one key table that is the
 inventory of every setting, its default, its validation and its documentation.

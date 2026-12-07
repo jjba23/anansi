@@ -179,10 +179,13 @@
           #:name "a chord a command already runs is refused: one key, one owner")))
     (test "the two schemes bind the commands the core has"
       (let ((emacs (key-scheme 'emacs))
-            (cua (key-scheme 'cua)))
-        (assert-equal #:expect '(emacs cua)
+            (cua (key-scheme 'cua))
+            (vi (key-scheme 'vi)))
+        (assert-equal #:expect '(emacs cua vi)
           #:got (key-schemes)
-          #:name "the schemes are the two the milestone names")
+          #:name
+          (string-append "the schemes are the three the milestone names, with "
+                         "the default first"))
         (assert-equal #:expect '(("C-g" . stop)
                                  ("C-r" . find-previous)
                                  ("C-s" . find-in-page)
@@ -239,9 +242,36 @@
         (assert-equal #:expect #f
           #:got (member "C-w" (keymap-passthrough (key-scheme 'emacs)))
           #:name "and a scheme is fresh on every call")
+        (assert-equal #:expect '(("/" . find-in-page)
+                                 (":" . execute-extended-command)
+                                 ("C-g" . stop)
+                                 ("C-w o" . other-window)
+                                 ("C-w s" . split-window-below)
+                                 ("C-w v" . split-window-right)
+                                 ("M-c" . find-toggle-case)
+                                 ("M-r" . find-toggle-regex)
+                                 ("M-x" . execute-extended-command)
+                                 ("N" . find-previous)
+                                 ("R" . restart)
+                                 ("Z Z" . quit)
+                                 ("h" . back)
+                                 ("j" . tab-next)
+                                 ("k" . tab-previous)
+                                 ("l" . forward)
+                                 ("n" . find-next)
+                                 ("r" . reload))
+          #:got (keymap-bindings vi)
+          #:name
+          (string-append "the vi scheme binds the browser's letters and keeps the "
+                         "find options where every scheme keeps them"))
+        (assert-equal #:expect '("C-w" "Z")
+          #:got (keymap-prefixes vi)
+          #:name
+          (string-append "its two prefixes are the window grammar and the quit "
+                         "sequence, and neither is a command"))
         (assert-matches #:pattern (make-regexp "not a key scheme")
           #:got (refusal-message (lambda () (key-scheme 'vim)))
-          #:name "a scheme nobody defines is refused by name, listing the two")))
+          #:name "a scheme nobody defines is refused by name, listing the three")))
     (test "the page search is bound, and C-h k names each command"
       (let ((emacs (key-scheme 'emacs))
             (cua (key-scheme 'cua)))
@@ -325,6 +355,37 @@
         (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
           #:got (describe-key registry emacs "C-s")
           #:name "and says the find command asks nothing, which is how M-x reaches it")))
+
+    (test "C-h k describes a vi key in the vi map, and a prefix lists its grammar"
+      (let* ((registry (make-command-registry))
+             (vi (key-scheme 'vi)))
+        (define-command registry 'find-in-page '()
+                        "Search the focused page for text."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'quit '()
+                        "Ask the host to shut down."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (let ((search (describe-key registry vi "/"))
+              (quit-key (describe-key registry vi "Z Z"))
+              (window-prefix (describe-key registry vi "C-w")))
+          (assert-true (and (string-contains search "/ runs find-in-page.") #t)
+            #:name "a letter names the command it runs in this scheme")
+          (assert-true (and (string-contains quit-key "Z Z runs quit.") #t)
+            #:name "and a two-chord sequence names the command at its end")
+          (assert-true (and (string-contains window-prefix "C-w is a prefix") #t)
+            #:name "the window grammar is described as a prefix")
+          (assert-true (and (string-contains window-prefix "C-w s runs split-window-below")
+                         #t)
+            #:name "and the prefix lists the bindings under it")
+          (assert-true (and (string-contains (describe-key registry vi "q")
+                                             "is not bound in the vi keymap")
+                         #t)
+            #:name
+            (string-append "an unbound letter is reported as going to the page, "
+                           "which is what makes insert mode unnecessary for "
+                           "those keys")))))
 
     (test "describe-key says what a key does, in its four ways"
       (let* ((registry (make-command-registry))

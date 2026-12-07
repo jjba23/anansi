@@ -152,11 +152,47 @@ plan towards =1.0.0=.
   `tests/m2_04.rs`; 16 engine-double tests; the conformance check "a find reports
   the page's match count, and a scroll keeps it" (which the scripted double and
   real Chromium both pass); and the CEF probe's find checks.
+- Fixed on the way: the core's `#:select` list was missing `session-prompt-tick!`
+  and `session-prompt-buffer`, so since M2-01 the event loop raised
+  `unbound-variable` on every prompt poll -- swallowed by the loop's own catch, so
+  a slow source's rows never arrived in a running browser, and with
+  `NAVIGISTO_TAB_UNLOAD_IDLE=off` the same missing name ended the session.  Both
+  names are imported again, and a real-socket spec now runs a windowed session
+  with the idle policy off and a prompt open and asserts that it ends cleanly with
+  no swallowed poll.
 - Known limits: the count is printed in the core's echo area, which a windowless
   session shows and the window's chrome draws when M3-06's chrome-row message
   lands; and Chromium settles a fresh search's count with no match active and
   reports the ordinal on the next pass, so the contract promises that an ordinal
   names a match the page has rather than that a fresh search is on match one.
+
+** Key schemes: emacs, cua and vi (M3-03, started early)
+
+- `(navigisto keys)` now has three schemes, all built by the same `define-key`:
+  `emacs` (the default: `C-x` prefixes, `M-x`, `C-s` for the page search), `cua`
+  (the common-user-access chords) and `vi` (a modal grammar's normal-mode half).
+  `key-schemes` lists them in that order and `key-scheme` builds any of the three.
+- The scheme is *selected*, not assumed: the core reads `NAVIGISTO_KEYS` before it
+  connects and compiles the scheme it names, and an unknown name stops the core
+  before it does, in one sentence that names the variable and lists the schemes.
+  M3-04's settings file replaces the variable; nothing else about the snapshot
+  changes, because a scheme is one keymap and one compiled snapshot either way.
+- `vi` binds the letters a vim user reaches for where the browser has the command:
+  `h`/`l` the visit tree, `j`/`k` the tab strip, `r` reload, `R` restart, `C-g`
+  stop, `/`, `n` and `N` the page search, `:` and `M-x` the command palette,
+  `C-w s`/`C-w v`/`C-w o` the panes and `Z Z` quit.  The find options keep the
+  `M-c`/`M-r` chords every scheme uses, because an option is a property of a
+  search and not of a grammar.
+- The modal half is not here: the `insert` and `normal` engine modes, the `i` that
+  enters insert and the `ESC` that leaves it, and host routing that switches maps
+  by mode are M3-03's remaining work.  `vi` is therefore not the default, its
+  documented limit is that the browser owns `h`, `j`, `k`, `l`, `n`, `N`, `r`, `R`
+  and `:` until insert mode lands, and an unbound key still goes to the page.
+- Specs: the three schemes' exact bindings and prefixes, a refused scheme name
+  that lists the three, `C-h k` over a vi key and over the `C-w` prefix, and two
+  real-socket sessions -- one with `NAVIGISTO_KEYS=vi`, one with `cua` -- proving
+  the host routes with the scheme the core compiled, and one proving an unknown
+  name stops the core before it connects.
 
 ** Tabs and unloading (M1-09 to M1-10)
 

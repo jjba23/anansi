@@ -51,6 +51,12 @@
 (define %idle-variable
   "NAVIGISTO_TAB_UNLOAD_IDLE")
 
+;; The name that carries the key scheme until M3-04's settings file owns it.  It is
+;; a literal here for the same reason the other two are: the name is the contract a
+;; user's shell and the manual both spell.
+(define %keys-variable
+  "NAVIGISTO_KEYS")
+
 ;; The last view a core's idle tick suspended, as the fixture host saw it.
 (define %idle-suspend-seen #f)
 
@@ -145,6 +151,36 @@
        (setenv %idle-variable value)
        (thunk))
      (lambda () (set-unless-false %idle-variable before)))))
+
+;; Call THUNK with the key scheme set to VALUE, and put the environment back.
+(define (with-keys value thunk)
+  (let ((before (getenv %keys-variable)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (setenv %keys-variable value)
+       (thunk))
+     (lambda () (set-unless-false %keys-variable before)))))
+
+;; Run the keyboard fixture once with the key scheme SCHEME, and record the
+;; snapshot the core pushed in `%keymap'.  It is a helper and not a nested
+;; definition because a `test' body is one expression: veritas wraps what it is
+;; given, and a `define' in the middle of it is a syntax error rather than a scoping
+;; decision.
+(define (run-with-a-key-scheme scheme)
+  (set! %keymap #f)
+  (call-with-host host-with-a-keyboard
+                  (lambda (path)
+                    (run-on path
+                            (with-environment
+                             path
+                             %token
+                             (lambda ()
+                               (with-open-url
+                                (lambda ()
+                                  (with-keys scheme
+                                             (lambda ()
+                                               (with-window run-main)))))))))))
 
 (define (with-window thunk)
   (let ((before (getenv %window-variable)))
@@ -1293,6 +1329,51 @@
           #:name "the core reports the reload command it was given")
         (assert-true (and (string-contains out "command quit") #t)
           #:name "the core reports the quit command it was given")))
+    (test "the session's key scheme is chosen by NAVIGISTO_KEYS"
+      ;; The schemes are values, but a value nobody can select is not a feature: the
+      ;; core reads =NAVIGISTO_KEYS= before it connects and compiles the scheme it
+      ;; names, so `cua' and `vi' are reachable from a shell today and from the
+      ;; settings file M3-04 will add.  The host fixture routes its commands as
+      ;; command events rather than through the snapshot, so the session ends the
+      ;; same way whatever grammar it was given.
+      (let* ((vi-run (run-with-a-key-scheme "vi"))
+             (vi-bindings (and %keymap (assoc-ref %keymap "bindings")))
+             (cua-run (run-with-a-key-scheme "cua"))
+             (cua-bindings (and %keymap (assoc-ref %keymap "bindings"))))
+        (assert-equal #:expect 0
+          #:got (assoc-ref vi-run "code")
+          #:name "a vi session runs to its clean end")
+        (assert-equal #:expect "tab-next"
+          #:got (and vi-bindings (assoc-ref vi-bindings "j"))
+          #:name "and the host routes with the vi map, where j moves between tabs")
+        (assert-equal #:expect #f
+          #:got (and vi-bindings (assoc-ref vi-bindings "C-x C-f"))
+          #:name "the emacs prefix is not in it: one scheme is one grammar")
+        (assert-equal #:expect 0
+          #:got (assoc-ref cua-run "code")
+          #:name "a cua session runs to its clean end too")
+        (assert-equal #:expect "find-in-page"
+          #:got (and cua-bindings (assoc-ref cua-bindings "C-f"))
+          #:name "and its snapshot is the cua scheme's, not the emacs one's")
+        (assert-equal #:expect #f
+          #:got (and cua-bindings (assoc-ref cua-bindings "C-x C-f"))
+          #:name "which has no emacs prefix either")))
+
+    (test "an unknown key scheme stops the core before it connects"
+      (let* ((run (with-environment
+                   (fresh-socket-path)
+                   %token
+                   (lambda () (with-keys "vim" run-main))))
+             (code (assoc-ref run "code"))
+             (sentence (report-of run)))
+        (assert-equal #:expect 1
+          #:got code
+          #:name "a scheme nobody has is a non-zero exit")
+        (assert-true (and (string-contains sentence %keys-variable) #t)
+          #:name "the sentence names the variable to fix")
+        (assert-true (and (string-contains sentence "emacs cua vi") #t)
+          #:name "and lists the schemes this build has, so a typo is one line")))
+
     (test "prompt.input refreshes the prompt and RET opens the row over the socket"
       ;; The wire path M2-03 adds: the host routes `C-x C-f` as a command, types
       ;; through `prompt.input`, and the core publishes the refreshed snapshot and
@@ -1324,6 +1405,47 @@
           #:name "the routed command opened the prompt in the core")
         (assert-true (and (string-contains out "command quit") #t)
           #:name "and the fixture's quit ended the same session")))
+
+    (test "an open prompt keeps the loop ticking with the idle policy off"
+      ;; M2-01's promise is that the event loop polls a prompt's asynchronous
+      ;; deliveries, and M2-04 found that the loop could not: the two session
+      ;; procedures it reaches -- the tick itself, and the open-prompt test that
+      ;; picks the interval -- were missing from this program's `#:select' list.
+      ;; With the idle policy on, the interval is the idle one and the prompt
+      ;; branch is never evaluated, so the tick failed silently under a catch and
+      ;; a slow source's rows never arrived; with the policy off the same missing
+      ;; name killed the session instead.  Both halves are asserted here, on a
+      ;; real socket: the session survives, and nothing was swallowed as a
+      ;; failure.
+      (set! %prompt-snapshots '())
+      (set! %prompt-navigations '())
+      (let* ((run (call-with-host host-with-a-prompt
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-idle "off"
+                                                          (lambda ()
+                                                            (with-open-url
+                                                             (lambda ()
+                                                               (with-window
+                                                                run-main)))))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout"))
+             (err (assoc-ref run "stderr")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name
+          "a session with the idle policy off and a prompt open ends cleanly")
+        (assert-true (and (pair? %prompt-snapshots) #t)
+          #:name
+          "and the prompt stayed open long enough for the loop to poll it")
+        (assert-false (and (string-contains out "prompt tick failed") #t)
+          #:name "no poll of the prompt was swallowed as a failure")
+        (assert-false (and err (string-contains err "Unbound variable") #t)
+          #:name "and no name the loop calls was unbound")))
 
     (test "a renderer crash shows the crash page, and R navigates back to the address"
       ;; M1-07's *done when*, over the real protocol: the host reports a crash the
