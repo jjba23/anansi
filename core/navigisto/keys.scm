@@ -442,7 +442,10 @@ want, and it refuses by name a buffer that has not crashed.  M1-08 adds the visi
 tree's keys: `H' goes back to the visit before this page, `L' goes forward to the
 newest visit from it, and `C-x h' renders the tree in the chrome -- the two
 walkers without a prefix, and the tree under `C-x' beside the layout's splits,
-so a browser's history sits next to its windows.  `C-g' stops the load in progress,
+so a browser's history sits next to its windows.  M1-09 adds the tab tree under
+`C-x t', spelled as Emacs' `tab-bar' spells it: `C-x t 2' opens a tab, `C-x t 0'
+closes one, `C-x t o' and `C-x t O' walk the strip, `C-x t m' moves the active
+tab and `C-x t p' pins it.  `C-g' stops the load in progress,
 the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
 is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
 spelled as Emacs spells text scale; it asks for the factor through the prompt,
@@ -463,6 +466,12 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "H" 'back)
     (define-key keymap "L" 'forward)
     (define-key keymap "C-x h" 'visit-tree)
+    (define-key keymap "C-x t 2" 'tab-new)
+    (define-key keymap "C-x t 0" 'tab-close)
+    (define-key keymap "C-x t o" 'tab-next)
+    (define-key keymap "C-x t O" 'tab-previous)
+    (define-key keymap "C-x t m" 'tab-move)
+    (define-key keymap "C-x t p" 'tab-pin)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
     (define-passthrough keymap "C-z")

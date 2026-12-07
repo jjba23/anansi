@@ -48,7 +48,7 @@
 //!
 //! ```text
 //! navigisto-host: listening on /run/user/1000/navigisto/navigisto.sock
-//! navigisto-host: core connected (navigisto-core 0.2.0)
+//! navigisto-host: core connected (navigisto-core 0.2.1)
 //! ```
 //!
 //! They exist because the launcher and the integration tests observe the
@@ -423,8 +423,16 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         EventName::ViewLoadChanged
         | EventName::Command
         | EventName::ViewShow
+        | EventName::ViewHide
         | EventName::ViewFocus
-        | EventName::KeymapChanged => None,
+        | EventName::KeymapChanged
+        | EventName::TabStrip => None,
+        // A page may ask for two tabs faster than the core reads them, so a
+        // request is its own entry: replacing the first with the second would
+        // silently drop a tab the person clicked.  `view.hide` is the core's to
+        // send and never reaches this outbox, but the name is still in the
+        // schema's list and the match is exhaustive.
+        EventName::ViewNewTabRequest => None,
     }
 }
 
@@ -657,7 +665,7 @@ mod tests {
                 .send(&Message::Hello {
                     protocol: PROTOCOL_VERSION,
                     name: "navigisto-core-test".to_owned(),
-                    version: "0.2.0".to_owned(),
+                    version: "0.2.1".to_owned(),
                     token: endpoint.token().to_owned(),
                 })
                 .await
@@ -790,7 +798,7 @@ mod tests {
         };
         let core = async {
             let connection =
-                connect_as(&endpoint, "navigisto-core-test", "0.2.0", HANDSHAKE_TIMEOUT)
+                connect_as(&endpoint, "navigisto-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
                     .await
                     .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
@@ -929,7 +937,7 @@ mod tests {
         };
         let core = async {
             let connection =
-                connect_as(&endpoint, "navigisto-core-test", "0.2.0", HANDSHAKE_TIMEOUT)
+                connect_as(&endpoint, "navigisto-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
                     .await
                     .expect("the host must complete the handshake");
             let mut client = Client::new(connection);

@@ -86,9 +86,11 @@ runs the real Chromium adapter when =NAVIGISTO_CEF= names a distribution, and
 =maak browse= visits a page in it (=NAVIGISTO_URL=, default
 Hacker News) from the tree's own shell --
 =guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell
-with the same tools; =maak bench= writes artifacts; =maak release= runs the ritual from
-=hittir=: version source, version copies, changelog, gate, tag, push, forge
-release; =maak siblings= prints the pinned =lenkesamler= and =araneola= tags
+with the same tools; =maak bench= writes artifacts; =maak release= (M8-05, not
+built yet) will run the ritual from =hittir=: version source, version copies,
+changelog, gate, tag, push, forge release; until then a snapshot release is cut
+by hand and the tag says what it is.  =maak siblings= prints the pinned
+=lenkesamler= and =araneola= tags
 and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
 Tests: =veritas= for Scheme, =cargo test= for Rust, Guile config tests in a
 single-threaded harness, the upstream sibling tests where we depend on a

@@ -1,4 +1,4 @@
-{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}
+{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}
 {"hello-ack":{"protocol":1}}
 {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 {"id":41,"ok":true,"value":{"view":"v7"}}

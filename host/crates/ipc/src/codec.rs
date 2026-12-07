@@ -163,6 +163,12 @@ pub enum EventName {
     ViewFocus,
     /// `keymap.changed`: the core compiled a keymap for the host to route with.
     KeymapChanged,
+    /// `view.new-tab-request`: the engine asked for a new tab.
+    ViewNewTabRequest,
+    /// `view.hide`: the core took a view out of the window without destroying it.
+    ViewHide,
+    /// `tab.strip`: the core's horizontal tab strip, in its current order.
+    TabStrip,
 }
 
 /// Which way an event travels.
@@ -209,7 +215,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -218,6 +224,9 @@ impl EventName {
         Self::ViewShow,
         Self::ViewFocus,
         Self::KeymapChanged,
+        Self::ViewNewTabRequest,
+        Self::ViewHide,
+        Self::TabStrip,
     ];
 
     /// The event's name on the wire, exactly as the schema spells it.
@@ -232,6 +241,9 @@ impl EventName {
             Self::ViewShow => "view.show",
             Self::ViewFocus => "view.focus",
             Self::KeymapChanged => "keymap.changed",
+            Self::ViewNewTabRequest => "view.new-tab-request",
+            Self::ViewHide => "view.hide",
+            Self::TabStrip => "tab.strip",
         }
     }
 
@@ -243,8 +255,13 @@ impl EventName {
             | Self::ViewTitleChanged
             | Self::ViewUrlChanged
             | Self::ViewCrashed
-            | Self::Command => EventDirection::HostToCore,
-            Self::ViewShow | Self::ViewFocus | Self::KeymapChanged => EventDirection::CoreToHost,
+            | Self::Command
+            | Self::ViewNewTabRequest => EventDirection::HostToCore,
+            Self::ViewShow
+            | Self::ViewFocus
+            | Self::KeymapChanged
+            | Self::ViewHide
+            | Self::TabStrip => EventDirection::CoreToHost,
         }
     }
 
@@ -360,6 +377,12 @@ impl ErrorBody {
             reason: Some(reason.into()),
             ..self
         }
+    }
+
+    /// The closed kind a caller switches on.
+    #[must_use]
+    pub const fn kind(&self) -> ErrorKind {
+        self.kind
     }
 }
 

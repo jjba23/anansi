@@ -118,7 +118,10 @@
         "command",
         "view.show",
         "view.focus",
-        "keymap.changed"
+        "keymap.changed",
+        "view.new-tab-request",
+        "view.hide",
+        "tab.strip"
       ]
     },
     "hello": {
@@ -139,7 +142,7 @@
             "version": {
               "type": "string",
               "minLength": 1,
-              "description": "The sender's own program version, for example \"0.2.0\". It is reported by --doctor and by *Messages*; it is not the protocol version and is never compared against one."
+              "description": "The sender's own program version, for example \"0.2.1\". It is reported by --doctor and by *Messages*; it is not the protocol version and is never compared against one."
             },
             "token": { "$ref": "#/$defs/handshakeToken" }
           }
@@ -264,13 +267,16 @@
         { "$ref": "#/$defs/events/command" },
         { "$ref": "#/$defs/events/view.show" },
         { "$ref": "#/$defs/events/view.focus" },
-        { "$ref": "#/$defs/events/keymap.changed" }
+        { "$ref": "#/$defs/events/keymap.changed" },
+        { "$ref": "#/$defs/events/view.new-tab-request" },
+        { "$ref": "#/$defs/events/view.hide" },
+        { "$ref": "#/$defs/events/tab.strip" }
       ]
     },
     "methods": {
       "description": "The method table: every method a request may name, keyed by its name in request.method, with the schema of its params and the schema of its result. This table is the protocol, not a copy of it: the request envelope validates params against it, both processes read it to know what a call means, and a test asserts that its keys are exactly navigisto_ipc::METHODS. A name that is not a key here is an unknown-method error.",
       "view.create": {
-        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The host chooses the presentation backend (native, texture or frame, README.org, Section 3.3) and must attach the engine named here or answer capability-missing naming the engine it cannot serve: it does not substitute one adapter for another. The engine it can serve is the one it named in hello-ack. The answer carries the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
+        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The view is attached hidden: a tab that is not active yet, or that will stay in the background, must not paint over the page a person is reading. The core makes a view visible with view.show, whose rectangle is both its placement and its appearance. The host chooses the presentation backend (native, texture or frame, README.org, Section 3.3) and must attach the engine named here or answer capability-missing naming the engine it cannot serve: it does not substitute one adapter for another. The engine it can serve is the one it named in hello-ack. The answer carries the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
         "params": {
           "type": "object",
           "required": ["buffer", "engine"],
@@ -524,7 +530,7 @@
         }
       },
       "view.show": {
-        "description": "Tell the host where one view sits in its window: the core has laid out a frame and this is one leaf of it (README.org, Section 4.2, M1-01). Sent by the core, applied by the host to whichever display backend it chose; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
+        "description": "Tell the host where one view sits in its window, and make it visible: the core has laid out a frame and this is one leaf of it (README.org, Section 4.2, M1-01). A view created by view.create is attached hidden, so the first view.show for it is also the event that puts it in the window; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Sent by the core, applied by the host to whichever display backend it chose. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -582,6 +588,64 @@
           "focused": {
             "type": "boolean",
             "description": "Whether this view is the focused one. Both the newly focused view and the one that lost focus are told, so a host never has to infer which view gave focus up."
+          }
+        }
+      },
+      "view.new-tab-request": {
+        "description": "The engine asked for a new tab: a link with target=_blank, a popup, or a page that called window.open. Reliable, not coalescible: each request is a page the user asked to see, and dropping one would silently lose it. The host reports the view that made the request, the URL, and whether the engine wanted the tab in front; the core decides where it lands with open-new-tab-policy (README.org, Section 4.6; M1-09).",
+        "direction": "host-to-core",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "view", "url", "disposition"],
+        "properties": {
+          "event": { "const": "view.new-tab-request" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "url": { "$ref": "#/$defs/url" },
+          "disposition": {
+            "type": "string",
+            "enum": ["foreground", "background"],
+            "description": "Whether the engine asked for the tab in front of the page that made the request (foreground) or behind it (background). The core's policy decides the tab's parent; the disposition decides whether it is activated."
+          }
+        }
+      },
+      "view.hide": {
+        "description": "Take one view out of the window without destroying it. The core owns which tab is current, so switching tabs hides every view of the tab being left and shows the new tab's views; the engine, its page and its scroll position stay alive and are shown again by a later view.show. Coalescible: only the newest visibility of a view matters, so an undelivered hide may be dropped when a show follows it (README.org, Section 4.6; M1-09).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "view"],
+        "properties": {
+          "event": { "const": "view.hide" },
+          "view": { "$ref": "#/$defs/viewId" }
+        }
+      },
+      "tab.strip": {
+        "description": "The horizontal strip as the core's workspace currently draws it. The core owns tab order, which tab is active, pinning and depth; the host draws the rows in a chrome bar and never decides which one is current. Sent only when a rendered row differs from the last snapshot the core sent (a tab added, closed, activated, moved or pinned, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.org, Section 4.6; M1-09).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "revision", "tabs"],
+        "properties": {
+          "event": { "const": "tab.strip" },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The workspace strip revision this snapshot belongs to. It moves on every tab operation and every row change, and never on a read or on activating the already-active tab; equal revisions name the same strip."
+          },
+          "tabs": {
+            "type": "array",
+            "description": "The rows in strip order: pinned roots first, then each root followed by its children, depth giving the nesting the host can indent.",
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "active", "pinned", "depth"],
+              "properties": {
+                "id": { "type": "integer", "minimum": 1 },
+                "title": { "type": "string" },
+                "active": { "type": "boolean" },
+                "pinned": { "type": "boolean" },
+                "depth": { "type": "integer", "minimum": 0 }
+              }
+            }
           }
         }
       }

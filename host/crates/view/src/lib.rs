@@ -86,8 +86,8 @@ pub mod input;
 pub use backend::{Attachment, Attachments, BackendError, ViewBackend};
 pub use capabilities::{BackendCapabilities, Capability, Support};
 pub use engine::{
-    EVENT_NAMES, Engine, EngineCapabilities, EngineCapability, EngineError, LoadState, ViewEvent,
-    device_size,
+    EVENT_NAMES, Engine, EngineCapabilities, EngineCapability, EngineError, LoadState,
+    TabDisposition, ViewEvent, device_size,
 };
 pub use frame::{Damage, Frame, Presented, RecordingSurface, Surface};
 pub use geometry::{GeometryError, Point, Rect, Scale, Size};

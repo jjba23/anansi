@@ -105,14 +105,16 @@ documentation map in the README says which file holds which section.
 - Jobs are started with =job.start= (kind, arguments, budget) and report
   coalescible =job.progress= events plus one reliable =job.finished=; =job.cancel=
   sends a signal and waits for the exit.
-- Tab visibility is host-visible but core-owned: =view.show=, =view.hide=,
-  =view.suspend= and =view.resume= move a tab's view between attached,
-  hidden and released; the engine may ask for a tab with a
+- Tab visibility and the strip are host-visible but core-owned: =view.show=,
+  =view.hide=, =view.suspend= and =view.resume= move a tab's view between
+  attached, hidden and released; the core publishes the whole horizontal strip
+  with =tab.strip= (revision, and a row per tab with id, title, active, pinned
+  and depth) only when a rendered row changes; the engine may ask for a tab with a
   =view.new-tab-request= event (=target=_blank=, popups), and the core decides
   where it lands (=open-new-tab-policy=).
 
 #+begin_example
-core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0","token":"9f2a…"}}
+core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"9f2a…"}}
 host -> core   {"hello-ack":{"protocol":1,"engine":"chromium"}}
 core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
@@ -128,6 +130,7 @@ host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://exampl
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
+core -> host   {"event":"tab.strip","revision":7,"tabs":[{"id":1,"title":"A","active":false,"pinned":true,"depth":0},{"id":2,"title":"B","active":true,"pinned":false,"depth":1}]}
 #+end_example
 
 The engine named in =hello-ack= is the one =view.create= accepts, when the host

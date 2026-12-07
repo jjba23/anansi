@@ -63,18 +63,25 @@
 ;;
 ;; *The echo area the core owns is one more feature of the session.*  A command
 ;; that has something to show writes rows of chrome text into `session-echo';
-;; `visit-tree' is the first, and the program prints and clears them.  The full
-;; chrome tree -- mode lines, prompts, hints, the strip -- is the policy bundle's
-;; (M3-06), so the session carries the smallest piece of it that a command has a
-;; use for and does not pretend the host already draws arbitrary rows.
+;; `visit-tree' is the first, and the program prints and clears them.  The rest of
+;; the chrome tree -- mode lines, prompts, hints and arbitrary rows -- is the
+;; policy bundle's (M3-06), so the session carries the smallest piece of it that a
+;; command has a use for; the tab strip is M1-09's and travels as `tab.strip`.
+;; The session does not pretend the host already draws arbitrary rows.
+;;
+;; *Tabs are the workspace's, and each one owns a frame (M1-09).*  The session
+;; reads its current buffer and frame through the active tab instead of holding
+;; them in slots of its own, so a tab switch cannot leave the two disagreeing.  A
+;; switch hides the views of the tab being left and shows the new tab's, and the
+;; strip is published as one `tab.strip` event only when a rendered row changes.
 ;;
 ;; *What the session deliberately does not build.*  There is no event loop (M0-09+
-;; owns the loop over the socket, the REPL socket and timers), no prompt buffer
-;; (M2-01 owns it; M1-02 added the capability) and no tabs (M1-09 owns the forest
-;; a frame is one of).  Nothing here is on a timer and nothing here reads input: a
-;; command runs when somebody calls it, and `open-url', `reload', `stop', `back',
-;; `forward', `switch-engine' and the three layout commands are the ones that
-;; produce the message sequences the milestones ask for.
+;; owns the loop over the socket, the REPL socket and timers) and no prompt buffer
+;; (M2-01 owns it; M1-02 added the capability).  Nothing here is on a timer and
+;; nothing here reads input: a command runs when somebody calls it, and
+;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the six tab
+;; commands and the three layout commands are the ones that produce the message
+;; sequences the milestones ask for.
 ;;
 ;; Nothing here names an OS, a path or an environment variable, and nothing here
 ;; opens a socket: the session is browser policy, and the transport is somebody
@@ -93,6 +100,7 @@
                           ipc-error-reason))
   #:use-module (navigisto window)
   #:use-module (navigisto frame)
+  #:use-module (navigisto tab)
   #:use-module (navigisto command)
   #:use-module ((navigisto pages)
                 #:select (start-page-address
@@ -114,6 +122,9 @@
             session-buffer
             session-window
             session-frame
+            session-workspace
+            session-open-new-tab-policy
+            note-url!
             session-history
             session-echo
             clear-session-echo!
@@ -132,6 +143,13 @@
             back
             forward
             visit-tree
+            tab-new
+            tab-close
+            tab-next
+            tab-previous
+            tab-move
+            tab-pin
+            note-new-tab-request!
             zoom
             switch-engine
             show-start-page
@@ -164,16 +182,28 @@
 (define %view-destroy
   "view.destroy")
 
-;; The two events the core *sends* (Section 5.3).  They are here, next to the
+;; The events the core *sends* (Section 5.3).  They are here, next to the
 ;; methods, for the same reason: one spelling each, in the closed vocabulary of
 ;; `$defs.event`.  `view.show` replaces a view's rectangle and a second one is a
 ;; resize; `view.focus` says which view the keyboard belongs to, and both the view
-;; gaining focus and the one losing it are told.
+;; gaining focus and the one losing it are told; `view.hide` takes a tab's views
+;; out of the window without destroying them; `tab.strip` publishes the horizontal
+;; strip when a rendered row differs from the last snapshot.
 (define %view-show
   "view.show")
 
 (define %view-focus
   "view.focus")
+
+;; Taking a view out of the window without destroying it is how a tab switch
+;; keeps the hidden tab's page alive (M1-09).  `view.show` puts it back.
+(define %view-hide
+  "view.hide")
+
+;; The strip is chrome the host draws; the core sends it only when a rendered row
+;; changes, so a host that compares values can skip an unchanged redraw (M1-09).
+(define %tab-strip
+  "tab.strip")
 
 (define %quit
   "quit")
@@ -196,24 +226,34 @@
 ;; ====== The record ======
 
 ;; One session: the four capabilities it asks through and tells through, the
-;; registry it dispatches against, the current buffer (`#f' until something is
-;; opened), the one frame this session shows (never `#f': a core with no layout
-;; has nowhere to put a page), and the number the next buffer id is minted from.
+;; registry it dispatches against, the workspace whose active tab owns the frame
+;; this session shows (never empty: a core with no layout has nowhere to put a
+;; page), the new-tab policy, and the number the next buffer id is minted from.
 ;;
 ;; The counter lives here because it is state, and state belongs to whoever owns
 ;; the session. A `(navigisto buffer)' that counted ids in a module-level variable
 ;; would make every test's ids depend on the tests that ran before it.
 (define-record-type <session>
-  (%make-session request close prompt send registry buffer frame history echo
-                 next-id stopping)
+  (%make-session request close prompt send registry workspace history echo
+                 next-id stopping policy strip)
   %session?
   (request %session-request)
   (close %session-close)
   (prompt %session-prompt)
   (send %session-send)
   (registry %session-registry)
-  (buffer %session-buffer %set-session-buffer!)
-  (frame %session-frame)
+  ;; The tab forest (M1-09).  One workspace holds every tab, and the active tab
+  ;; owns the frame the session lays out; the current buffer is not a slot of the
+  ;; session but a reading of that frame, so the two cannot disagree.
+  (workspace %session-workspace)
+  ;; Where a `view.new-tab-request' lands: `child' (the default), `sibling' or
+  ;; `window'.  It is policy, not state: a command never changes it, and a config
+  ;; file will set it at M3-04.
+  (policy %session-open-new-tab-policy)
+  ;; The strip rows the host was last sent, as the wire messages.  It is a copy
+  ;; for comparison, not a second model: the rows are always `workspace-strip',
+  ;; and `publish-strip!' sends only when the rendered rows differ.
+  (strip %session-strip-sent %set-session-strip-sent!)
   ;; The visit tree every buffer of this session walks (M1-08).  One tree: a
   ;; buffer's place in it is a cursor, and opening a page appends a child of the
   ;; cursor, so a second buffer continues the same history rather than starting
@@ -251,7 +291,7 @@
 ;; ====== Building one ======
 
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
-                       (engine %engine))
+                       (engine %engine) (open-new-tab-policy 'child))
   "Return a session, with the commands of the core registered in it.
 
 @var{request} is the procedure the session asks the host through: it is called
@@ -288,15 +328,18 @@ next buffer starts on.  It defaults to @code{\"chromium\"}, the required engine;
 `main' passes the engine the host named in @code{hello-ack} instead, so a host
 driving the mock double gets a first buffer that records the mock.
 
-The session starts with the start buffer -- the page M1-04 renders from SXML --
-shown in one frame holding one focused window, which is the pane the first URL
-opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data URL
+The session starts with one tab, whose frame holds one focused window showing
+the start buffer -- the page M1-04 renders from SXML -- which is the pane the
+first URL opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data URL
 the engine will load, but the view is created when `show-start-page' is called:
 `make-session' holds the state, and the program with a connection is what tells
 the host about it.  It is filled with @code{open-url}, @code{reload},
 @code{stop}, @code{restart}, @code{back}, @code{forward}, @code{visit-tree},
-@code{zoom}, @code{switch-engine}, @code{quit} and the three layout commands, and
-the next buffer id is at 2 because the start buffer is b1.
+@code{zoom}, @code{switch-engine}, @code{quit}, the six tab commands and the
+three layout commands, and the next buffer id is at 2 because the start buffer is
+b1.  The tab forest, the strip and the new-tab policy are M1-09's: the workspace
+is reachable through `session-workspace' and the policy through
+`session-open-new-tab-policy'.
 
 @example
 (make-session #:request (lambda (method params) (ipc-request connection method params))
@@ -312,13 +355,18 @@ the next buffer id is at 2 because the start buffer is b1.
     (refuse-session 'make-session
                     "the session's engine is one of the protocol's engine names, not ~s"
                     engine))
+  (unless (memq open-new-tab-policy '(child sibling window))
+    (refuse-session 'make-session
+                    "the session's open-new-tab-policy is child, sibling or window, not ~s"
+                    open-new-tab-policy))
   (let* ((buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
                               #:engine engine))
+         (frame (make-frame #:window (make-window #:buffer buffer)))
          (session (%make-session request close prompt send
-                                 (make-command-registry) buffer
-                                 (make-frame #:window (make-window #:buffer buffer))
-                                 (make-history) '() 2 '())))
+                                 (make-command-registry)
+                                 (make-workspace #:frame frame)
+                                 (make-history) '() 2 '() open-new-tab-policy '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     session))
@@ -364,6 +412,30 @@ the next buffer id is at 2 because the start buffer is b1.
                     "Render the focused buffer's visit tree as chrome rows."
                     visit-tree
                     #:interactive '())
+    (define-command registry 'tab-new '(url)
+                    "Open URL in a new tab, as a child of the active tab by policy."
+                    tab-new
+                    #:interactive '(url))
+    (define-command registry 'tab-close '()
+                    "Close the active tab, keeping a tab to show."
+                    tab-close
+                    #:interactive '())
+    (define-command registry 'tab-next '()
+                    "Make the next tab in strip order active."
+                    tab-next
+                    #:interactive '())
+    (define-command registry 'tab-previous '()
+                    "Make the previous tab in strip order active."
+                    tab-previous
+                    #:interactive '())
+    (define-command registry 'tab-move '(offset)
+                    "Move the active tab a whole number of places among its siblings."
+                    tab-move
+                    #:interactive '(number))
+    (define-command registry 'tab-pin '()
+                    "Pin or unpin the active tab."
+                    tab-pin
+                    #:interactive '())
     (define-command registry 'zoom '(factor)
                     "Zoom the focused page, where 1.0 is the page's own size."
                     zoom
@@ -397,17 +469,18 @@ A session is what @code{make-session} returns and what every procedure in this
 module takes; nothing else in the core is one."
   (%session? value))
 
-(define (session-buffer session)
-  "Return the buffer @var{session} is currently showing, or @code{#f}.
+(define (session-frame session)
+  "Return the frame of @var{session}'s active tab.
 
-A fresh session answers its start buffer, not @code{#f}: M1-04 gives the browser
-something to show before the first URL, and `open-url' reuses that buffer rather
-than creating a second one.  The current buffer is the one commands apply to and
-the one the mode line describes."
-  (%session-buffer session))
+The session owns a tab forest (M1-09); the frame is the active tab's layout, and
+`session-frame' is how a caller reads it.  The frame is where the layout
+(`frame-layout'), the windows in reading order (`frame-windows') and one pane's
+mode line (`frame-mode-line') are read; switching tabs replaces which frame is
+active and nothing else, so a hidden tab keeps its split tree and its panes."
+  (tab-frame (workspace-active-tab (%session-workspace session))))
 
 (define (session-window session)
-  "Return the focused window of @var{session}'s frame.
+  "Return the focused window of @var{session}'s active tab.
 
 A session always has a window: it starts with one frame holding one window showing
 the start buffer, and a split adds panes to that frame rather than replacing it.
@@ -419,7 +492,38 @@ focused one.
 (window-buffer (session-window session))
 @result{} #<buffer b1>
 @end example"
-  (frame-focus (%session-frame session)))
+  (frame-focus (session-frame session)))
+
+(define (session-buffer session)
+  "Return the buffer @var{session} is currently showing, or @code{#f}.
+
+A fresh session answers its start buffer, not @code{#f}: M1-04 gives the browser
+something to show before the first URL.  The buffer is the focused window's of
+the active tab, read through the layout rather than kept in a second slot: with
+tabs, the buffer a command applies to is whichever one the active tab is
+showing, and a copy could disagree with it the moment the user switched."
+  (let ((window (session-window session)))
+    (and window (window-buffer window))))
+
+(define (session-workspace session)
+  "Return the tab forest @var{session} owns, a workspace value.
+
+A workspace holds the tabs in strip order, the active tab, the next id and the
+strip's revision; `session-frame' is its active tab's frame.  A mode reads the
+forest with `workspace-tabs', `workspace-strip' and the tab accessors rather than
+reaching into this module's state, which is why the workspace itself is the value
+that leaves through here."
+  (%session-workspace session))
+
+(define (session-open-new-tab-policy session)
+  "Return where @var{session} puts a page that asks for a new tab.
+
+The value is `child' (the tab that asked is the parent, the default), `sibling'
+(the new tab joins the asking tab's siblings) or `window' (which v0 refuses: the
+session has one window, and opening a second is not a tab).  It applies to a
+`view.new-tab-request' from the engine and to the `tab-new' command; a settings
+file sets it at M3-04."
+  (%session-open-new-tab-policy session))
 
 (define (session-history session)
   "Return the visit tree @var{session} records its navigations in.
@@ -451,16 +555,6 @@ A renderer calls this once it has drawn them, so a message is shown once instead
 of on every repaint: the echo area holds a message, not a log."
   (%set-session-echo! session '())
   session)
-
-(define (session-frame session)
-  "Return the frame @var{session} shows, the split tree of its windows.
-
-A session holds one frame: the tab that holds several frames is M1-09, and the
-workspace above it comes later.  The frame is where a caller reads the layout
-(`frame-layout'), the windows in reading order (`frame-windows') and the mode line
-of one pane (`frame-mode-line'); writing it is what the split commands and
-`resize-frame!' do."
-  (%session-frame session))
 
 (define (session-registry session)
   "Return the command registry @var{session} dispatches against.
@@ -624,7 +718,7 @@ both \"no spec\".
 ;; the frame is the only thing that knows the numbers.
 (define (window-rect session window)
   (let ((entry (find (lambda (leaf) (eq? (car leaf) window))
-                     (frame-layout (%session-frame session)))))
+                     (frame-layout (session-frame session)))))
     (unless entry
       (refuse-session 'window-rect
                       "~s is not a window of this session's frame"
@@ -666,12 +760,11 @@ both \"no spec\".
   ;; A buffer starts on the engine the current buffer uses: the session's engine
   ;; is a policy the last switch set, not a constant, and a new page should not
   ;; silently send a person back to the default adapter.
-  (let* ((current (%session-buffer session))
+  (let* ((current (session-buffer session))
          (engine (if current (buffer-engine current) %engine))
          (buffer (make-buffer #:id (mint-buffer-id (%session-next-id session))
                               #:engine engine)))
     (%set-session-next-id! session (+ 1 (%session-next-id session)))
-    (%set-session-buffer! session buffer)
     buffer))
 
 ;; The view handle of WINDOW, asking the host for one when it has none.
@@ -746,7 +839,15 @@ both \"no spec\".
   (filter-map window-view
               (filter (lambda (window)
                         (eq? (window-buffer window) buffer))
-                      (frame-windows (session-frame session)))))
+                      (workspace-windows session))))
+
+;; Every window of every tab, in tab order and frame order.  An engine event can
+;; name a view of a tab nobody is looking at -- a background tab loads too -- and
+;; the core still has to find the pane and the buffer it belongs to.  A command
+;; that acts on the active layout uses `frame-windows' of `session-frame' instead.
+(define (workspace-windows session)
+  (append-map (lambda (tab) (frame-windows (tab-frame tab)))
+              (workspace-tabs (%session-workspace session))))
 
 ;; Navigate one VIEW of BUFFER to URL.  All three navigation sites -- an ordinary
 ;; open, the error page replacing a failed document, and a split telling its new
@@ -799,12 +900,14 @@ saw instead of its address.  An internal page's title is the core's own
 explanation -- page could not be loaded, renderer crashed -- and is not what the
 visit is called; the visit keeps the title of the document the engine was asked
 to load.  A buffer that has not navigated has no visit to rename, and one whose
-page is internal keeps its title to itself."
+page is internal keeps its title to itself.  Either way the tab showing the
+buffer has a new row, so the strip's revision moves (M1-09)."
   (set-buffer-title! buffer title)
   (unless (buffer-page buffer)
     (let ((cursor (buffer-visit-cursor buffer)))
       (when cursor
         (history-retitle! (session-history session) cursor title))))
+  (touch-buffer-tab! session buffer)
   buffer)
 
 (define (note-visit! session buffer url)
@@ -834,11 +937,13 @@ page is internal keeps its title to itself."
   "Return the window of @var{session} whose view is @var{view}, or @code{#f}.
 
 An event names a view and the core has to find the pane that holds it before it
-can change the buffer the pane shows.  A view that no window holds is a view this
-session already forgot -- the host can report a load that lost the race with a
-destroy -- and @code{#f} is the honest answer."
+can change the buffer the pane shows.  The search covers every tab, not only the
+active one: a background tab's engine loads and reports its title and URL, and a
+view the core cannot find is a page nobody can finish opening.  A view that no
+window holds is a view this session already forgot -- the host can report a load
+that lost the race with a destroy -- and @code{#f} is the honest answer."
   (find (lambda (window) (equal? (window-view window) view))
-        (frame-windows (session-frame session))))
+        (workspace-windows session)))
 
 (define (show-start-page session)
   "Show the start page in the focused window and return its buffer.
@@ -873,6 +978,7 @@ A core with no @code{#:send} refuses before it creates a view, the same way
                    (window-focus? window))
     (navigate-buffer! session buffer page-url)
     (note-visit! session buffer (buffer-url buffer))
+    (touch-buffer-tab! session buffer)
     buffer))
 
 (define (show-error-page session view url reason)
@@ -900,6 +1006,7 @@ A load event about the error page itself must not start that loop."
       (let ((page-url (error-page-url url reason)))
         (set-buffer-page! buffer 'error page-url)
         (set-buffer-title! buffer "Page could not be loaded")
+        (touch-buffer-tab! session buffer)
         ;; The error document may be loading, but the thing the buffer stands for
         ;; is the address that failed.  A mode line that said `started' would
         ;; claim a retry nobody asked for, and the window would have no honest
@@ -941,6 +1048,7 @@ no address to name, or when it is already showing the crash page."
           (let ((page-url (crash-page-url url reason)))
             (set-buffer-page! buffer 'crash page-url)
             (set-buffer-title! buffer "Renderer crashed")
+            (touch-buffer-tab! session buffer)
             (set-buffer-load-state! buffer 'failed)
             (for-each (lambda (pane-view)
                         (navigate-view! session buffer pane-view page-url))
@@ -1014,6 +1122,7 @@ is a request that bought nothing."
     (set-buffer-url! buffer url)
     (set-buffer-title! buffer #f)
     (note-visit! session buffer url)
+    (touch-buffer-tab! session buffer)
     buffer))
 
 ;; ====== Reloading the page (M1-04) ======
@@ -1145,6 +1254,9 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
     (set-buffer-title! buffer #f)
     (navigate-buffer! session buffer page-url)
     (set-buffer-retired-page! buffer retired)
+    ;; The row's title fell back to the address and the load state moved: the
+    ;; strip must redraw even though the URL did not change.
+    (touch-buffer-tab! session buffer)
     buffer))
 
 ;; ====== Walking the visit tree (M1-08) ======
@@ -1184,7 +1296,8 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
              (set-buffer-page! buffer previous-page previous-page-url)
              (set-buffer-visit-cursor! buffer previous-cursor)
              (apply throw key arguments)))
-    (set-buffer-visit-cursor! buffer (history-node-id node))))
+    (set-buffer-visit-cursor! buffer (history-node-id node))
+    (touch-buffer-tab! session buffer)))
 
 (define (back session)
   "Go back to the visit before the focused buffer's page.
@@ -1653,6 +1766,406 @@ the transport failure it is and ends the session."
         (when (and (buffer-address buffer) (not (buffer-page buffer)))
           (set-buffer-load-state! buffer 'started))
         buffer))))
+
+;; ====== Tabs (M1-09) ======
+
+;; One strip row as the host's event carries it: the same fields `strip-row' has,
+;; with strings as keys, because the wire is JSON.
+(define (strip-row-message row)
+  (list (cons "id" (strip-row-tab-id row))
+        (cons "title" (strip-row-title row))
+        (cons "active" (strip-row-active? row))
+        (cons "pinned" (strip-row-pinned? row))
+        (cons "depth" (strip-row-depth row))))
+
+;; Send the strip when a row differs from the last snapshot sent, and answer the
+;; session.  This is what makes "the strip redraws only on a state change" true
+;; on the wire and not only in the workspace: a read of `workspace-strip' never
+;; reaches the host, re-activating the active tab changes no revision, and a
+;; title or URL report that leaves the rendered rows alone sends nothing.  A core
+;; without `#:send` keeps the value for its own tests and sends nothing.
+(define (publish-strip! session)
+  (let* ((workspace (%session-workspace session))
+         (revision (workspace-strip-revision workspace))
+         ;; A vector is a JSON array to `(json)'; a list of alists would be
+         ;; read as one object.
+         (rows (list->vector
+                (map strip-row-message (workspace-strip workspace)))))
+    ;; The comparison is on what the strip draws, not on the revision alone.  A
+    ;; page may report the title it already had, or a URL under a title that is
+    ;; still the row's text, and those move the revision without changing a row.
+    ;; Sending them would redraw the strip for a report nobody can see; the newer
+    ;; revision travels with the next row that does change.
+    (when (and (%session-send session)
+            (not (equal? rows (%session-strip-sent session))))
+      (send-event! session 'command-error 'publish-strip %tab-strip
+                   (list (cons "event" %tab-strip)
+                         (cons "revision" revision)
+                         (cons "tabs" rows)))
+      (%set-session-strip-sent! session rows)))
+  session)
+
+;; Record that BUFFER's tab row may look different: its title, its address or its
+;; load state is what the strip draws, and those live on the buffer.  A buffer no
+;; tab shows has no row to redraw and changes nothing.
+(define (touch-buffer-tab! session buffer)
+  (let ((tab (workspace-tab-of-buffer (%session-workspace session) buffer)))
+    (when tab
+      (workspace-touch! (%session-workspace session))
+      (publish-strip! session))))
+
+;; Record the URL the engine committed for BUFFER.  This is the same write the
+;; core applied before tabs, plus the strip touch: a row's fallback title is the
+;; address, so a URL change is a row change even before the title arrives.
+(define (note-url! session buffer url)
+  (set-buffer-url! buffer url)
+  (touch-buffer-tab! session buffer)
+  buffer)
+
+;; Run a tab mutation as a command.  The tab module refuses a close, a move or a
+;; pin with `tab-error', because it has no opinion about who is asking; a command
+;; reports the same sentence as `command-error', which is the key `M-x' and the
+;; keymap know how to show.  The arguments are passed through untouched, so the
+;; message still names the values the tab module refused.
+(define (tab-command thunk)
+  (catch 'tab-error
+         thunk
+         (lambda (key procedure message arguments data)
+           (apply refuse-command procedure message arguments))))
+
+;; The tab whose frame holds WINDOW, or #f when the window belongs to no tab.
+(define (tab-for-window session window)
+  (find (lambda (tab) (memq window (frame-windows (tab-frame tab))))
+        (workspace-tabs (%session-workspace session))))
+
+;; The tab that owns VIEW, found through the window the view is drawn in.  An
+;; engine's new-tab request names a view, and the tab it came from is the parent
+;; the `child' policy means.
+(define (tab-for-view session view)
+  (let ((window (window-for-view session view)))
+    (and window (tab-for-window session window))))
+
+;; Every view of TAB, including panes that have not been given one yet (skipped).
+(define (views-of-tab tab)
+  (filter-map window-view (frame-windows (tab-frame tab))))
+
+;; Tell the host that every view of TAB is no longer in the window.  The views
+;; and their engines stay alive; a later `view.show' brings them back.
+(define (hide-tab! session tab)
+  (for-each (lambda (view)
+              (send-event! session 'command-error 'tab-switch %view-hide
+                           (list (cons "event" %view-hide)
+                                 (cons "view" view))))
+            (views-of-tab tab)))
+
+;; Tell the host where every pane of TAB sits and who has the keyboard in it.
+;; The tab must be the active one by the time this runs: `window-rect' reads the
+;; layout of `session-frame', which is the active tab's frame.
+(define (show-tab! session tab)
+  (let ((windows (frame-windows (tab-frame tab))))
+    (for-each (lambda (window)
+                (when (window-view window)
+                  (show-window! session 'command-error 'tab-switch window)))
+              windows)
+    (for-each (lambda (window)
+                (when (window-view window)
+                  (focus-window! session
+                                 'command-error
+                                 'tab-switch
+                                 window
+                                 (window-focus? window))))
+              windows))
+  tab)
+
+;; Make TAB the active tab and tell the host, or answer it unchanged when it is
+;; already active.  A switch destroys nothing: the tab being left keeps its
+;; frame, panes, views, buffers and scroll anchors, and the host is told to hide
+;; its views and to show the new tab's.  The new tab's frame takes the size the
+;; frame just left had, so a window resized while this tab was hidden does not
+;; show stale rectangles.
+(define* (activate-tab! session tab #:key (command 'tab-switch) (publish? #t))
+  (let* ((workspace (%session-workspace session))
+         (old (workspace-active-tab workspace)))
+    (unless (eqv? (tab-id old) (tab-id tab))
+      (require-send session 'command-error command %view-hide)
+      ;; Commit the state, then tell the host.  A host that refuses a show can be
+      ;; rolled back to the tab that was active and visible; the other order --
+      ;; hide the old tab, then commit -- would leave a refused switch with the
+      ;; old tab still active but nothing painted, which is the one state worse
+      ;; than a failed command.
+      (let ((size (frame-size (tab-frame old))))
+        (set-frame-size! (tab-frame tab) (car size) (cdr size)))
+      (workspace-activate! workspace (tab-id tab))
+      (catch #t
+             (lambda ()
+               (hide-tab! session old)
+               (when (window-view (frame-focus (tab-frame old)))
+                 (focus-window! session 'command-error command
+                                (frame-focus (tab-frame old)) #f))
+               (show-tab! session tab)
+               ;; Publication belongs inside the rollback: a host that takes the
+               ;; switch but refuses the strip must not leave the old page
+               ;; hidden.  With `publish? #f` the caller publishes once its own
+               ;; mutation is done (open-new-tab! and tab-close do).
+               (when publish? (publish-strip! session)))
+             (lambda (key . arguments)
+               ;; Best effort: put the tab that was showing back on screen.  If
+               ;; the host refuses this too it has stopped speaking, and the
+               ;; original refusal is the one the caller has to see.
+               (catch #t
+                      (lambda ()
+                        (hide-tab! session tab)
+                        (workspace-activate! workspace (tab-id old))
+                        (show-tab! session old))
+                      (lambda (ignored . ignored-arguments) #f))
+               (apply throw key arguments))))
+    tab))
+
+;; Where the policy puts a tab opened FROM.  `window' is a policy the docs
+;; describe and v0 cannot honour -- the session has one window and a second one
+;; is not a tab -- so it refuses by name instead of pretending a tab is a window.
+(define (tab-parent-for-policy session from policy command)
+  (let ((workspace (%session-workspace session)))
+    (case policy
+      [(child) from]
+      [(sibling) (and from
+                   (let ((parent-id (tab-parent from)))
+                     (and parent-id (workspace-tab workspace parent-id))))]
+      [(window) (refuse-command
+                 command
+                 (string-append "open-new-tab-policy is window, and this core has "
+                                "one window: a second window is not a tab"))]
+      [else (refuse-command command
+                            "~s is not a value of open-new-tab-policy"
+                            policy)])))
+
+;; Open URL in a new tab whose parent is chosen by the session's policy, and
+;; return the tab.  FROM is the tab the request came from (the active tab for
+;; the command, the tab owning the view for an engine request), or #f when there
+;; is no parent.  FOREGROUND? decides whether the new tab becomes active; a
+;; background tab still gets its view and its navigation, so it loads while the
+;; person keeps reading.
+;;
+;; The view is created before the tab is added, and the tab is added before the
+;; navigation is sent: a host that refuses `view.create` leaves the workspace
+;; with no new tab, and a navigation that is refused removes the tab and destroys
+;; its view rather than leaving an empty slot nobody asked for.
+(define* (open-new-tab! session from url #:key (foreground? #t) (command 'tab-new))
+  (unless (and (string? url) (> (string-length url) 0))
+    (refuse-command command "~a needs a URL to open, not ~s" command url))
+  ;; Resolve the policy before the capability and before minting anything: a
+  ;; refused `window' (or an unknown policy) is the command's own rule and must
+  ;; win over "this core cannot talk to the host", and it must not consume a
+  ;; buffer id (or a frame).
+  (let ((parent (tab-parent-for-policy session from
+                                       (%session-open-new-tab-policy session)
+                                       command)))
+    (require-send session 'command-error command %view-show)
+    (let* ((workspace (%session-workspace session))
+           (buffer (new-buffer! session))
+           (frame (make-frame #:window (make-window #:buffer buffer)))
+           (window (frame-focus frame))
+           (size (frame-size (session-frame session)))
+           (view (create-view! session command buffer (buffer-engine buffer))))
+      (set-frame-size! frame (car size) (cdr size))
+      (set-window-view! window view)
+      (let ((tab (workspace-add! workspace
+                                 (and parent (tab-id parent))
+                                 frame)))
+        (catch #t
+               (lambda ()
+                 ;; The host attaches a new view hidden (M1-09): a tab that is not
+                 ;; active yet, or will stay in the background, must not paint over
+                 ;; the page the person is reading.  The switch below is what shows
+                 ;; it, and a background tab is shown only when it is activated.
+                 (set-buffer-page! buffer #f #f)
+                 (navigate-buffer! session buffer url)
+                 (set-buffer-url! buffer url)
+                 (set-buffer-title! buffer #f)
+                 (note-visit! session buffer url)
+                 (workspace-touch! workspace)
+                 (if foreground?
+                   (activate-tab! session tab #:command command)
+                   (publish-strip! session))
+                 tab)
+               (lambda (key . arguments)
+                 ;; The tab is not on screen and has no page: activation rolled
+                 ;; itself back (including a refused strip), so the old tab is
+                 ;; visible again.  Take the new tab out, let the host forget its
+                 ;; view, then re-raise so the caller can say what was refused.
+                 (catch #t
+                        (lambda ()
+                          (ask session %view-destroy
+                               (list (cons "view" view))))
+                        (lambda (ignored . ignored-arguments) #f))
+                 (workspace-close! workspace (tab-id tab))
+                 (catch #t
+                        (lambda () (publish-strip! session))
+                        (lambda (ignored . ignored-arguments) #f))
+                 (apply throw key arguments)))))))
+
+(define (tab-new session url)
+  "Open URL in a new tab, as a child of the active tab by policy.
+
+This is the @code{tab-new} command (Section 4.6).  The session's
+@code{open-new-tab-policy} decides the parent: @code{child} (the default) makes
+the new tab a child of the active one, @code{sibling} puts it beside it, and
+@code{window} is refused because v0 has one window.  The new tab becomes active
+and the tab it left keeps its split tree, its views and their scroll anchors,
+which is what a tab switch must never destroy.  The tab is returned."
+  (open-new-tab! session (workspace-active-tab (%session-workspace session)) url))
+
+(define (tab-close session)
+  "Close the active tab and return the tab that becomes active.
+
+A tab with children is refused until M2-08's subtree close and reopen stack
+exist, and the last tab is refused because a workspace with no layout has nowhere
+to put a page.  The survivor is moved into the window *before* the closing tab's
+views are destroyed: a host that refuses the survivor's `view.show` leaves the
+closing tab active and entirely intact, and the activation rolls itself back.  A
+close the host accepts destroys the old views after the survivor is on screen,
+then publishes the new strip.  If the host refuses a destroy or the publication,
+the command reports that failure but does not undo the close or leave the other
+views open; the host keeps the previous strip until the next publication.
+Closing is a command, and a prefix argument (the subtree form) is M2-08's."
+  (let* ((workspace (%session-workspace session))
+         (tab (workspace-active-tab workspace))
+         (views (views-of-tab tab))
+         ;; The check and the survivor rule run first, before any host event or
+         ;; capability: a refused close must leave every view where it was and
+         ;; report the tab rule, not a transport one.
+         (survivor (tab-command
+                    (lambda ()
+                      (workspace-close-survivor workspace (tab-id tab)))))
+         (switched? (vector #f))
+         (closed? (vector #f)))
+    (require-send session 'command-error 'tab-close %view-destroy)
+    (catch #t
+           (lambda ()
+             ;; Show the survivor while the closing tab is still in the
+             ;; workspace: if this fails, activation restores the old tab and no
+             ;; view has been destroyed.  The strip waits for the close itself.
+             (activate-tab! session survivor
+                            #:command 'tab-close
+                            #:publish? #f)
+             (vector-set! switched? 0 #t)
+             (let ((result (tab-command
+                            (lambda ()
+                              (workspace-close! workspace (tab-id tab))))))
+               (vector-set! closed? 0 #t)
+               ;; The close is committed when this block runs, so cleanup is not
+               ;; rolled back: every view is destroyed even if one destroy is
+               ;; refused, and the strip is published after the host has been
+               ;; told to forget the views.  A cleanup refusal is reported by
+               ;; re-raising it, but it never leaves the rest of the views open.
+               (let ((cleanup-failure #f))
+                 (for-each (lambda (view)
+                             (catch #t
+                                    (lambda ()
+                                      (ask session %view-destroy
+                                           (list (cons "view" view))))
+                                    (lambda (key . arguments)
+                                      (unless cleanup-failure
+                                        (set! cleanup-failure
+                                              (cons key arguments))))))
+                           views)
+                 (catch #t
+                        (lambda () (publish-strip! session))
+                        (lambda (key . arguments)
+                          (unless cleanup-failure
+                            (set! cleanup-failure (cons key arguments)))))
+                 (when cleanup-failure
+                   (apply throw (car cleanup-failure)
+                          (cdr cleanup-failure)))
+                 result)))
+           (lambda (key . arguments)
+             ;; Activation failure already restored the old tab.  A failure
+             ;; after the switch but before the close (the workspace mutation
+             ;; itself) has to put the old tab back too, because nothing was
+             ;; destroyed yet.
+             (when (and (vector-ref switched? 0)
+                     (not (vector-ref closed? 0)))
+               (catch #t
+                      (lambda ()
+                        (activate-tab! session tab
+                                       #:command 'tab-close
+                                       #:publish? #f)
+                        ;; The switch back is a row change like any other, but
+                        ;; the original failure is the one to report: a second
+                        ;; refusal here must not hide it.
+                        (catch #t
+                               (lambda () (publish-strip! session))
+                               (lambda (ignored . ignored-arguments) #f)))
+                      (lambda (ignored . ignored-arguments) #f)))
+             (apply throw key arguments)))))
+
+(define (tab-next session)
+  "Make the next tab in strip order active and return it.
+
+Strip order is `workspace-tabs': a root, its children, then the next root, with
+a pinned root first.  The last tab wraps to the first.  A workspace with one tab
+answers that tab and sends nothing; the switch itself keeps every hidden tab's
+layout and view alive."
+  (activate-tab! session (workspace-next (%session-workspace session))
+                 #:command 'tab-next))
+
+(define (tab-previous session)
+  "Make the previous tab in strip order active and return it, wrapping."
+  (activate-tab! session (workspace-previous (%session-workspace session))
+                 #:command 'tab-previous))
+
+(define (tab-move session offset)
+  "Move the active tab OFFSET places among its siblings and return it.
+
+This is @code{tab-move} (M1-09's v0 of it): the argument is a whole number,
+negative for earlier and positive for later, and the move stops at either end.
+A tab's children move with it, so a branch stays a branch; re-parenting and the
+prompt-driven move are M2-08's.  Moving a pinned root does not unpin it."
+  (unless (integer? offset)
+    (refuse-command 'tab-move "tab-move needs a whole number of places, not ~s" offset))
+  (let ((tab (tab-command
+              (lambda ()
+                (workspace-move! (%session-workspace session)
+                                 (tab-id (workspace-active-tab
+                                          (%session-workspace session)))
+                                 offset)))))
+    (publish-strip! session)
+    tab))
+
+(define (tab-pin session)
+  "Pin or unpin the active tab and return it.
+
+A pinned root stays at the front of the strip, outside groups (Section 4.6); its
+frame, view and children do not move.  A child cannot be pinned in v0, because
+being outside groups has no meaning until groups exist (M2-10) and reparenting it
+would rewrite where the page came from."
+  (let ((tab (tab-command
+              (lambda ()
+                (workspace-pin! (%session-workspace session)
+                                (tab-id (workspace-active-tab
+                                         (%session-workspace session))))))))
+    (publish-strip! session)
+    tab))
+
+(define (note-new-tab-request! session view url disposition)
+  "Open a tab the engine asked for through VIEW, and return it or @code{#f}.
+
+This is the `view.new-tab-request' event's half: the page in VIEW asked for a
+tab (a `target=_blank` link, a popup or a script's `window.open`).  The tab that
+owns the view is the parent under `child`; `sibling` joins that tab's siblings;
+`window` is refused because v0 has one window.  @var{disposition} is the
+protocol's `foreground` or `background`: only a foreground request becomes the
+active tab.  An unknown view, an empty URL and an unknown disposition answer
+@code{#f} rather than inventing a tab, and a policy refusal is raised for the
+event loop to report."
+  (let ((tab (tab-for-view session view)))
+    (and tab
+      (string? url)
+      (> (string-length url) 0)
+      (memq disposition '(foreground background))
+      (open-new-tab! session tab url
+                     #:foreground? (eq? disposition 'foreground)
+                     #:command 'tab-new))))
 
 ;; ====== Splitting a frame (M1-01) ======
 

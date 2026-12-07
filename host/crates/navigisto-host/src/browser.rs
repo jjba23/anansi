@@ -28,22 +28,24 @@
 //! engine stays `chromium`, an absent one still answers `capability-missing` with the
 //! reason that names M0-06, and the double is reached only by asking for it by name.
 //!
-//! # The two events the core sends (M1-01)
+//! # The events the core sends (M1-01, M1-09)
 //!
 //! The other direction of the same conversation is the core's to start: frames,
 //! windows and splits are core state (Section 4.2, invariant 4), so the core lays a
-//! frame out and *tells* this host where each view sits (`view.show`) and which view
-//! the keyboard belongs to (`view.focus`).  [`Browser::apply_event`] applies both to
-//! the display backend and to the control handle, which are the same engine reached
-//! two ways, so that the surface and the plane that commands it cannot disagree about
-//! where a view is or who has focus.
+//! frame out and *tells* this host where each view sits (`view.show`), which view is
+//! visible (`view.hide`), which view the keyboard belongs to (`view.focus`), and what
+//! the horizontal tab strip is (`tab.strip`).  [`Browser::apply_event`] applies the
+//! view events to the display backend and the control handle, which are the same
+//! engine reached two ways, so that the surface and the plane that commands it cannot
+//! disagree about where a view is or who has focus; the strip is state the chrome
+//! draws, and this host never decides which row is current.
 //!
-//! Neither is a request: they arrive as events, they carry no id, and nothing answers
+//! None is a request: they arrive as events, they carry no id, and nothing answers
 //! them (the transport's half is `serve_with_notifications`, the request loop's half is
-//! [`crate::serve`]).  A view is still attached at the whole window when the core first
-//! asks for it, because the core has not placed it at that moment; the first
-//! `view.show` replaces that rectangle with the one the core chose, and nothing here
-//! invents a rectangle for a view the core has already placed.
+//! [`crate::serve`]).  A view is attached hidden and at the whole window when the core
+//! first asks for it, because the core has not placed it at that moment; the first
+//! `view.show` is both its placement and the moment it becomes visible, and nothing
+//! here invents a rectangle for a view the core has already placed.
 //!
 //! # The control handle
 //!
@@ -62,7 +64,7 @@ use serde_json::{Value, json};
 
 use navigisto_chrome::{
     ChromeState, ChromeWindow, Echo, ModeLine, PageEvent, PageFrame, PageInput, PageSurface, Pane,
-    WindowState,
+    TabStrip, WindowState,
 };
 use navigisto_engine_chromium_cef::Bitmap;
 use navigisto_engine_mock::{MockEngine, Script};
@@ -424,6 +426,10 @@ struct OpenView {
     rect: Rect,
     /// Whether the core has told this host that this view has the keyboard focus.
     focused: bool,
+    /// Whether this view is currently in the window.  A view stays open and keeps its
+    /// engine, page and scroll position when the core hides it for a tab switch; only
+    /// the drawing (and the mode line's choice of a view) skips it.
+    visible: bool,
     /// The URL the engine last reported, or the one the last navigation named: what
     /// the engine is showing, and `None` before the view has been anywhere.
     url: Option<String>,
@@ -506,6 +512,10 @@ pub struct Browser {
     /// key sends a key event and then its text; the page must get neither when the
     /// character selected a command, and `g` is exactly that kind of key.
     swallow_text: bool,
+    /// The core's horizontal strip.  The host draws it in the chrome bar and never
+    /// chooses a row: `active`, `pinned` and `depth` are the core's answers, and a
+    /// newer `tab.strip` replaces the whole value.
+    strip: TabStrip,
 }
 
 /// One key press this host consumed instead of forwarding.
@@ -564,6 +574,7 @@ impl Browser {
             commands: None,
             consumed: Vec::new(),
             swallow_text: false,
+            strip: TabStrip::empty(),
         };
         browser.refresh_window();
         browser
@@ -591,11 +602,17 @@ impl Browser {
         let panes = self
             .views
             .iter()
+            .filter(|open| open.visible)
             .map(|open| Pane::new(open.id, open.rect, open.focused).showing(open.frame))
             .collect();
         let echo = if let Some(reason) = self.engine.reason() {
             Echo::error(format!("no engine to attach: {reason}"))
-        } else if self.views.iter().all(|open| open.load.is_none()) {
+        } else if self
+            .views
+            .iter()
+            .filter(|open| open.visible)
+            .all(|open| open.load.is_none())
+        {
             Echo::message("no page yet")
         } else {
             Echo::nothing()
@@ -603,8 +620,9 @@ impl Browser {
         let shown = self
             .views
             .iter()
+            .filter(|open| open.visible)
             .find(|open| open.focused)
-            .or_else(|| self.views.first());
+            .or_else(|| self.views.iter().find(|open| open.visible));
         let mode_line = match shown {
             Some(open) => match open.load {
                 Some(load) => ModeLine::from_facts(
@@ -619,7 +637,10 @@ impl Browser {
             },
             None => ModeLine::empty(),
         };
-        WindowState::new(ChromeState::from_parts(mode_line, echo), panes)
+        WindowState::new(
+            ChromeState::from_parts(mode_line, echo).with_tabs(self.strip.clone()),
+            panes,
+        )
     }
 
     /// The engine this host drives.
@@ -811,6 +832,12 @@ impl Browser {
             engine: control,
             rect: window_rect(),
             focused: false,
+            // A view starts out of the window: the core states where it goes with
+            // `view.show` and which tab is current by showing only that tab's views.
+            // Starting visible would paint a just-created background tab over the
+            // page a person is reading for as long as the create takes to reach
+            // this host.
+            visible: false,
             url: None,
             display: None,
             display_state: None,
@@ -1126,12 +1153,14 @@ impl Browser {
         match name {
             EventName::KeymapChanged => self.set_keymap(payload),
             EventName::ViewShow => self.show(payload),
+            EventName::ViewHide => self.hide(payload),
+            EventName::TabStrip => self.set_strip(payload),
             EventName::ViewFocus => self.focus_view(payload),
             other => Err(refusal(
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show, its focus with view.focus and its grammar with keymap.changed, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, moves focus with view.focus, replaces its grammar with keymap.changed and states its tab strip with tab.strip, and {other} is one the host reports"
                 ),
             )),
         }
@@ -1163,6 +1192,91 @@ impl Browser {
         })?;
         self.router = Some(router);
         Ok(())
+    }
+
+    /// Apply `view.hide`: the view leaves the window but stays open.
+    ///
+    /// A tab switch hides every view of the tab it leaves; the engines keep their
+    /// pages and scroll positions, and a later `view.show` puts them back without a
+    /// reload.  Hiding a view that is already hidden is not an error: only the
+    /// newest visibility matters, which is why the schema declares the event
+    /// coalescible.
+    fn hide(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ViewHide;
+        let handle = event_text(event, payload, "view")?;
+        let index = self.open_index(event, &handle)?;
+        if self.views[index].visible {
+            self.views[index].visible = false;
+            announce(&format!("view.hide {handle} hidden"));
+            self.refresh_window();
+        }
+        Ok(())
+    }
+
+    /// Replace the strip with the core's snapshot.
+    ///
+    /// The whole value is replaced: the core owns order, activity, pinning and
+    /// depth, and a host that patched rows would be deciding which tab is current.
+    /// An older revision is refused, because a coalescible snapshot that arrives
+    /// after a newer one would make the strip go backwards.  An equal revision is
+    /// not a redraw: the core sends only when a rendered row changes, and a host
+    /// that received the same strip twice has nothing to draw.
+    fn set_strip(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::TabStrip;
+        let strip: TabStrip = serde_json::from_value(payload.clone()).map_err(|error| {
+            refusal(
+                event,
+                "tabs",
+                format!("could not be read as a tab strip: {error}"),
+            )
+        })?;
+        if strip.revision() < self.strip.revision() {
+            return Err(refusal(
+                event,
+                "revision",
+                format!(
+                    "is {} but the host already has revision {}; a strip snapshot never goes backwards",
+                    strip.revision(),
+                    self.strip.revision()
+                ),
+            ));
+        }
+        if strip.revision() == self.strip.revision() && strip != self.strip {
+            return Err(refusal(
+                event,
+                "revision",
+                format!(
+                    "is {} twice with different rows; equal revisions name the same strip",
+                    strip.revision()
+                ),
+            ));
+        }
+        if strip != self.strip {
+            announce(&format!(
+                "tab.strip revision {} with {} rows",
+                strip.revision(),
+                strip.rows().len()
+            ));
+            self.strip = strip;
+            self.refresh_window();
+        }
+        Ok(())
+    }
+
+    /// The strip the core last stated.
+    #[must_use]
+    pub fn strip(&self) -> &TabStrip {
+        &self.strip
+    }
+
+    /// Whether the named view is currently in the window, or [`None`] when this host
+    /// has no view called `handle`.
+    #[must_use]
+    pub fn view_visible(&self, handle: &str) -> Option<bool> {
+        self.views
+            .iter()
+            .find(|open| open.handle == handle)
+            .map(|open| open.visible)
     }
 
     /// The rectangle the core has placed the named view at, or [`None`] when this host
@@ -1227,6 +1341,7 @@ impl Browser {
                 )
             })?;
         self.views[index].rect = rect;
+        self.views[index].visible = true;
         announce(&format!(
             "view.show {handle} {},{} {}x{}",
             rect.x,
@@ -1391,6 +1506,10 @@ impl Browser {
                 // title arrive as ordinary reports; until then the window keeps the
                 // last facts it had rather than inventing a failed load.
                 ViewEvent::Crashed { .. } => {}
+                // A new-tab request is not a fact about this page: the page that
+                // asked stays where it is, and the request travels to the core,
+                // which owns whether a tab appears and which tab is its parent.
+                ViewEvent::NewTabRequest { .. } => {}
             }
             let pending = &mut self.views[index].pending;
             if pending.len() == PENDING_EVENTS {
@@ -1578,6 +1697,18 @@ fn outgoing(event: &ViewEvent) -> Outgoing {
             }
             (EventName::ViewCrashed, payload)
         }
+        ViewEvent::NewTabRequest {
+            view,
+            url,
+            disposition,
+        } => (
+            EventName::ViewNewTabRequest,
+            json!({
+                "view": view_handle(*view),
+                "url": url,
+                "disposition": disposition.name(),
+            }),
+        ),
     };
     Outgoing::new(name, payload)
 }
@@ -1847,8 +1978,8 @@ mod tests {
     use navigisto_engine_mock::{Input, MockEngine, Received, Script};
     use navigisto_ipc::{ErrorKind, EventName};
     use navigisto_view::{
-        KeyEvent, LoadState, Modifiers, Point, PointerEvent, Rect, ScrollEvent, Size, ViewId,
-        WheelEvent,
+        KeyEvent, LoadState, Modifiers, Point, PointerEvent, Rect, ScrollEvent, Size,
+        TabDisposition, ViewId, WheelEvent,
     };
 
     use super::{Browser, ENGINE_NAMES, Engines, set_engine_url, window_rect};
@@ -2090,6 +2221,12 @@ mod tests {
             browser.create().expect("the double attaches a view"),
             json!({ "view": "v1" })
         );
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 800] }),
+            )
+            .expect("the core places the view it created");
         browser
             .apply_event(
                 EventName::ViewFocus,
@@ -2689,6 +2826,161 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_strip_replaces_the_whole_strip_and_redraws_once() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<navigisto_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        let told = states.borrow().len();
+        browser
+            .apply_event(
+                EventName::TabStrip,
+                &json!({
+                    "event": "tab.strip",
+                    "revision": 3,
+                    "tabs": [
+                        { "id": 1, "title": "A", "active": true, "pinned": false, "depth": 0 },
+                        { "id": 2, "title": "B", "active": false, "pinned": true, "depth": 1 }
+                    ]
+                }),
+            )
+            .expect("a well-formed tab.strip is applied");
+        assert_eq!(browser.strip().revision(), 3);
+        assert_eq!(browser.strip().rows().len(), 2);
+        assert!(browser.strip().rows()[0].active());
+        assert!(browser.strip().rows()[1].pinned());
+        assert_eq!(
+            states.borrow().len(),
+            told + 1,
+            "the window was told once, because the strip changed"
+        );
+        let last = states.borrow().last().cloned().expect("a window was told");
+        assert_eq!(
+            last.chrome().tabs().rows().len(),
+            2,
+            "the chrome state carries the strip the host drew"
+        );
+        assert_eq!(last.chrome().tabs().revision(), 3);
+
+        let failure = browser
+            .apply_event(
+                EventName::TabStrip,
+                &json!({ "event": "tab.strip", "revision": 3, "tabs": [] }),
+            )
+            .expect_err("an equal revision with different rows is a contradiction");
+        assert_eq!(failure.kind(), ErrorKind::Malformed);
+        assert_eq!(
+            states.borrow().len(),
+            told + 1,
+            "a refused snapshot draws nothing"
+        );
+        let failure = browser
+            .apply_event(
+                EventName::TabStrip,
+                &json!({ "event": "tab.strip", "revision": 2, "tabs": [] }),
+            )
+            .expect_err("a strip snapshot never goes backwards");
+        assert_eq!(failure.kind(), ErrorKind::Malformed);
+    }
+
+    #[test]
+    fn hiding_a_view_takes_it_out_of_the_window_but_leaves_it_open() {
+        let mut browser = mock();
+        two_views(&mut browser);
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 800] }),
+            )
+            .expect("a well-formed view.show is applied");
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v2", "rect": [0, 0, 1280, 800] }),
+            )
+            .expect("a second view is placed by the core too");
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v2", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+
+        browser
+            .apply_event(EventName::ViewHide, &json!({ "view": "v1" }))
+            .expect("a well-formed view.hide is applied");
+
+        assert_eq!(browser.view_visible("v1"), Some(false));
+        assert_eq!(
+            browser.view_count(),
+            2,
+            "hiding a view is a tab switch, not a destroy: the page stays alive"
+        );
+        let state = browser.window_state();
+        assert_eq!(
+            state.panes().len(),
+            1,
+            "the window draws only visible views"
+        );
+        assert_eq!(
+            state.panes()[0].view(),
+            ViewId::new(2),
+            "the second view is the only pane left"
+        );
+        assert!(
+            state.panes()[0].focused(),
+            "hiding another view does not take the keyboard from the one left"
+        );
+    }
+
+    #[test]
+    fn a_pages_new_tab_request_reaches_the_protocol() {
+        // The page names the view that asked, the URL it wants and whether the tab
+        // should come to the front.  The core owns the tree, so the host's whole job
+        // is to carry the request across without inventing a tab of its own.
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let _ = browser.create().expect("the double can attach a view");
+        let mut events = Vec::new();
+        browser
+            .collect("v1", &mut events)
+            .expect("the page's events can be read");
+        events.clear();
+
+        engine.request_new_tab(
+            ViewId::new(1),
+            "https://example.org/from-link",
+            TabDisposition::Background,
+        );
+        browser
+            .collect("v1", &mut events)
+            .expect("the page's events can be read");
+
+        let request = events
+            .iter()
+            .find(|event| event.name == EventName::ViewNewTabRequest)
+            .expect("the request is queued for the core");
+        assert_eq!(request.payload["view"], "v1");
+        assert_eq!(request.payload["url"], "https://example.org/from-link");
+        assert_eq!(
+            request.payload["disposition"], "background",
+            "the engine's own foreground/background choice is preserved"
+        );
+        assert_eq!(
+            browser.view_count(),
+            1,
+            "the host does not open the tab itself"
+        );
+    }
+
+    #[test]
     fn the_focus_the_core_states_reaches_the_backend_and_the_engine() {
         let mut browser = mock();
         two_views(&mut browser);
@@ -3006,6 +3298,12 @@ mod tests {
             None,
         );
         browser.create().expect("the double can attach a view");
+        browser
+            .apply_event(
+                EventName::ViewShow,
+                &json!({ "view": "v1", "rect": [0, 0, 1280, 800] }),
+            )
+            .expect("the core places the view it created");
         browser
             .apply_event(
                 EventName::ViewFocus,

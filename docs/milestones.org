@@ -224,6 +224,28 @@ Exit criteria:
    popups.  Done when a =target=_blank= link opens a child tab, switching tabs
    keeps each tab's split and scroll position, and the strip redraws only on a
    state change.
+   Delivered as a forest of tabs over one workspace: a flat insertion-order
+   vector with parent ids, so order, depth and children are one walk and a
+   restore can write the shape without a reader decision.  A tab owns a frame;
+   `session-frame' is the active tab's frame and `session-buffer' is its focused
+   window's buffer, so the two cannot disagree.  Switching sends =view.hide= for
+   the tab being left and =view.show=/=view.focus= for the tab being entered,
+   and destroys nothing: the hidden tab keeps its split tree, its views, its
+   buffers and their scroll anchors.  =view.new-tab-request= carries a page's
+   =target=_blank=/popup request from the host, and =open-new-tab-policy= picks
+   the parent -- =child= (default), =sibling=, or =window=, which v0 refuses by
+   name because a second window is not a tab.  =tab-new=, =tab-close=,
+   =tab-next=, =tab-previous=, =tab-move= and =tab-pin= are commands with
+   docstrings under =C-x t= in the emacs scheme; closing a parent or the last
+   tab is refused until M2-08's subtree stack, and moving is a whole-number
+   offset among siblings, not a re-parent.  The strip is a value
+   (`workspace-strip') with one revision: reading it redraws nothing, and a
+   title, a navigation, a switch, a close, a move or a pin is what moves the
+   revision.  The core publishes one =tab.strip= snapshot only when a rendered
+   row differs, and the host's chrome bar draws it, so a state change redraws the
+   strip and a repeated report does not.  Pinning is a flag and an order rule on roots, and a move stays
+   within the pinned or unpinned run so the order rule cannot undo it; groups,
+   collapse, unload state and vertical strips are M1-10 and M2's.
 10. *M1-10 Tab lifecycle.*  =live=/=unloaded=/=crashed= per tab,
     =view.suspend= and =view.resume= in the host, reload on activation, a
     per-tab crash page, and =tab-unload= with an idle policy.  Done when an
@@ -535,7 +557,8 @@ adapter leaves the browser intact.
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
-| =0.2.0= | this checkout: experimental snapshot, M0-06 closed | no |
+| =0.2.0= | walking skeleton: M0-06 closed | no |
+| =0.2.1= | this checkout: M1-09 tabs, strip and popups | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |
@@ -543,7 +566,7 @@ adapter leaves the browser intact.
 | =1.3.0= | M11: Windows | yes |
 | =1.4.0= | M12: Servo, experimental | experimental |
 
-Tags were reset while the tree is still experimenting: =v0.2.0= is the only one,
-and it names a snapshot rather than a promise.  A release is a real release:
-tagged, with notes, saying what it is not.  1.0 does not wait for M9-M12; a slip
-moves the tag, not the release.
+Tags were reset while the tree is still experimenting: =v0.2.0= and =v0.2.1= are
+snapshots, not promises.  A release is a real release: tagged, with notes,
+saying what it is not.  1.0 does not wait for M9-M12; a slip moves the tag, not
+the release.

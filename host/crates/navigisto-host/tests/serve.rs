@@ -177,14 +177,14 @@ async fn the_host_announces_the_socket_and_the_core_and_answers_quit() {
 
     // The handshake, from a client that says who it is, so that the second line
     // can be compared with what was sent rather than with a guess.
-    let connection = connect_as(&endpoint, "navigisto-core", "0.2.0", HANDSHAKE)
+    let connection = connect_as(&endpoint, "navigisto-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
 
     let connected = host.expect_line("core connected").await;
     assert_eq!(
-        connected, "navigisto-host: core connected (navigisto-core 0.2.0)",
+        connected, "navigisto-host: core connected (navigisto-core 0.2.1)",
         "the second line reports the name and version the core sent in its hello"
     );
 
@@ -227,7 +227,7 @@ async fn the_three_view_methods_name_the_capability_they_are_missing() {
     let mut host = Host::start(&endpoint);
     host.expect_line("listening on").await;
 
-    let connection = connect_as(&endpoint, "navigisto-core", "0.2.0", HANDSHAKE)
+    let connection = connect_as(&endpoint, "navigisto-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -318,7 +318,7 @@ async fn an_unknown_method_is_answered_unknown_method_over_the_real_socket() {
     // named by the client's own enum -- which is the point: the closed method
     // list is what makes the refusal necessary, and only a line written by hand
     // can be on the other side of it.
-    let mut raw: Connection = connect_as(&endpoint, "navigisto-core", "0.2.0", HANDSHAKE)
+    let mut raw: Connection = connect_as(&endpoint, "navigisto-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     host.expect_line("core connected").await;
@@ -388,7 +388,7 @@ async fn the_token_is_never_printed() {
     // A full session, because the streams a token could leak into are the ones a
     // session produces: the launch line, the handshake line, a refusal, and
     // whatever a failure writes to stderr.
-    let connection = connect_as(&endpoint, "navigisto-core", "0.2.0", HANDSHAKE)
+    let connection = connect_as(&endpoint, "navigisto-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -512,7 +512,7 @@ async fn a_wrong_token_is_refused_without_serving() {
     host.expect_line("listening on").await;
 
     let impostor = Endpoint::new(&path, "a".repeat(64)).expect("a 64 hex-character token is valid");
-    let refused = connect_as(&impostor, "navigisto-core", "0.2.0", HANDSHAKE).await;
+    let refused = connect_as(&impostor, "navigisto-core", "0.2.1", HANDSHAKE).await;
     assert!(
         refused.is_err(),
         "the host must not complete a handshake with the wrong token"

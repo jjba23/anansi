@@ -14,8 +14,10 @@
 //! - a page area, which composites the engine's frame of each view into the rectangle
 //!   the core placed it at (`view.show`) and marks the one that has the keyboard
 //!   (`view.focus`);
-//! - the chrome bar ([`NativeChrome::bar`]), which draws the mode line and the echo
-//!   area from the same [`ChromeState`] the crate already had.
+//! - the horizontal tab strip ([`NativeChrome::tabs`]) above the page, drawn
+//!   from the core's `tab.strip` state;
+//! - the chrome bar ([`NativeChrome::bar`]) below the page, which draws the mode
+//!   line and the echo area from the same [`ChromeState`] the crate already had.
 //!
 //! # A process, and why it has to be one
 //!
@@ -832,6 +834,10 @@ fn build(
     }
 
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // Top chrome, page, bottom chrome: the horizontal strip is above the page
+    // (Section 4.6's horizontal layout) and the mode line and echo area stay
+    // below it, where a person reading a page expects them.
+    column.append(bar.tabs());
     column.append(&area);
     column.append(bar.column());
     window.set_child(Some(&column));

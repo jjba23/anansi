@@ -10,7 +10,7 @@
 //! that the name and version a launcher, a protocol handshake and `--version`
 //! (M0-09) will report come from one place.  The shape of the number is
 //! asserted rather than its value, because the value lives in the root
-//! `Cargo.toml` and a test that repeated "0.2.0" would be a second copy to keep
+//! `Cargo.toml` and a test that repeated "0.2.1" would be a second copy to keep
 //! in step by hand.
 
 use std::process::Command;
@@ -62,7 +62,7 @@ fn version_is_the_version_the_package_declares() {
     let version = navigisto_host::version();
 
     // Both this test and the library expand `CARGO_PKG_VERSION` from the same
-    // package manifest, and the manifest inherits `0.2.0` from the root
+    // package manifest, and the manifest inherits `0.2.1` from the root
     // workspace `Cargo.toml` (`version.workspace = true`).  So the assertion
     // below fails the moment the library stops reporting what it was built as,
     // and it fails without this file ever naming the number.

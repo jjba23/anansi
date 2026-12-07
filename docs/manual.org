@@ -209,6 +209,9 @@ page changes while you type shows up in the mode line at once.
 | =C-x h= | =—= | =visit-tree= | show this page's branch of the visit tree |
 | =C-x C-+= | =C-+= | =zoom= | ask for a factor and zoom the page, 0.25 to 5.0 |
 
+The tab commands live under =C-x t= in the emacs scheme; the table and what each
+one does are in [[*Tabs][Tabs]].
+
 =reload= asks the engine to reload the page the focused pane is showing.  The
 engine keeps the page's own history, form state and scroll position as it defines
 them; the core does not re-navigate to the URL it happens to hold, and the
@@ -336,6 +339,55 @@ The window draws those rectangles and the page inside each one: =maak window=
 shows the split the core stated, with the focused pane marked, its mode line
 following the focused view, and every pane showing its own view's page (ADR-044).
 A split is visible as geometry and as the pages in it.
+
+* Tabs
+
+A tab is a slot in the layout that owns a frame, so each tab has its own split
+tree.  The workspace holds the tabs as a forest: a tab opened from another tab
+is its child, and that parent link is the record of where a page came from.
+Switching tabs destroys nothing -- the tab you leave keeps its panes, views,
+pages and scroll positions, and the tab you enter puts its own back.
+
+| Key | Command | What it does |
+|-----+---------+--------------|
+| =C-x t 2= | =tab-new= | ask for a URL and open it in a new tab |
+| =C-x t 0= | =tab-close= | close the active tab |
+| =C-x t o= | =tab-next= | make the next tab active, wrapping |
+| =C-x t O= | =tab-previous= | make the previous tab active, wrapping |
+| =C-x t m= | =tab-move= | move the active tab by a whole number of places |
+| =C-x t p= | =tab-pin= | pin or unpin the active tab |
+
+Every one of them is also reachable from =M-x= with its docstring.  =tab-new=
+and =tab-move= ask for their argument, and this core has no prompt until M2-01,
+so today those two refuse by name when run from =M-x= or their key; a Scheme
+caller passes the URL or the offset directly.  =tab-close=, =tab-next=,
+=tab-previous= and =tab-pin= take no argument and work from the keyboard now.  A pinned
+root stays at the front of the strip; it does not move to a group, because
+groups do not exist yet.  A page that asks for a tab (=target=_blank=, a popup)
+gets one according to =open-new-tab-policy=: =child=, the default, makes the
+asking tab the parent; =sibling= puts the new tab at the asking tab's level; and
+=window= is refused by name, because v0 has one window and a second window is
+not a tab; the refusal is reported in the core's transcript and the page that
+asked keeps running.  The setting is session state today and a
+configuration file key at M3-04.
+
+The strip is core state: =workspace-strip= composes a row per tab (id, title,
+active, pinned, depth) and a revision that moves only when a row can have changed
+-- a navigation, a page's title, a switch, a close, a move or a pin.  Reading
+the strip redraws nothing.  The core publishes the whole strip as one =tab.strip=
+event only when a rendered row differs from the last snapshot -- a report that
+repeats the same title, or a URL hidden under a title, sends nothing even though
+the revision moved.  The host's chrome bar draws the rows in the order and with
+the activity, pin and depth the core stated; it never decides which tab is
+current.  An equal revision names the same strip, and a snapshot that goes
+backwards is refused.
+
+Two v0 limits are deliberate.  Closing a tab with children is refused by name,
+because discarding a subtree before the reopen stack exists would lose pages
+silently; closing the last tab is refused too, because a workspace with no
+layout has nowhere to put the next page.  And =tab-move= moves among siblings
+by a number rather than re-parenting a tab into a group; groups and re-parenting
+are M2-08 and M2-10.
 
 * Configuration
 

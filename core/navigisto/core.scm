@@ -70,9 +70,10 @@
   #:use-module ((navigisto session)
                 #:select (make-session call-interactively session-dispatch session-buffer
                                        session-buffer-for-view apply-buffer-zoom!
-                                       note-view-load! note-title! show-start-page
-                                       show-error-page show-crash-page session-echo
-                                       clear-session-echo!))
+                                       note-view-load! note-title! note-url!
+                                       note-new-tab-request! show-start-page
+                                       show-error-page show-crash-page
+                                       session-echo clear-session-echo!))
   #:use-module ((navigisto keys) #:select (key-scheme keymap-snapshot))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
@@ -83,7 +84,6 @@
                           buffer-page
                           buffer-page-url
                           buffer-retired-page
-                          set-buffer-url!
                           set-buffer-load-state!))
   #:export (main))
 
@@ -176,7 +176,8 @@
 ;; cycle -- and they are the real ones, not a stub: `ipc-request' mints the id,
 ;; waits with its own bounded deadline and re-raises the host's own error kinds,
 ;; `ipc-send' writes one event with no answer to wait for (which is what
-;; `view.show' and `view.focus' are), and `ipc-close' is safe to call twice, which
+;; `view.show', `view.focus', `view.hide' and `tab.strip' are), and `ipc-close'
+;; is safe to call twice, which
 ;; `quit-session' relies on.
 ;;
 ;; The engine is the one the host named in `hello-ack' when it named one, so the
@@ -185,10 +186,17 @@
 ;; without an engine both expect.  `make-session' checks the name against the
 ;; protocol's vocabulary, so a host cannot make the core record an engine the
 ;; schema does not define.
-(define (connection-session connection)
+(define (connection-session connection window?)
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
-   #:send (lambda (message) (ipc-send connection message))
+   ;; The strip is chrome, and a session with no window has nothing to draw it
+   ;; in.  A headless run has no host consumer for `tab.strip' (the launcher
+   ;; never asks for one), so the event stops here while every view event -- which
+   ;; a headless host still applies -- travels.
+   #:send (lambda (message)
+            (when (or window?
+                    (not (equal? (assoc-ref message "event") "tab.strip")))
+              (ipc-send connection message)))
    #:close (lambda () (ipc-close connection))
    #:engine (or (ipc-host-engine connection) "chromium")))
 
@@ -346,7 +354,7 @@
              ;; document's site can land.  `navigate-buffer!' already sent the
              ;; factor with the request; sending it again here is what makes it
              ;; survive a navigation to another site.
-             (set-buffer-url! buffer url)
+             (note-url! session buffer url)
              (apply-buffer-zoom! session buffer view)
              (trace "view.url-changed ~a ~a" view url)])
          #f)]
@@ -427,7 +435,7 @@
             #f]
            [else
              (begin
-               (set-buffer-url! buffer url)
+               (note-url! session buffer url)
                (set-buffer-load-state! buffer (string->symbol state))
                ;; A load that starts for an ordinary page is a second chance to
                ;; put the factor on the new site, for engines that commit later
@@ -453,6 +461,34 @@
        (let ((reason (assoc-ref event "reason")))
          (show-crash-page session view reason)
          (trace "view.crashed ~a ~s" view reason)
+         #f)]
+      ;; A page asked for a tab.  The core owns the tab tree, so the event is
+      ;; routed through the session's policy; a refusal (the window policy has
+      ;; no second window in v0) is reported and the page keeps running, rather
+      ;; than ending the session over a popup.  A live host that refuses the
+      ;; view.create or navigation behind the tab is the same kind of page-level
+      ;; failure: report it and keep the page that asked.  Only a closed socket
+      ;; ends the session, because that is the host going away, not a popup.
+      [(equal? name "view.new-tab-request")
+       (let ((url (assoc-ref event "url"))
+             (disposition (let ((value (assoc-ref event "disposition")))
+                            (and (string? value) (string->symbol value)))))
+         (catch 'ipc-error
+                (lambda ()
+                  (catch 'command-error
+                         (lambda ()
+                           (note-new-tab-request! session view url disposition)
+                           (trace "view.new-tab-request ~a ~a ~a" view url disposition))
+                         (lambda (key procedure message arguments data)
+                           (trace "view.new-tab-request ~a was refused: ~a"
+                                  view
+                                  (apply format #f message arguments)))))
+                (lambda (key error)
+                  (if (eq? (ipc-error-kind error) 'closed)
+                    (throw key error)
+                    (trace "view.new-tab-request ~a failed: ~a"
+                           view
+                           (ipc-error-message error)))))
          #f)]
       [else #f])))
 
@@ -598,7 +634,7 @@ it returned; the launcher is what turns the number into a process status."
                    (catch #t
                           (lambda ()
                             (let ((code
-                                   (let ((session (connection-session connection)))
+                                   (let ((session (connection-session connection window?)))
                                      (send-keymap! connection)
                                      (cond
                                        [open-url

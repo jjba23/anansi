@@ -1,0 +1,54 @@
+#+title: navigisto release notes
+#+author: Josep Bigorra <jjbigorra@gmail.com>
+#+options: toc:1 num:nil
+
+* v0.2.1 -- experimental M1 snapshot (2026-12-07)
+
+This is an experimental source snapshot, not an installable release.  It adds
+tabs, the real browser window and the M1 command/navigation work on top of the
+walking skeleton tagged =v0.2.0=.  Nothing here promises an interface: the
+milestones in [[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
+
+** Tabs (M1-09)
+
+- A tab owns a frame; the workspace holds a forest of tabs in strip order.  A
+  switch hides the tab being left and shows and focuses the tab being entered,
+  so every tab keeps its own split tree, views, buffers and scroll anchors.
+- =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move= and =tab-pin=
+  are documented commands under =C-x t= in the emacs scheme.
+- =target=_blank= links and popups arrive as =view.new-tab-request= and open a
+  child tab under =open-new-tab-policy= (=child= by default, =sibling= or the
+  refused-in-v0 =window=).
+- The horizontal strip above the page is core state published as =tab.strip=.
+  It is sent only when a rendered row changes; the active row carries a marker
+  and the pinned/depth state the core stated.  A close activates and shows the
+  survivor, destroys the closed tab's views, then publishes the new strip; a
+  post-commit destroy or publication refusal is reported but does not undo the
+  close or leak the remaining views.
+- Closing a parent or the last tab is refused until M2-08.  Groups, collapse,
+  unloading, vertical strips and the four strip layouts are later milestones.
+
+** Window and navigation (M1-01 to M1-08)
+
+- The real window with the core's frame, per-pane engine views, focus, splits,
+  Chromium pixels and routed page input.
+- Reload, stop, zoom and the SXML start/error pages; engine switching with a
+  named capability refusal.
+- Renderer-crash recovery to the kept address, including the start page.
+- The visit tree: navigations form branches, =H=/=L= walk them, =C-x h= renders
+  the branch, and the tree round-trips through its versioned s-expression.
+
+** Verification
+
+=maak ci= is green with 219 tests and 1049 assertions across the Scheme and Rust
+suites.  =maak demo= runs the real launcher, host and core end to end; the
+Chromium adapter's clippy and conformance runs are green when CEF is present.
+The GUI window's drawing itself still needs a display; CI proves the state,
+input routing and protocol, not the pixels.
+
+** Known limitations
+
+There is no prompt, modes, bookmark tree, history file or installable packaging
+yet.  Tabs are v0 (no unload, groups, restore or strip layouts), the CEF popup
+callback is covered in mapping and protocol tests rather than one end-to-end
+Chromium popup run, and the old =v0.2.0= tag remains the previous snapshot.

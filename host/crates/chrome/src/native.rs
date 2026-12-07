@@ -17,15 +17,16 @@
 //!
 //! # What it draws
 //!
-//! A header-less window holding a vertical box: a horizontal row of labels for the mode
-//! line (one label per [`Span`], styled by its [`SpanRole`]), and one label for the echo
-//! area (styled by its [`EchoKind`]).  The labels are reused between renders, so a
-//! repaint sets text instead of building widgets.
+//! A header-less window holding a vertical box: a horizontal row of labels for the tab
+//! strip (one label per `TabRow`, the active and pinned ones styled), a horizontal row
+//! of labels for the mode line (one label per [`Span`], styled by its [`SpanRole`]), and
+//! one label for the echo area (styled by its [`EchoKind`]).  The labels are reused
+//! between renders, so a repaint sets text instead of building widgets.
 //!
-//! It draws *only* the spans it is given.  There is no page content here (README.org,
-//! Section 5.1: the chrome modules must never draw page content), no tab strip, no
-//! prompt, no hint badge, and nothing in this module decides which tab, buffer or URL is
-//! current: the state arrives complete and this backend's whole job is to show it.
+//! It draws *only* the state it is given.  There is no page content here (README.org,
+//! Section 5.1: the chrome modules must never draw page content), no prompt, no hint
+//! badge, and nothing in this module decides which tab, buffer or URL is current: the
+//! state arrives complete and this backend's whole job is to show it.
 //!
 //! The echo line is one label, so its spans are concatenated in order with nothing
 //! inserted between them -- inserting a separator would be the renderer deciding layout
@@ -70,7 +71,7 @@ use navigisto_view::Support;
 
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
-use crate::state::{ChromeState, Echo, EchoKind, Span, SpanRole};
+use crate::state::{ChromeState, Echo, EchoKind, Span, SpanRole, TabRow, TabStrip};
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
 pub const NAME: &str = "native";
@@ -96,32 +97,63 @@ const fn mode_class(role: SpanRole) -> &'static str {
     }
 }
 
+/// The CSS class every tab row carries.
+const TAB: &str = "navigisto-tab";
+
+/// The CSS class the active tab row carries.
+const TAB_ACTIVE: &str = "navigisto-tab-active";
+
+/// The CSS class a pinned tab row carries.
+const TAB_PINNED: &str = "navigisto-tab-pinned";
+
 /// The CSS class an ordinary echoed message carries.
 const ECHO_MESSAGE: &str = "navigisto-message";
 
 /// The CSS class an echoed error carries.
 const ECHO_ERROR: &str = "navigisto-error";
 
+/// The text a tab row draws: indentation, pin, active marker, then the title.
+///
+/// It is a function rather than a few lines inside the widget loop so the order
+/// and the active marker can be asserted without a display.  The core states
+/// depth, pin and activity; this only spells them.
+fn tab_row_text(row: &TabRow) -> String {
+    let mut text = "  ".repeat(row.depth() as usize);
+    if row.pinned() {
+        text.push_str("[p] ");
+    }
+    // The active row is marked in the text, not only by a CSS class: the chrome
+    // crate ships no stylesheet, so a class alone would be an invisible decision
+    // in the default theme.  `*` is also what a terminal strip uses, so it reads
+    // without colour.
+    text.push_str(if row.active() { "* " } else { "  " });
+    text.push_str(row.title());
+    text
+}
+
 /// A chrome backend that draws with GTK 4.
 ///
-/// [`NativeChrome::new`] builds a window that holds nothing but the bar; that is M0-08's
-/// backend and the window `tests/native.rs` constructs.  [`NativeChrome::bar`] builds the
-/// same bar without a window, which is what a browser window needs: a page area above the
-/// mode line, one top-level window, and the chrome packed at its bottom (see
+/// [`NativeChrome::new`] builds a window that holds nothing but the chrome; that is
+/// M0-08's backend and the window `tests/native.rs` constructs.  [`NativeChrome::bar`]
+/// builds the same widgets without a window, which is what a browser window needs: the
+/// strip above the page, the mode line and echo below it, one top-level window (see
 /// [`crate::window`]).  Nothing here is `Send`: GTK widgets belong to the thread that
 /// initialised GTK, which is why the trait this implements has no `Send` bound on it
 /// either.
 pub struct NativeChrome {
     window: Option<gtk::Window>,
     column: gtk::Box,
+    tabs: gtk::Box,
     mode_line: gtk::Box,
     echo: gtk::Label,
+    tab_labels: Vec<gtk::Label>,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
 }
 
 impl NativeChrome {
-    /// A window with a vertical box holding the mode-line labels and the echo label.
+    /// A window with a vertical box holding the strip, then the mode-line labels and
+    /// the echo label.
     ///
     /// # Errors
     ///
@@ -146,12 +178,20 @@ impl NativeChrome {
         // drawing of the same window's identity.
         window.set_decorated(false);
         window.set_default_size(800, 56);
-        window.set_child(Some(&chrome.column));
+        // The standalone chrome has no page area, so it stacks the strip over the
+        // mode line and echo area itself.  A browser window places the same two
+        // pieces around its page instead (see `crate::window`).
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(&chrome.tabs);
+        column.append(&chrome.column);
+        window.set_child(Some(&column));
         chrome.window = Some(window);
         Ok(chrome)
     }
 
-    /// The bar alone: the mode-line and echo widgets, with no window of their own.
+    /// The bar alone: the strip, mode-line and echo widgets, with no window of
+    /// their own.  The strip is a separate box so a browser window can place it
+    /// above the page while the mode line and echo stay below.
     ///
     /// # Errors
     ///
@@ -163,11 +203,14 @@ impl NativeChrome {
         gtk::init().map_err(|error| ChromeError::toolkit_unavailable(error.to_string()))?;
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let mode_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let echo = gtk::Label::new(None);
         echo.set_xalign(0.0);
         // Nothing is echoed until a state says something is.
         echo.set_visible(false);
+        // A session before its core sends a strip has no row to draw.
+        tabs.set_visible(false);
 
         column.append(&mode_line);
         column.append(&echo);
@@ -175,19 +218,28 @@ impl NativeChrome {
         Ok(Self {
             window: None,
             column,
+            tabs,
             mode_line,
             echo,
+            tab_labels: Vec::new(),
             mode_labels: Vec::new(),
             presented: false,
         })
     }
 
-    /// The box this backend draws into, for the window that holds it.
-    ///
-    /// It is what a browser window packs at the bottom of its column, under the page
-    /// area.  The box is the bar -- mode line, then echo area -- and nothing else.
+    /// The box a window packs below its page area: the mode line, then the echo
+    /// area, and nothing else.
     pub(crate) fn column(&self) -> &gtk::Box {
         &self.column
+    }
+
+    /// The box a window packs above its page area: the horizontal tab strip.
+    ///
+    /// It is separate from [`NativeChrome::column`] because the strip is the top
+    /// chrome and the mode line and echo are the bottom chrome; keeping them in
+    /// one box would put the mode line at the top with it.
+    pub(crate) fn tabs(&self) -> &gtk::Box {
+        &self.tabs
     }
 
     /// The window this backend draws into, for a host that embeds or positions it.
@@ -197,6 +249,45 @@ impl NativeChrome {
     #[must_use]
     pub fn window(&self) -> Option<&gtk::Window> {
         self.window.as_ref()
+    }
+
+    /// Show `strip` in the tab row, reusing the labels that are already there.
+    ///
+    /// The row draws the core's order, activity, pin and depth and decides none of
+    /// them: depth is indentation, a pin is a leading `[p]`, and the active row is a
+    /// CSS class plus a leading `*` so it is visible without a stylesheet.  A strip
+    /// with no row hides the whole row rather than leaving an empty bar line.
+    fn show_tabs(&mut self, strip: &TabStrip) {
+        self.tabs.set_visible(!strip.is_empty());
+        for (index, row) in strip.rows().iter().enumerate() {
+            let existing = self.tab_labels.get(index).cloned();
+            let label = match existing {
+                Some(label) => label,
+                None => {
+                    let label = gtk::Label::new(None);
+                    label.set_xalign(0.0);
+                    label.add_css_class(TAB);
+                    self.tabs.append(&label);
+                    self.tab_labels.push(label.clone());
+                    label
+                }
+            };
+            label.set_text(&tab_row_text(row));
+            label.set_visible(true);
+            if row.active() {
+                label.add_css_class(TAB_ACTIVE);
+            } else {
+                label.remove_css_class(TAB_ACTIVE);
+            }
+            if row.pinned() {
+                label.add_css_class(TAB_PINNED);
+            } else {
+                label.remove_css_class(TAB_PINNED);
+            }
+        }
+        for label in self.tab_labels.iter().skip(strip.rows().len()) {
+            label.set_visible(false);
+        }
     }
 
     /// Show `spans` in the mode-line row, reusing the labels that are already there.
@@ -260,8 +351,10 @@ impl ChromeBackend for NativeChrome {
     }
 
     fn render(&mut self, state: &ChromeState) -> Result<(), ChromeError> {
-        // The whole state, and nothing but the state: the mode line's spans first, then
-        // the echo area.  There is no page content in reach (README.org, Section 5.1).
+        // The whole state, and nothing but the state: the strip first, the mode line's
+        // spans, then the echo area.  There is no page content in reach (README.org,
+        // Section 5.1).
+        self.show_tabs(state.tabs());
         self.show_mode_line(state.mode_line_spans());
         self.show_echo(state.echo());
         Ok(())
@@ -280,8 +373,11 @@ impl ChromeBackend for NativeChrome {
                 }
             }
             // A bar has no window to raise: its owner presented that once, and a repaint
-            // is a redraw of the bar and nothing more.
-            None => self.column.queue_draw(),
+            // is a redraw of the strip and the bottom bar and nothing more.
+            None => {
+                self.tabs.queue_draw();
+                self.column.queue_draw();
+            }
         }
         Ok(())
     }
@@ -311,5 +407,34 @@ pub fn capability(capability: ChromeCapability) -> Support {
         ChromeCapability::TextShaping | ChromeCapability::Ime | ChromeCapability::Accessibility => {
             Support::Yes
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The row text, without a display: the active marker, the pin and the depth
+    //! indentation are the only parts of the strip a person sees, and they are
+    //! decided by the core's row.  The widget layout itself is checked where GTK
+    //! and a display exist (`tests/native.rs`).
+
+    use super::tab_row_text;
+    use crate::state::TabRow;
+
+    #[test]
+    fn the_active_row_starts_with_a_star() {
+        let row = TabRow::new(7, "Example", true, false, 0);
+        assert_eq!(tab_row_text(&row), "* Example");
+    }
+
+    #[test]
+    fn a_pinned_inactive_row_keeps_its_pin_and_indentation() {
+        let row = TabRow::new(3, "Docs", false, true, 2);
+        assert_eq!(tab_row_text(&row), "    [p]   Docs");
+    }
+
+    #[test]
+    fn an_ordinary_row_leaves_room_for_the_active_marker() {
+        let row = TabRow::new(1, "Home", false, false, 0);
+        assert_eq!(tab_row_text(&row), "  Home");
     }
 }

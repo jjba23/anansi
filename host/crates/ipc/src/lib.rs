@@ -128,6 +128,9 @@ pub const EVENTS: &[&str] = &[
     "view.show",
     "view.focus",
     "keymap.changed",
+    "view.new-tab-request",
+    "view.hide",
+    "tab.strip",
 ];
 
 /// Why a request can fail, as the small closed vocabulary the core switches on.

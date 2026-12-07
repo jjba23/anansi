@@ -21,7 +21,7 @@
 ;; M1-04 added the `reload' and `stop' navigation commands; M1-07 added the crash
 ;; page and `restart'; M1-08 added the visit tree and the three commands that walk
 ;; it -- `back', `forward' and `visit-tree' -- with the four visit readers a mode
-;; may use.
+;; may use; M1-09 added the tab forest, its strip rows and the six tab commands.
 ;; The expected list below is therefore what those tasks promise and nothing more --
 ;; the four gates of M0-01 are unchanged, and the fourth one is what makes
 ;; "widen it on purpose" a rule instead of a hope.
@@ -112,8 +112,19 @@ the set, not the walk."
     ;; M1-02: the M-x verb that asks for their arguments first; M1-01: the frame
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
+    session-workspace session-open-new-tab-policy
     session-command session-dispatch call-interactively open-url reload stop restart back
-    forward visit-tree zoom switch-engine quit-session show-start-page
+    forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
+    zoom switch-engine quit-session show-start-page
+    ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
+    ;; strip rows and the six commands above.  The mutators stay internal; a tab
+    ;; is changed by running a command.
+    tab? tab-id tab-parent tab-frame tab-buffer tab-title tab-load-state tab-pinned?
+    workspace? workspace-tab workspace-tab-count workspace-tabs workspace-active-tab
+    workspace-tab-depth workspace-tab-of-buffer workspace-strip
+    workspace-strip-revision
+    strip-row? strip-row-tab-id strip-row-title strip-row-active? strip-row-pinned?
+    strip-row-depth
     ;; M1-08: the visit tree every buffer holds a cursor into, and the four
     ;; readers a mode may use.  The s-expression stays internal until M4-02
     ;; writes it to a file.

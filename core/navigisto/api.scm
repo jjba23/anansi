@@ -84,16 +84,24 @@
 ;;          s-expression (`history->sexp') stays internal until M4-02 writes it
 ;;          to a file, so this task promises the shape a mode can read and not a
 ;;          file format M4 has not settled.
+;;   M1-09  the tab forest: the `tab' and `workspace' records as read-only values,
+;;          the strip rows (`workspace-strip' and `strip-row-*') a mode draws,
+;;          the session's workspace and its `open-new-tab-policy', and the six tab
+;;          commands (`tab-new', `tab-close', `tab-next', `tab-previous',
+;;          `tab-move', `tab-pin').  The workspace's mutators stay internal: a
+;;          tab is created, closed, moved and pinned by a command, so a mode has
+;;          no second way to change the tree that no command wrote.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  There are still no faces, no modes, no hooks, no prompt buffer and no
-;; tabs, because each is a later task (M1-09, M1-10, M2-01, M3-xx) and a surface
-;; that guessed at it would promise a shape before the task that owns it had
-;; chosen one; the visit tree is here as of M1-08, as a value a mode may read and
-;; three commands it may run.  The prompt is the clearest case: this milestone
-;; publishes the *kinds* a question can be and a session that can be handed a way
-;; to ask, and M2-01 publishes the buffer that asks -- so `call-interactively' on
-;; a fresh session refuses by name instead of pretending a question was asked.
+;; purpose.  There are still no faces, no modes, no hooks and no prompt buffer,
+;; because each is a later task (M1-10, M2-01, M3-xx) and a surface that guessed
+;; at it would promise a shape before the task that owns it had chosen one; the
+;; visit tree is here as of M1-08 and the tab forest as of M1-09, as values a
+;; mode may read and the commands it may run.  The prompt is the clearest case:
+;; this milestone publishes the *kinds* a question can be and a session that can
+;; be handed a way to ask, and M2-01 publishes the buffer that asks -- so
+;; `call-interactively' on a fresh session refuses by name instead of pretending
+;; a question was asked.
 ;;
 ;; One deliberate omission, and one deliberate exception.  There are no *buffer*
 ;; setters in the surface: the core owns browser state and writes it (invariant 4,
@@ -125,6 +133,7 @@
   #:use-module (navigisto frame)
   #:use-module (navigisto command)
   #:use-module (navigisto history)
+  #:use-module (navigisto tab)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
   #:export (navigisto-version)
@@ -182,6 +191,8 @@
                session-buffer
                session-window
                session-frame
+               session-workspace
+               session-open-new-tab-policy
                session-history
                history-node
                history-node-id
@@ -197,6 +208,35 @@
                back
                forward
                visit-tree
+               tab-new
+               tab-close
+               tab-next
+               tab-previous
+               tab-move
+               tab-pin
+               tab?
+               tab-id
+               tab-parent
+               tab-frame
+               tab-buffer
+               tab-title
+               tab-load-state
+               tab-pinned?
+               workspace?
+               workspace-tab
+               workspace-tab-count
+               workspace-tabs
+               workspace-active-tab
+               workspace-tab-depth
+               workspace-tab-of-buffer
+               workspace-strip
+               workspace-strip-revision
+               strip-row?
+               strip-row-tab-id
+               strip-row-title
+               strip-row-active?
+               strip-row-pinned?
+               strip-row-depth
                zoom
                switch-engine
                show-start-page
@@ -229,18 +269,18 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.2.0")
+  "0.2.1")
 
 (define (navigisto-version)
   "Return the version of this checkout as a string.
 
 The result is a semantic version, @code{\"MAJOR.MINOR.PATCH\"}, such as
-@code{\"0.2.0\"}.  It names the tree the running core was read from and it is
+@code{\"0.2.1\"}.  It names the tree the running core was read from and it is
 the string the host reports, so a user filing a report and a developer reading
 the checkout are talking about one thing.
 
 @example
 (navigisto-version)
-@result{} \"0.2.0\"
+@result{} \"0.2.1\"
 @end example"
   %version)

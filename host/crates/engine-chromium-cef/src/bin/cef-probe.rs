@@ -196,7 +196,8 @@ fn run(stop_only: bool) -> i32 {
                 ViewEvent::LoadChanged { url, .. } => !url.is_empty(),
                 ViewEvent::UrlChanged { .. }
                 | ViewEvent::TitleChanged { .. }
-                | ViewEvent::Crashed { .. } => true,
+                | ViewEvent::Crashed { .. }
+                | ViewEvent::NewTabRequest { .. } => true,
             })
             .then_some(())
             .ok_or_else(|| format!("a load event had an empty URL in {events:?}")),
@@ -467,7 +468,8 @@ fn terminal_load(event: &ViewEvent) -> Option<LoadState> {
         ViewEvent::LoadChanged { .. }
         | ViewEvent::UrlChanged { .. }
         | ViewEvent::TitleChanged { .. }
-        | ViewEvent::Crashed { .. } => None,
+        | ViewEvent::Crashed { .. }
+        | ViewEvent::NewTabRequest { .. } => None,
     }
 }
 

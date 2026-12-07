@@ -656,6 +656,136 @@
             [else (loop)])))))
   (close-port port))
 
+;; A host that serves one page, then asks the core for a tab the way a
+;; `target=_blank' link does, and serves that tab's page too.  It is M1-09's
+;; program-level proof: the event has to become a second view, a navigation and
+;; a switch, not merely a log line.
+(define (host-with-a-popup port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define creates 0)
+  (define (page-finished view title url)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" view)
+                              (cons "title" title)))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" view)
+                              (cons "state" "finished")
+                              (cons "url" url)
+                              (cons "error" #f))))
+  (set! %keymap (read-message port))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (set! creates (+ creates 1))
+             (answer message
+                     (list (cons "view" (format #f "v~a" creates))))
+             (loop)]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (view (assoc-ref params "view"))
+                    (command (assoc-ref params "command"))
+                    (url (and (equal? command "navigate")
+                           (assoc-ref (assoc-ref params "arguments") "url"))))
+               (answer message '())
+               (cond
+                 [(equal? url "https://example.org/")
+                  (page-finished view "Example Domain" url)
+                  ;; The page asks for a foreground tab, as a `target=_blank'
+                  ;; link without `noopener' would.
+                  (write-message port
+                                 (list (cons "event" "view.new-tab-request")
+                                       (cons "view" view)
+                                       (cons "url" "https://example.org/from-link")
+                                       (cons "disposition" "foreground")))
+                  (loop)]
+                 [(and url (string=? url "https://example.org/from-link"))
+                  (page-finished view "Popup Page" url)
+                  (write-message port (list (cons "event" "quit")))
+                  (let drain ()
+                    (let ((next (read-message port)))
+                      (when next
+                        (answer next '())
+                        (drain))))
+                  (close-port port)]
+                 [else (loop)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else (loop)])))))
+  (close-port port))
+
+;; A host that refuses the view a `target=_blank' request asks for, then asks the
+;; core to quit.  The popup is a page's request: a live host refusing it must not
+;; end the session, and the trace must name what failed.
+(define (host-that-refuses-a-popup-view port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished view title url)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" view)
+                              (cons "title" title)))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" view)
+                              (cons "state" "finished")
+                              (cons "url" url)
+                              (cons "error" #f))))
+  (define creates 0)
+  (set! %keymap (read-message port))
+  (let loop ()
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (set! creates (+ creates 1))
+             (if (= creates 2)
+               (begin
+                 (write-message port
+                                (list (cons "id" (assoc-ref message "id"))
+                                      (cons "ok" #f)
+                                      (cons "error"
+                                            (list (cons "kind" "capability-missing")
+                                                  (cons "message" "no popup views here")
+                                                  (cons "reason" "test")))))
+                 ;; Still alive: ask it to end through the normal event.
+                 (write-message port (list (cons "event" "quit")))
+                 (loop))
+               (begin
+                 (answer message (list (cons "view" "v1")))
+                 (loop)))]
+            [(equal? method "view.command")
+             (let* ((params (assoc-ref message "params"))
+                    (view (assoc-ref params "view"))
+                    (command (assoc-ref params "command"))
+                    (url (and (equal? command "navigate")
+                           (assoc-ref (assoc-ref params "arguments") "url"))))
+               (answer message '())
+               (when (equal? url "https://example.org/")
+                 (page-finished view "Example Domain" url)
+                 (write-message port
+                                (list (cons "event" "view.new-tab-request")
+                                      (cons "view" view)
+                                      (cons "url" "https://example.org/from-link")
+                                      (cons "disposition" "foreground"))))
+               (loop))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else (loop)])))))
+  (close-port port))
+
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
 ;; the path, join that thread, and clean up whatever THUNK did.  Every host here
 ;; ends when the core closes the connection; joining before the next test keeps
@@ -1073,6 +1203,49 @@
         (assert-equal #:expect ""
           #:got (assoc-ref run "stderr")
           #:name "showing the tree is not a failure")))
+    (test "a host's target=_blank request opens a child tab in the core"
+      (let* ((run (call-with-host host-with-a-popup
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the requested tab")
+        (assert-true (and (string-contains out "view.new-tab-request") #t)
+          #:name "the core applied the page's new-tab event")
+        (assert-true
+          (and (string-contains out "Popup Page") #t)
+          #:name "the requested tab's page became the tab the mode line shows")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a popup is a page's request, not a program failure")))
+    (test "a host that refuses a popup view leaves the core running"
+      (let* ((run (call-with-host host-that-refuses-a-popup-view
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout")))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends only because the host asked it to")
+        (assert-true (and (string-contains out "view.new-tab-request v1 failed") #t)
+          #:name "the refused popup is reported as a page-level failure")
+        (assert-equal #:expect ""
+          #:got (assoc-ref run "stderr")
+          #:name "a host refusal is not a program failure")))
     (test "a host that closes the socket ends the core cleanly"
       (let* ((run (hang-up-run))
              (code (assoc-ref run "code")))

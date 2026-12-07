@@ -232,17 +232,34 @@ Commands and keys (Emacs =tab-bar=, so muscle memory transfers):
 | Key | Command | Notes |
 |-----+---------+-------|
 | =C-x t 2= | =tab-new= | open the prompt's URL in a new tab |
-| =C-x t 0= | =tab-close= | a prefix argument closes the subtree |
+| =C-x t 0= | =tab-close= | close the active tab; a subtree close is M2-08's |
 | =C-x t o= / =C-x t O= | =tab-next= / =tab-previous= | tree order, skipping collapsed nodes |
 | =C-x t RET= | =tab-switch= | prompt over the tab tree, showing the group path |
 | =C-x t g= | =tab-group= | group this tab, or the prompt selection |
 | =C-x t r= | =tab-rename=, =tab-group-rename= | names are data, so a mode may set them |
-| =C-x t m= | =tab-move= | reorder or re-parent, keyboard-first |
+| =C-x t m= | =tab-move= | reorder among siblings; re-parenting is M2-08's |
 | =C-x t u= | =tab-reopen= | the last closed tab *and its subtree* |
 | =C-x t e= | =tab-detach= | move a tab and its subtree to a new workspace |
 | =C-x t TAB= | =tab-toggle-collapse= | groups and parent tabs |
 | =C-x t v= | =tab-strip-position= | cycle horizontal / left / right / off |
 | =C-x t p= | =tab-pin= | pinned tabs stay at the front, outside groups |
+
+M1-09 delivered the v0 subset of this section: a workspace holding a forest of
+tabs, each tab owning one frame; the parent/child relation built by =tab-new=,
+by a page's =target=_blank=/popup request and by the =open-new-tab-policy=
+setting; pinning of roots; a horizontal strip composed as rows with one revision;
+and the six commands =tab-new=, =tab-close=, =tab-next=, =tab-previous=,
+=tab-move= and =tab-pin= under =C-x t= in the emacs scheme.  A switch hides the
+tab being left with =view.hide= and shows and focuses the new tab's views, so a
+hidden tab keeps its layout, its views and their scroll.  The strip reaches the
+host as one =tab.strip= snapshot only when a rendered row differs from the last
+snapshot, and a new tab's views are created hidden and shown only by the switch
+that makes the tab current.  Not yet built from the
+design below: groups and group commands, =tab-switch=, rename, reopen, detach,
+collapse, =tab-strip-position=, unload state, favicons and the vertical strip
+layouts.  Closing a tab with children or the last tab is refused by name until
+M2-08's close/reopen stack exists, and =tab-move= moves among siblings by a
+whole-number offset rather than re-parenting.
 
 Rules:
 

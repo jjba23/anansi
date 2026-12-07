@@ -251,9 +251,39 @@ impl fmt::Display for LoadState {
     }
 }
 
+/// Whether the engine wanted a new tab in front of the page that asked for it.
+///
+/// The protocol spells these `foreground` and `background`; the core decides where
+/// the tab lands in its tree, and the disposition only decides whether it becomes
+/// the active tab (README.org, Section 4.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TabDisposition {
+    /// The page asked for a tab in front of it, as `target=_blank` does.
+    Foreground,
+    /// The page asked for a tab behind it, as many popups do.
+    Background,
+}
+
+impl TabDisposition {
+    /// The disposition's name on the wire, which is `protocol/schema.json`'s spelling.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Foreground => "foreground",
+            Self::Background => "background",
+        }
+    }
+}
+
+impl fmt::Display for TabDisposition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
 /// Something that happened in a view, for the host to pass to the core.
 ///
-/// The four variants are the protocol's four view events (README.org, Section 5.3)
+/// The five variants are the protocol's five view events (README.org, Section 5.3)
 /// and their fields are the schema's, spelled the same way, because the host's whole
 /// job with one of these is to put it in a `view.*` message.  They are events and not
 /// return values: an engine reports them when it learns them, which is not when a
@@ -308,6 +338,18 @@ pub enum ViewEvent {
         /// status, when it has one.
         reason: Option<String>,
     },
+    /// The engine asked for a new tab: a `target=_blank` link, a popup or a script's
+    /// `window.open`.  The request is not a navigation of the view that made it --
+    /// that page stays where it is -- and the core decides the tab's parent and
+    /// activation from its policy.
+    NewTabRequest {
+        /// The view whose page asked for the tab.
+        view: ViewId,
+        /// The URL to open in the new tab, as the engine spelled it.
+        url: String,
+        /// Whether the engine wanted the tab in front of the page.
+        disposition: TabDisposition,
+    },
 }
 
 impl ViewEvent {
@@ -319,6 +361,7 @@ impl ViewEvent {
             Self::TitleChanged { .. } => "view.title-changed",
             Self::LoadChanged { .. } => "view.load-changed",
             Self::Crashed { .. } => "view.crashed",
+            Self::NewTabRequest { .. } => "view.new-tab-request",
         }
     }
 
@@ -329,7 +372,8 @@ impl ViewEvent {
             Self::UrlChanged { view, .. }
             | Self::TitleChanged { view, .. }
             | Self::LoadChanged { view, .. }
-            | Self::Crashed { view, .. } => *view,
+            | Self::Crashed { view, .. }
+            | Self::NewTabRequest { view, .. } => *view,
         }
     }
 }
@@ -338,12 +382,13 @@ impl ViewEvent {
 ///
 /// The host puts these strings in a `view.*` message, so they are part of the contract
 /// and not an implementation detail; `tests/protocol.rs` asserts that this list and
-/// `protocol/schema.json`'s event table are the same four strings.
-pub const EVENT_NAMES: [&str; 4] = [
+/// `protocol/schema.json`'s host-to-core view events are the same strings.
+pub const EVENT_NAMES: [&str; 5] = [
     "view.load-changed",
     "view.title-changed",
     "view.url-changed",
     "view.crashed",
+    "view.new-tab-request",
 ];
 
 /// Why an engine refused a call.

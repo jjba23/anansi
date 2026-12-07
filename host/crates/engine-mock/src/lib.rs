@@ -325,6 +325,29 @@ impl MockEngine {
     /// *after* its script -- a title that changes while the page is typed into, a URL a
     /// history push wrote -- and it is what a harness drives the host's event pump with,
     /// where the real engine's events arrive on the frame clock (ADR-045).
+    /// Queue a new-tab request, as a `target=_blank` link or a popup would.
+    ///
+    /// The scripted double has no page DOM to click, so this is how a test asks it
+    /// for the one event a page's link would produce: the request names the view
+    /// whose page asked, the URL, and whether the engine wanted the tab in front.
+    pub fn request_new_tab(
+        &self,
+        view: ViewId,
+        url: &str,
+        disposition: navigisto_view::TabDisposition,
+    ) {
+        self.emit(ViewEvent::NewTabRequest {
+            view,
+            url: url.to_owned(),
+            disposition,
+        });
+    }
+
+    /// Queue EVENT for the display layer, as an adapter's callback would.
+    ///
+    /// The double has no page process to call it, so a test uses this to make
+    /// the one event a click, a redirect or a popup would produce and watch it
+    /// cross the host's translation to the protocol.
     pub fn emit(&self, event: ViewEvent) {
         let mut state = self.state.borrow_mut();
         // A URL event is a redirect or a history push: the page the view is on has

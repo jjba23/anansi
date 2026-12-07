@@ -41,7 +41,7 @@ fn every_envelope_round_trips_and_is_schema_valid() {
         Message::Hello {
             protocol: PROTOCOL_VERSION,
             name: "navigisto-core".to_owned(),
-            version: "0.2.0".to_owned(),
+            version: "0.2.1".to_owned(),
             token: "9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9".to_owned(),
         },
         Message::HelloAck {
@@ -211,7 +211,8 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewTitleChanged,
             EventName::ViewUrlChanged,
             EventName::ViewCrashed,
-            EventName::Command
+            EventName::Command,
+            EventName::ViewNewTabRequest
         ]
     );
     assert_eq!(
@@ -219,7 +220,9 @@ fn the_codec_names_are_the_crates_constants() {
         vec![
             EventName::ViewShow,
             EventName::ViewFocus,
-            EventName::KeymapChanged
+            EventName::KeymapChanged,
+            EventName::ViewHide,
+            EventName::TabStrip
         ]
     );
     assert_eq!(Method::from_name("view.show"), None);
@@ -355,12 +358,12 @@ fn malformed_lines_are_refused() {
             "an event whose name is not a string",
         ),
         (
-            r#"{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0"}}"#,
+            r#"{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1"}}"#,
             Refusal::Malformed,
             "a hello with no token",
         ),
         (
-            r#"{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.0","token":"short"}}"#,
+            r#"{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"short"}}"#,
             Refusal::Malformed,
             "a token that is not 64 lowercase hex characters",
         ),
@@ -439,7 +442,7 @@ fn a_line_over_the_bound_is_too_large_and_the_bound_itself_is_not() {
 
 #[test]
 fn a_handshake_for_another_protocol_is_unsupported() {
-    let hello = r#"{"hello":{"protocol":2,"name":"navigisto-core","version":"0.2.0","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}"#;
+    let hello = r#"{"hello":{"protocol":2,"name":"navigisto-core","version":"0.2.1","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}"#;
     assert_eq!(
         decode_line(hello).expect_err("protocol 2 must be refused"),
         DecodeError::UnsupportedVersion {

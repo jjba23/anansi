@@ -22,8 +22,8 @@ use cef::*;
 use navigisto_view::{
     Engine, EngineCapabilities, EngineCapability, EngineError, Frame, FrameSerial, ImeEvent,
     KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction, PointerButton,
-    PointerEvent, Rect, Scale, ScrollEvent, Size, Support, ViewEvent, ViewId, WheelEvent,
-    device_size,
+    PointerEvent, Rect, Scale, ScrollEvent, Size, Support, TabDisposition, ViewEvent, ViewId,
+    WheelEvent, device_size,
 };
 
 use crate::Bitmap;
@@ -378,10 +378,107 @@ wrap_load_handler! {
     }
 }
 
-wrap_life_span_handler! {
-    struct NavigatorLife {}
+/// What this adapter does with a request to open a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopupAction {
+    /// Not a tab this browser owns: leave it to CEF's own handling.
+    Ignore,
+    /// A tab request this adapter must claim, but whose URL the protocol cannot
+    /// carry (missing or empty).  Claim it and drop it: v0 has one window, and a
+    /// native popup is the one thing this adapter must never let through.
+    ClaimOnly,
+    /// A tab this browser can open, in the disposition the core needs.
+    Open(TabDisposition),
+}
 
-    impl LifeSpanHandler {}
+/// Map CEF's window-open disposition and URL to what the adapter does with it.
+///
+/// Only dispositions that mean "a tab in this browser" are claimed; same-tab
+/// navigation and the platform's picture-in-picture window keep CEF's handling.
+/// The mapping is a function so it can be asserted without a browser process.
+fn popup_action(disposition: WindowOpenDisposition, url: Option<&str>) -> PopupAction {
+    let wanted = matches!(
+        disposition,
+        WindowOpenDisposition::NEW_FOREGROUND_TAB
+            | WindowOpenDisposition::NEW_BACKGROUND_TAB
+            | WindowOpenDisposition::NEW_WINDOW
+            | WindowOpenDisposition::NEW_POPUP
+            | WindowOpenDisposition::SINGLETON_TAB
+    );
+    if !wanted {
+        return PopupAction::Ignore;
+    }
+    match url {
+        None | Some("") => PopupAction::ClaimOnly,
+        Some(_) if disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB => {
+            PopupAction::Open(TabDisposition::Background)
+        }
+        Some(_) => PopupAction::Open(TabDisposition::Foreground),
+    }
+}
+
+wrap_life_span_handler! {
+    struct NavigatorLife {
+        view: ViewId,
+    }
+
+    impl LifeSpanHandler {
+        /// A page asked for a new tab (`target=_blank`, `window.open`, a popup).
+        ///
+        /// The adapter cancels CEF's own popup window and reports the request to the
+        /// core instead: the core owns tabs and decides whether the new page is a
+        /// child tab, a sibling or a new window (`open-new-tab-policy`).  Only the
+        /// dispositions that mean "a tab in this browser" are claimed; a same-tab
+        /// navigation and the platform's picture-in-picture window keep CEF's own
+        /// handling.
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            // `Frame` is also the display contract's name, and this parameter is
+            // CEF's own frame; spelling it out is what keeps the two apart.
+            _frame: Option<&mut cef::Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let url = target_url.map(ToString::to_string);
+            match popup_action(target_disposition, url.as_deref()) {
+                PopupAction::Ignore => 0,
+                // A wanted request with no URL is still a window CEF must not
+                // open: v0 has one window, and the protocol's URL is non-empty,
+                // so the request is claimed and dropped rather than handed to
+                // CEF's native popup path.  Chromium resolves a real
+                // `window.open()` to about:blank; a missing URL here is a
+                // request this adapter cannot name, not a reason to open a
+                // second window.
+                PopupAction::ClaimOnly => 1,
+                PopupAction::Open(disposition) => {
+                    let Some(url) = url else { return 1 };
+                    let view = self.view;
+                    STATE.with(|state| {
+                        let mut state = state.borrow_mut();
+                        if state.views.contains_key(&view) {
+                            state.events.push(ViewEvent::NewTabRequest {
+                                view,
+                                url,
+                                disposition,
+                            });
+                        }
+                    });
+                    // Claimed: CEF must not open a window of its own.
+                    1
+                }
+            }
+        }
+    }
 }
 
 wrap_request_handler! {
@@ -653,7 +750,7 @@ impl Engine for ChromiumEngine {
             NavigatorRender::new(view, Rc::clone(&known_rect), Rc::clone(&known_scale)),
             NavigatorDisplay::new(view),
             NavigatorLoad::new(view),
-            NavigatorLife::new(),
+            NavigatorLife::new(view),
             NavigatorRequest::new(view),
         );
         let window_info = WindowInfo::default().set_as_windowless(0);
@@ -1222,9 +1319,69 @@ mod tests {
     use navigisto_view::KeyEvent;
 
     use super::{
-        NOTCH_PIXELS, button_flags, gesture_pixels, key_code, modifiers, native_key_code,
-        wheel_pixels, zoom_level_for,
+        NOTCH_PIXELS, PopupAction, TabDisposition, WindowOpenDisposition, button_flags,
+        gesture_pixels, key_code, modifiers, native_key_code, popup_action, wheel_pixels,
+        zoom_level_for,
     };
+
+    #[test]
+    fn a_tab_disposition_becomes_the_cores_tab_disposition() {
+        assert_eq!(
+            popup_action(
+                WindowOpenDisposition::NEW_FOREGROUND_TAB,
+                Some("https://example.org/")
+            ),
+            PopupAction::Open(TabDisposition::Foreground)
+        );
+        assert_eq!(
+            popup_action(
+                WindowOpenDisposition::NEW_BACKGROUND_TAB,
+                Some("https://example.org/")
+            ),
+            PopupAction::Open(TabDisposition::Background)
+        );
+        assert_eq!(
+            popup_action(
+                WindowOpenDisposition::NEW_WINDOW,
+                Some("https://example.org/")
+            ),
+            PopupAction::Open(TabDisposition::Foreground)
+        );
+    }
+
+    #[test]
+    fn a_wanted_request_without_a_usable_url_is_claimed_and_dropped() {
+        // v0 must never let CEF open its own window, even when the protocol has no
+        // URL to carry.  ClaimOnly is the difference between "drop" and Ignore.
+        for missing in [None, Some("")] {
+            assert_eq!(
+                popup_action(WindowOpenDisposition::NEW_POPUP, missing),
+                PopupAction::ClaimOnly
+            );
+            assert_eq!(
+                popup_action(WindowOpenDisposition::NEW_FOREGROUND_TAB, missing),
+                PopupAction::ClaimOnly
+            );
+        }
+    }
+
+    #[test]
+    fn a_same_tab_or_picture_in_picture_request_is_ignored() {
+        assert_eq!(
+            popup_action(
+                WindowOpenDisposition::CURRENT_TAB,
+                Some("https://example.org/")
+            ),
+            PopupAction::Ignore
+        );
+        assert_eq!(
+            popup_action(
+                WindowOpenDisposition::NEW_PICTURE_IN_PICTURE,
+                Some("https://example.org/")
+            ),
+            PopupAction::Ignore
+        );
+    }
 
     #[test]
     fn the_named_keys_have_the_codes_chromium_switches_on() {

@@ -17,10 +17,10 @@
 //! crate's runtime to know what it calls an event, and these names are strings on the wire
 //! either way.
 
-use navigisto_view::{EVENT_NAMES, LoadState, ViewEvent, ViewId};
+use navigisto_view::{EVENT_NAMES, LoadState, TabDisposition, ViewEvent, ViewId};
 
 /// Every event this crate can produce, one of each, which is what makes the loop below a
-/// check of all four names rather than of the ones a test remembered.
+/// check of every name rather than of the ones a test remembered.
 fn events() -> Vec<ViewEvent> {
     let view = ViewId::new(1);
     vec![
@@ -41,6 +41,11 @@ fn events() -> Vec<ViewEvent> {
         ViewEvent::Crashed {
             view,
             reason: Some("the renderer process crashed".to_owned()),
+        },
+        ViewEvent::NewTabRequest {
+            view,
+            url: "https://example.org/child".to_owned(),
+            disposition: TabDisposition::Foreground,
         },
     ]
 }

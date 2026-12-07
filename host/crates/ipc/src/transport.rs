@@ -23,7 +23,7 @@
 //!
 //! A completed handshake yields an [`Accepted`]: the connection *and* the [`Peer`]
 //! that said hello.  The identity is part of the result because the host's own
-//! log line is about it (`core connected (navigisto-core 0.2.0)`), and a host that
+//! log line is about it (`core connected (navigisto-core 0.2.1)`), and a host that
 //! had to frame the handshake itself to read it would be a second implementation
 //! of this module's job.
 //!
@@ -273,7 +273,7 @@ impl std::error::Error for EndpointError {}
 ///
 /// The `hello` carries the sender's name and version for one reason: the host has
 /// to be able to *say* who connected -- `navigisto-host`'s second observation
-/// line is `core connected (navigisto-core 0.2.0)` -- and a host that re-read the
+/// line is `core connected (navigisto-core 0.2.1)` -- and a host that re-read the
 /// hello itself would be a second handshake beside this one.  So the handshake
 /// hands the identity out with the connection instead of consuming it, and the
 /// server passes it to the handler by reference, which means a host that logs it

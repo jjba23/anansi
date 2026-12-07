@@ -60,6 +60,7 @@
   #:use-module (navigisto command)
   #:use-module (navigisto keys)
   #:use-module (navigisto history)
+  #:use-module (navigisto tab)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -536,6 +537,13 @@
          (list (assoc-ref message "view") (assoc-ref message "focused")))
        (conversation-events conversation "view.focus")))
 
+;; The `tab.strip' snapshots' rows, oldest first, each row as an alist.
+(define (strips conversation)
+  (map (lambda (message)
+         (map (lambda (row) row)
+              (vector->list (assoc-ref message "tabs"))))
+       (conversation-events conversation "tab.strip")))
+
 ;; The host side of an M1-01 session: it writes the request down and answers
 ;; `view.create' with a *fresh* handle per call -- v1, v2, ... -- because the whole
 ;; point of two panes on one buffer is that each gets its own view.
@@ -805,9 +813,9 @@
     (test "open-url tells the host where the view sits, and that it has focus"
       (let* ((run (open-and-quit-run))
              (events (assoc-ref run "events")))
-        (assert-length #:expect 2
+        (assert-length #:expect 3
           #:got events
-          #:name "one navigation of one pane sends one view.show and one view.focus")
+          #:name "one navigation sends a view.show, a view.focus and the changed strip")
         (assert-equal #:expect "view.show"
           #:got (assoc-ref (car events) "event")
           #:name "the message is the event the core sends, not a request")
@@ -822,7 +830,13 @@
           #:name "the pane is then told it has the keyboard, before the page is asked for")
         (assert-equal #:expect #t
           #:got (assoc-ref (cadr events) "focused")
-          #:name "the first view is the focused one, because its window is")))
+          #:name "the first view is the focused one, because its window is")
+        (assert-equal #:expect "tab.strip"
+          #:got (assoc-ref (caddr events) "event")
+          #:name "the URL change moved the one row, so the strip follows")
+        (assert-equal #:expect "https://example.org/"
+          #:got (assoc-ref (vector-ref (assoc-ref (caddr events) "tabs") 0) "title")
+          #:name "the row names the address before a title arrives")))
     (test "the handle the host answered with is the window's, and the buffer is current"
       (let ((run (open-and-quit-run)))
         (assert-equal #:expect %view
@@ -1062,15 +1076,18 @@
     (test "the registry the session owns enumerates every command, documented"
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
-        (assert-equal #:expect '(open-url reload stop restart back forward visit-tree
-                                          zoom switch-engine quit
-                                          split-window-below split-window-right
-                                          other-window)
+        (assert-equal
+          #:expect '(open-url reload stop restart back forward visit-tree
+                              tab-new tab-close tab-next tab-previous tab-move tab-pin
+                              zoom switch-engine quit
+                              split-window-below split-window-right other-window)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
-        (assert-equal #:expect '((url) () () () () () () (factor) (engine) () () () ())
+        (assert-equal
+          #:expect '((url) () () () () () () (url) () () () (offset) () (factor)
+                     (engine) () () () ())
           #:got (map command-arguments commands)
-          #:name "one takes a URL, zoom a factor, switching an engine, and the rest nothing")
+          #:name "the URL, number and engine commands take one; the rest none")
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))
@@ -2493,7 +2510,561 @@
             #:name "the pane keeps the new view, because it is the live one")
           (assert-equal #:expect #f
             #:got (member "view.destroy" (conversation-methods conversation))
-            #:name "and the old view was not destroyed after the commit"))))))
+            #:name "and the old view was not destroyed after the commit"))))
+
+    ;; ====== Tabs (M1-09) ======
+
+    (test "tab-new opens a child tab, hides the old tab and shows the new one"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (forget-sent! conversation)
+        (let* ((requests (length (conversation-requests conversation)))
+               (tab (session-dispatch session 'tab-new (list "https://b.example/"))))
+          (assert-equal #:expect 2
+            #:got (workspace-tab-count workspace)
+            #:name "the workspace holds the old tab and the new one")
+          (assert-equal #:expect 1
+            #:got (tab-parent tab)
+            #:name "the new tab is a child of the tab it was opened from")
+          (assert-equal #:expect (tab-id tab)
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and it is the active tab")
+          (assert-equal #:expect "https://b.example/"
+            #:got (buffer-url (tab-buffer tab))
+            #:name "its buffer holds the requested URL")
+          (assert-equal #:expect (tab-buffer tab)
+            #:got (session-buffer session)
+            #:name "so commands now act on the new tab's buffer")
+          (assert-equal #:expect '(("v2" (0 0 1280 800)))
+            #:got (shows conversation)
+            #:name "the new tab's view is placed")
+          (assert-equal #:expect '(("v1" #f) ("v2" #t))
+            #:got (focuses conversation)
+            #:name "focus leaves the old view and lands on the new one")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "view.hide")
+            #:name "the old tab's view is hidden, and the new one was attached hidden")
+          (assert-equal #:expect (+ requests 2)
+            #:got (length (conversation-requests conversation))
+            #:name "one create and one navigate bought the tab"))))
+
+    (test "the strip reaches the host only when a row changes"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (forget-sent! conversation)
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "one tab operation and one activation send one snapshot")
+        (assert-equal #:expect (workspace-strip-revision workspace)
+          #:got (assoc-ref (car (conversation-events conversation "tab.strip"))
+                           "revision")
+          #:name "the snapshot names the revision the workspace is at")
+        (let ((rows (car (strips conversation))))
+          (assert-length #:expect 2 #:got rows
+            #:name "the snapshot has a row for each tab")
+          (assert-equal #:expect 2
+            #:got (assoc-ref (second rows) "id")
+            #:name "in strip order, the child after its parent")
+          (assert-true (assoc-ref (second rows) "active")
+            #:name "the active row is the one the core made current")
+          (assert-equal #:expect 1
+            #:got (assoc-ref (second rows) "depth")
+            #:name "and its depth is the forest's"))
+        (forget-sent! conversation)
+        (resize-frame! session 800 600)
+        (assert-length #:expect 0
+          #:got (conversation-events conversation "tab.strip")
+          #:name "a layout change is not a strip change")
+        (forget-sent! conversation)
+        (note-title! session (session-buffer session) "B")
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "a title change is a row change and sends the snapshot")
+        (forget-sent! conversation)
+        (note-title! session (session-buffer session) "B")
+        (assert-length #:expect 0
+          #:got (conversation-events conversation "tab.strip")
+          #:name "the same title again is not a row change")
+        (forget-sent! conversation)
+        (note-url! session (session-buffer session) "https://b.example/next")
+        (assert-length #:expect 0
+          #:got (conversation-events conversation "tab.strip")
+          #:name "a URL change under a title is not a row change")
+        (forget-sent! conversation)
+        (note-title! session (session-buffer session) #f)
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "dropping the title changes the row, whose text falls back to the URL")
+        (forget-sent! conversation)
+        (note-url! session (session-buffer session) "https://b.example/next")
+        (assert-length #:expect 0
+          #:got (conversation-events conversation "tab.strip")
+          #:name "the same URL again falls back to the same text")))
+
+    (test "a refused tab switch puts the old tab back on screen"
+      ;; A host can refuse the view.show that would complete a switch.  The
+      ;; workspace has already made the new tab active; the session must undo that
+      ;; and show the tab it left, or a failed tab-new would leave a blank window.
+      (let* ((conversation (make-conversation))
+             (failed? (vector #f))
+             (send (lambda (message)
+                     (if (and (not (vector-ref failed? 0))
+                           (equal? "view.show" (assoc-ref message "event"))
+                           (equal? "v2" (assoc-ref message "view")))
+                       (begin
+                         (vector-set! failed? 0 #t)
+                         (throw 'ipc-error
+                                (make-ipc-error 'capability-missing
+                                                "this host refuses the request"
+                                                "test")))
+                       ((conversation-send conversation) message))))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send send)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (forget-sent! conversation)
+        (let ((failure
+               (caught
+                (lambda () (session-dispatch session 'tab-new (list "https://b.example/"))))))
+          (assert-true (ipc-error? failure)
+            #:name "the refusal reaches the command as a transport failure")
+          (assert-equal #:expect 1
+            #:got (workspace-tab-count (session-workspace session))
+            #:name "the tab that could not be shown is gone")
+          (assert-equal #:expect 1
+            #:got (tab-id (workspace-active-tab (session-workspace session)))
+            #:name "and the old tab is active again")
+          (assert-equal #:expect "https://a.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "so commands act on the page that is still on screen")
+          (assert-equal #:expect '("v1" (0 0 1280 800))
+            #:got (last (shows conversation))
+            #:name "the old view was placed again after the rollback")
+          (assert-equal #:expect '("v1" #t)
+            #:got (last (focuses conversation))
+            #:name "and took the keyboard back"))))
+
+    (test "a tab switch keeps the hidden tab's split and scroll"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'split-window-below '())
+        (let* ((frame-a (session-frame session))
+               (panes (frame-windows frame-a))
+               (bottom (second panes)))
+          (set-window-scroll! bottom 240)
+          (let ((created (length (conversation-requests conversation))))
+            (session-dispatch session 'tab-new (list "https://b.example/"))
+            (session-dispatch session 'split-window-right '())
+            (assert-equal #:expect 2
+              #:got (length (frame-windows (session-frame session)))
+              #:name "the second tab has its own split")
+            (forget-sent! conversation)
+            (let ((before (length (conversation-requests conversation))))
+              (session-dispatch session 'tab-previous '())
+              (assert-equal #:expect frame-a
+                #:got (session-frame session)
+                #:name "the first tab's frame is the one that comes back")
+              (assert-equal #:expect 2
+                #:got (length (frame-windows (session-frame session)))
+                #:name "with both its panes")
+              (assert-equal #:expect 240
+                #:got (window-scroll (second (frame-windows (session-frame session))))
+                #:name "and the scroll anchor its pane had")
+              (assert-equal #:expect before
+                #:got (length (conversation-requests conversation))
+                #:name "a switch creates no views")
+              (assert-equal #:expect 1
+                #:got (tab-id (workspace-active-tab workspace))
+                #:name "the first tab is active again")
+              (assert-true (> created 0) #:name "the scenario made views to begin with"))))))
+
+    (test "a target=_blank request lands as a child tab, foreground or background"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (let ((foreground (note-new-tab-request! session "v1"
+                                                 "https://b.example/" 'foreground)))
+          (assert-equal #:expect 1
+            #:got (tab-parent foreground)
+            #:name "the page's tab is the parent")
+          (assert-equal #:expect (tab-id foreground)
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "a foreground request becomes active")
+          (let ((background (note-new-tab-request! session "v1"
+                                                   "https://c.example/" 'background)))
+            (assert-equal #:expect 1
+              #:got (tab-parent background)
+              #:name "a background request is the same tab's child")
+            (assert-equal #:expect (tab-id foreground)
+              #:got (tab-id (workspace-active-tab workspace))
+              #:name "but it does not steal the keyboard")
+            (assert-equal #:expect #f
+              #:got (member "v3"
+                            (map (lambda (message) (assoc-ref message "view"))
+                                 (conversation-events conversation "view.show")))
+              #:name "and its view was never shown, so it cannot paint")))))
+
+    (test "the sibling policy puts a requested tab beside the asking one"
+      (let* ((conversation (make-conversation))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send (conversation-send conversation)
+                                    #:open-new-tab-policy 'sibling)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (let* ((child (session-dispatch session 'tab-new (list "https://b.example/")))
+               (child-view (window-view (session-window session)))
+               (sibling (note-new-tab-request! session child-view
+                                               "https://c.example/" 'background)))
+          (assert-equal #:expect #f
+            #:got (tab-parent child)
+            #:name "a tab opened from a root is a root under this policy")
+          (assert-equal #:expect (tab-parent child)
+            #:got (tab-parent sibling)
+            #:name "and the requested tab joins it at the same level")
+          (assert-equal #:expect #f
+            #:got (tab-parent sibling)
+            #:name "not as a child of the tab that asked")
+          (assert-equal #:expect 'sibling
+            #:got (session-open-new-tab-policy session)
+            #:name "the policy is readable"))))
+
+    (test "the window policy refuses a request without creating a tab"
+      (let* ((conversation (make-conversation))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send (conversation-send conversation)
+                                    #:open-new-tab-policy 'window)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (assert-matches #:pattern (make-regexp "one window")
+          #:got (refusal-message
+                 (lambda ()
+                   (note-new-tab-request! session "v1" "https://b.example/" 'foreground)))
+          #:name "the policy refuses by name")
+        (assert-equal #:expect 1
+          #:got (workspace-tab-count (session-workspace session))
+          #:name "and no tab was added")
+        (assert-equal #:expect #f
+          #:got (note-new-tab-request! session "v99" "https://b.example/" 'foreground)
+          #:name "an unknown view answers #f rather than inventing a parent")
+        (assert-equal #:expect #f
+          #:got (note-new-tab-request! session "v1" "https://b.example/" 'sideways)
+          #:name "and so does an unknown disposition")))
+
+    (test "closing a tab destroys its views and shows the one that remains"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (forget-sent! conversation)
+        (let ((survivor (session-dispatch session 'tab-close '())))
+          (assert-equal #:expect 1
+            #:got (workspace-tab-count workspace)
+            #:name "the workspace keeps one tab")
+          (assert-equal #:expect (tab-id survivor)
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "which is the survivor")
+          (assert-equal #:expect '("v2")
+            #:got (map (lambda (request) (assoc-ref (cdr request) "view"))
+                       (filter (lambda (request) (equal? "view.destroy" (car request)))
+                               (conversation-requests conversation)))
+            #:name "the closed tab's view is destroyed")
+          (assert-equal #:expect '(("v1" (0 0 1280 800)))
+            #:got (shows conversation)
+            #:name "the survivor is placed again")
+          (assert-equal #:expect '(("v2" #f) ("v1" #t))
+            #:got (focuses conversation)
+            #:name "the closed view gives up the keyboard and the survivor takes it")
+          (assert-equal #:expect '(1280 . 800)
+            #:got (frame-size (tab-frame survivor))
+            #:name "the survivor takes the window size the closed tab had")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "tab.strip")
+            #:name "the close publishes the new shape once")
+          (let ((rows (car (strips conversation))))
+            (assert-length #:expect 1 #:got rows
+              #:name "the strip has the one tab that remains")
+            (assert-equal #:expect 1 #:got (assoc-ref (car rows) "id")
+              #:name "which is the survivor")
+            (assert-true (assoc-ref (car rows) "active")
+              #:name "marked active in the same snapshot")))))
+
+    (test "a refused strip after the close still destroys the closed views"
+      ;; Once the workspace close commits, a later strip refusal cannot roll it
+      ;; back.  The command reports the failure, but every hidden view of the
+      ;; closed tab is still destroyed: a failed publication must not leak views.
+      (let* ((conversation (make-conversation))
+             (armed? (vector #f))
+             (send (lambda (message)
+                     (if (and (vector-ref armed? 0)
+                           (equal? "tab.strip" (assoc-ref message "event")))
+                       (throw 'ipc-error
+                              (make-ipc-error 'capability-missing
+                                              "this host refuses the request"
+                                              "test"))
+                       ((conversation-send conversation) message))))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send send))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (forget-sent! conversation)
+        (vector-set! armed? 0 #t)
+        (let ((failure (caught (lambda () (session-dispatch session 'tab-close '())))))
+          (assert-true (ipc-error? failure)
+            #:name "the publish refusal reaches the command")
+          (assert-equal #:expect 1
+            #:got (workspace-tab-count workspace)
+            #:name "the close itself committed")
+          (assert-equal #:expect 1
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and the survivor is active")
+          (assert-equal #:expect '("v2")
+            #:got (map (lambda (request) (assoc-ref (cdr request) "view"))
+                       (filter (lambda (request)
+                                 (equal? "view.destroy" (car request)))
+                               (conversation-requests conversation)))
+            #:name "while the closed tab's view is destroyed anyway")
+          (assert-equal #:expect '("v1" (0 0 1280 800))
+            #:got (last (shows conversation))
+            #:name "and the survivor stays on screen")
+          (assert-length #:expect 0
+            #:got (conversation-events conversation "tab.strip")
+            #:name "the host keeps its previous strip until a publication succeeds"))))
+
+    (test "closing a tab with a split destroys every pane's view"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'split-window-below '())
+        (let ((closed-views (map window-view
+                                 (frame-windows (session-frame session)))))
+          (assert-length #:expect 2 #:got closed-views
+            #:name "the tab being closed has two pane views")
+          (session-dispatch session 'tab-close '())
+          (assert-equal #:expect closed-views
+            #:got (sort (map (lambda (request)
+                               (assoc-ref (cdr request) "view"))
+                             (filter (lambda (request)
+                                       (equal? "view.destroy" (car request)))
+                                     (conversation-requests conversation)))
+                        string<?)
+            #:name "both are destroyed, not only the focused pane"))))
+
+    (test "a refused survivor show leaves the closing tab and its views intact"
+      ;; The survivor is shown before the closing tab's views are destroyed.  If
+      ;; the host refuses that show, the close must not have happened: the old tab
+      ;; stays active and visible, and no view.destroy was sent.
+      (let* ((conversation (make-conversation))
+             (armed? (vector #f))
+             (send (lambda (message)
+                     (if (and (vector-ref armed? 0)
+                           (equal? "view.show" (assoc-ref message "event"))
+                           (equal? "v1" (assoc-ref message "view")))
+                       (throw 'ipc-error
+                              (make-ipc-error 'capability-missing
+                                              "this host refuses the request"
+                                              "test"))
+                       ((conversation-send conversation) message))))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send send))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (vector-set! armed? 0 #t)
+        (forget-sent! conversation)
+        (let ((failure (caught (lambda () (session-dispatch session 'tab-close '())))))
+          (assert-true (ipc-error? failure)
+            #:name "the refusal reaches the command as a transport failure")
+          (assert-equal #:expect 2
+            #:got (workspace-tab-count workspace)
+            #:name "the tab that could not be left is still in the workspace")
+          (assert-equal #:expect 2
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and it is still the active tab")
+          (assert-equal #:expect "https://b.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "so commands still act on the page that is on screen")
+          (assert-equal #:expect '()
+            #:got (filter (lambda (request) (equal? "view.destroy" (car request)))
+                          (conversation-requests conversation))
+            #:name "no view was destroyed for a close that did not happen")
+          (assert-equal #:expect '("v2" (0 0 1280 800))
+            #:got (last (shows conversation))
+            #:name "the old view was placed again by the activation rollback")
+          (assert-length #:expect 0
+            #:got (conversation-events conversation "tab.strip")
+            #:name "and the strip did not announce a close that did not happen"))))
+
+    (test "a refused strip publication puts the old tab back on screen"
+      ;; The switch commits before the strip is sent.  If the strip send fails, the
+      ;; activation must roll the old tab back, and tab-new must then remove the
+      ;; tab it could not keep -- otherwise the window is blank with the old tab
+      ;; still active.
+      (let* ((conversation (make-conversation))
+             (armed? (vector #f))
+             (send (lambda (message)
+                     (if (and (vector-ref armed? 0)
+                           (equal? "tab.strip" (assoc-ref message "event")))
+                       (throw 'ipc-error
+                              (make-ipc-error 'capability-missing
+                                              "this host refuses the request"
+                                              "test"))
+                       ((conversation-send conversation) message))))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send send))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (forget-sent! conversation)
+        (vector-set! armed? 0 #t)
+        (let ((failure (caught (lambda () (session-dispatch session 'tab-new
+                                                            (list "https://b.example/"))))))
+          (assert-true (ipc-error? failure)
+            #:name "the refusal reaches the command as a transport failure")
+          (assert-equal #:expect 1
+            #:got (workspace-tab-count workspace)
+            #:name "the tab that could not be published is gone")
+          (assert-equal #:expect 1
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and the old tab is active again")
+          (assert-equal #:expect "https://a.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "with the page that was already on screen")
+          (assert-equal #:expect '("v1" (0 0 1280 800))
+            #:got (last (shows conversation))
+            #:name "the old view was shown again by the activation rollback")
+          (assert-equal #:expect '("v2")
+            #:got (map (lambda (request) (assoc-ref (cdr request) "view"))
+                       (filter (lambda (request)
+                                 (equal? "view.destroy" (car request)))
+                               (conversation-requests conversation)))
+            #:name "and the new view is destroyed rather than leaked"))))
+
+    (test "tab-close refuses a parent before destroying anything"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect 2
+          #:got (tab-id (workspace-active-tab workspace))
+          #:name "the middle tab is active and has a child")
+        (forget-sent! conversation)
+        (assert-matches #:pattern (make-regexp "has children")
+          #:got (refusal-message (lambda () (session-dispatch session 'tab-close '())))
+          #:name "closing it is refused by name")
+        (assert-equal #:expect 3
+          #:got (workspace-tab-count workspace)
+          #:name "and the forest is untouched")
+        (assert-equal #:expect '()
+          #:got (filter (lambda (request) (equal? "view.destroy" (car request)))
+                        (conversation-requests conversation))
+          #:name "no view was destroyed before the refusal")))
+
+    (test "tab-new reports the window policy before a missing send capability"
+      ;; A sendless core can still say why the policy forbids the tab; the
+      ;; domain refusal is not hidden behind the transport capability.
+      (let ((session (make-session #:request (lambda (method parameters)
+                                               (error "no host"))
+                                   #:close (lambda () #t)
+                                   #:open-new-tab-policy 'window)))
+        (assert-matches #:pattern (make-regexp "one window")
+          #:got (refusal-message
+                 (lambda ()
+                   (session-dispatch session 'tab-new
+                                     (list "https://b.example/"))))
+          #:name "the policy is the refusal a caller reads")))
+
+    (test "tab-close reports the tab rule before a missing view.destroy capability"
+      ;; A close that cannot happen is a tab-rule refusal, not "this core cannot
+      ;; talk to the host".  The domain check runs before the capability check.
+      (let ((session (quiet-session)))
+        (assert-matches #:pattern (make-regexp "one tab")
+          #:got (refusal-message (lambda () (session-dispatch session 'tab-close '())))
+          #:name "the last tab is refused by the rule that knows it")))
+
+    (test "pin, move and switch each publish exactly one strip snapshot"
+      (let* ((conversation (make-conversation))
+             (session (make-session #:request (conversation-request conversation)
+                                    #:close (lambda () #t)
+                                    #:send (conversation-send conversation)
+                                    #:open-new-tab-policy 'sibling))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect 2
+          #:got (tab-id (workspace-active-tab workspace))
+          #:name "the middle sibling is active")
+        (forget-sent! conversation)
+        (session-dispatch session 'tab-pin '())
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "pinning publishes one snapshot")
+        (let ((rows (car (strips conversation))))
+          (assert-equal #:expect '((2 #t) (1 #f) (3 #f))
+            #:got (map (lambda (row)
+                         (list (assoc-ref row "id")
+                               (assoc-ref row "pinned")))
+                       rows)
+            #:name "with the pinned root first and its pin stated"))
+        (session-dispatch session 'tab-pin '())
+        (forget-sent! conversation)
+        (session-dispatch session 'tab-move (list 1))
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "moving publishes one snapshot")
+        (assert-equal #:expect '(1 3 2)
+          #:got (map (lambda (row) (assoc-ref row "id"))
+                     (car (strips conversation)))
+          #:name "in the order the move made")
+        (forget-sent! conversation)
+        (session-dispatch session 'tab-next '())
+        (assert-length #:expect 1
+          #:got (conversation-events conversation "tab.strip")
+          #:name "a switch publishes one snapshot")
+        (assert-equal #:expect 1
+          #:got (assoc-ref (car (car (strips conversation))) "id")
+          #:name "marked active in strip order")
+        (assert-equal #:expect '(1)
+          #:got (map (lambda (row) (assoc-ref row "id"))
+                     (filter (lambda (row) (assoc-ref row "active"))
+                             (car (strips conversation))))
+          #:name "and only that row is active")))
+
+    (test "the strip revision moves on a switch and on a page's title"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (let ((before (workspace-strip-revision workspace)))
+          (workspace-strip workspace)
+          (assert-equal #:expect before
+            #:got (workspace-strip-revision workspace)
+            #:name "reading the strip redraws nothing")
+          (note-title! session (session-buffer session) "Example Domain")
+          (assert-equal #:expect (+ before 1)
+            #:got (workspace-strip-revision workspace)
+            #:name "a title the page reports moves it")
+          (session-dispatch session 'tab-previous '())
+          (assert-equal #:expect (+ before 1)
+            #:got (workspace-strip-revision workspace)
+            #:name "switching to the only tab changes nothing"))))))
 
 (define (spec)
   (veritas-run session-suite))

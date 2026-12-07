@@ -52,12 +52,13 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_five_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's thirteen bindings, as the core compiles them: the two
+    // The emacs scheme's nineteen bindings, as the core compiles them: the two
     // that were there first, M1-01's three window commands, M1-04's stop, reload
-    // and zoom, M1-07's restart, and M1-08's `H` back, `L` forward and `C-x h`
-    // visit-tree.  A `BTreeMap` is sorted by the chord's spelling, which is why
-    // `C-g` comes before the `C-x` ones, the capital letters come before `g`, and
-    // `g` comes last.
+    // and zoom, M1-07's restart, M1-08's `H` back, `L` forward and `C-x h`
+    // visit-tree, and M1-09's six tab commands under `C-x t`.  A `BTreeMap` is
+    // sorted by the chord's spelling, which is why `C-g` comes before the `C-x`
+    // ones, the capital letters come before `g`, and `g` comes last; within
+    // `C-x t` the digits sort before `O`, and `O` before the lower-case letters.
     assert_eq!(
         snapshot.bindings,
         [
@@ -69,6 +70,12 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
             ("C-x C-f".to_owned(), "open-url".to_owned()),
             ("C-x h".to_owned(), "visit-tree".to_owned()),
             ("C-x o".to_owned(), "other-window".to_owned()),
+            ("C-x t 0".to_owned(), "tab-close".to_owned()),
+            ("C-x t 2".to_owned(), "tab-new".to_owned()),
+            ("C-x t O".to_owned(), "tab-previous".to_owned()),
+            ("C-x t m".to_owned(), "tab-move".to_owned()),
+            ("C-x t o".to_owned(), "tab-next".to_owned()),
+            ("C-x t p".to_owned(), "tab-pin".to_owned()),
             ("F5".to_owned(), "reload".to_owned()),
             ("H".to_owned(), "back".to_owned()),
             ("L".to_owned(), "forward".to_owned()),
@@ -78,7 +85,10 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
         .into_iter()
         .collect()
     );
-    assert_eq!(snapshot.prefixes, vec!["C-x".to_owned()]);
+    assert_eq!(
+        snapshot.prefixes,
+        vec!["C-x".to_owned(), "C-x t".to_owned()]
+    );
     assert_eq!(snapshot.passthrough, vec!["C-z".to_owned()]);
     assert_eq!(snapshot.leader, "ESC");
     assert_eq!(snapshot.engine_mode(), EngineMode::Normal);
@@ -131,6 +141,27 @@ fn the_router_runs_the_command_the_core_bound() {
             command: "reload".to_owned()
         },
         "an unmodified chord is a binding too, and this one is reload"
+    );
+    assert_eq!(
+        router.route(Focus::Engine, &control_x()),
+        Route::Prefix {
+            sequence: "C-x".to_owned()
+        }
+    );
+    assert_eq!(
+        router.route(Focus::Engine, &Chord::new(Key::Char('t'))),
+        Route::Prefix {
+            sequence: "C-x t".to_owned()
+        },
+        "the tab tree is a second prefix under the first"
+    );
+    assert_eq!(
+        router.route(Focus::Engine, &Chord::new(Key::Char('o'))),
+        Route::Command {
+            sequence: "C-x t o".to_owned(),
+            command: "tab-next".to_owned()
+        },
+        "and a chord after it is a tab command"
     );
 }
 

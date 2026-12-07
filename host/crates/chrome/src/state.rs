@@ -332,6 +332,114 @@ impl Echo {
     }
 }
 
+/// One row of the horizontal tab strip, as the core stated it.
+///
+/// The host draws this and never decides any of it: the id is the core's, the
+/// title is what the row says (a fallback URL before a page has named itself),
+/// `active` is which tab the core made current, `pinned` is the core's pin, and
+/// `depth` is how far the row is nested under a parent (0 for a root).  It is a
+/// value and not a widget so a test can compare strips and a window backend can
+/// draw one without knowing the tab model.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TabRow {
+    id: u64,
+    title: String,
+    active: bool,
+    pinned: bool,
+    depth: u32,
+}
+
+impl TabRow {
+    /// A row for tab `id`.
+    #[must_use]
+    pub fn new(id: u64, title: impl Into<String>, active: bool, pinned: bool, depth: u32) -> Self {
+        Self {
+            id,
+            title: title.into(),
+            active,
+            pinned,
+            depth,
+        }
+    }
+
+    /// The core's tab id.
+    #[must_use]
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// What the row says.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Whether this is the tab the core made current.
+    #[must_use]
+    pub const fn active(&self) -> bool {
+        self.active
+    }
+
+    /// Whether the core pinned this root.
+    #[must_use]
+    pub const fn pinned(&self) -> bool {
+        self.pinned
+    }
+
+    /// How far this row is nested under a parent.
+    #[must_use]
+    pub const fn depth(&self) -> u32 {
+        self.depth
+    }
+}
+
+/// The horizontal strip: the core's revision and its rows in strip order.
+///
+/// The revision is the core's, carried so a host can skip drawing a snapshot it
+/// already has; equal revisions name the same strip.  An empty strip is a
+/// session before the core has sent one, and is what every chrome built without
+/// tabs draws.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TabStrip {
+    revision: u64,
+    /// The rows.  The wire calls the array `tabs`; the field keeps the word the
+    /// chrome draws so a reader of this crate is not looking at the protocol.
+    #[serde(alias = "tabs")]
+    rows: Vec<TabRow>,
+}
+
+impl TabStrip {
+    /// A strip at `revision` with `rows`.
+    #[must_use]
+    pub fn new(revision: u64, rows: Vec<TabRow>) -> Self {
+        Self { revision, rows }
+    }
+
+    /// The strip with no row, at revision 0.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// The core's strip revision.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The rows, in strip order.
+    #[must_use]
+    pub fn rows(&self) -> &[TabRow] {
+        &self.rows
+    }
+
+    /// Whether the core has sent no row yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
 /// Everything the chrome draws, as one comparable value.
 ///
 /// Compare two of these and you have the answer to M0-08's question.  The type is
@@ -343,6 +451,8 @@ impl Echo {
 pub struct ChromeState {
     mode_line: ModeLine,
     echo: Echo,
+    #[serde(default)]
+    tabs: TabStrip,
 }
 
 impl ChromeState {
@@ -359,13 +469,31 @@ impl ChromeState {
         Self {
             mode_line: ModeLine::from_facts(url, title, load),
             echo: Echo::nothing(),
+            tabs: TabStrip::empty(),
         }
     }
 
     /// A state from a mode line and an echo area that a caller built itself.
     #[must_use]
     pub fn from_parts(mode_line: ModeLine, echo: Echo) -> Self {
-        Self { mode_line, echo }
+        Self {
+            mode_line,
+            echo,
+            tabs: TabStrip::empty(),
+        }
+    }
+
+    /// The state with `tabs` as its strip.
+    #[must_use]
+    pub fn with_tabs(mut self, tabs: TabStrip) -> Self {
+        self.tabs = tabs;
+        self
+    }
+
+    /// The horizontal tab strip.
+    #[must_use]
+    pub fn tabs(&self) -> &TabStrip {
+        &self.tabs
     }
 
     /// The mode line's spans, in drawing order.
