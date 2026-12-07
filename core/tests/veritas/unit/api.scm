@@ -159,7 +159,19 @@ the set, not the walk."
     ;; the read side a report needs, and C-h k.
     parse-key-sequence key-sequence->string make-keymap keymap? keymap-name
     define-key define-passthrough keymap-ref keymap-bindings keymap-prefixes
-    keymap-passthrough key-schemes key-scheme describe-key))
+    keymap-passthrough key-schemes key-scheme describe-key
+    ;; M3-01: a mode is a value with keys, declarations and two callbacks; a
+    ;; registry is where a file defines it; composition is how a buffer's keys
+    ;; are decided; and the session owns the registry, the two writers that turn
+    ;; a name on and off, and the command that describes what is on.
+    make-mode mode? mode-name mode-documentation mode-keymap mode-priority
+    mode-events mode-capabilities
+    make-mode-registry mode-registry? define-mode mode-registry-ref
+    mode-registry-modes
+    compose-modes composition? composition-keymap composition-conflicts
+    describe-modes
+    buffer-modes session-modes session-keymap enable-mode disable-mode
+    describe-mode))
 
 (define (core-module)
   "Return the module @code{(navigisto api)}, or @code{#f} when it does not load."

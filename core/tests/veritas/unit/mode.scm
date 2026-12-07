@@ -1,0 +1,392 @@
+;; navigisto -- modes, spec for `(navigisto mode)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The spec of M3-01's value half (README.org, Section 4.2; task M3-01).
+;;
+;; The task's *done when* is one sentence: "two modes claiming one key resolve by
+;; priority and the conflict is reported".  That sentence is two claims, and each
+;; one is proved here at the layer that owns it.
+;;
+;; First, *priority decides*.  A mode is a value with a keymap and a number, and
+;; `compose-modes' lays the layers over the session's scheme from lowest to
+;; highest: a higher mode beats a lower one, a mode beats the scheme, an equal
+;; priority is broken by enable order, and the same command in two layers is
+;; agreement rather than a conflict.  The prefix rule is the sharp edge: the host
+;; routes one sequence at a time (Section 5.4), so a mode that binds `C-x` drops
+;; the scheme's `C-x C-f`, and the composed map must never hold both.
+;;
+;; Second, *the conflict is a value*.  A conflict names the sequence, the winner,
+;; the loser and the kind of disagreement, so `describe-modes' prints it and a
+;; caller can switch on it.  The properties below assert the exact lists, because
+;; a report that says "something conflicted" is a report nobody can act on.
+;;
+;; A mode is a value, so no socket, thread or display appears in this file.  The
+;; one thing that is deliberately *not* asserted here is the session's use of it:
+;; enabling a mode, running its callbacks, publishing the composed snapshot and
+;; describing the focused buffer are the session's, and `(veritas unit session)'
+;; proves them against a fake host.
+;;
+;; Nothing here needs a registry to be global: every property builds the modes it
+;; needs, which is the reason `define-mode' takes its registry as an argument.
+
+(define-module (veritas unit mode)
+  #:use-module (veritas veritas)
+  #:use-module (navigisto mode)
+  #:use-module (navigisto keys)
+  #:use-module (srfi srfi-1)
+  #:export (spec))
+
+;; ====== Tools ======
+
+;; The sentence of the `mode-error' THUNK raised, or `#f' when it raised none.
+(define (refusal-message thunk)
+  (catch 'mode-error
+         (lambda () (thunk) #f)
+         (lambda (key procedure message arguments data)
+           (apply format #f message arguments))))
+
+;; A mode called NAME with KEYMAP, PRIORITY and the rest of its defaults, so the
+;; properties below spell only the slot they are about.
+(define* (mode name #:key keymap (priority 0) events capabilities enable disable)
+  (make-mode name
+             "A mode the properties below use."
+             #:keymap keymap
+             #:priority priority
+             #:events (or events '())
+             #:capabilities (or capabilities '())
+             #:enable enable
+             #:disable disable))
+
+;; A keymap with one binding, `C-c k' to COMMAND, so a layer is one line.
+(define (keymap-with command)
+  (define-key (make-keymap 'test-mode) "C-c k" command))
+
+;; The sequences `composition-keymap' is free of prefix relations over: every
+;; binding, none of which may be a strict prefix of another, because the host
+;; could not decide whether the user is waiting or done.
+(define (prefix-free? keymap)
+  (let ((prefixes (keymap-prefixes keymap)))
+    (every (lambda (prefix)
+             (not (keymap-ref keymap prefix)))
+           prefixes)))
+
+(define mode-suite
+  (suite "a mode is a value, and priority decides the keys it shares"
+    ;; ====== The record ======
+    (test "a mode carries its documentation, keymap, priority and declarations"
+      (let* ((keys (keymap-with 'toggle))
+             (value (make-mode 'reader
+                               "Read the page as prose."
+                               #:keymap keys
+                               #:priority 30
+                               #:events '(view.load-changed)
+                               #:capabilities '(network clipboard))))
+        (assert-true (mode? value)
+          #:name "make-mode returns a mode")
+        (assert-equal #:expect 'reader
+          #:got (mode-name value)
+          #:name "the name is the symbol it was defined with")
+        (assert-equal #:expect "Read the page as prose."
+          #:got (mode-documentation value)
+          #:name "the documentation is the paragraph a user reads")
+        (assert-eq #:expect keys
+          #:got (mode-keymap value)
+          #:name "the keymap is the value it was built with, not a copy")
+        (assert-equal #:expect 30
+          #:got (mode-priority value)
+          #:name "the priority is the whole number it was given")
+        (assert-equal #:expect '(view.load-changed)
+          #:got (mode-events value)
+          #:name "the events it declares are the list it declared")
+        (assert-equal #:expect '(network clipboard)
+          #:got (mode-capabilities value)
+          #:name "and the capabilities are the list it declared")
+        (assert-equal #:expect #f
+          #:got (mode-enable value)
+          #:name "a mode with no enable callback reads #f")
+        (assert-equal #:expect #f
+          #:got (mode-disable value)
+          #:name "and a mode with no disable callback reads #f")))
+
+    (test "a mode without a usable slot is refused where it is defined"
+      (assert-matches #:pattern (make-regexp "name is a symbol")
+        #:got (refusal-message (lambda () (make-mode "reader" "Documented.")))
+        #:name "the name is a symbol, not the string of one")
+      (assert-matches #:pattern (make-regexp "no documentation")
+        #:got (refusal-message (lambda () (make-mode 'reader "   ")))
+        #:name "a blank docstring is no docstring")
+      (assert-matches #:pattern (make-regexp "keymap is a keymap or #f")
+        #:got (refusal-message
+               (lambda () (make-mode 'reader "Documented." #:keymap 'keys)))
+        #:name "a keymap slot is a keymap or #f, not a list")
+      (assert-matches #:pattern (make-regexp "priority is a whole number")
+        #:got (refusal-message
+               (lambda () (make-mode 'reader "Documented." #:priority 1.5)))
+        #:name "a priority is a whole number")
+      (assert-matches #:pattern (make-regexp "events is a list of symbols")
+        #:got (refusal-message
+               (lambda () (make-mode 'reader "Documented." #:events '(load 42))))
+        #:name "a declaration is symbols, not numbers")
+      (assert-matches #:pattern (make-regexp "names something twice")
+        #:got (refusal-message
+               (lambda () (make-mode 'reader "Documented."
+                                     #:capabilities '(network network))))
+        #:name "a declaration that repeats a name is refused")
+      (assert-matches #:pattern (make-regexp "procedure or #f")
+        #:got (refusal-message
+               (lambda () (make-mode 'reader "Documented." #:enable 'run)))
+        #:name "a callback is a procedure or #f"))
+
+    ;; ====== The registry ======
+    (test "a registry holds each mode once, in definition order"
+      (let* ((registry (make-mode-registry))
+             (first (define-mode registry 'reader "Read the page as prose."))
+             (second (define-mode registry 'dark "Darken the page."
+                                  #:priority 5)))
+        (assert-true (mode-registry? registry)
+          #:name "make-mode-registry returns a registry")
+        (assert-eq #:expect first
+          #:got (mode-registry-ref registry 'reader)
+          #:name "a defined mode is looked up by its name")
+        (assert-equal #:expect #f
+          #:got (mode-registry-ref registry 'missing)
+          #:name "an unknown name is #f, not a refusal")
+        (assert-equal #:expect (list first second)
+          #:got (mode-registry-modes registry)
+          #:name "the modes come back in definition order")
+        (assert-equal #:expect '(reader dark)
+          #:got (map mode-name (mode-registry-modes registry))
+          #:name "and the names are the ones they were defined with")
+        (assert-matches #:pattern (make-regexp "already defined")
+          #:got (refusal-message
+                 (lambda () (define-mode registry 'reader "Again.")))
+          #:name "defining a name twice is refused")))
+
+    ;; ====== Composition: priority ======
+    (test "two modes claiming one key resolve by priority, and say so"
+      (let* ((lower (mode 'reader #:keymap (keymap-with 'read-page) #:priority 10))
+             (higher (mode 'dark #:keymap (keymap-with 'darken-page) #:priority 20))
+             (composition (compose-modes (key-scheme 'emacs) (list lower higher))))
+        (assert-equal #:expect 'darken-page
+          #:got (keymap-ref (composition-keymap composition) "C-c k")
+          #:name "the higher priority mode's command wins")
+        (assert-equal #:expect '(("C-c k" dark reader binding))
+          #:got (composition-conflicts composition)
+          #:name "the conflict names the key, the winner, the loser and the kind")))
+
+    (test "the higher priority wins whatever order the modes are in"
+      (let* ((lower (mode 'reader #:keymap (keymap-with 'read-page) #:priority 10))
+             (higher (mode 'dark #:keymap (keymap-with 'darken-page) #:priority 20))
+             (composition (compose-modes (key-scheme 'emacs) (list higher lower))))
+        (assert-equal #:expect 'darken-page
+          #:got (keymap-ref (composition-keymap composition) "C-c k")
+          #:name "a higher priority is a rule, not the order of the list")))
+
+    (test "two modes of equal priority are ordered by when they were enabled"
+      (let* ((first (mode 'first #:keymap (keymap-with 'first-command)))
+             (second (mode 'second #:keymap (keymap-with 'second-command)))
+             (composition (compose-modes (key-scheme 'emacs) (list first second))))
+        (assert-equal #:expect 'second-command
+          #:got (keymap-ref (composition-keymap composition) "C-c k")
+          #:name "the later-enabled mode wins the tie")
+        (assert-equal #:expect '(("C-c k" second first binding))
+          #:got (composition-conflicts composition)
+          #:name "and the tie is reported like any other conflict")))
+
+    (test "two layers that bind one key to one command agree"
+      (let* ((first (mode 'first #:keymap (keymap-with 'same-command) #:priority 10))
+             (second (mode 'second #:keymap (keymap-with 'same-command) #:priority 20))
+             (composition (compose-modes (key-scheme 'emacs) (list first second))))
+        (assert-equal #:expect 'same-command
+          #:got (keymap-ref (composition-keymap composition) "C-c k")
+          #:name "the command is the one both layers named")
+        (assert-equal #:expect '()
+          #:got (composition-conflicts composition)
+          #:name "and agreement is not a conflict")))
+
+    (test "a mode's binding is laid over the scheme"
+      (let* ((keys (let ((map (make-keymap 'rebinder)))
+                     (define-key map "g" 'read-next)))
+             (rebinder (mode 'reader #:keymap keys #:priority 1))
+             (composition (compose-modes (key-scheme 'emacs) (list rebinder))))
+        (assert-equal #:expect 'read-next
+          #:got (keymap-ref (composition-keymap composition) "g")
+          #:name "the mode's command replaces the scheme's reload")
+        (assert-equal #:expect '(("g" reader emacs binding))
+          #:got (composition-conflicts composition)
+          #:name "and the scheme is named as the loser")))
+
+    (test "a mode that claims a prefix drops the scheme's longer bindings"
+      (let* ((keys (let ((map (make-keymap 'prefixer)))
+                     (define-key map "C-x" 'prefix-command)))
+             (prefixer (mode 'prefixer #:keymap keys #:priority 10))
+             (composition (compose-modes (key-scheme 'emacs) (list prefixer)))
+             (composed (composition-keymap composition)))
+        (assert-equal #:expect 'prefix-command
+          #:got (keymap-ref composed "C-x")
+          #:name "the mode's command is on the prefix itself")
+        (assert-equal #:expect #f
+          #:got (keymap-ref composed "C-x C-f")
+          #:name "the scheme's C-x C-f is gone, because the host could not route both")
+        (assert-true (prefix-free? composed)
+          #:name "the composed map holds no prefix relation at all")
+        (assert-true (and (find (lambda (conflict)
+                                  (equal? 'prefix (cadddr conflict)))
+                                (composition-conflicts composition))
+                       #t)
+          #:name "every dropped binding is reported as a prefix conflict")))
+
+    (test "a mode that gives a key to the page takes it from the scheme"
+      (let* ((keys (let ((map (make-keymap 'page-giver)))
+                     (define-passthrough map "g")))
+             (giver (mode 'page-giver #:keymap keys #:priority 10))
+             (composition (compose-modes (key-scheme 'emacs) (list giver))))
+        (assert-equal #:expect #f
+          #:got (keymap-ref (composition-keymap composition) "g")
+          #:name "the scheme's binding is gone")
+        (assert-equal #:expect '("C-z" "g")
+          #:got (keymap-passthrough (composition-keymap composition))
+          #:name "and the page keeps the key, beside the scheme's own passthrough")
+        (assert-equal #:expect '(("g" page-giver emacs page))
+          #:got (composition-conflicts composition)
+          #:name "the conflict says the key went to the page")
+        (assert-matches #:pattern (make-regexp "g goes to the page")
+          #:got (describe-modes (key-scheme 'emacs) (list giver))
+          #:name "the description lists the chord the page keeps")
+        (assert-matches #:pattern (make-regexp "the key goes to the page")
+          #:got (describe-modes (key-scheme 'emacs) (list giver))
+          #:name "and the conflict sentence says the same")))
+
+    (test "a mode that binds a chord the scheme passes through takes it back"
+      (let* ((keys (let ((map (make-keymap 'taker)))
+                     (define-key map "C-z" 'undo)))
+             (taker (mode 'taker #:keymap keys #:priority 10))
+             (composition (compose-modes (key-scheme 'emacs) (list taker))))
+        (assert-equal #:expect 'undo
+          #:got (keymap-ref (composition-keymap composition) "C-z")
+          #:name "the mode's command is what the key runs")
+        (assert-equal #:expect #f
+          #:got (member "C-z" (keymap-passthrough (composition-keymap composition)))
+          #:name "and the page no longer gets it")
+        (assert-equal #:expect '(("C-z" taker emacs browser))
+          #:got (composition-conflicts composition)
+          #:name "the conflict names the key the browser took back")
+        (assert-matches #:pattern (make-regexp "the higher layer takes it from the page")
+          #:got (describe-modes (key-scheme 'emacs) (list taker))
+          #:name "and the description says who took it")))
+
+    (test "a mode with no keys composes to the scheme, and no conflict"
+      (let* ((silent (mode 'silent))
+             (composition (compose-modes (key-scheme 'cua) (list silent))))
+        (assert-equal #:expect (keymap-bindings (key-scheme 'cua))
+          #:got (keymap-bindings (composition-keymap composition))
+          #:name "the bindings are the scheme's own")
+        (assert-equal #:expect '()
+          #:got (composition-conflicts composition)
+          #:name "a mode that claims nothing disagrees about nothing")))
+
+    (test "a composition is a value with a keymap and its conflicts"
+      (let ((composition (compose-modes (key-scheme 'emacs) '())))
+        (assert-true (composition? composition)
+          #:name "compose-modes returns a composition")
+        (assert-equal #:expect 'effective
+          #:got (keymap-name (composition-keymap composition))
+          #:name "the composed map is named for what it is")
+        (assert-equal #:expect '()
+          #:got (composition-conflicts composition)
+          #:name "an empty mode list disagrees about nothing")))
+
+    (test "compose-modes refuses a base that is not a keymap and a non-mode"
+      (assert-matches #:pattern (make-regexp "base of a composition is a keymap")
+        #:got (refusal-message (lambda () (compose-modes 'emacs '())))
+        #:name "the base must be a keymap")
+      (assert-matches #:pattern (make-regexp "is not a mode")
+        #:got (refusal-message
+               (lambda () (compose-modes (key-scheme 'emacs) (list 'reader))))
+        #:name "the enabled things must be modes"))
+
+    ;; ====== The report ======
+    (test "the description says what each mode declares and what it claims"
+      (let* ((keys (keymap-with 'read-page))
+             (reader (make-mode 'reader
+                                "Read the page as prose."
+                                #:keymap keys
+                                #:priority 10
+                                #:events '(view.load-changed view.title-changed)
+                                #:capabilities '(network)))
+             (text (describe-modes (key-scheme 'emacs) (list reader))))
+        (assert-matches #:pattern (make-regexp "1 mode is enabled, and 0 key conflicts")
+          #:got text
+          #:name "the first line counts one mode and no conflicts")
+        (assert-matches #:pattern (make-regexp "reader \\(priority 10\\)")
+          #:got text
+          #:name "the mode's name and priority are the paragraph's heading")
+        (assert-matches #:pattern (make-regexp "Read the page as prose")
+          #:got text
+          #:name "the documentation is printed")
+        (assert-matches #:pattern
+          (make-regexp "Declares events: view.load-changed, view.title-changed")
+          #:got text
+          #:name "the declared events are listed")
+        (assert-matches #:pattern (make-regexp "Declares capabilities: network")
+          #:got text
+          #:name "the declared capabilities are listed")
+        (assert-matches #:pattern (make-regexp "C-c k runs read-page")
+          #:got text
+          #:name "the keys it claims are listed by sequence and command")))
+
+    (test "the description reports which layer won a conflict"
+      (let* ((lower (mode 'reader #:keymap (keymap-with 'read-page) #:priority 10))
+             (higher (mode 'dark #:keymap (keymap-with 'darken-page) #:priority 20))
+             (text (describe-modes (key-scheme 'emacs) (list lower higher))))
+        (assert-matches #:pattern
+          (make-regexp "2 modes are enabled, and 1 key conflict is reported")
+          #:got text
+          #:name "the first line counts the modes and the conflict")
+        (assert-matches #:pattern (make-regexp
+                                   "Conflicts \\(the higher priority wins\\)")
+          #:got text
+          #:name "a conflict section names the rule")
+        (assert-matches #:pattern
+          (make-regexp
+           "C-c k: dark \\(priority 20\\) over reader \\(priority 10\\)")
+          #:got text
+          #:name "the conflict names the key and both layers")
+        (assert-matches #:pattern (make-regexp "a different command")
+          #:got text
+          #:name "and what kind of disagreement it was")))
+
+    (test "conflicts are reported in layer order, lowest pair first"
+      (let* ((first (mode 'first #:keymap (keymap-with 'one) #:priority 10))
+             (second (mode 'second #:keymap (keymap-with 'two) #:priority 20))
+             (third (mode 'third #:keymap (keymap-with 'three) #:priority 30))
+             (composition (compose-modes (key-scheme 'emacs)
+                                         (list third first second))))
+        (assert-equal #:expect
+          '(("C-c k" second first binding) ("C-c k" third second binding))
+          #:got (composition-conflicts composition)
+          #:name "the lowest pair that disagreed comes first")
+        (let ((text (describe-modes (key-scheme 'emacs)
+                                    (list third first second))))
+          (let ((lowest (string-contains text
+                                         "second (priority 20) over first (priority 10)"))
+                (next (string-contains text
+                                       "third (priority 30) over second (priority 20)")))
+            (assert-true (and (number? lowest) (number? next))
+              #:name "both conflict sentences are in the description")
+            (assert-true (and lowest next (< lowest next))
+              #:name "and the description prints them in the same order")))))
+
+    (test "a buffer with no modes is a sentence, not an error"
+      (let ((text (describe-modes (key-scheme 'emacs) '())))
+        (assert-matches #:pattern (make-regexp
+                                   "0 modes are enabled, and 0 key conflicts are reported")
+          #:got text
+          #:name "the empty description counts zero of each")
+        (assert-false (string-contains text "Conflicts")
+          #:name "and an empty description has no conflict section")))))
+
+(define (spec)
+  (veritas-run mode-suite))

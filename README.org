@@ -128,9 +128,10 @@ No tag promises anything yet.
   *window/buffer records* and the
   *event vocabulary* with unit tests at every layer.
 
-**What does not exist yet:** there are no modes, no bookmark tree and no
-on-disk bookmark or history store; the prompt commands filter in the core and do
-not call the host ranker yet.  A find's count is printed where the core's text
+**What does not exist yet:** no mode ships yet -- M3-01 makes a mode a value and
+a buffer records the modes enabled on it, but the first real modes are M3-08 --
+and there is no bookmark tree or on-disk bookmark or history store; the prompt
+commands filter in the core and do not call the host ranker yet.  A find's count is printed where the core's text
 goes -- the echo area, which a windowless session shows and the window's chrome
 draws when M3-06's row message lands -- and a mode cannot yet offer a find of its
 own.  Tabs exist as a
@@ -159,6 +160,11 @@ talking, and the milestone is where it gets its number.
   =NAVIGISTO_KEYS= until the settings file owns it.  The core compiles one map
   and the host routes every key against it, so a scheme never puts Scheme on the
   input path.
+- **Modes are values.**  A mode is a name, a docstring, an optional keymap, a
+  whole-number priority, declared events and capabilities, and enable/disable
+  callbacks.  A buffer records the modes enabled on it; enabling composes the
+  scheme with them, higher priority over lower, and =describe-mode= reports every
+  conflict instead of dropping a binding silently.
 - **Capabilities, not guesses.**  Every engine and platform feature is reported
   as =yes=, =negotiated= or =no= *with a reason*, and the tests assert the
   absence, not just the presence.
@@ -192,8 +198,8 @@ talking, and the milestone is where it gets its number.
 - Prompt with fuzzy completion over history, bookmarks, buffers and engines
   (=M2=).
 - Link hints and =C-h m= mode help (=M2=), and a find a mode can extend.
-- Modes: files that attach to a buffer, add keys and hook the events they
-  declare (=M3=).
+- Modes that ship: blocklist, dark, force-HTTPS, user CSS and zoom (=M3-08=),
+  with hooks for the events a mode declares (=M3-02).
 - Tabs as a *tree*: v0 has parent and child tabs, pinned roots, manual and
   automatic unloading with suspend/resume; groups as interior nodes, collapse
   and reopening, the per-workspace unload cap, and the four strip layouts are

@@ -40,9 +40,14 @@ documentation map in the README says which file holds which section.
   lifecycle state, pinning and muting (Section 4.6).
 - =tab-group=: a named, coloured, collapsible interior node of the tab tree.
 - =workspace=: one tab forest plus its own strip layout.
-- =mode=: a class with slots, =enable=/=disable= generics, a keymap, declared
-  events and declared capabilities.  Modes compose in priority order;
-  =describe-mode= reports conflicts.
+- =mode=: a value with a name, a documentation paragraph, an optional keymap of
+  the same =define-key= grammar the schemes use, a whole-number priority, the
+  events it declares and the capabilities it may ask for, and optional
+  =enable=/=disable= callbacks called with =(session buffer mode)=.  The session
+  owns the registry; a buffer records the names enabled on it.  Enabling
+  composes the scheme with the modes -- higher priority wins, a later enable
+  wins a tie -- and =describe-modes= reports every shadowed binding, prefix and
+  browser/page disagreement instead of dropping it (M3-01).
 - =command=: name, argument spec, docstring, interactive spec,
   implementation.  One registry powers =M-x=, completion, =describe-*= and
   generated docs.
@@ -64,21 +69,19 @@ documentation map in the README says which file holds which section.
 - =job=: a supervised background child (crawl, link check, history import)
   with a budget, progress events and a cancellation path.
 
-Sketch only; names will change:
+The command and mode forms are current; the rest of the object model is still
+sketch:
 
 #+begin_scheme
-(define-command open-url (url)
+(define-command (session-registry session) 'open-url '(url)
   "Open URL in the current buffer."
-  (interactive (list (prompt :url "Open URL")))
-  (buffer-load (current-buffer) url))
+  open-url)
 
-(define-mode blocklist-mode (base-mode)
+(define-mode (session-modes session) 'blocklist
   "Block network requests matching RULES."
-  ((rules '() :accessor blocklist-rules))
-  (enable-hook
-   (lambda (mode)
-     (view-set-blocklist (buffer-view (mode-buffer mode))
-                         (blocklist-rules mode)))))
+  #:keymap (make-keymap 'blocklist)
+  #:priority 20
+  #:capabilities '(network))
 #+end_scheme
 
 ** 4.3 Event loop

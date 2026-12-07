@@ -343,6 +343,61 @@ keymap: it says whether a sequence is a command, a prefix, a passthrough or
 unbound.  The passthrough chord (=C-z= in the emacs and cua schemes) is the one
 chord a page keeps whatever the grammar says.
 
+* Modes
+
+A mode is a file that gives a buffer behaviour and keys without touching the
+core.  It is a value, not a service: a name, a docstring, an optional keymap
+built with the same =define-key= a user uses, a whole-number priority, the
+events it wants delivered and the capabilities it may ask for, and optional
+=enable= and =disable= procedures.  No mode ships yet -- the first real ones are
+M3-08 -- so this section is what a mode file uses and what =M-x describe-mode=
+shows.
+
+#+begin_src scheme
+(define keys (make-keymap 'blocklist))
+(define-key keys "C-c B" 'blocklist-toggle)
+
+(define-mode (session-modes session) 'blocklist
+             "Block network requests matching RULES."
+             #:keymap keys
+             #:priority 20
+             #:events '(view.load-changed)
+             #:capabilities '(network)
+             #:enable (lambda (session buffer mode) ...)
+             #:disable (lambda (session buffer mode) ...))
+#+end_src
+
+=define-mode= files the mode in the session's registry under its name;
+=enable-mode= turns it on for the focused buffer and =disable-mode= turns it off.
+The buffer remembers the names enabled on it (=buffer-modes=), so a tab switch
+keeps each buffer's modes its own.  Enabling runs the mode's =enable= callback
+before the buffer records the name; disabling runs =disable= while the buffer
+still claims it.  A callback that fails leaves its own mode off the buffer (or
+on it, for disable), though a companion mode it enabled or disabled first keeps
+that change.  A callback that reaches its own mode again -- enabling it from its
+enable callback or disabling it from its disable callback, directly or through a
+cycle -- is refused by name instead of recursing.  Both procedures refuse an
+unknown name with a sentence that lists the modes that exist, and refuse one
+already on or one that is not on by name.
+
+Keys compose: the session's scheme is the lowest layer, then the enabled modes in
+priority order, higher over lower, and two of equal priority in the order they
+were enabled, the later one winning.  The result is one ordinary keymap,
+compiled into the snapshot the host routes, so a mode's key costs the host
+nothing to learn.  When two layers disagree -- one binding what another bound, a
+sequence standing where another has a prefix, or a chord given to the page that
+another bound -- the higher layer wins and the disagreement becomes a conflict a
+report prints, never a silent loss.  The host is sent a new =keymap.changed=
+snapshot when the composed map actually differs, and nothing when it does not.
+
+=M-x describe-mode= (or calling it from the REPL) lists the enabled modes with
+their documentation, declared events and capabilities, the keys each claims and
+the conflicts composition resolved; the same rows are left in the echo area.
+=describe-mode= is the command; =enable-mode= and =disable-mode= are the API a
+mode file uses.  Closing a tab does not run its buffers' =disable= callbacks
+yet: the callback runs when a mode is turned off, and buffer teardown is still
+to come.
+
 * Finding text in a page
 
 | Key (emacs) | Key (cua) | Command | What it does |

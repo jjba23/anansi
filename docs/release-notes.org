@@ -2,15 +2,15 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
-* Unreleased M2-04 -- experimental M2 snapshot
+* Unreleased M3 -- experimental M3 snapshot
 
-This is the unreleased M2-04 tree; it builds on the snapshot tagged =v0.2.1=,
-not an installable release.  It adds find in page on top of the first prompt
-commands, the M2-01 prompt buffer and M2-02 host-side ranking, and all of it sits
-on the M1 tabs, tab unloading, real browser window and command/navigation work,
-which builds on the walking skeleton tagged =v0.2.0=.  Nothing here promises an
-interface: the milestones in [[file:milestones.org][the milestone list]] are the
-plan towards =1.0.0=.
+This is the unreleased M3 tree; it builds on the snapshot tagged =v0.2.1=, not
+an installable release.  It adds modes and the three key schemes on top of find
+in page, the first prompt commands, the M2-01 prompt buffer and M2-02 host-side
+ranking, and all of it sits on the M1 tabs, tab unloading, real browser window
+and command/navigation work, which builds on the walking skeleton tagged
+=v0.2.0=.  Nothing here promises an interface: the milestones in
+[[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
 
 ** Prompt buffer (M2-01)
 
@@ -193,6 +193,45 @@ plan towards =1.0.0=.
   real-socket sessions -- one with `NAVIGISTO_KEYS=vi`, one with `cua` -- proving
   the host routes with the scheme the core compiled, and one proving an unknown
   name stops the core before it connects.
+
+** Modes: define-mode, priority, conflicts (M3-01)
+
+- `(navigisto mode)` makes a mode a value: a name, a docstring, an optional
+  keymap of the same `define-key` grammar the schemes use, a whole-number
+  priority, the events it declares and the capabilities it may ask for, and
+  optional `enable`/`disable` callbacks called with `(session buffer mode)`.
+  `make-mode` refuses a nameless, undocumented or malformed mode, and
+  `define-mode` files it in the registry the session owns.
+- A buffer now records the modes enabled on it (`buffer-modes`), so switching
+  tabs gives each buffer its own set.  `enable-mode` turns one on for the focused
+  buffer and `disable-mode` turns it off; both refuse an unknown name with a
+  sentence that lists the modes that exist, and refuse one already enabled or one
+  not enabled by name.  A failing callback leaves its own mode off the buffer
+  (or on it, for disable): enable runs before the name is recorded, disable
+  while the name is still there and removes it only after the callback returns.
+  A companion mode the callback already changed keeps that change, and a
+  callback that reaches its own mode again is refused by name rather than
+  recursing.
+- Keys compose: the session's scheme is the lowest layer, then the enabled modes
+  by priority (higher wins, a later enable wins a tie), and the result is one
+  ordinary keymap.  When two layers disagree about a binding, a prefix, or a
+  chord given to the page, the higher layer wins and the disagreement is a
+  conflict value with the sequence, winner, loser and kind; nothing is dropped
+  silently.  `describe-mode` (an M-x command) lists the enabled modes with their
+  documentation, declared events, capabilities and keys, then the conflicts, and
+  leaves the same text in the echo area.
+- The host learns nothing about modes: the session publishes a `keymap.changed`
+  snapshot when, and only when, the composed map differs, and the cache starts at
+  the handshake's snapshot so a session with no modes publishes nothing.
+- Specs: the mode record and its refusals, composition by priority and by enable
+  order, prefix and page-passthrough conflicts, lifecycle callback order, a
+  callback that fails, focus-driven publication across tabs, and `describe-mode`
+  over two conflicting modes.
+- Known limits: a mode's declared events and capabilities are declarations until
+  M3-02 (hooks) and M3-06 (the policy dump) read them; no mode ships yet (M3-08),
+  and `enable-mode` is the API a mode file calls, not an M-x command.  Closing a
+  tab does not run its buffers' disable callbacks yet: buffer teardown is still
+  to come.
 
 ** Tabs and unloading (M1-09 to M1-10)
 

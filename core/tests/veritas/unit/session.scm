@@ -63,6 +63,7 @@
   #:use-module (navigisto tab)
   #:use-module (navigisto prompt)
   #:use-module (navigisto find)
+  #:use-module (navigisto mode)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -1134,6 +1135,7 @@
           #:expect '(open-url open switch-buffer history-search bookmark-jump
                               execute-extended-command
                               reload stop restart back forward visit-tree
+                              describe-mode
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
@@ -1144,7 +1146,8 @@
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((url) () () () () ()
-                     () () () () () () (url) () () () (offset)
+                     () () () () () () ()
+                     (url) () () () (offset)
                      () () (factor) () () () ()
                      () (engine) () () () ())
           #:got (map command-arguments commands)
@@ -3831,20 +3834,23 @@
           #:got (prompt-limit prompt)
           #:name "and shows the ten rows its documentation promises")
         ;; Which commands open on screen follows the alphabet, not a list a person
-        ;; has in mind: the core now has thirty of them and the palette shows ten.
-        ;; The two that sort into those ten are read from the unfiltered rows; the
-        ;; rest are reached by typing, which is what a filter is for and what the
-        ;; asserts below do.
+        ;; has in mind: the core now has thirty-one of them and the palette shows
+        ;; ten, so a command is reached by typing.  The asserts below filter to the
+        ;; two names rather than assuming they sort into the opening rows, because
+        ;; the ten a new command pushes out is not a promise the registry makes.
+        (prompt-set-input! prompt "history")
         (assert-true (and (find (lambda (row) (equal? (prompt-row-title row)
                                                       "history-search"))
-                                rows)
+                                (prompt-rows prompt))
                        #t)
           #:name "the history command is offered")
+        (prompt-set-input! prompt "bookmark")
         (assert-true (and (find (lambda (row) (equal? (prompt-row-title row)
                                                       "bookmark-jump"))
-                                rows)
+                                (prompt-rows prompt))
                        #t)
           #:name "and the bookmark command is offered")
+        (prompt-set-input! prompt "")
         (prompt-set-input! prompt "open-url")
         (let ((open-url (prompt-selected-row prompt)))
           (assert-true (and open-url
@@ -4343,7 +4349,381 @@
         (assert-equal #:expect "reload"
           #:got (assoc-ref (cdr (last (conversation-requests conversation)))
                            "command")
-          #:name "the session keeps working: the next command reaches the host")))))
+          #:name "the session keeps working: the next command reaches the host")))
+
+    ;; ====== Modes (M3-01) ======
+    (test "M-3-01 a mode is enabled on the focused buffer and its keys compose"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (registry (session-modes session))
+             (calls '())
+             (keys (let ((map (make-keymap 'reader)))
+                     (define-key map "C-c a" 'read-page)))
+             (reader (define-mode registry 'reader
+                                  "Read the page as prose."
+                                  #:keymap keys
+                                  #:priority 10
+                                  #:events '(view.load-changed)
+                                  #:capabilities '(network)
+                                  #:enable (lambda (session buffer mode)
+                                             (set! calls
+                                                   (cons (list 'enable
+                                                               (mode-name mode)
+                                                               (buffer-modes buffer))
+                                                         calls)))
+                                  #:disable (lambda (session buffer mode)
+                                              (set! calls
+                                                    (cons (list 'disable
+                                                                (mode-name mode)
+                                                                (buffer-modes buffer))
+                                                          calls))))))
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "a session starts with no mode on its start buffer")
+        (assert-equal #:expect '("C-z")
+          #:got (keymap-passthrough (session-keymap session))
+          #:name "the composed map starts as the emacs scheme's, passthrough included")
+        (assert-equal #:expect 0
+          #:got (length (conversation-events conversation "keymap.changed"))
+          #:name "nothing has been published yet: the cache is the handshake's snapshot")
+        (assert-eq #:expect reader
+          #:got (enable-mode session 'reader)
+          #:name "enable-mode returns the mode it enabled")
+        (assert-equal #:expect '(reader)
+          #:got (buffer-modes (session-buffer session))
+          #:name "the buffer records the mode by name")
+        (assert-equal #:expect 'read-page
+          #:got (keymap-ref (session-keymap session) "C-c a")
+          #:name "the mode's key is in the composed map")
+        (assert-equal #:expect '((enable reader ()))
+          #:got (reverse calls)
+          #:name "the enable callback ran before the buffer claimed the mode")
+        (let ((published (last (conversation-events conversation "keymap.changed"))))
+          (assert-equal #:expect "read-page"
+            #:got (assoc-ref (assoc-ref published "bindings") "C-c a")
+            #:name "the host was sent a keymap with the mode's key in it")
+          (assert-equal #:expect "normal"
+            #:got (assoc-ref published "mode")
+            #:name "and the snapshot still says which engine mode it applies in"))
+        (disable-mode session 'reader)
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "disabling removes the name from the buffer")
+        (assert-equal #:expect #f
+          #:got (keymap-ref (session-keymap session) "C-c a")
+          #:name "and the scheme's map is the composed map again")
+        (assert-equal #:expect '((enable reader ()) (disable reader (reader)))
+          #:got (reverse calls)
+          #:name "the disable callback ran while the buffer still claimed the mode")
+        (assert-equal #:expect #f
+          #:got (assoc-ref (assoc-ref (last (conversation-events conversation
+                                                                 "keymap.changed"))
+                                      "bindings")
+                           "C-c a")
+          #:name "the host was sent a map without the key, not left routing it")))
+
+    (test "M-3-01 an unknown, twice-enabled or absent mode is refused by name"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (keys (let ((map (make-keymap 'reader)))
+                     (define-key map "C-c a" 'read-page)))
+             (reader (define-mode registry 'reader "Read the page as prose."
+                                  #:keymap keys))
+             (other (define-mode registry 'other "A mode that is never enabled.")))
+        (assert-equal #:expect '(reader other)
+          #:got (map mode-name (mode-registry-modes registry))
+          #:name "the session lists the two modes the test defined")
+        (assert-matches #:pattern (make-regexp "there is no mode named nope")
+          #:got (caught-command (lambda () (enable-mode session 'nope)))
+          #:name "an unknown name is refused and listed")
+        (assert-matches #:pattern (make-regexp "this session has \\(reader other\\)")
+          #:got (caught-command (lambda () (enable-mode session 'nope)))
+          #:name "the refusal names the modes that do exist")
+        (enable-mode session 'reader)
+        (assert-matches #:pattern (make-regexp "already enabled")
+          #:got (caught-command (lambda () (enable-mode session 'reader)))
+          #:name "enabling a mode twice is refused")
+        (assert-matches #:pattern (make-regexp "is not enabled")
+          #:got (caught-command (lambda () (disable-mode session 'other)))
+          #:name "disabling a mode that is not on is refused")
+        (assert-matches #:pattern (make-regexp "there is no mode named")
+          #:got (caught-command (lambda () (disable-mode session "missing")))
+          #:name "a string name is looked up, and an unknown one refused")))
+
+    (test "M-3-01 a failing enable leaves its own mode off the buffer"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (keys (let ((map (make-keymap 'broken)))
+                     (define-key map "C-c b" 'break-page)))
+             (attempts (vector 0))
+             (broken (define-mode registry 'broken "Break on purpose."
+                                  #:keymap keys
+                                  #:enable (lambda (session buffer mode)
+                                             (vector-set! attempts 0
+                                                          (+ 1 (vector-ref attempts 0)))
+                                             (error "the mode's enable failed")))))
+        (assert-eq #:expect broken
+          #:got (mode-registry-ref registry 'broken)
+          #:name "the failing mode is registered under its name")
+        (assert-true (catch #t
+                            (lambda () (enable-mode session 'broken) #f)
+                            (lambda (key . arguments) #t))
+          #:name "the callback's failure reaches the caller")
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "the buffer did not record a mode whose enable failed")
+        (assert-equal #:expect #f
+          #:got (keymap-ref (session-keymap session) "C-c b")
+          #:name "and the failed mode's key is not routed")
+        (assert-true (catch #t
+                            (lambda () (enable-mode session 'broken) #f)
+                            (lambda (key . arguments) #t))
+          #:name "a retry reaches the callback again, not a leftover marker")
+        (assert-equal #:expect 2
+          #:got (vector-ref attempts 0)
+          #:name "the callback ran twice, so the failure cleaned up after itself")
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "and the second failure left the buffer as bare as the first")))
+
+    (test "M-3-01 a callback that enables a companion keeps it on the buffer"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (reader (define-mode registry 'reader
+                                  "Read the page as prose."
+                                  #:enable (lambda (session buffer mode)
+                                             (enable-mode session 'companion
+                                                          #:buffer buffer))))
+             (companion (define-mode registry 'companion
+                                     "Travel with the reader.")))
+        (assert-eq #:expect companion
+          #:got (mode-registry-ref registry 'companion)
+          #:name "the companion mode is registered before either is enabled")
+        (enable-mode session 'reader)
+        (assert-equal #:expect '(companion reader)
+          #:got (buffer-modes (session-buffer session))
+          #:name "the callback's mode stays, and the mode that ran it is added after")
+        (assert-matches #:pattern (make-regexp "already enabled")
+          #:got (caught-command (lambda () (enable-mode session 'companion)))
+          #:name "the callback's mode was recorded once, not twice")))
+
+    (test "M-3-01 a disable callback can turn off a companion mode"
+      (let ((session (quiet-session)))
+        (define registry (session-modes session))
+        (define reader (define-mode registry 'reader "Read the page as prose."))
+        (define companion
+          (define-mode registry 'companion
+                       "Goes away with the reader."
+                       #:disable (lambda (session buffer mode)
+                                   (disable-mode session 'reader
+                                                 #:buffer buffer))))
+        (assert-eq #:expect companion
+          #:got (mode-registry-ref registry 'companion)
+          #:name "the companion is the mode the callback belongs to")
+        (enable-mode session 'reader)
+        (enable-mode session 'companion)
+        (disable-mode session 'companion)
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "the callback removed the reader, and the companion went too")))
+
+    (test "M-3-01 a failing disable callback leaves the mode enabled"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (keys (let ((map (make-keymap 'sticky)))
+                     (define-key map "C-c s" 'stick-page)))
+             (attempts (vector 0))
+             (sticky (define-mode registry 'sticky
+                                  "Refuse to go away."
+                                  #:keymap keys
+                                  #:disable (lambda (session buffer mode)
+                                              (vector-set! attempts 0
+                                                           (+ 1 (vector-ref attempts 0)))
+                                              (error "the mode's disable failed")))))
+        (enable-mode session 'sticky)
+        (assert-true (catch #t
+                            (lambda () (disable-mode session 'sticky) #f)
+                            (lambda (key . arguments) #t))
+          #:name "the callback's failure reaches the caller")
+        (assert-equal #:expect '(sticky)
+          #:got (buffer-modes (session-buffer session))
+          #:name "the buffer still records the mode it could not disable")
+        (assert-equal #:expect 'stick-page
+          #:got (keymap-ref (session-keymap session) "C-c s")
+          #:name "and the mode's key is still routed")
+        (assert-true (catch #t
+                            (lambda () (disable-mode session 'sticky) #f)
+                            (lambda (key . arguments) #t))
+          #:name "a retry reaches the callback again, not a leftover marker")
+        (assert-equal #:expect 2
+          #:got (vector-ref attempts 0)
+          #:name "the disable callback ran twice across the two attempts")
+        (assert-equal #:expect '(sticky)
+          #:got (buffer-modes (session-buffer session))
+          #:name "and the mode is still enabled after the retry failed")))
+
+    (test "M-3-01 a callback that enables its own mode is refused, not recursive"
+      (let ((session (quiet-session)))
+        (define registry (session-modes session))
+        (define self
+          (define-mode registry 'self
+                       "Enable itself, which would recurse."
+                       #:enable (lambda (session buffer mode)
+                                  (enable-mode session 'self #:buffer buffer))))
+        (assert-eq #:expect self
+          #:got (mode-registry-ref registry 'self)
+          #:name "the self-enabling mode is registered")
+        (assert-matches #:pattern (make-regexp "already being enabled")
+          #:got (caught-command (lambda () (enable-mode session 'self)))
+          #:name "the callback's second enable is refused by name")
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "and the failed enable left the mode off the buffer")))
+
+    (test "M-3-01 a callback that disables its own mode is refused, not recursive"
+      (let ((session (quiet-session)))
+        (define registry (session-modes session))
+        (define sticky
+          (define-mode registry 'sticky
+                       "Disable itself, which would recurse."
+                       #:disable (lambda (session buffer mode)
+                                   (disable-mode session 'sticky #:buffer buffer))))
+        (enable-mode session 'sticky)
+        (assert-matches #:pattern (make-regexp "already being disabled")
+          #:got (caught-command (lambda () (disable-mode session 'sticky)))
+          #:name "the callback's second disable is refused by name")
+        (assert-equal #:expect '(sticky)
+          #:got (buffer-modes (session-buffer session))
+          #:name "and the mode stays enabled when its callback recursed")))
+
+    (test "M-3-01 the in-progress guard names a buffer as well as a mode"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (other (make-buffer #:id "b2" #:url "https://other.example/"))
+             (reader (define-mode registry 'reader
+                                  "Enable itself on the other buffer once."
+                                  #:enable (lambda (session buffer mode)
+                                             (unless (eq? buffer other)
+                                               (enable-mode session 'reader
+                                                            #:buffer other))))))
+        (enable-mode session 'reader)
+        (assert-equal #:expect '(reader)
+          #:got (buffer-modes (session-buffer session))
+          #:name "the focused buffer records the mode that was enabled")
+        (assert-equal #:expect '(reader)
+          #:got (buffer-modes other)
+          #:name "and the other buffer takes the same mode, so the marker is per buffer")))
+
+    (test "M-3-01 enabling on a hidden buffer publishes when it is focused"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (registry (session-modes session))
+             (keys (let ((map (make-keymap 'reader)))
+                     (define-key map "C-c a" 'read-page)))
+             (reader (define-mode registry 'reader "Read the page as prose."
+                                  #:keymap keys))
+             (hidden #f))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (set! hidden (session-buffer session))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (forget-sent! conversation)
+        (enable-mode session 'reader #:buffer hidden)
+        (assert-equal #:expect 0
+          #:got (length (conversation-events conversation "keymap.changed"))
+          #:name "a mode on a buffer without the keyboard sends no snapshot")
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect "read-page"
+          #:got (assoc-ref (assoc-ref (last (conversation-events conversation
+                                                                 "keymap.changed"))
+                                      "bindings")
+                           "C-c a")
+          #:name "focusing the buffer publishes the mode's composed map")
+        (assert-eq #:expect hidden
+          #:got (session-buffer session)
+          #:name "the buffer that was hidden is the one now focused")))
+
+    (test "M-3-01 a focus change publishes the buffer's composed map"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (registry (session-modes session))
+             (keys (let ((map (make-keymap 'reader)))
+                     (define-key map "C-c a" 'read-page)))
+             (reader (define-mode registry 'reader "Read the page as prose."
+                                  #:keymap keys)))
+        (assert-eq #:expect reader
+          #:got (mode-registry-ref registry 'reader)
+          #:name "the mode to publish is registered under its name")
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (enable-mode session 'reader)
+        (forget-sent! conversation)
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (assert-equal #:expect #f
+          #:got (assoc-ref (assoc-ref (last (conversation-events conversation
+                                                                 "keymap.changed"))
+                                      "bindings")
+                           "C-c a")
+          #:name "the new tab's buffer has no modes, so the scheme's map is published")
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect "read-page"
+          #:got (assoc-ref (assoc-ref (last (conversation-events conversation
+                                                                 "keymap.changed"))
+                                      "bindings")
+                           "C-c a")
+          #:name "coming back to the mode's buffer publishes its composed map again")
+        (assert-equal #:expect 2
+          #:got (length (conversation-events conversation "keymap.changed"))
+          #:name "two focus changes with different maps are exactly two publications")))
+
+    (test "M-3-01 describe-mode reports the modes and the conflict"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (lower-keys (let ((map (make-keymap 'reader)))
+                           (define-key map "C-c a" 'read-page)))
+             (higher-keys (let ((map (make-keymap 'dark)))
+                            (define-key map "C-c a" 'darken-page)))
+             (reader (define-mode registry 'reader
+                                  "Read the page as prose."
+                                  #:keymap lower-keys
+                                  #:priority 10
+                                  #:capabilities '(network)))
+             (dark (define-mode registry 'dark
+                                "Darken the page."
+                                #:keymap higher-keys
+                                #:priority 20))
+             (text #f))
+        (assert-equal #:expect '(reader dark)
+          #:got (map mode-name (mode-registry-modes registry))
+          #:name "the registry lists both modes in definition order")
+        (assert-true (and (session-command session 'describe-mode) #t)
+          #:name "describe-mode is a command M-x can reach")
+        (assert-equal #:expect '()
+          #:got (command-interactive-spec (session-command session 'describe-mode))
+          #:name "and it asks for nothing")
+        (enable-mode session 'reader)
+        (enable-mode session 'dark)
+        (set! text (session-dispatch session 'describe-mode '()))
+        (assert-matches #:pattern (make-regexp "2 modes are enabled")
+          #:got text
+          #:name "the report counts the enabled modes")
+        (assert-matches #:pattern (make-regexp "reader \\(priority 10\\)")
+          #:got text
+          #:name "each mode is listed with its priority")
+        (assert-matches #:pattern (make-regexp "Darken the page")
+          #:got text
+          #:name "and with its documentation")
+        (assert-matches #:pattern (make-regexp "Declares capabilities: network")
+          #:got text
+          #:name "the capabilities a mode declares are shown")
+        (assert-matches #:pattern
+          (make-regexp
+           "C-c a: dark \\(priority 20\\) over reader \\(priority 10\\)")
+          #:got text
+          #:name "the conflict names the key and both modes")
+        (assert-true (pair? (session-echo session))
+          #:name "the report is left in the echo area for the chrome to draw")
+        (assert-equal #:expect "2 modes are enabled, and 1 key conflict is reported."
+          #:got (car (session-echo session))
+          #:name "its first row is the count a person reads first")))))
 
 (define (spec)
   (veritas-run session-suite))

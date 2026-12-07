@@ -94,9 +94,15 @@
                                        session-prompt-tick!
                                        session-prompt-buffer
                                        session-default-idle-seconds
-                                       session-idle-seconds session-idle-tick!))
+                                       session-idle-seconds session-idle-tick!
+                                       ;; M3-01: the keymap the host routes with is
+                                       ;; the session's composed map, not the bare
+                                       ;; scheme, so the program asks the session
+                                       ;; for the snapshot instead of compiling
+                                       ;; one here.
+                                       session-keymap-snapshot))
   #:use-module ((navigisto tab) #:select (tab-id tab-parent))
-  #:use-module ((navigisto keys) #:select (key-scheme key-schemes keymap-snapshot))
+  #:use-module ((navigisto keys) #:select (key-schemes))
   #:use-module ((navigisto buffer)
                 #:select (buffer-id
                           buffer-url
@@ -296,7 +302,8 @@
 ;; protocol's vocabulary, so a host cannot make the core record an engine the
 ;; schema does not define.
 (define* (connection-session connection window?
-                             #:key (idle-seconds %default-idle-seconds))
+                             #:key (idle-seconds %default-idle-seconds)
+                             (key-scheme 'emacs))
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
    ;; The strip and the prompt are chrome, and a session with no window has
@@ -311,7 +318,8 @@
                 (ipc-send connection message))))
    #:close (lambda () (ipc-close connection))
    #:engine (or (ipc-host-engine connection) "chromium")
-   #:idle-seconds idle-seconds))
+   #:idle-seconds idle-seconds
+   #:key-scheme key-scheme))
 
 ;; ====== The transcript, and what an event does to a buffer ======
 
@@ -648,23 +656,24 @@
          #f)]
       [else #f])))
 
-;; Give the host the grammar it routes keys with.  The snapshot is the scheme the
-;; session chose -- `emacs` unless =NAVIGISTO_KEYS= names another -- and the emacs
-;; scheme binds both `g' and `F5' to reload, so the window can dispatch the command
-;; without a per-key core request.  One snapshot, one grammar: the host replaces
-;; its router wholesale, so a prefix half-typed against another scheme has no
-;; meaning here.
-(define (send-keymap connection scheme)
+;; Give the host the grammar it routes keys with.  The snapshot is the session's
+;; composed keymap -- the scheme it chose (`emacs` unless =NAVIGISTO_KEYS= names
+;; another) with any mode the focused buffer has enabled laid over it (M3-01) --
+;; and the emacs scheme binds both `g' and `F5' to reload, so the window can
+;; dispatch the command without a per-key core request.  One snapshot, one
+;; grammar: the host replaces its router wholesale, so a prefix half-typed against
+;; another scheme has no meaning here.
+(define (send-keymap connection session)
   (ipc-send connection
             (cons (cons "event" %keymap-event)
-                  (keymap-snapshot (key-scheme scheme)))))
+                  (session-keymap-snapshot session))))
 
 ;; Send the keymap, treating a host that has already gone as the clean end `serve'
 ;; would report a line later.  The write is the first thing after the handshake, so a
 ;; host that hangs up immediately meets it rather than a request.
-(define (send-keymap! connection scheme)
+(define (send-keymap! connection session)
   (catch 'ipc-error
-         (lambda () (send-keymap connection scheme))
+         (lambda () (send-keymap connection session))
          (lambda (key error)
            (unless (eq? (ipc-error-kind error) 'closed)
              (throw key error)))))
@@ -879,8 +888,9 @@ it returned; the launcher is what turns the number into a process status."
                                    (let ((session
                                           (connection-session
                                            connection window?
-                                           #:idle-seconds idle-seconds)))
-                                     (send-keymap! connection keys)
+                                           #:idle-seconds idle-seconds
+                                           #:key-scheme keys)))
+                                     (send-keymap! connection session)
                                      (cond
                                        [open-url
                                          (trace "opening ~a" open-url)

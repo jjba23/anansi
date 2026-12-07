@@ -456,6 +456,18 @@ four strip layouts render from the same state and a re-parent reloads nothing.
 1. *M3-01 =define-mode=.*  =core/navigisto/mode.scm=: lifecycle, keymap
    composition, priority, =describe-mode=.  Done when two modes claiming one
    key resolve by priority and the conflict is reported.
+   Delivered: =core/navigisto/mode.scm= holds modes as values -- a name, a
+   documentation paragraph, an optional keymap built with the same =define-key=
+   grammar, a whole-number priority, declared events and capabilities, and
+   optional =enable=/=disable= callbacks -- with a registry the session owns and
+   a buffer slot that records the names enabled on it.  Enabling composes the
+   session's scheme with the enabled modes: higher priority over lower, a later
+   enable winning a tie, and one ordinary keymap as the result.  Every binding,
+   prefix, browser or page relation a higher layer shadows becomes a conflict a
+   report prints; =describe-mode= lists the modes, their declarations, keys and
+   conflicts in the echo area, and the host receives a new =keymap.changed=
+   snapshot only when the composed map differs.  No mode ships yet: the first
+   real ones are M3-08.
 2. *M3-02 =define-hook=.*  =core/navigisto/hook.scm=: ordered handlers, error
    isolation, per-second budget, strict mode.  Done when a raising handler
    does not abort the operation, and an over-budget hook is reported (and

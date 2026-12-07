@@ -119,16 +119,29 @@
 ;;          (`set-buffer-find-state!') stays internal for the reason no buffer
 ;;          setter is here: a mode reads a search and changes it by running the
 ;;          command that owns it.
+;;   M3-01  modes: the mode value a file defines (`make-mode', `define-mode' and
+;;          their readers), the registry a session holds (`make-mode-registry',
+;;          `mode-registry?', `mode-registry-ref', `mode-registry-modes'), the
+;;          composition a buffer's keys come from (`compose-modes',
+;;          `composition?', `composition-keymap', `composition-conflicts',
+;;          `describe-modes'), the buffer slot that records what is enabled
+;;          (`buffer-modes'), and the session's half (`session-modes',
+;;          `session-keymap', `enable-mode', `disable-mode' and the
+;;          `describe-mode' command).  A mode is a value and a name is what a
+;;          buffer records, so the two writers -- `enable-mode' and
+;;          `disable-mode' -- are procedures a mode file calls, not setters; the
+;;          buffer's own list writer stays internal for the same reason every
+;;          buffer setter does.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  There are still no faces, no modes and no hooks, because each is a
-;; later task (M3-xx) and a surface that guessed at it would promise a shape
-;; before the task that owns it had chosen one; the visit tree is here as of
-;; M1-08, the tab forest as of M1-09, and the prompt buffer as of M2-01, as
-;; values a mode may read and the commands it may run.  `call-interactively' on
-;; a fresh session still refuses by name instead of pretending a question was
-;; asked, because connecting the prompt buffer to interactive invocation is
-;; M2-03's, not this module's.
+;; purpose.  There are still no faces and no hooks -- each is a later task
+;; (M3-02, M3-08) and a surface that guessed at it would promise a shape before
+;; the task that owns it had chosen one -- but modes arrived with M3-01; the visit
+;; tree is here as of M1-08, the tab forest as of M1-09, and the prompt buffer as
+;; of M2-01, as values a mode may read and the commands it may run.
+;; `call-interactively' on a fresh session still refuses by name instead of
+;; pretending a question was asked, because connecting the prompt buffer to
+;; interactive invocation is M2-03's, not this module's.
 ;;
 ;; One deliberate omission, and one deliberate exception.  There are no *buffer*
 ;; setters in the surface: the core owns browser state and writes it (invariant 4,
@@ -163,6 +176,7 @@
   #:use-module (navigisto tab)
   #:use-module (navigisto prompt)
   #:use-module (navigisto find)
+  #:use-module (navigisto mode)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
   #:export (navigisto-version)
@@ -343,7 +357,35 @@
                keymap-passthrough
                key-schemes
                key-scheme
-               describe-key))
+               describe-key
+               ;; M3-01: a mode is a value with keys, declarations and two
+               ;; callbacks; a registry is where a file defines it; composition
+               ;; is how a buffer's keys are decided; and the session owns the
+               ;; registry and the two writers that turn a name on and off.
+               make-mode
+               mode?
+               mode-name
+               mode-documentation
+               mode-keymap
+               mode-priority
+               mode-events
+               mode-capabilities
+               make-mode-registry
+               mode-registry?
+               define-mode
+               mode-registry-ref
+               mode-registry-modes
+               compose-modes
+               composition?
+               composition-keymap
+               composition-conflicts
+               describe-modes
+               buffer-modes
+               session-modes
+               session-keymap
+               enable-mode
+               disable-mode
+               describe-mode))
 
 ;; The version of the checkout, written once for the core.
 ;;

@@ -121,6 +121,9 @@
   #:use-module (navigisto tab)
   #:use-module (navigisto prompt)
   #:use-module (navigisto find)
+  #:use-module (navigisto mode)
+  #:use-module ((navigisto keys)
+                #:select (key-scheme key-schemes keymap-snapshot))
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -148,6 +151,13 @@
             session-frame
             session-workspace
             session-open-new-tab-policy
+            session-modes
+            session-keymap
+            session-keymap-snapshot
+            session-publish-keymap!
+            enable-mode
+            disable-mode
+            describe-mode
             session-prompt-buffer
             session-find-prompt
             session-show-prompt!
@@ -247,6 +257,12 @@
 (define %view-focus
   "view.focus")
 
+;; The compiled keymap the host routes with (M3-01).  It is sent after the
+;; handshake and again whenever the focused buffer's composed map changes, so the
+;; host never asks the core what a key means (invariant 2).
+(define %keymap-changed
+  "keymap.changed")
+
 ;; Taking a view out of the window without destroying it is how a tab switch
 ;; keeps the hidden tab's page alive (M1-09).  `view.show` puts it back.
 (define %view-hide
@@ -300,7 +316,18 @@
 (define-record-type <session>
   (%make-session request close prompt send registry workspace history bookmarks
                  echo next-id stopping policy strip idle-seconds clock stamps
-                 recent prompt-buffer prompt-sent find-prompt)
+                 recent prompt-buffer prompt-sent find-prompt
+                 ;; Modes (M3-01): the registry a buffer's names are looked up
+                 ;; in, the scheme the composed keymap starts from, and the
+                 ;; snapshot the host was last sent.  The last one is what makes
+                 ;; a publication happen only when the compiled map changes;
+                 ;; `#f` means nothing has been sent yet.
+                 modes key-scheme keymap-sent
+                 ;; The `(buffer-id . mode-name)` pairs whose enable or disable
+                 ;; callback is running right now (M3-01).  A callback that
+                 ;; reaches the same mode on the same buffer again would recurse
+                 ;; until the stack dies; the marker makes that a named refusal.
+                 mode-work)
   %session?
   (request %session-request)
   (close %session-close)
@@ -366,7 +393,11 @@
   ;; search's keystrokes from a prompt that answers something else.  It is the
   ;; record's last field because it is the newest, and a session that never
   ;; searched answers `#f` -- there is no such prompt to edit.
-  (find-prompt %session-find-prompt %set-session-find-prompt!))
+  (find-prompt %session-find-prompt %set-session-find-prompt!)
+  (modes %session-modes)
+  (key-scheme %session-key-scheme)
+  (keymap-sent %session-keymap-sent %set-session-keymap-sent!)
+  (mode-work %session-mode-work %set-session-mode-work!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -400,7 +431,8 @@ this one place."
 
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
                        (engine %engine) (open-new-tab-policy 'child)
-                       (idle-seconds (session-default-idle-seconds)))
+                       (idle-seconds (session-default-idle-seconds))
+                       (key-scheme 'emacs))
   "Return a session, with the commands of the core registered in it.
 
 @var{request} is the procedure the session asks the host through: it is called
@@ -474,6 +506,11 @@ is reachable through `session-workspace' and the policy through
                     (string-append "the session's idle-seconds is a whole number of "
                                    "seconds, or #f to keep every tab live, not ~s")
                     idle-seconds))
+  (unless (memq key-scheme (key-schemes))
+    (refuse-session 'make-session
+                    "the session's key scheme is one of ~s, not ~s"
+                    (key-schemes)
+                    key-scheme))
   (let* ((buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
                               #:engine engine))
@@ -485,9 +522,20 @@ is reachable through `session-workspace' and the policy through
                                  idle-seconds #f '() '() #f #f
                                  ;; No find prompt: a session starts having
                                  ;; searched for nothing.
-                                 #f)))
+                                 #f
+                                 ;; Modes (M3-01): an empty registry, the
+                                 ;; scheme the keys compose with, and no
+                                 ;; snapshot sent yet.  The snapshot is taken
+                                 ;; once the session exists, so the cache holds
+                                 ;; exactly what `main' is about to send.
+                                 (make-mode-registry) key-scheme #f '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
+    ;; The host is handed the compiled keymap once, right after the handshake;
+    ;; the session records that value so a later focus or mode change only sends
+    ;; when the map really differs.  A session with no `#:send' still records the
+    ;; value; it is what the next `session-publish-keymap!' compares against.
+    (%set-session-keymap-sent! session (session-keymap-snapshot session))
     session))
 
 ;; ====== Prompt commands (M2-03) ======
@@ -888,6 +936,10 @@ instead of asking for input the native core cannot collect yet."
                     "Render the focused buffer's visit tree as chrome rows."
                     visit-tree
                     #:interactive '())
+    (define-command registry 'describe-mode '()
+                    "Describe the modes enabled in the focused buffer."
+                    describe-mode
+                    #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
                     tab-new
@@ -1237,6 +1289,220 @@ both \"no spec\".
           (%set-session-prompt-sent! session message)))))
   session)
 
+;; ====== Modes and the composed keymap (M3-01) ======
+
+;; The mode values enabled on BUFFER, in the buffer's enable order.  A name the
+;; registry does not hold is dropped rather than invented: `define-mode' is the
+;; only writer of modes, so a missing one is a bug, and composition must not turn
+;; it into a guessed keymap.  A session with no buffer -- which cannot happen to a
+;; running browser, but can to a test that built its own value -- composes none.
+(define (buffer-mode-values session buffer)
+  (and buffer
+    (filter-map (lambda (name)
+                  (mode-registry-ref (%session-modes session) name))
+                (buffer-modes buffer))))
+
+(define (session-modes session)
+  "Return @var{session}'s mode registry.
+
+The registry is where a mode file defines its mode and where `enable-mode' looks
+one up (M3-01).  It is a value the session owns, like the command registry: a test
+builds a session and defines the modes it needs, and a running browser holds the
+modes its files defined.  A buffer records the names of the modes enabled on it
+(`buffer-modes'); this is where those names are given a meaning."
+  (%session-modes session))
+
+(define (session-keymap session)
+  "Return the keymap @var{session}'s focused buffer routes keys with.
+
+It is the session's key scheme with the focused buffer's enabled modes composed
+over it, in priority order (M3-01).  With no modes enabled it is the scheme's own
+map, which is what a session starts with; with modes it is the map
+`session-keymap-snapshot' sends and `describe-key' can read."
+  (composition-keymap
+   (compose-modes (key-scheme (%session-key-scheme session))
+                  (or (buffer-mode-values session (session-buffer session)) '()))))
+
+(define (session-keymap-snapshot session)
+  "Return the compiled snapshot of @var{session}'s focused keymap.
+
+It is the five-field value Section 5.4 makes the host's routing contract, built
+from the composed keymap of the focused buffer.  `main' sends it once after the
+handshake, and `session-publish-keymap!' sends it again when a mode or the focus
+changes it."
+  (keymap-snapshot (session-keymap session)))
+
+(define (session-publish-keymap! session)
+  "Publish @var{session}'s compiled keymap when it differs from the last one sent.
+
+This is how a mode's keys reach the host without the host asking the core
+anything: the snapshot is a value, so it is compared and sent only when the
+compiled map changes.  A session with no `#:send' keeps the value and sends
+nothing, exactly as the strip and the prompt do -- a caller with no host gets the
+state and no traffic.  A focus change between two buffers with the same modes, or
+enabling a mode that claims no keys, therefore sends nothing."
+  (let ((snapshot (session-keymap-snapshot session)))
+    (unless (equal? snapshot (%session-keymap-sent session))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-keymap!
+                     %keymap-changed
+                     (cons (cons "event" %keymap-changed) snapshot)))
+      (%set-session-keymap-sent! session snapshot)))
+  session)
+
+;; The mode named NAME, or a refusal that lists what the registry has.  A name
+;; arrives as a symbol from Scheme and as a string from a prompt or a file, so both
+;; are accepted by spelling; anything else is the caller's mistake and is refused
+;; before a registry lookup can answer #f for the wrong reason.
+(define (mode-named session procedure name)
+  (let ((symbol (cond
+                  [(symbol? name) name]
+                  [(string? name) (string->symbol name)]
+                  [else
+                    (refuse-command
+                     procedure
+                     "~s is not a mode name: a mode is named by a symbol"
+                     name)])))
+    (or (mode-registry-ref (%session-modes session) symbol)
+      (refuse-command
+       procedure
+       "there is no mode named ~s; this session has ~s"
+       symbol
+       (map mode-name (mode-registry-modes (%session-modes session)))))))
+
+;; True when NAME's callback is already running for BUFFER.  A mode's name lands
+;; on the buffer only after an enable (and leaves it only after a disable), so a
+;; callback that reaches its own mode would pass the already/not-yet check again
+;; and recurse; the markers this reads are pushed for the duration of a callback.
+(define (mode-work-marked? session buffer name)
+  (member (cons (buffer-id buffer) name) (%session-mode-work session)))
+
+;; Run a mode's CALLBACK with its name marked as in progress for BUFFER, and
+;; restore the marker list whatever the callback does: on failure the marker is
+;; removed and the error re-raised, and a nested enable has already restored its
+;; own.  The callback receives the mode itself, as the API documents.
+(define (call-mode-callback session buffer mode callback)
+  (let ((previous (%session-mode-work session)))
+    (%set-session-mode-work! session
+                             (cons (cons (buffer-id buffer) (mode-name mode))
+                                   previous))
+    (catch #t
+           (lambda () (callback session buffer mode))
+           (lambda (key . arguments)
+             (%set-session-mode-work! session previous)
+             (apply throw key arguments)))
+    (%set-session-mode-work! session previous)))
+
+(define* (enable-mode session name #:key (buffer (session-buffer session)))
+  "Enable the mode @var{name} on @var{buffer} and return the mode.
+
+This is the procedure a mode file calls, and the only writer of a buffer's mode
+list.  The mode is looked up in `session-modes'; a name the session does not have,
+a buffer that is not one, and a mode already enabled are refused by name, because
+silence would hide a typo in a file the user cannot debug.  The mode's enable
+callback runs *before* the buffer records the mode, so a callback that fails
+leaves this mode off the buffer -- though a companion the callback already
+enabled stays enabled.  A callback is user code and may enable a companion mode
+itself; the buffer's list is read again after it returns, so the companion stays
+and this mode is appended once.  A callback that reaches this mode again is
+refused by name rather than recursing.  When the buffer has the keyboard the
+composed keymap is published in the same step, which is how a mode's keys reach
+the host while the browser is running.
+
+@var{buffer} defaults to the focused buffer; naming another buffer is what a mode
+file uses to prepare a tab it is not showing.
+
+@example
+(enable-mode session 'blocklist)
+@end example"
+  (let ((mode (mode-named session 'enable-mode name)))
+    (unless (buffer? buffer)
+      (refuse-command 'enable-mode "enable-mode needs a buffer, not ~s" buffer))
+    (let ((enabled-name (mode-name mode)))
+      (when (memq enabled-name (buffer-modes buffer))
+        (refuse-command 'enable-mode
+                        "the mode ~s is already enabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (when (mode-work-marked? session buffer enabled-name)
+        (refuse-command 'enable-mode
+                        "the mode ~s is already being enabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (let ((callback (mode-enable mode)))
+        (when callback (call-mode-callback session buffer mode callback)))
+      ;; The callback is user code and may have enabled a companion mode.  Read
+      ;; the list again instead of writing one captured before it ran, and add
+      ;; this name only if the callback did not already do it.
+      (let ((current (buffer-modes buffer)))
+        (unless (memq enabled-name current)
+          (set-buffer-modes! buffer (append current (list enabled-name)))))
+      (session-publish-keymap! session)
+      mode)))
+
+(define* (disable-mode session name #:key (buffer (session-buffer session)))
+  "Disable the mode @var{name} on @var{buffer} and return the mode.
+
+This is the other half of `enable-mode', and the same refusals apply: an unknown
+name, a buffer that is not one and a mode that is not enabled are named instead of
+ignored.  The disable callback runs while the buffer still records the mode, so a
+callback that fails leaves the mode enabled rather than half removed; the buffer
+stops claiming it only after the callback has returned.  A callback may disable a
+companion mode, so the name is removed from the list the buffer has after the
+callback, not from a copy taken before it.  A callback that reaches this mode
+again is refused by name rather than recursing.  The composed keymap is published
+when the buffer has the keyboard."
+  (let ((mode (mode-named session 'disable-mode name)))
+    (unless (buffer? buffer)
+      (refuse-command 'disable-mode "disable-mode needs a buffer, not ~s" buffer))
+    (let ((enabled-name (mode-name mode)))
+      (unless (memq enabled-name (buffer-modes buffer))
+        (refuse-command 'disable-mode
+                        "the mode ~s is not enabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (when (mode-work-marked? session buffer enabled-name)
+        (refuse-command 'disable-mode
+                        "the mode ~s is already being disabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (let ((callback (mode-disable mode)))
+        (when callback (call-mode-callback session buffer mode callback)))
+      ;; As with enable, the callback may have changed other modes; remove this
+      ;; name from the list the buffer has now, not from a stale copy.
+      (let ((current (buffer-modes buffer)))
+        (when (memq enabled-name current)
+          (set-buffer-modes! buffer (delq enabled-name current))))
+      (session-publish-keymap! session)
+      mode)))
+
+;; Split TEXT into the rows the echo area holds: one per line, with the empty
+;; trailing line a closing newline would make dropped.  The echo is a list of rows
+;; and a description is one row per line, so the two shapes meet here once.
+(define (text->rows text)
+  (let loop ((start 0) (rows '()))
+    (let ((end (string-index text #\newline start)))
+      (cond
+        [end (loop (+ end 1) (cons (substring text start end) rows))]
+        [(< start (string-length text))
+         (reverse (cons (substring text start (string-length text)) rows))]
+        [else (reverse rows)]))))
+
+(define (describe-mode session)
+  "Describe the modes enabled in the focused buffer, as the text it printed.
+
+This is the @code{describe-mode} command, and it is where a mode's documentation,
+its declared events and capabilities, the keys it claims and the conflicts
+composition resolved become something a person reads.  The text is left in the
+session's echo area -- one row per line -- and returned, so a caller can read what
+it said; the program prints and clears the echo after the command, as it does for
+`visit-tree'."
+  (let* ((buffer (session-buffer session))
+         (modes (or (buffer-mode-values session buffer) '()))
+         (text (describe-modes (key-scheme (%session-key-scheme session)) modes)))
+    (%set-session-echo! session (append (%session-echo session) (text->rows text)))
+    text))
+
 (define (session-prompt-buffer session)
   "Return the prompt this session has open, or #f when none is."
   (%session-prompt-buffer session))
@@ -1346,7 +1612,12 @@ it."
   (send-event! session kind procedure %view-focus
                (list (cons "event" %view-focus)
                      (cons "view" (window-view window))
-                     (cons "focused" focused))))
+                     (cons "focused" focused)))
+  ;; The focused buffer's modes decide which map the host routes with (M3-01),
+  ;; so a pane that gains the keyboard is where the compiled map may change
+  ;; without a mode changing.  The publication compares snapshots, so a focus
+  ;; move between two buffers with the same modes sends nothing.
+  (when focused (session-publish-keymap! session)))
 
 ;; ====== The buffer and its view ======
 

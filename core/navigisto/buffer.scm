@@ -27,8 +27,15 @@
 ;;               session switches it with `set-buffer-engine!' when the user runs
 ;;               `switch-engine' (M1-05), and the rest of the buffer -- URL, title,
 ;;               load state, variables and view -- is left exactly as it was;
-;;   variables   an alist of buffer-local variables, empty to start with.  Modes
-;;               are what will use them (M1), so this module only carries them;
+;;   variables   an alist of buffer-local variables, empty to start with.  A
+;;               mode's own per-buffer state lives here, because a mode is a
+;;               value and a buffer is where that value's state belongs (M3-01);
+;;   modes       the names of the modes enabled on this buffer, in enable order,
+;;               empty to start with.  The names are symbols and the modes
+;;               themselves live in the session's registry, so a buffer records
+;;               what it has on and the session owns what a mode is; a mode's
+;;               keys are composed from this list when the buffer has focus
+;;               (M3-01);
 ;;   visit       the id of the visit in the session's visit tree this buffer is
 ;;               on, or `#f' before its first navigation (M1-08).  It is an id
 ;;               and not a node, so the tree stays the one owner of its nodes
@@ -81,6 +88,8 @@
             buffer-load-state
             buffer-engine
             buffer-variables
+            buffer-modes
+            set-buffer-modes!
             buffer-visit-cursor
             buffer-page
             buffer-page-url
@@ -148,8 +157,8 @@ does own the counter -- is the one place that decides which id comes next.
 ;; records the internal document a recovery navigation left behind, so a late
 ;; report from it cannot become the page's.
 (define-record-type <buffer>
-  (%make-buffer id url title load-state engine variables visit-cursor page page-url
-                retired-page)
+  (%make-buffer id url title load-state engine variables modes visit-cursor page
+                page-url retired-page)
   %buffer?
   (id %buffer-id)
   (url %buffer-url %set-buffer-url!)
@@ -157,6 +166,7 @@ does own the counter -- is the one place that decides which id comes next.
   (load-state %buffer-load-state %set-buffer-load-state!)
   (engine %buffer-engine %set-buffer-engine!)
   (variables %buffer-variables %set-buffer-variables!)
+  (modes %buffer-modes %set-buffer-modes!)
   (visit-cursor %buffer-visit-cursor %set-buffer-visit-cursor!)
   (page %buffer-page %set-buffer-page!)
   (page-url %buffer-page-url %set-buffer-page-url!)
@@ -197,12 +207,25 @@ does own the counter -- is the one place that decides which id comes next.
     (refuse procedure "a buffer's variables are an alist, not ~s" value))
   value)
 
+;; The modes a buffer has enabled are names, in enable order, with no repeat: the
+;; mode values live in the session's registry, and a buffer that held one twice
+;; would make composition apply its keymap twice for no reason.  The session
+;; writes the list through `set-buffer-modes!' when a mode is enabled or disabled,
+;; and mode composition reads it.
+(define (check-modes procedure value)
+  (unless (and (list? value) (every symbol? value))
+    (refuse procedure "a buffer's modes are a list of mode names, not ~s" value))
+  (unless (= (length value) (length (delete-duplicates value)))
+    (refuse procedure "a buffer's modes name a mode twice: ~s" value))
+  value)
+
 (define* (make-buffer #:key (id #f)
                       (url #f)
                       (title #f)
                       (load-state 'unloaded)
                       (engine "chromium")
-                      (variables '()))
+                      (variables '())
+                      (modes '()))
   "Return a new buffer.
 
 @var{id} is required: it is what the host records and what every message about
@@ -214,7 +237,9 @@ The rest default to a buffer that has been asked for nothing: no URL, no title,
 the load state @code{unloaded}, the engine @code{\"chromium\"} and no variables.
 @var{url} and @var{title} are strings or @code{#f}, @var{engine} is one of the
 protocol's engine names (never a branch in the core: `switch-engine' changes the
-slot, no code asks which engine it holds), and @var{variables} is an alist.
+slot, no code asks which engine it holds), @var{variables} is an alist, and
+@var{modes} is the list of mode names the buffer has enabled (empty for a new
+buffer; `enable-mode' fills it, M3-01).
 
 There is no keyword for an engine view: since M1-01 the handle belongs to the
 pane that shows this buffer (@code{window-view}), because one buffer may be shown
@@ -236,6 +261,7 @@ navigates (@code{set-buffer-visit-cursor!}).
                 (check-load-state 'make-buffer load-state)
                 (check-engine 'make-buffer engine)
                 (check-variables 'make-buffer variables)
+                (check-modes 'make-buffer modes)
                 #f
                 #f
                 #f
@@ -303,6 +329,20 @@ The list is empty until something puts a variable in it; modes are what will
 (M1), and this module only carries it so that the state has one home from the
 start rather than being added to every caller later."
   (%buffer-variables buffer))
+
+(define (buffer-modes buffer)
+  "Return the names of the modes enabled on @var{buffer}, in enable order.
+
+The names are symbols and the mode values live in the session's mode registry
+(M3-01), so a buffer records *what* it has on and the session owns what a mode
+is.  An empty list is a buffer with no modes -- every new buffer -- and the order
+is the order they were enabled, which is the tie-break `compose-modes' reads for
+two modes of equal priority.
+
+The list is the buffer's own: read it, and enable or disable a mode with
+`enable-mode' and `disable-mode', not by writing this list behind the session's
+back."
+  (%buffer-modes buffer))
 
 (define (buffer-visit-cursor buffer)
   "Return @var{buffer}'s cursor into the session's visit tree, or @code{#f}.
@@ -424,6 +464,18 @@ wants the buffer to have, and nothing has to know whether the old list was
 shared."
   (check-variables 'set-buffer-variables! variables)
   (%set-buffer-variables! buffer variables)
+  buffer)
+
+(define (set-buffer-modes! buffer modes)
+  "Set @var{buffer}'s enabled mode names to @var{modes}, and return @var{buffer}.
+
+@var{modes} is a list of mode names -- symbols -- in the order they were
+enabled, with no repeats.  This is the core writing its own state (invariant 4):
+`enable-mode' and `disable-mode' are the only callers, and they are what run a
+mode's callbacks and publish the composed keymap.  A mode author reads the list
+with `buffer-modes' and changes which modes are on by calling those procedures."
+  (check-modes 'set-buffer-modes! modes)
+  (%set-buffer-modes! buffer modes)
   buffer)
 
 (define (check-page page)
