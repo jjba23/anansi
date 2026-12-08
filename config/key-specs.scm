@@ -1,0 +1,130 @@
+;; navigisto -- a keyboard-driven browser whose policy is Guile Scheme
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The configuration inventory: one row per setting (README.org, Section 4.4;
+;; task M3-04).
+;;
+;; A key-spec is the *single* place a setting's name, type, default, choices,
+;; bounds and documentation live.  The core's config module validates a user's
+;; file against these rows, `--dump-default-config' writes its starter file from
+;; them, and `--print-config' resolves through them.  Adding a setting edits this
+;; file and the prose that documents it; there is no second default to update.
+;;
+;; The records are deliberately plain data: a name, one of four types, a default
+;; and the documentation.  The config module owns the semantics of each type, so
+;; a row cannot invent a validation rule the rest of the tree does not know.
+
+(define-module (config key-specs)
+  #:declarative? #t
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-9)
+  #:export (make-key-spec
+            key-spec?
+            key-spec-name
+            key-spec-type
+            key-spec-default
+            key-spec-choices
+            key-spec-minimum
+            key-spec-maximum
+            key-spec-documentation
+            key-specs
+            key-spec-ref))
+
+(define-record-type <key-spec>
+  (%make-key-spec name type default choices minimum maximum documentation)
+  key-spec?
+  (name key-spec-name)
+  (type key-spec-type)
+  (default key-spec-default)
+  (choices key-spec-choices)
+  (minimum key-spec-minimum)
+  (maximum key-spec-maximum)
+  (documentation key-spec-documentation))
+
+(define* (make-key-spec #:key name type default (choices '()) (minimum #f)
+                        (maximum #f) (documentation ""))
+  "Return one configuration row: NAME, TYPE, DEFAULT and DOCUMENTATION.
+
+TYPE is @code{closed-set} (CHOICES are its symbols), @code{integer} (with
+optional MINIMUM and MAXIMUM), @code{duration} (whole seconds or @code{off}) or
+@code{boolean}.  The config module is what interprets these values; a row only
+states them."
+  (unless (symbol? name)
+    (error "a key-spec's name is a symbol, not ~s" name))
+  (unless (memq type '(closed-set integer duration boolean))
+    (error "a key-spec's type is closed-set, integer, duration or boolean, not ~s"
+           type))
+  (when (eq? type 'closed-set)
+    (unless (and (list? choices) (pair? choices) (every symbol? choices))
+      (error "a closed-set key-spec needs a non-empty list of symbols, not ~s"
+             choices)))
+  (when (eq? type 'integer)
+    (unless (integer? default)
+      (error "an integer key-spec's default is an integer, not ~s" default))
+    (when (and minimum (not (integer? minimum)))
+      (error "a key-spec's minimum is an integer or #f, not ~s" minimum))
+    (when (and maximum (not (integer? maximum)))
+      (error "a key-spec's maximum is an integer or #f, not ~s" maximum)))
+  (when (eq? type 'duration)
+    (unless (or (eq? default 'off)
+              (and (integer? default) (>= default 0)))
+      (error "a duration key-spec's default is whole seconds or off, not ~s"
+             default)))
+  (when (eq? type 'boolean)
+    (unless (boolean? default)
+      (error "a boolean key-spec's default is #t or #f, not ~s" default)))
+  (%make-key-spec name type default choices minimum maximum documentation))
+
+;; The inventory.  The tab rows are here before the vertical strip is drawn
+;; (M2-09): a setting in the table is what the config file can already carry,
+;; and the layout that reads it arrives with its own task.
+(define key-specs
+  (list
+   (make-key-spec
+    #:name 'key-scheme
+    #:type 'closed-set
+    #:default 'emacs
+    #:choices '(emacs cua vi)
+    #:documentation
+    "The key scheme the core compiles: emacs, cua or vi.")
+   (make-key-spec
+    #:name 'tab-unload-idle
+    #:type 'duration
+    #:default 1800
+    #:documentation
+    "Seconds a hidden tab stays live before the idle policy unloads it; off keeps every tab.")
+   (make-key-spec
+    #:name 'open-new-tab-policy
+    #:type 'closed-set
+    #:default 'child
+    #:choices '(child sibling window)
+    #:documentation
+    "Where a page's new-tab request puts the tab: child, sibling or window.")
+   (make-key-spec
+    #:name 'strip-position
+    #:type 'closed-set
+    #:default 'horizontal
+    #:choices '(horizontal left right off)
+    #:documentation
+    "Where the tab strip is drawn: horizontal, left, right or off.")
+   (make-key-spec
+    #:name 'strip-width
+    #:type 'integer
+    #:default 20
+    #:minimum 10
+    #:maximum 60
+    #:documentation
+    "The vertical strip's width in columns, from 10 through 60.")
+   (make-key-spec
+    #:name 'theme
+    #:type 'closed-set
+    #:default 'system
+    #:choices '(light dark system)
+    #:documentation
+    "The chrome theme: light, dark or system.")))
+
+(define (key-spec-ref name)
+  "Return the key-spec named NAME, or @code{#f} when the inventory has none."
+  (find (lambda (spec) (eq? (key-spec-name spec) name)) key-specs))

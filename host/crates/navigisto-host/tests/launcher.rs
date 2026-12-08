@@ -73,9 +73,12 @@ fn interpreter() -> OsString {
 /// it, a broken interpreter would fail inside the launcher and be reported as a
 /// core failure, which is the wrong diagnosis.
 async fn can_load_core(interpreter: &OsString, core: &Path) -> Result<(), String> {
+    let root = core.parent().unwrap_or_else(|| Path::new("."));
     let output = Command::new(interpreter)
         .arg("-L")
         .arg(core)
+        .arg("-L")
+        .arg(root)
         .arg("-c")
         .arg("(use-modules (navigisto core))")
         .stdin(Stdio::null())

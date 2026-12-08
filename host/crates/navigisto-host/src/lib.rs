@@ -61,6 +61,7 @@
 pub mod bakeoff;
 pub mod browser;
 pub mod cli;
+pub mod config_cli;
 pub mod find;
 pub mod launcher;
 pub mod rank;

@@ -104,19 +104,28 @@ sketch:
 - *One key table is the inventory.*  A key-spec (Scheme name, type, default,
   clamp, documentation) is the single source of defaults, validation names,
   the starter config, completion choices and the manual.  Adding a key edits
-  one place.  Until that table exists (M3-04) the two settings it names first are
-  environment variables the core reads before it connects: =NAVIGISTO_KEYS= (the
-  key scheme: =emacs=, the default, or =cua= or =vi=) and
-  =NAVIGISTO_TAB_UNLOAD_IDLE= (the idle unload interval, =off= to disable).  Both
-  are refused with one sentence naming the variable when the value is not one this
-  build has, which is the shape the key table will keep.
-- *Scheme validates; Rust fills defaults.*  The config module accepts the
+  one place.  =config/key-specs.scm= is that table; =core/navigisto/config.scm=
+  validates a file against it and =--dump-default-config= renders the starter
+  file from the same rows.  The environment variables that preceded the file
+  (=NAVIGISTO_KEYS=, =NAVIGISTO_TAB_UNLOAD_IDLE=) remain the fallback for a run with
+  no file, not a second inventory: an explicit row wins over them, and a bad
+  value is refused with one sentence naming the variable.
+- *Scheme validates; the table owns defaults.*  The config module accepts the
   keys it knows, keeps unknown keys as diagnostics rather than errors,
   normalises ='dark= and ="dark"=, and returns what the file *said*.  The
-  Rust decoder owns the defaults, so each default has exactly one home.
+  default is the row's =default= field, so each default has exactly one home;
+  the Rust decoder in =host/crates/navigisto-host/src/config_cli.rs= decodes the
+  launcher's flags and resolves the platform path, then starts the core -- it
+  does not restate a setting or a default.
 - *=navigisto!= composes.*  Repeated calls overlay, last write wins.
   =(navigisto-include "fragment.scm")= resolves relative to the including
   file and refuses cycles; =#:allow-other-keys= keeps a newer file loadable.
+  The file is evaluated in a fresh module with those two forms and ordinary
+  Scheme, but no browser or session bindings, so a configuration mistake cannot
+  run browser code.  An unknown key or
+  a bad value is a finding that leaves the default in place, which is what lets
+  =--check-config= report a newer file without preventing an older browser from
+  starting.
 - *Reload is source evaluation, not =load=.*  Guile's =load= caches compiled
   copies by a one-second timestamp.  The core reads the file, resets the
   config module, sets the config path for includes, evaluates the source, and
@@ -127,7 +136,9 @@ sketch:
   file (not its directory) triggers a debounced reload.
 - *Diagnostics are a feature.*  =--check-config= prints findings and exits
   non-zero; =--dump-default-config= writes a starter file from the key table;
-  =--print-config= prints resolved values; =*Messages*= shows the same.
+  =--print-config= prints resolved values; =*Messages*= shows the same.  The
+  first three are M3-04 and connect no socket; the =*Messages*= half arrives with
+  the reload in M3-05.
 - *Paths are a capability.*  Config/data/cache/runtime dirs come from the
   platform crate's path rules -- the launcher still resolves its own runtime
   directory by the same three rules until the task that moves it onto the

@@ -1,0 +1,214 @@
+// navigisto-host -- the launcher's configuration flags
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The launcher's configuration flags (task M3-04).
+//!
+//! The file itself is Scheme, and its reader lives in the core, where the
+//! key-spec table and the diagnostics live.  This module is the *decoder* the
+//! launcher needs before it starts anything: it turns `--config FILE`,
+//! `--check-config [FILE]`, `--print-config [FILE]` and
+//! `--dump-default-config` into an [`Action`], rejects a misspelling with one
+//! sentence, and resolves the platform's default path.  It evaluates nothing and
+//! reads no configuration: the core's `main` is what does both, in the same
+//! module the session starts with.
+//!
+//! The split is the same one the rest of the tree uses.  A path rule belongs to
+//! `platform-linux`; a Scheme value belongs to the core; the launcher is the
+//! place that knows both and starts the right process.  A decoder here is small
+//! enough to test as a value, which is why the flags do not live in `main`.
+
+use std::path::PathBuf;
+
+use navigisto_platform_linux::Paths;
+
+/// The variable that names the configuration file the launcher resolved.
+///
+/// The core reads the same name.  The launcher sets it for the child instead of
+/// expecting the child to guess a platform directory.
+pub const CONFIG_VARIABLE: &str = "NAVIGISTO_CONFIG";
+
+/// The variable that asks the core for a diagnostic action instead of a session.
+pub const CONFIG_ACTION_VARIABLE: &str = "NAVIGISTO_CONFIG_ACTION";
+
+/// The file name under the platform's config directory.
+pub const CONFIG_FILE: &str = "config.scm";
+
+/// What a command line asked the launcher to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Start the browser, with an optional configuration file.
+    Run(Option<PathBuf>),
+    /// Report the configuration's findings; non-zero when there are any.
+    Check(Option<PathBuf>),
+    /// Print the effective settings.
+    Print(Option<PathBuf>),
+    /// Print the starter file rendered from the key-spec table.
+    Dump,
+    /// Print the usage and exit successfully.
+    Help,
+}
+
+/// The usage text, one line per shape.
+pub const USAGE: &str = "\
+usage: navigisto [--config FILE]
+       navigisto --check-config [FILE]
+       navigisto --print-config [FILE]
+       navigisto --dump-default-config
+       navigisto --help
+
+  --config FILE          read FILE instead of the platform default
+  --check-config [FILE]  print configuration findings; exit non-zero on any
+  --print-config [FILE]  print the effective settings
+  --dump-default-config  print the starter configuration
+  --help                 show this text
+";
+
+/// Decode a command line, without the program's own name.
+///
+/// `--check-config` and `--print-config` take an optional file.  A following
+/// argument that begins with `-` is the next flag, not a file: a user who typed
+/// `--check-config --print-config` asked for two actions, and the decoder says
+/// so rather than treating the second flag as a path.
+pub fn parse(arguments: &[String]) -> Result<Action, String> {
+    match arguments {
+        [] => Ok(Action::Run(None)),
+        [flag] if flag == "--help" => Ok(Action::Help),
+        [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
+        [flag] if flag == "--check-config" => Ok(Action::Check(None)),
+        [flag] if flag == "--config" => Err("--config needs a file".to_string()),
+        [flag] if flag == "--print-config" => Ok(Action::Print(None)),
+        [flag, path] if flag == "--config" => {
+            if path.starts_with('-') {
+                Err(format!("--config needs a file, and {path} is another flag"))
+            } else {
+                Ok(Action::Run(Some(PathBuf::from(path))))
+            }
+        }
+        [flag, path] if flag == "--check-config" => {
+            if path.starts_with('-') {
+                Err(format!(
+                    "--check-config takes at most one file, and {path} is another flag"
+                ))
+            } else {
+                Ok(Action::Check(Some(PathBuf::from(path))))
+            }
+        }
+        [flag, path] if flag == "--print-config" => {
+            if path.starts_with('-') {
+                Err(format!(
+                    "--print-config takes at most one file, and {path} is another flag"
+                ))
+            } else {
+                Ok(Action::Print(Some(PathBuf::from(path))))
+            }
+        }
+        [argument] if argument.starts_with("--config=") => {
+            let path = &argument["--config=".len()..];
+            if path.is_empty() {
+                Err("--config= needs a file".to_string())
+            } else {
+                Ok(Action::Run(Some(PathBuf::from(path))))
+            }
+        }
+        [argument] if argument.starts_with("--check-config=") => {
+            let path = &argument["--check-config=".len()..];
+            if path.is_empty() {
+                Err("--check-config= needs a file".to_string())
+            } else {
+                Ok(Action::Check(Some(PathBuf::from(path))))
+            }
+        }
+        [argument] if argument.starts_with("--print-config=") => {
+            let path = &argument["--print-config=".len()..];
+            if path.is_empty() {
+                Err("--print-config= needs a file".to_string())
+            } else {
+                Ok(Action::Print(Some(PathBuf::from(path))))
+            }
+        }
+        [argument, ..] if argument.starts_with('-') => Err(format!("unknown option {argument}")),
+        [argument] => Err(format!(
+            "unexpected argument {argument}; the browser takes no URL on this command line yet"
+        )),
+        _ => Err("too many arguments".to_string()),
+    }
+}
+
+/// The platform's default configuration file, whether or not it exists.
+///
+/// `None` when the platform cannot resolve a config directory at all (no
+/// `HOME`, no `XDG_CONFIG_HOME`, no override): a launcher that invented one
+/// would be a second answer to where a user's file lives.
+pub fn default_path() -> Option<PathBuf> {
+    Paths::from_env()
+        .ok()
+        .map(|paths| paths.config().join(CONFIG_FILE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_ok(arguments: &[&str]) -> Action {
+        parse(
+            &arguments
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        )
+        .expect("the command line should decode")
+    }
+
+    fn parse_err(arguments: &[&str]) -> String {
+        parse(
+            &arguments
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        )
+        .expect_err("the command line should be refused")
+    }
+
+    #[test]
+    fn no_arguments_starts_the_browser() {
+        assert_eq!(parse_ok(&[]), Action::Run(None));
+    }
+
+    #[test]
+    fn config_takes_one_file() {
+        assert_eq!(
+            parse_ok(&["--config", "mine.scm"]),
+            Action::Run(Some(PathBuf::from("mine.scm")))
+        );
+        assert_eq!(
+            parse_ok(&["--config=mine.scm"]),
+            Action::Run(Some(PathBuf::from("mine.scm")))
+        );
+    }
+
+    #[test]
+    fn diagnostics_take_an_optional_file() {
+        assert_eq!(parse_ok(&["--check-config"]), Action::Check(None));
+        assert_eq!(
+            parse_ok(&["--check-config", "mine.scm"]),
+            Action::Check(Some(PathBuf::from("mine.scm")))
+        );
+        assert_eq!(parse_ok(&["--print-config"]), Action::Print(None));
+        assert_eq!(
+            parse_ok(&["--print-config=mine.scm"]),
+            Action::Print(Some(PathBuf::from("mine.scm")))
+        );
+        assert_eq!(parse_ok(&["--dump-default-config"]), Action::Dump);
+        assert_eq!(parse_ok(&["--help"]), Action::Help);
+    }
+
+    #[test]
+    fn a_misspelling_is_one_sentence() {
+        assert!(parse_err(&["--chek-config"]).contains("unknown option --chek-config"));
+        assert!(parse_err(&["--config"]).contains("--config needs a file"));
+        assert!(parse_err(&["--config", "--check-config"]).contains("another flag"));
+        assert!(parse_err(&["extra.scm"]).contains("unexpected argument extra.scm"));
+    }
+}

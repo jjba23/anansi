@@ -377,8 +377,42 @@ the same window runs the scripted double, which has no pixels:
 
 * Configuration
 
-Today everything is an environment variable, and every one of them is set by the
-launcher for its children unless you override it:
+Browser settings live in one Scheme file, validated against the key table in
+=config/key-specs.scm=.  The launcher resolves the path and the core reads the
+file before it connects; a row the file does not name keeps the table's default.
+
+The default path is =$XDG_CONFIG_HOME/navigisto/config.scm=, or
+=$HOME/.config/navigisto/config.scm= when =XDG_CONFIG_HOME= is unset.  Pass
+=--config FILE= (or set =NAVIGISTO_CONFIG=) to read another file.
+
+#+begin_src scheme
+(navigisto! 'key-scheme 'cua)
+(navigisto! 'tab-unload-idle 900)
+(navigisto! 'open-new-tab-policy "sibling")   ; a string is the same choice
+(navigisto-include "local/keys.scm")          ; relative to this file
+#+end_src
+
+Repeated calls overlay, last write wins.  A closed-set value may be a symbol or
+a string, and a name may be a keyword.  An unknown name is a finding, not a
+fatal error, so a file written for a newer build still starts an older one.  An
+include resolves beside the including file; a missing file or a cycle is
+reported, and the rest of the file still loads.
+
+The rows are =key-scheme=, =tab-unload-idle=, =open-new-tab-policy=,
+=strip-position=, =strip-width= and =theme=.  The first three take effect now;
+the strip and theme rows are carried and printed for M2-09 and M3-08.
+
+#+begin_src shell
+navigisto --check-config       # findings; exit non-zero when there are any
+navigisto --print-config       # the effective values
+navigisto --dump-default-config  # a starter file, from the key table
+#+end_src
+
+These three connect no socket.  A start-up finding is printed to standard error
+and the default is used for that row.
+
+Everything else is an environment variable, set by the launcher for its children
+unless you override it:
 
 | Variable | Meaning | Default |
 |----------+---------+---------|
@@ -394,12 +428,10 @@ launcher for its children unless you override it:
 | =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
 | =NAVIGISTO_WINDOW= | =1= opens the browser window; the session then waits for it to close | unset: no window |
 | =NAVIGISTO_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it (=off= disables) | =1800= |
-| =NAVIGISTO_KEYS= | the key scheme the core compiles and the host routes: =emacs=, =cua= or =vi= | =emacs= |
+| =NAVIGISTO_KEYS= | the key scheme when the file is silent: =emacs=, =cua= or =vi= | =emacs= |
 
-Browser *policy* becomes a Scheme file at M3-04: one key table that is the
-inventory of every setting, its default, its validation and its documentation.
-The shape is described in [[file:docs/core.org][the core]]; =--check-config=,
-=--print-config= and =--dump-default-config= are what will prove it.
+An explicit row wins over its environment fallback; the environment is what a
+run with no file uses.
 
 * Using it from Scheme
 

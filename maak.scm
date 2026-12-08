@@ -57,12 +57,12 @@
 ;; ====== What the tree is made of ======
 
 ;; The directories that hold navigisto's own Scheme: `core/navigisto' is the
-;; user-facing and internal modules, `core/tests' the Veritas specs, and
-;; `scripts/' the tree's own tooling -- of which the portability lint and the docs
-;; gate are the first two.  Naming the roots leaves the generated `reports/'
-;; directory out.
+;; user-facing and internal modules, `core/tests' the Veritas specs, `config/'
+;; the configuration inventory and starter vocabulary, and `scripts/' the tree's
+;; own tooling -- of which the portability lint and the docs gate are the first
+;; two.  Naming the roots leaves the generated `reports/' directory out.
 (define %scheme-roots
-  '("core" "scripts"))
+  '("core" "config" "scripts"))
 
 ;; The portability lint: the program that fails the gate when an OS conditional
 ;; appears outside the crates whose job is to be one platform's answer
@@ -256,7 +256,7 @@ ones a later task adds without reading this file.  The interpreter is the one th
 suites use, for the same reason: the core's protocol needs `(json)', and the first
 `guile' on PATH is not always the one that has it."
   (run (list (core-interpreter) %docs-gate)
-       #:env (list "GUILE_LOAD_PATH=./core")
+       #:env (list "GUILE_LOAD_PATH=./core:.")
        #:verbose? #t))
 
 (define (build)
@@ -291,14 +291,14 @@ disappeared is worse than one that is red."
     (when (file-exists? %socat-transcript) (delete-file %socat-transcript))
     (run (list "cargo" "test" "--workspace" "--locked")
          #:env (list (string-append "NAVIGISTO_GUILE=" guile)
-                     "GUILE_LOAD_PATH=./core")
+                     "GUILE_LOAD_PATH=./core:.")
          #:verbose? #t)
     (run (list "veritas"
                "--scan-dir" %scheme-test-scan-dir
                "--test-top-dir" %scheme-test-top-dir
                "--test-module" %scheme-test-module
                "--test-type" %scheme-test-type)
-         #:env (list "GUILE_LOAD_PATH=./core")
+         #:env (list "GUILE_LOAD_PATH=./core:.")
          #:verbose? #t))
   (show-socat-transcript))
 

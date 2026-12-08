@@ -518,6 +518,20 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    =tab-unload-idle=) are rows in the same table.  Done when golden tests cover
    an unknown key, a closed-set typo, an include cycle, and ='dark= vs
    ="dark"=.
+   Delivered: =config/key-specs.scm= is the one inventory -- name, type, default,
+   choices or bounds, and documentation for =key-scheme=, =tab-unload-idle=,
+   =open-new-tab-policy=, =strip-position=, =strip-width= and =theme=.  The
+   core's =config.scm= evaluates a real file in a fresh module with
+   =navigisto!= and =navigisto-include= and no browser bindings; repeated calls overlay,
+   last write wins, a closed set accepts a symbol or a string (so ='dark= and
+   ="dark"= agree), and =#:allow-other-keys= reads a newer file.  Unknown names,
+   bad values, unreadable files and include cycles are findings: the default
+   stays, and the rest of the file still loads.  The launcher's decoder in
+   =config_cli.rs= resolves =--config=, the platform path, and the three
+   diagnostic flags; none of the flags connects a socket.  The key scheme, idle
+   policy and new-tab policy reach the session; the strip and theme rows are
+   carried for M2-09 and M3-08.  Known limit: reload, the file monitor and
+   =*Messages*= are M3-05.
 5. *M3-05 Reload.*  Source evaluation, module reset, file monitor, session
    preserved.  Done when a failed reload keeps the old config and names the
    form, and a successful one stays inside 100 ms with the prompt open.

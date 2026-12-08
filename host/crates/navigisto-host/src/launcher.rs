@@ -23,6 +23,7 @@
 //! | `NAVIGISTO_HOST` | launcher | beside the launcher | the `navigisto-host` program to start |
 //! | `NAVIGISTO_GUILE` | launcher | `guile` | the interpreter that runs the core |
 //! | `NAVIGISTO_CORE_DIR` | launcher | `core` | the directory the interpreter adds with `-L` |
+//! | `NAVIGISTO_CONFIG` | launcher and core | the platform file | the configuration file this run reads (M3-04) |
 //! | `NAVIGISTO_IPC_SOCKET` | host and core | — | the absolute socket path this launcher *sets* for both children |
 //! | `NAVIGISTO_IPC_TOKEN` | host and core | — | the 64 lowercase hex characters this launcher *sets* for both children |
 //!
@@ -64,8 +65,10 @@
 //!   restart nothing, and inventing the policy before the thing it protects
 //!   exists is how a policy becomes a guess.  A child that dies today ends the
 //!   session, and the exit code says which one it was.
-//! - *No flags.*  The CLI (`--version`, `--engines`, `--doctor`) is M0-09; this
-//!   program reads the environment and nothing else.
+//! - *No session flags beyond configuration.*  `--config`, `--check-config`,
+//!   `--print-config` and `--dump-default-config` are M3-04's; `--version`,
+//!   `--engines` and `--doctor` belong to the host program (M0-09), because they
+//!   describe the platform rather than a session.
 //! - *No logging framework.*  It prints a sentence to stderr when something
 //!   fails and nothing when it works, because the two lines that describe a
 //!   working session are the host's and they reach the terminal through the
@@ -85,6 +88,7 @@ use std::path::PathBuf;
 use std::process::{ExitCode, ExitStatus};
 use std::time::Duration;
 
+use crate::config_cli::{self, Action, CONFIG_ACTION_VARIABLE, CONFIG_VARIABLE};
 use navigisto_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use navigisto_ipc::{Endpoint, EndpointError};
 use tokio::process::{Child, Command};
@@ -208,17 +212,133 @@ pub fn runtime_dir(lookup: impl Fn(&str) -> Option<OsString>) -> RuntimeDir {
 /// directory goes as well, so that a session started without a desktop leaves
 /// nothing in `/tmp` at all.
 pub async fn run() -> ExitCode {
-    let plan = match Plan::from_env() {
-        Ok(plan) => plan,
-        Err(error) => return fail(&error),
+    run_with(std::env::args().skip(1).collect()).await
+}
+
+/// Run the launcher with an explicit command line, without the program's name.
+///
+/// `run` is this function handed the process's arguments.  The split exists so
+/// that the configuration flags can be decoded by a value test and so that a
+/// caller can ask for `--check-config` without starting a browser.
+pub async fn run_with(arguments: Vec<String>) -> ExitCode {
+    let action = match config_cli::parse(&arguments) {
+        Ok(action) => action,
+        Err(message) => {
+            eprintln!("{LAUNCHER}: {message}");
+            eprint!("{}", config_cli::USAGE);
+            return ExitCode::FAILURE;
+        }
     };
-    let outcome = session(&plan).await;
-    remove_socket(&plan);
-    remove_own_runtime_dir(&plan);
-    match outcome {
-        Ok(code) => code,
-        Err(error) => fail(&error),
+    match action {
+        Action::Help => {
+            print!("{}", config_cli::USAGE);
+            ExitCode::SUCCESS
+        }
+        Action::Dump => run_config_action("dump", None),
+        Action::Check(path) => run_config_action("check", resolved_config(path)),
+        Action::Print(path) => run_config_action("print", resolved_config(path)),
+        Action::Run(path) => {
+            let config = resolved_config(path);
+            if let Some(path) = config.as_ref().filter(|path| !path.is_file()) {
+                eprintln!(
+                    "{LAUNCHER}: the configuration file {} does not exist",
+                    path.display()
+                );
+                return ExitCode::FAILURE;
+            }
+            let plan = match Plan::from_env(config) {
+                Ok(plan) => plan,
+                Err(error) => return fail(&error),
+            };
+            let outcome = session(&plan).await;
+            remove_socket(&plan);
+            remove_own_runtime_dir(&plan);
+            match outcome {
+                Ok(code) => code,
+                Err(error) => fail(&error),
+            }
+        }
     }
+}
+
+/// The file the user named, else the environment's, else the platform default
+/// when that file exists.
+///
+/// A default path that is absent is not a finding: a checkout with no
+/// `~/.config/navigisto/config.scm` starts on the table's defaults.  An explicit
+/// path, or one named by `NAVIGISTO_CONFIG`, is different: the caller can say it
+/// does not exist, and `--check-config` lets the core report it.
+fn resolved_config(explicit: Option<PathBuf>) -> Option<PathBuf> {
+    explicit
+        .or_else(|| environment(CONFIG_VARIABLE).map(PathBuf::from))
+        .or_else(|| config_cli::default_path().filter(|path| path.is_file()))
+}
+
+/// Run one non-session configuration action in the core and return its status.
+///
+/// The action is the core's, not the launcher's: the reader, the key-spec table
+/// and the diagnostics are one module in Scheme, and a Rust re-implementation
+/// would be a second answer to what a setting means.  The launcher only chooses
+/// the interpreter, the load path and the file.
+fn run_config_action(action: &str, config: Option<PathBuf>) -> ExitCode {
+    let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
+    let core_dir = environment(CORE_DIR_VARIABLE)
+        .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
+    let mut command = std::process::Command::new(&guile);
+    command
+        .arg("-L")
+        .arg(&core_dir)
+        .arg("-L")
+        .arg(config_load_path(&core_dir))
+        .arg("-c")
+        .arg(CORE_INVOCATION)
+        .env(CONFIG_ACTION_VARIABLE, action);
+    if let Some(path) = config {
+        command.env(CONFIG_VARIABLE, path);
+    }
+    match command.status() {
+        Ok(status) => ExitCode::from(
+            status
+                .code()
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
+        ),
+        Err(error) => {
+            eprintln!(
+                "{LAUNCHER}: could not run {action} with {}: {error}",
+                PathBuf::from(&guile).display()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The load path root that holds `config/key-specs.scm` beside `core/`.
+///
+/// The core directory is normally `core` (a relative path); its parent is then
+/// empty, and the current directory is the root.  An installed tree puts the
+/// vocabulary under the same prefix as `core/`, which is what makes the module
+/// path independent of the checkout's name.
+/// Read one variable from the process environment by iterating the environment.
+///
+/// `std::env::var_os` is the obvious call and is what the rest of this module
+/// uses, but a launcher started by the desktop's process supervisor can have
+/// `getenv` see a different table from the one `vars_os` walks (the two agreed
+/// on everything except the `NAVIGISTO_*` names this program itself owns).  The
+/// iterator is the portable, allocation-cheap answer and gives the same result
+/// on every platform; a configuration flag that silently ignored its own file
+/// because of a lookup quirk would be worse than the extra scan.
+fn environment(variable: &str) -> Option<OsString> {
+    std::env::vars_os()
+        .find(|(name, _)| name.to_string_lossy() == variable)
+        .map(|(_, value)| value)
+}
+
+fn config_load_path(core_dir: &std::path::Path) -> PathBuf {
+    core_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf)
 }
 
 /// Everything the launcher decides before it starts a process.
@@ -237,23 +357,24 @@ struct Plan {
     guile: OsString,
     /// The directory the interpreter adds to its load path.
     core_dir: PathBuf,
+    /// The configuration file to read, when the launcher resolved one.
+    config: Option<PathBuf>,
 }
 
 impl Plan {
     /// The plan this environment describes.
-    fn from_env() -> Result<Self, LauncherError> {
-        let runtime_dir = runtime_dir(|variable| std::env::var_os(variable));
+    fn from_env(config: Option<PathBuf>) -> Result<Self, LauncherError> {
+        let runtime_dir = runtime_dir(environment);
         // The token is minted by the ipc crate, which is the crate that also
         // compares it and that fixed its shape at 64 lowercase hex characters.
         let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
             .map_err(LauncherError::Endpoint)?;
-        let host = match std::env::var_os(HOST_VARIABLE) {
+        let host = match environment(HOST_VARIABLE) {
             Some(path) => PathBuf::from(path),
             None => host_beside_launcher()?,
         };
-        let guile =
-            std::env::var_os(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
-        let core_dir = std::env::var_os(CORE_DIR_VARIABLE)
+        let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
+        let core_dir = environment(CORE_DIR_VARIABLE)
             .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
         Ok(Self {
             endpoint,
@@ -261,6 +382,7 @@ impl Plan {
             host,
             guile,
             core_dir,
+            config,
         })
     }
 
@@ -331,8 +453,13 @@ impl Plan {
         command
             .arg("-L")
             .arg(&self.core_dir)
+            .arg("-L")
+            .arg(config_load_path(&self.core_dir))
             .arg("-c")
             .arg(CORE_INVOCATION);
+        if let Some(config) = &self.config {
+            command.env(CONFIG_VARIABLE, config);
+        }
         command.spawn().map_err(|error| LauncherError::Io {
             doing: format!(
                 "start the core with {} -L {}",

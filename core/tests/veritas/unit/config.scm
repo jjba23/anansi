@@ -1,0 +1,344 @@
+;; navigisto -- the configuration file, spec for `(navigisto config)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; M3-04's *done when* is four golden cases: an unknown key, a closed-set typo,
+;; an include cycle, and `'dark` versus `"dark"`.  Each one is a claim about what
+;; happens to a user's file, and each is asserted here through the same reader
+;; the session starts with.
+;;
+;; The file is real Scheme evaluated with only two bindings, so the tests write
+;; real files and evaluate them.  A test that faked the reader would prove the
+;; fake agrees with itself; these prove the reader keeps the session startable
+;; after a mistake, which is the property M3-04 asks for.
+;;
+;; The key-spec table is also asserted to be the only home of a default: the
+;; starter file is rendered from it, and every row whose value is absent resolves
+;; to the table's default rather than to a second copy in this module.
+
+(define-module (veritas unit config)
+  #:use-module (veritas veritas)
+  #:use-module (navigisto config)
+  #:use-module (config key-specs)
+  #:use-module (ice-9 ftw)
+  #:use-module (ice-9 regex)
+  #:use-module (fibers scheduler)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
+  #:export (spec))
+
+;; ====== A directory of real configuration files ======
+
+(define (temporary-directory)
+  "The environment's temporary directory when it names one, else /tmp."
+  (let ((from-environment (getenv "TMPDIR")))
+    (if (and from-environment (> (string-length from-environment) 0))
+      from-environment
+      "/tmp")))
+
+(define %directories 0)
+
+(define (fresh-directory)
+  "Create a directory no other test in this process will use."
+  (set! %directories (+ %directories 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (directory (format #f "~a/navigisto-config-~a-~a-~a"
+                            (temporary-directory) (getpid) nanoseconds
+                            %directories)))
+    (mkdir directory)
+    directory))
+
+(define (remove-tree path)
+  "Remove PATH, recursing into a directory."
+  (if (file-is-directory? path)
+    (begin
+      (for-each (lambda (name)
+                  (unless (member name '("." ".."))
+                    (remove-tree (in-vicinity path name))))
+                (scandir path))
+      (rmdir path))
+    (delete-file path)))
+
+;; Run THUNK with a fresh directory, removing it afterwards.
+(define (call-with-config-directory thunk)
+  (let ((directory (fresh-directory)))
+    ;; `dynamic-wind*' for the reason the session spec gives: Veritas runs tests
+    ;; as fibers, and a plain `dynamic-wind' may run its cleanup while a fiber is
+    ;; merely suspended, removing a directory the test is about to use again.
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk directory))
+     (lambda () (remove-tree directory)))))
+
+(define (write-text path text)
+  "Write TEXT to PATH as UTF-8 text."
+  (call-with-output-file path
+                         (lambda (port) (display text port))))
+
+;; ====== Reading findings ======
+
+(define (finding-kinds config)
+  (map config-finding-kind (config-findings config)))
+
+(define (finding-with-kind config kind)
+  (find (lambda (finding) (eq? (config-finding-kind finding) kind))
+        (config-findings config)))
+
+(define (finding-text config kind)
+  (let ((finding (finding-with-kind config kind)))
+    (and finding (config-finding-message finding))))
+
+;; ====== The suite ======
+
+(define config-suite
+  (suite "the config file is Scheme with two forms, and a mistake is a finding"
+    (test "the key-spec table is the one home of every default"
+      (assert-equal #:expect '(key-scheme tab-unload-idle open-new-tab-policy
+                                          strip-position strip-width theme)
+        #:got (map key-spec-name key-specs)
+        #:name "the inventory is the documented row order")
+      (assert-equal #:expect (length key-specs)
+        #:got (length (delete-duplicates (map key-spec-name key-specs)))
+        #:name "no setting is listed twice")
+      (let ((defaults (load-config-file #f)))
+        (assert-true (config-ok? defaults)
+          #:name "no file is not a finding")
+        (assert-equal #:expect 'emacs
+          #:got (config-value defaults 'key-scheme)
+          #:name "the key scheme starts as emacs")
+        (assert-equal #:expect 1800
+          #:got (config-value defaults 'tab-unload-idle)
+          #:name "a hidden tab idles for half an hour")
+        (assert-equal #:expect 'child
+          #:got (config-value defaults 'open-new-tab-policy)
+          #:name "a new tab starts a child of its opener")
+        (assert-equal #:expect 'system
+          #:got (config-value defaults 'theme)
+          #:name "the chrome follows the system theme")
+        (assert-equal #:expect (length key-specs)
+          #:got (length (config-resolved defaults))
+          #:name "every row resolves, explicitly or by default")))
+
+    (test "a file overlays the default, and the last write wins"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(navigisto! 'key-scheme 'vi\n"
+                        "             'theme \"dark\"\n"
+                        "             'tab-unload-idle 90)\n"
+                        "(navigisto! 'theme 'dark)\n"))
+           (let ((config (load-config-file path)))
+             (assert-true (config-ok? config)
+               #:name "a valid file has no findings")
+             (assert-equal #:expect 'vi
+               #:got (config-value config 'key-scheme)
+               #:name "a symbol value is accepted")
+             (assert-equal #:expect 'dark
+               #:got (config-value config 'theme)
+               #:name "the later call wins over the earlier one")
+             (assert-equal #:expect 90
+               #:got (config-value config 'tab-unload-idle)
+               #:name "an integer setting keeps its number")
+             (assert-equal #:expect "key-scheme = vi"
+               #:got (car (string-split (config-print-text config) #\newline))
+               #:name "the printed form names the effective value"))))))
+
+    (test "an unknown key is a finding, not a failure"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       "(navigisto! 'no-such-setting 1 'tab-unload-idle 45)\n")
+           (let ((config (load-config-file path)))
+             (assert-false (config-ok? config)
+               #:name "the checker has something to report")
+             (assert-equal #:expect '(unknown-key)
+               #:got (finding-kinds config)
+               #:name "the diagnostic has its own kind")
+             (assert-matches #:pattern (make-regexp "unknown setting no-such-setting")
+               #:got (finding-text config 'unknown-key)
+               #:name "the finding names the row this build does not know")
+             (assert-equal #:expect 45
+               #:got (config-value config 'tab-unload-idle)
+               #:name "a neighbouring valid setting still takes effect")
+             (assert-matches #:pattern (make-regexp "unknown setting no-such-setting")
+               #:got (config-diagnostics-text config)
+               #:name "the printed diagnostics carry the finding"))))))
+
+    (test "a closed-set typo is a finding and leaves the default"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path "(navigisto! 'key-scheme 'vim)\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "a value outside the closed set is refused")
+             (assert-matches
+               #:pattern (make-regexp "expected one of emacs, cua, vi")
+               #:got (finding-text config 'invalid-value)
+               #:name "the finding names the choices rather than only saying no")
+             (assert-equal #:expect 'emacs
+               #:got (config-value config 'key-scheme)
+               #:name "the session starts with the table's default"))))))
+
+    (test "an include cycle is named and does not recurse forever"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((first (in-vicinity directory "a.scm"))
+               (second (in-vicinity directory "b.scm")))
+           (write-text first
+                       "(navigisto! 'key-scheme 'vi)\n(navigisto-include \"b.scm\")\n")
+           (write-text second "(navigisto-include \"a.scm\")\n")
+           (let ((config (load-config-file first)))
+             (assert-equal #:expect '(include-cycle)
+               #:got (finding-kinds config)
+               #:name "the cycle is the one finding")
+             (assert-matches #:pattern (make-regexp "include cycle")
+               #:got (finding-text config 'include-cycle)
+               #:name "the finding says what went wrong")
+             (assert-matches #:pattern (make-regexp "a\\.scm -> .*b\\.scm -> .*a\\.scm")
+               #:got (finding-text config 'include-cycle)
+               #:name "the finding names the whole chain")
+             (assert-equal #:expect 'vi
+               #:got (config-value config 'key-scheme)
+               #:name "the setting before the cycle still loaded")
+             (assert-equal #:expect 2
+               #:got (length (config-files config))
+               #:name "each file in the chain is visited once"))))))
+
+    (test "'dark and \"dark\" name the same closed-set value"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((quoted (in-vicinity directory "quoted.scm"))
+               (string (in-vicinity directory "string.scm")))
+           (write-text quoted "(navigisto! 'theme 'dark)\n")
+           (write-text string "(navigisto! 'theme \"dark\")\n")
+           (let ((left (load-config-file quoted))
+                 (right (load-config-file string)))
+             (assert-equal #:expect 'dark
+               #:got (config-value left 'theme)
+               #:name "a quoted symbol is a theme")
+             (assert-equal #:expect 'dark
+               #:got (config-value right 'theme)
+               #:name "a string is the same theme")
+             (assert-equal #:expect (config-print-text left)
+               #:got (config-print-text right)
+               #:name "both spellings resolve to the same printed configuration"))))))
+
+    (test "an include resolves beside the including file"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((subdirectory (in-vicinity directory "parts")))
+           (mkdir subdirectory)
+           (let ((main (in-vicinity directory "config.scm"))
+                 (part (in-vicinity subdirectory "tabs.scm")))
+             (write-text main
+                         (string-append
+                          "(navigisto! 'key-scheme 'cua)\n"
+                          "(navigisto-include \"parts/tabs.scm\")\n"))
+             (write-text part
+                         "(navigisto! 'strip-width 34)\n(navigisto-include \"nested.scm\")\n")
+             (write-text (in-vicinity subdirectory "nested.scm")
+                         "(navigisto! 'tab-unload-idle 'off)\n")
+             (let ((config (load-config-file main)))
+               (assert-true (config-ok? config)
+                 #:name "relative includes resolve from the including file")
+               (assert-equal #:expect 'cua
+                 #:got (config-value config 'key-scheme)
+                 #:name "the main file's setting survives")
+               (assert-equal #:expect 34
+                 #:got (config-value config 'strip-width)
+                 #:name "the first include's setting takes effect")
+               (assert-equal #:expect 'off
+                 #:got (config-value config 'tab-unload-idle)
+                 #:name "the nested include resolves from its own directory")
+               (assert-equal #:expect 3
+                 #:got (length (config-files config))
+                 #:name "the file list records all three files")))))))
+
+    (test "a missing include is a finding and the rest still loads"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       "(navigisto-include \"gone.scm\")\n(navigisto! 'theme 'light)\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(unreadable)
+               #:got (finding-kinds config)
+               #:name "the missing include is the finding")
+             (assert-equal #:expect 'light
+               #:got (config-value config 'theme)
+               #:name "the form after the failed include still runs"))))))
+
+    (test "keyword names and #:allow-other-keys read a newer file"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(navigisto! #:key-scheme 'cua #:allow-other-keys\n"
+                        "             #:future-setting 1)\n"))
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect 'cua
+               #:got (config-value config 'key-scheme)
+               #:name "a keyword is a setting name")
+             (assert-equal #:expect '(unknown-key)
+               #:got (finding-kinds config)
+               #:name "an unknown keyword is still reported rather than dropped")
+             (assert-equal #:expect 1
+               #:got (length (config-findings config))
+               #:name "the compatibility flag itself is not a finding"))))))
+
+    (test "a value outside its bounds is refused with the bound"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path "(navigisto! 'strip-width 99)\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "the bound is a value rule, not a crash")
+             (assert-matches #:pattern (make-regexp "above the maximum 60")
+               #:got (finding-text config 'invalid-value)
+               #:name "the finding names the bound")
+             (assert-equal #:expect 20
+               #:got (config-value config 'strip-width)
+               #:name "the tab strip keeps the table's default"))))))
+
+    (test "a file that cannot be evaluated is one finding"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path "(navigisto! 'theme 'dark\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(unreadable)
+               #:got (finding-kinds config)
+               #:name "a syntax error does not escape the loader")
+             (assert-equal #:expect 'system
+               #:got (config-value config 'theme)
+               #:name "the session still has every default"))))))
+
+    (test "the starter file is rendered from the table"
+      (let ((text (config-default-text)))
+        (for-each
+         (lambda (spec)
+           (assert-matches
+             #:pattern
+             (make-regexp
+              (string-append "\\(navigisto! '"
+                             (regexp-quote (symbol->string (key-spec-name spec)))
+                             " "))
+             #:got text
+             #:name (format #f "the starter file names ~a" (key-spec-name spec))))
+         key-specs)
+        (assert-matches #:pattern (make-regexp "navigisto-include")
+          #:got text
+          #:name "the starter file teaches the include form")))))
+
+(define (spec)
+  (veritas-run config-suite))

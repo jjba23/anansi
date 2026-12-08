@@ -307,19 +307,21 @@ it without asking the core anything (invariant 2).  Three schemes ship:
 
 | Scheme | What it is | Selected with |
 |--------+------------+---------------|
-| =emacs= | the default: =C-x= prefixes, =M-x=, =C-s= for the page search | =NAVIGISTO_KEYS=emacs= or unset |
-| =cua= | the chords a common-user-access application already taught | =NAVIGISTO_KEYS=cua= |
-| =vi= | a modal grammar: single letters, =i= for insert, =:= for commands | =NAVIGISTO_KEYS=vi= |
+| =emacs= | the default: =C-x= prefixes, =M-x=, =C-s= for the page search | =(navigisto! 'key-scheme 'emacs)=, =NAVIGISTO_KEYS=emacs= or unset |
+| =cua= | the chords a common-user-access application already taught | =(navigisto! 'key-scheme 'cua)= or =NAVIGISTO_KEYS=cua= |
+| =vi= | a modal grammar: single letters, =i= for insert, =:= for commands | =(navigisto! 'key-scheme 'vi)= or =NAVIGISTO_KEYS=vi= |
 
-#+begin_src shell
-NAVIGISTO_KEYS=cua maak window     # or maak browse, or your own launcher
+#+begin_src scheme
+;; ~/.config/navigisto/config.scm
+(navigisto! 'key-scheme 'cua)
 #+end_src
 
 =emacs= is the default because the tables in this manual are written in it, and
 because a scheme is a promise: a person who never sets anything should get the
-keys the documentation describes.  The environment variable is what chooses until
-the settings file owns the setting (M3-04); a name this build does not have stops
-the core before it connects, with one sentence that lists the three.
+keys the documentation describes.  An explicit row in =config.scm= chooses the
+scheme; =NAVIGISTO_KEYS= is the fallback for a run with no file.  A name this build
+does not have is reported by =--check-config= (or stops the core at start-up when
+it came from the environment), with one sentence that lists the three.
 
 The three bind the commands the core actually has, and nothing else.  The emacs
 scheme is in the [[*Navigation][Navigation]] and [[*Finding text in a page][find]]
@@ -605,8 +607,8 @@ gets one according to =open-new-tab-policy=: =child=, the default, makes the
 asking tab the parent; =sibling= puts the new tab at the asking tab's level; and
 =window= is refused by name, because v0 has one window and a second window is
 not a tab; the refusal is reported in the core's transcript and the page that
-asked keeps running.  The setting is session state today and a
-configuration file key at M3-04.
+asked keeps running.  The setting is =(navigisto! 'open-new-tab-policy 'child)=;
+=child= is the table's default.
 
 =tab-unload= is the other way to leave a tab: it releases every engine surface
 the tab owns, but not the tab.  Its frame, split tree, buffers, URLs, visit
@@ -624,12 +626,11 @@ already resumed, and leaves the tab unloaded.
 
 The same release happens without a command.  The core's event loop wakes once a
 second and unloads hidden, unpinned, live tabs whose last use is older than
-=NAVIGISTO_TAB_UNLOAD_IDLE= seconds; the default is 1800 (half an hour), and
-=NAVIGISTO_TAB_UNLOAD_IDLE=off= keeps every tab live.  The first tick after the
-core starts only records each tab's baseline, so starting the browser does not
-evict anything.  One tick that unloads several tabs publishes one strip
-snapshot.  This variable is the temporary session setting until M3-04's
-configuration file owns the interval.
+=tab-unload-idle= seconds; the default is 1800 (half an hour), and
+=(navigisto! 'tab-unload-idle 'off)= (or =NAVIGISTO_TAB_UNLOAD_IDLE=off=) keeps
+every tab live.  The first tick after the core starts only records each tab's
+baseline, so starting the browser does not evict anything.  One tick that unloads
+several tabs publishes one strip snapshot.
 
 The strip is core state: =workspace-strip= composes a row per tab (id, title,
 active, pinned, depth, lifecycle) and a revision that moves only when a row can have changed
@@ -653,11 +654,73 @@ are M2-08 and M2-10.
 
 * Configuration
 
-Everything a user can set today is an environment variable.  The launcher sets
-them for its children; you override them from your shell.
+Browser settings live in one Scheme file.  The launcher resolves the path and
+the core reads it before it connects; a setting the file does not name keeps the
+key table's default.
+
+** The file
+
+The default path is =$XDG_CONFIG_HOME/navigisto/config.scm=, or
+=$HOME/.config/navigisto/config.scm= when =XDG_CONFIG_HOME= is unset.  Give
+=--config FILE= (or set =NAVIGISTO_CONFIG=) to read another file.  The file is
+plain Scheme: it gets =navigisto!= and =navigisto-include= on top of the
+language, but no browser or session bindings, so it is configuration, not
+browser code.
+
+#+begin_src scheme
+(navigisto! 'key-scheme 'cua)
+(navigisto! 'tab-unload-idle 900)
+(navigisto! 'open-new-tab-policy "sibling")   ; a string names the same choice
+
+(navigisto-include "local/keys.scm")          ; relative to this file
+#+end_src
+
+Each pair is a setting name and a value.  A name may also be a keyword
+(=#:key-scheme=).  Repeated calls overlay, and the last write wins.  A
+closed-set value may be a symbol or a string, so ='dark= and ="dark"= name the
+same choice.  =#:allow-other-keys= is accepted and ignored, and an unknown name
+is reported rather than fatal: a file written for a newer navigisto still starts
+an older one.  An include resolves relative to the including file; a missing
+file and a cycle are findings, and the rest of the including file still loads.
+
+** The settings
+
+| Setting | Type | Default | Meaning |
+|---------+------+---------+---------|
+| =key-scheme= | =emacs=, =cua=, =vi= | =emacs= | the grammar the core compiles |
+| =tab-unload-idle= | whole seconds or =off= | =1800= | idle time before a hidden tab is unloaded |
+| =open-new-tab-policy= | =child=, =sibling=, =window= | =child= | where a page's new-tab request puts the tab |
+| =strip-position= | =horizontal=, =left=, =right=, =off= | =horizontal= | where the tab strip is drawn |
+| =strip-width= | integer 10-60 | =20= | the vertical strip's width |
+| =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
+
+The key scheme, idle policy and new-tab policy take effect now.  =strip-position=,
+=strip-width= and =theme= are carried and validated by the table; the vertical
+strip (M2-09) and the dark/light modes (M3-08) are their consumers, so changing
+them today changes what =--print-config= reports and nothing visual yet.
+
+** Checking and printing
+
+#+begin_src shell
+navigisto --check-config              # findings; exit 1 when there are any
+navigisto --check-config mine.scm
+navigisto --print-config              # the effective values
+navigisto --dump-default-config       # a starter file, from the key table
+#+end_src
+
+None of the three connects a socket or opens a window.  A start-up finding is
+printed to standard error and the session continues on the table's default for
+that row; =--check-config= is how a script makes a finding fatal.
+
+** Environment variables
+
+The launcher sets these for its children; you can override them from your shell.
+An environment variable is a fallback for a run with no configuration file, so an
+explicit row wins.
 
 | Variable | Meaning | Default |
 |----------+---------+---------|
+| =NAVIGISTO_CONFIG= | configuration file when =--config= is absent | the platform path above |
 | =NAVIGISTO_ENGINE= | the engine the host drives: =chromium= or =mock= | =chromium= |
 | =NAVIGISTO_OPEN_URL= | the page the core opens once it is connected | unset: no page |
 | =NAVIGISTO_CEF= | cache root for the pinned CEF distribution | unset: no Chromium |
@@ -670,11 +733,7 @@ them for its children; you override them from your shell.
 | =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
 | =NAVIGISTO_WINDOW= | =1= opens the browser window; the session waits for it to close | unset: no window |
 | =NAVIGISTO_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
-
-A *Scheme* configuration file — one key table that is the inventory of every
-setting, with defaults, validation and documentation in one place — is M3-04, and
-the shape is described in [[file:core.org][the core chapter]].  It is not
-implemented yet, and no file is read at startup beyond the core itself.
+| =NAVIGISTO_KEYS= | the key scheme when the file is silent | =emacs= |
 
 * What the messages mean
 

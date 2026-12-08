@@ -67,6 +67,8 @@
   ;; nothing to do with the names it does not use -- `quit-session' is one of
   ;; them here, because the transport's `ipc-close' is what ends this
   ;; conversation.
+  #:use-module (navigisto config)
+  #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
   #:use-module ((navigisto session)
                 #:select (make-session call-interactively session-dispatch session-buffer
                                        session-buffer-for-view
@@ -93,7 +95,6 @@
                                        ;; list cannot drift again without a red gate.
                                        session-prompt-tick!
                                        session-prompt-buffer
-                                       session-default-idle-seconds
                                        session-idle-seconds session-idle-tick!
                                        ;; M3-01: the keymap the host routes with is
                                        ;; the session's composed map, not the bare
@@ -133,37 +134,55 @@
 (define %open-url-variable
   "NAVIGISTO_OPEN_URL")
 
-;; The variable that sets the tab idle policy until M3-04's settings file owns it.
+;; The variable that sets the tab idle policy when the settings file is silent.
 ;;
 ;; It is whole seconds, or `off' to keep every tab live.  Unset keeps the session
 ;; default (`make-session`'s 1800), because a browser that unloaded tabs without
 ;; being asked would be a policy its user never chose.  The core parses it before
-;; connecting, so a typo is one sentence and no host is bothered; M3-04 replaces
-;; the variable with the documented setting.
+;; connecting, so a typo is one sentence and no host is bothered.  M3-04 gives
+;; `config.scm' the setting; this variable remains the override for a run that
+;; has no file, which is what the demo and the tests use.
 (define %idle-variable
   "NAVIGISTO_TAB_UNLOAD_IDLE")
 
-;; The session's own default, asked rather than restated: this program and the
-;; session must not drift about what "unset" means.
+;; The table's default, asked rather than restated: this program and the
+;; inventory must not drift about what "unset" means.
 (define %default-idle-seconds
-  (session-default-idle-seconds))
+  (key-spec-default (key-spec-ref 'tab-unload-idle)))
 
-;; The variable that names the key scheme this session compiles until M3-04's
-;; settings file owns it.
+;; The variable that names the key scheme when the settings file is silent.
 ;;
 ;; It is one of `key-schemes` -- `emacs`, `cua` or `vi` -- and unset means
 ;; `emacs`, which is the grammar the manual's tables are written in.  A scheme is
 ;; a *keymap*, not a mode: it is compiled once and pushed to the host as one
 ;; snapshot, and nothing about routing a key comes back to the core (invariant
 ;; 2).  The core parses the name before connecting, so a typo is one sentence and
-;; no host is bothered; M3-04 replaces the variable with the documented setting,
-;; and M3-03 adds the insert/normal modes the `vi` scheme's other half needs.
+;; no host is bothered.  M3-04 gives `config.scm' the setting; the variable stays
+;; for a run without a file.
 (define %keys-variable
   "NAVIGISTO_KEYS")
 
+;; The variable the launcher uses to name the configuration file it resolved.
+;;
+;; It is a path, and its absence means "no file": the session starts on the
+;; table's defaults.  The launcher, not the core, is what knows the platform's
+;; config directory (README.org, Section 4.4); a core that guessed would be a
+;; second answer to where a user's file lives.
+(define %config-variable
+  "NAVIGISTO_CONFIG")
+
+;; The variable that turns a run into a diagnostic action instead of a session.
+;;
+;; `check` prints the findings and returns non-zero when there are any; `print`
+;; prints the effective settings; `dump` prints the starter file.  None of the
+;; three connects a socket, which is what makes them usable before a display
+;; exists.
+(define %config-action-variable
+  "NAVIGISTO_CONFIG_ACTION")
+
 ;; The scheme a session starts on when nothing names one.
 (define %default-key-scheme
-  'emacs)
+  (key-spec-default (key-spec-ref 'key-scheme)))
 
 ;; Read the key scheme from the environment: a scheme this build has, or
 ;; `'invalid` for a name it will not guess at.
@@ -177,6 +196,35 @@
       (let ((name (string->symbol given)))
         (if (memq name (key-schemes)) name 'invalid))
       %default-key-scheme)))
+
+;; The value a file gave NAME, or #f when the file was silent about it.
+;;
+;; The distinction between "the file said the default" and "the file said
+;; nothing" is what lets the environment remain the fallback: a default is not an
+;; instruction to ignore the run's own variable.
+(define (configured-value config name)
+  (assq name (config-explicit config)))
+
+;; The effective key scheme: the file's row when it has one, else the variable,
+;; else the table's default.
+(define (effective-key-scheme config)
+  (let ((entry (configured-value config 'key-scheme)))
+    (if entry (cdr entry) (key-scheme-from-environment))))
+
+;; The effective idle policy: #f for off, a whole number of seconds otherwise.
+(define (effective-idle-seconds config)
+  (let ((entry (configured-value config 'tab-unload-idle)))
+    (if entry
+      (let ((value (cdr entry))) (if (eq? value 'off) #f value))
+      (idle-seconds-from-environment))))
+
+;; The effective new-tab policy: the file's row when it has one, else the
+;; session's documented default.
+(define (effective-open-new-tab-policy config)
+  (let ((entry (configured-value config 'open-new-tab-policy)))
+    (if entry
+      (cdr entry)
+      (key-spec-default (key-spec-ref 'open-new-tab-policy)))))
 
 ;; Read the idle policy from the environment.  `#f` is the disabled policy,
 ;; `'invalid` is a word this parser will not guess at, and a non-negative integer
@@ -304,7 +352,8 @@
 ;; schema does not define.
 (define* (connection-session connection window?
                              #:key (idle-seconds %default-idle-seconds)
-                             (key-scheme 'emacs))
+                             (key-scheme 'emacs)
+                             (open-new-tab-policy 'child))
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
    ;; The strip and the prompt are chrome, and a session with no window has
@@ -320,7 +369,8 @@
    #:close (lambda () (ipc-close connection))
    #:engine (or (ipc-host-engine connection) "chromium")
    #:idle-seconds idle-seconds
-   #:key-scheme key-scheme))
+   #:key-scheme key-scheme
+   #:open-new-tab-policy open-new-tab-policy))
 
 ;; ====== The transcript, and what an event does to a buffer ======
 
@@ -824,6 +874,14 @@ before printing.  A timeout is normal: a page without a title has none to report
              0
              (throw key error)))))
 
+(define (config-action)
+  "The diagnostic action this run was asked for, #f for a session, or 'invalid."
+  (let ((action (getenv %config-action-variable)))
+    (cond
+      [(not action) #f]
+      [(member action '("check" "print" "dump")) action]
+      [else 'invalid])))
+
 (define (main)
   "Run the core and return the process's exit code.
 
@@ -835,6 +893,10 @@ real command registry -- @code{session-dispatch} on @code{open-url}, the same re
 a key binding now names in a @code{command} event -- and then applies every
 @code{view.*} event to
 the buffer until the page settles or the host goes away.
+The configuration file is named by @code{NAVIGISTO_CONFIG} and read before
+the connection; its key scheme, idle policy and new-tab policy build the
+session.  @code{NAVIGISTO_CONFIG_ACTION} turns the run into =check=, =print=
+or =dump= instead, which reads the same file and exits without a socket.
 
 With no URL it is a core that waits on the connection.  If a window is open
 (@code{NAVIGISTO_WINDOW=1}) it shows the start page first; a headless session with
@@ -860,65 +922,90 @@ unexpected token looks like from this side;
 The exit code is returned rather than passed to @code{exit} from here, so that a
 test can run the core inside its own process and read both what it said and what
 it returned; the launcher is what turns the number into a process status."
-  (let* ((socket-path (getenv %socket-variable))
+  (let* ((action (config-action))
+         (config (load-config-file (getenv %config-variable)))
+         (socket-path (getenv %socket-variable))
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
                      (and given (> (string-length given) 0) given)))
          (window? (equal? %window-requested (getenv %window-variable)))
-         (idle-seconds (idle-seconds-from-environment))
-         (keys (key-scheme-from-environment)))
+         (idle-seconds (effective-idle-seconds config))
+         (keys (effective-key-scheme config))
+         (open-new-tab-policy (effective-open-new-tab-policy config)))
     (cond
-      [(eq? idle-seconds 'invalid)
+      [(eq? action 'invalid)
        (stop-with
-        (format #f "~a is ~s, and the tab idle policy is a whole number of seconds or off"
-                %idle-variable (getenv %idle-variable)))]
-      [(eq? keys 'invalid)
-       (stop-with
-        (format #f "~a is ~s, and the key schemes are ~s"
-                %keys-variable
-                (getenv %keys-variable)
-                (key-schemes)))]
-      [(not socket-path)
-       (stop-with
-        (format #f "the launcher did not set ~a, so there is no socket to connect to"
-                %socket-variable))]
-      [(not token)
-       (stop-with
-        (format #f "the launcher did not set ~a, so the handshake has no token"
-                %token-variable))]
+        (format #f "~a is ~s, and the actions are check, print or dump"
+                %config-action-variable (getenv %config-action-variable)))]
+      [(equal? action "dump")
+       (display (config-default-text))
+       0]
+      [(equal? action "check")
+       (display (config-diagnostics-text config))
+       (if (config-ok? config) 0 1)]
+      [(equal? action "print")
+       (display (config-print-text config))
+       (newline)
+       (display (config-diagnostics-text config) (current-error-port))
+       (if (config-ok? config) 0 1)]
       [else
-        (catch 'ipc-error
-               (lambda ()
-                 (let ((connection (ipc-connect socket-path
-                                                token
-                                                #:timeout %handshake-timeout)))
-                   ;; Close on every real exit without `dynamic-wind': a suite
-                   ;; runs this program inside a fiber, and a fiber suspends by
-                   ;; unwinding to the scheduler.  A plain wind would run its
-                   ;; after-guard -- closing the socket -- on every suspension,
-                   ;; so a read would resume against a closed port.  `catch'
-                   ;; runs its handler only on an exit, and `ipc-close' is safe
-                   ;; twice, so the normal and the failing path share it.
-                   (catch #t
-                          (lambda ()
-                            (let ((code
-                                   (let ((session
-                                          (connection-session
-                                           connection window?
-                                           #:idle-seconds idle-seconds
-                                           #:key-scheme keys)))
-                                     (send-keymap! connection session)
-                                     (cond
-                                       [open-url
-                                         (trace "opening ~a" open-url)
-                                         (session-dispatch session 'open-url (list open-url))]
-                                       [window?
-                                         (trace "showing the start page")
-                                         (show-start-page session)])
-                                     (serve connection session (and open-url #t) window?))))
-                              (ipc-close connection)
-                              code))
-                          (lambda (key . arguments)
-                            (ipc-close connection)
-                            (apply throw key arguments)))))
-               (lambda (key error) (stop-with (failure-sentence error))))])))
+        (unless (config-ok? config)
+          (display (config-diagnostics-text config) (current-error-port)))
+        (cond
+          [(eq? idle-seconds 'invalid)
+           (stop-with
+            (format #f "~a is ~s, and the tab idle policy is a whole number of seconds or off"
+                    %idle-variable (getenv %idle-variable)))]
+          [(eq? keys 'invalid)
+           (stop-with
+            (format #f "~a is ~s, and the key schemes are ~s"
+                    %keys-variable
+                    (getenv %keys-variable)
+                    (key-schemes)))]
+          [(not socket-path)
+           (stop-with
+            (format #f "the launcher did not set ~a, so there is no socket to connect to"
+                    %socket-variable))]
+          [(not token)
+           (stop-with
+            (format #f "the launcher did not set ~a, so the handshake has no token"
+                    %token-variable))]
+          [else
+            (catch 'ipc-error
+                   (lambda ()
+                     (let ((connection (ipc-connect socket-path
+                                                    token
+                                                    #:timeout %handshake-timeout)))
+                       ;; Close on every real exit without `dynamic-wind': a suite
+                       ;; runs this program inside a fiber, and a fiber suspends by
+                       ;; unwinding to the scheduler.  A plain wind would run its
+                       ;; after-guard -- closing the socket -- on every suspension,
+                       ;; so a read would resume against a closed port.  `catch'
+                       ;; runs its handler only on an exit, and `ipc-close' is safe
+                       ;; twice, so the normal and the failing path share it.
+                       (catch #t
+                              (lambda ()
+                                (let ((code
+                                       (let ((session
+                                              (connection-session
+                                               connection window?
+                                               #:idle-seconds idle-seconds
+                                               #:key-scheme keys
+                                               #:open-new-tab-policy
+                                               open-new-tab-policy)))
+                                         (send-keymap! connection session)
+                                         (cond
+                                           [open-url
+                                             (trace "opening ~a" open-url)
+                                             (session-dispatch session 'open-url
+                                                               (list open-url))]
+                                           [window?
+                                             (trace "showing the start page")
+                                             (show-start-page session)])
+                                         (serve connection session (and open-url #t) window?))))
+                                  (ipc-close connection)
+                                  code))
+                              (lambda (key . arguments)
+                                (ipc-close connection)
+                                (apply throw key arguments)))))
+                   (lambda (key error) (stop-with (failure-sentence error))))])])))
