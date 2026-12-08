@@ -5,9 +5,10 @@
 * Unreleased M3 -- experimental M3 snapshot
 
 This is the unreleased M3 tree; it builds on the snapshot tagged =v0.2.1=, not
-an installable release.  It adds modes, hooks and the three key schemes on top of find
-in page, the first prompt commands, the M2-01 prompt buffer and M2-02 host-side
-ranking, and all of it sits on the M1 tabs, tab unloading, real browser window
+an installable release.  It adds modes, hooks, the three key schemes and their
+engine modes on top of find in page, the first prompt commands, the M2-01 prompt
+buffer and M2-02 host-side ranking, and all of it sits on the M1 tabs, tab
+unloading, real browser window
 and command/navigation work, which builds on the walking skeleton tagged
 =v0.2.0=.  Nothing here promises an interface: the milestones in
 [[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
@@ -166,11 +167,12 @@ and command/navigation work, which builds on the walking skeleton tagged
   reports the ordinal on the next pass, so the contract promises that an ordinal
   names a match the page has rather than that a fresh search is on match one.
 
-** Key schemes: emacs, cua and vi (M3-03, started early)
+** Key schemes and engine modes: emacs, cua and vi (M3-03)
 
-- `(navigisto keys)` now has three schemes, all built by the same `define-key`:
+- `(navigisto keys)` has three schemes, all built by the same `define-key`:
   `emacs` (the default: `C-x` prefixes, `M-x`, `C-s` for the page search), `cua`
-  (the common-user-access chords) and `vi` (a modal grammar's normal-mode half).
+  (the common-user-access chords) and `vi` (a modal grammar: `i` enters insert,
+  `ESC` leaves it).
   `key-schemes` lists them in that order and `key-scheme` builds any of the three.
 - The scheme is *selected*, not assumed: the core reads `NAVIGISTO_KEYS` before it
   connects and compiles the scheme it names, and an unknown name stops the core
@@ -182,17 +184,37 @@ and command/navigation work, which builds on the walking skeleton tagged
   stop, `/`, `n` and `N` the page search, `:` and `M-x` the command palette,
   `C-w s`/`C-w v`/`C-w o` the panes and `Z Z` quit.  The find options keep the
   `M-c`/`M-r` chords every scheme uses, because an option is a property of a
-  search and not of a grammar.
-- The modal half is not here: the `insert` and `normal` engine modes, the `i` that
-  enters insert and the `ESC` that leaves it, and host routing that switches maps
-  by mode are M3-03's remaining work.  `vi` is therefore not the default, its
-  documented limit is that the browser owns `h`, `j`, `k`, `l`, `n`, `N`, `r`, `R`
-  and `:` until insert mode lands, and an unbound key still goes to the page.
+  search and not of a grammar.  `vi` also binds `i` to `insert-mode`.
+- The engine mode is session-wide: `normal` composes the scheme with the enabled
+  modes, while `insert` and `passthrough` publish a snapshot with no bindings, no
+  prefixes and no passthrough list, so every key but the leader reaches the page.
+  `ESC` is the leader in every mode; the host sends it to the core as the
+  `escape` command, which returns the session to normal.  `M-x insert-mode`,
+  `M-x normal-mode` and `M-x passthrough-mode` are the same switch in every
+  scheme, and a mode's keys apply only in normal mode.  `vi` is still not the
+  default: `emacs` is what the manual's tables describe, and the modal grammar is
+  a choice.
+- `C-h k` is now a real command, bound in all three schemes and reachable from
+  M-x.  It opens the core's prompt buffer, which says to type the notation (for
+  example `C-x C-f`) and previews the command the sequence runs and that command's
+  documentation as it is typed.  Return opens the same description as a result
+  prompt, so it stays visible until Return or ESC, and leaves it in the echo area
+  for M3-06's chrome -- or says the sequence is unbound, a prefix, a passthrough
+  chord or not a key at all.  A typo refuses by name and keeps the prompt open.
+- The host routes every row of Section 5.4 with the snapshot's `mode`: normal
+  bindings and prefixes become command events, an unbound chord goes to the
+  engine, and insert and passthrough send every key but the leader to the engine.
+  A mode change needs no host branch; it is the next `keymap.changed` snapshot.
 - Specs: the three schemes' exact bindings and prefixes, a refused scheme name
-  that lists the three, `C-h k` over a vi key and over the `C-w` prefix, and two
+  that lists the three, `C-h k` over a vi key and over the `C-w` prefix, the
+  normal and insert snapshots a session publishes, `escape` returning to normal,
+  the Section 5.4 routing table including the leader and a vi-shaped map, and two
   real-socket sessions -- one with `NAVIGISTO_KEYS=vi`, one with `cua` -- proving
-  the host routes with the scheme the core compiled, and one proving an unknown
-  name stops the core before it connects.
+  the core compiles and pushes the scheme it was told to use, and one proving an
+  unknown name stops the core before it connects.
+- Known limit: `C-h k` reads the sequence as text in the prompt, not by
+  capturing the next key event; the result prompt is the window-visible copy
+  until M3-06's chrome draws the echo area.
 
 ** Modes: define-mode, priority, conflicts (M3-01)
 

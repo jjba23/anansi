@@ -153,9 +153,9 @@
         (assert-equal #:expect '("C-x" "C-x C-x")
           #:got (keymap-prefixes keymap)
           #:name "every strict prefix of every binding, and nothing else"))
-      (assert-equal #:expect '("C-x" "C-x t")
+      (assert-equal #:expect '("C-h" "C-x" "C-x t")
         #:got (keymap-prefixes (key-scheme 'emacs))
-        #:name "the emacs scheme has C-x and the tab tree under it as prefixes"))
+        #:name "the emacs scheme has C-h, C-x and the tab tree under it as prefixes"))
     (test "a passthrough is one chord, and it cannot also be bound"
       (let ((keymap (make-keymap 'test-keys)))
         (define-key keymap "C-x C-f" 'open-url)
@@ -187,6 +187,7 @@
           (string-append "the schemes are the three the milestone names, with "
                          "the default first"))
         (assert-equal #:expect '(("C-g" . stop)
+                                 ("C-h k" . describe-key)
                                  ("C-r" . find-previous)
                                  ("C-s" . find-in-page)
                                  ("C-x 2" . split-window-below)
@@ -219,6 +220,7 @@
         (assert-equal #:expect '(("C-+" . zoom)
                                  ("C-f" . find-in-page)
                                  ("C-g" . stop)
+                                 ("C-h k" . describe-key)
                                  ("C-o" . open)
                                  ("C-q" . quit)
                                  ("F3" . find-next)
@@ -232,8 +234,13 @@
                                  ("S-F3" . find-previous))
           #:got (keymap-bindings cua)
           #:name
-          (string-append "cua binds them with no prefix at all, plus C-g, H, L, R, "
-                         "F5 and the find bar's C-f, F3 and S-F3"))
+          (string-append "cua binds its commands as whole chords, except the C-h "
+                         "prefix for C-h k"))
+        (assert-equal #:expect '("C-h")
+          #:got (keymap-prefixes cua)
+          #:name
+          (string-append "its one prefix is C-h, for the key-description chord; "
+                         "every other chord runs at once"))
         (assert-equal #:expect '("C-z")
           #:got (let ((first (keymap-passthrough emacs)))
                   (define-passthrough emacs "C-w")
@@ -245,6 +252,7 @@
         (assert-equal #:expect '(("/" . find-in-page)
                                  (":" . execute-extended-command)
                                  ("C-g" . stop)
+                                 ("C-h k" . describe-key)
                                  ("C-w o" . other-window)
                                  ("C-w s" . split-window-below)
                                  ("C-w v" . split-window-right)
@@ -255,6 +263,7 @@
                                  ("R" . restart)
                                  ("Z Z" . quit)
                                  ("h" . back)
+                                 ("i" . insert-mode)
                                  ("j" . tab-next)
                                  ("k" . tab-previous)
                                  ("l" . forward)
@@ -264,11 +273,11 @@
           #:name
           (string-append "the vi scheme binds the browser's letters and keeps the "
                          "find options where every scheme keeps them"))
-        (assert-equal #:expect '("C-w" "Z")
+        (assert-equal #:expect '("C-h" "C-w" "Z")
           #:got (keymap-prefixes vi)
           #:name
-          (string-append "its two prefixes are the window grammar and the quit "
-                         "sequence, and neither is a command"))
+          (string-append "its prefixes are the key description, the window grammar "
+                         "and the quit sequence, and none is a command"))
         (assert-matches #:pattern (make-regexp "not a key scheme")
           #:got (refusal-message (lambda () (key-scheme 'vim)))
           #:name "a scheme nobody defines is refused by name, listing the three")))
@@ -367,6 +376,10 @@
                         "Ask the host to shut down."
                         (lambda (session) #t)
                         #:interactive '())
+        (define-command registry 'insert-mode '()
+                        "Let the page take the keyboard."
+                        (lambda (session) #t)
+                        #:interactive '())
         (let ((search (describe-key registry vi "/"))
               (quit-key (describe-key registry vi "Z Z"))
               (window-prefix (describe-key registry vi "C-w")))
@@ -374,6 +387,10 @@
             #:name "a letter names the command it runs in this scheme")
           (assert-true (and (string-contains quit-key "Z Z runs quit.") #t)
             #:name "and a two-chord sequence names the command at its end")
+          (assert-true (and (string-contains (describe-key registry vi "i")
+                                             "i runs insert-mode.")
+                         #t)
+            #:name "i is reported as entering insert mode, which is what makes vi modal")
           (assert-true (and (string-contains window-prefix "C-w is a prefix") #t)
             #:name "the window grammar is described as a prefix")
           (assert-true (and (string-contains window-prefix "C-w s runs split-window-below")
@@ -488,6 +505,7 @@
           #:got (assoc-ref snapshot "mode")
           #:name "the mode names the grammar the bindings apply in")
         (assert-equal #:expect '(("C-g" . "stop")
+                                 ("C-h k" . "describe-key")
                                  ("C-r" . "find-previous")
                                  ("C-s" . "find-in-page")
                                  ("C-x 2" . "split-window-below")
@@ -515,7 +533,7 @@
                                  ("g" . "reload"))
           #:got (assoc-ref snapshot "bindings")
           #:name "the bindings carry command names as strings, which is what the wire holds")
-        (assert-equal #:expect '#("C-x" "C-x t")
+        (assert-equal #:expect '#("C-h" "C-x" "C-x t")
           #:got (assoc-ref snapshot "prefixes")
           #:name "the prefixes are a vector, because a JSON array is what the host decodes")
         (assert-equal #:expect '#("C-z")
@@ -524,9 +542,20 @@
         (assert-equal #:expect "ESC"
           #:got (assoc-ref snapshot "leader")
           #:name "the leader is the chord the core keeps in every mode"))
-      (assert-equal #:expect "insert"
-        #:got (assoc-ref (keymap-snapshot (key-scheme 'cua) #:mode 'insert) "mode")
-        #:name "a caller can name the mode the map belongs to")
+      (let ((insert (keymap-snapshot (key-scheme 'cua) #:mode 'insert))
+            (passthrough (keymap-snapshot (key-scheme 'emacs) #:mode 'passthrough)))
+        (assert-equal #:expect "insert"
+          #:got (assoc-ref insert "mode")
+          #:name "a caller can name the mode the map belongs to")
+        (assert-equal #:expect '()
+          #:got (assoc-ref insert "bindings")
+          #:name "an insert snapshot carries no browser bindings")
+        (assert-equal #:expect '#()
+          #:got (assoc-ref insert "prefixes")
+          #:name "and no prefix that would hold a page's typing")
+        (assert-equal #:expect '#()
+          #:got (assoc-ref passthrough "passthrough")
+          #:name "a passthrough snapshot leaves even the passthrough chords behind"))
       (assert-matches #:pattern (make-regexp "not an engine mode")
         #:got (refusal-message
                (lambda () (keymap-snapshot (key-scheme 'emacs) #:mode 'visual)))

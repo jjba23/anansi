@@ -1136,21 +1136,23 @@
           #:expect '(open-url open switch-buffer history-search bookmark-jump
                               execute-extended-command
                               reload stop restart back forward visit-tree
-                              describe-mode
+                              describe-mode describe-key
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
                               find-toggle-case find-toggle-regex
                               switch-engine quit
-                              split-window-below split-window-right other-window)
+                              split-window-below split-window-right other-window
+                              insert-mode normal-mode passthrough-mode escape)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((url) () () () () ()
                      () () () () () () ()
-                     (url) () () () (offset)
+                     () (url) () () () (offset)
                      () () (factor) () () () ()
-                     () (engine) () () () ())
+                     () (engine) () () () ()
+                     () () () ())
           #:got (map command-arguments commands)
           #:name
           (string-append "the URL, number and engine commands take one; the rest "
@@ -4725,6 +4727,157 @@
         (assert-equal #:expect "2 modes are enabled, and 1 key conflict is reported."
           #:got (car (session-echo session))
           #:name "its first row is the count a person reads first")))
+
+    (test "M-3-03 a session sends the active engine mode's map and escapes to normal"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (modes (session-modes session))
+             (keys (let ((map (make-keymap 'reader)))
+                     (define-key map "C-c a" 'read-page))))
+        (define-mode modes 'reader "Read the page as prose." #:keymap keys)
+        (enable-mode session 'reader)
+        (assert-equal #:expect 'normal
+          #:got (session-key-mode session)
+          #:name "a session starts in normal mode")
+        (assert-equal #:expect 'read-page
+          #:got (keymap-ref (session-keymap session) "C-c a")
+          #:name "normal mode composes the enabled mode's key")
+        (session-dispatch session 'insert-mode '())
+        (assert-equal #:expect 'insert
+          #:got (session-key-mode session)
+          #:name "insert-mode switches the engine mode")
+        (let ((published (last (conversation-events conversation "keymap.changed"))))
+          (assert-equal #:expect "insert"
+            #:got (assoc-ref published "mode")
+            #:name "the host is told the snapshot is an insert map")
+          (assert-equal #:expect '()
+            #:got (assoc-ref published "bindings")
+            #:name "an insert page has no browser bindings, not even a mode's")
+          (assert-equal #:expect '#()
+            #:got (assoc-ref published "prefixes")
+            #:name "and no prefix holds the page's typing"))
+        (session-dispatch session 'escape '())
+        (assert-equal #:expect 'normal
+          #:got (session-key-mode session)
+          #:name "escape returns to normal mode")
+        (let ((published (last (conversation-events conversation "keymap.changed"))))
+          (assert-equal #:expect "normal"
+            #:got (assoc-ref published "mode")
+            #:name "and publishes the normal map again")
+          (assert-equal #:expect "read-page"
+            #:got (assoc-ref (assoc-ref published "bindings") "C-c a")
+            #:name "with the mode's key back in it"))
+        (session-dispatch session 'passthrough-mode '())
+        (assert-equal #:expect 'passthrough
+          #:got (session-key-mode session)
+          #:name "passthrough-mode hands the page the keyboard")
+        (assert-equal #:expect "passthrough"
+          #:got (assoc-ref (last (conversation-events conversation "keymap.changed"))
+                           "mode")
+          #:name "and the host switches to the passthrough row")
+        (session-dispatch session 'normal-mode '())
+        (assert-equal #:expect 'normal
+          #:got (session-key-mode session)
+          #:name "normal-mode returns without the leader")))
+
+    (test "M-3-03 describe-key asks for a sequence and names the command"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'describe-key)))
+        (assert-equal #:expect
+          "Describe key: type a sequence such as C-x C-f, then Return"
+          #:got (prompt-title prompt)
+          #:name "C-h k opens the core's prompt buffer, not a missing capability")
+        (assert-equal #:expect 1
+          #:got (length (prompt-rows prompt))
+          #:name "and before anything is typed it shows how to answer")
+        (session-prompt-input! session "text" "C-x C-f")
+        (let ((row (prompt-selected-row prompt)))
+          (assert-equal #:expect "C-x C-f"
+            #:got (prompt-row-title row)
+            #:name "the typed sequence is the row")
+          (assert-matches #:pattern (make-regexp "^C-x C-f runs open\\.")
+            #:got (prompt-row-preview row)
+            #:name "and its preview names the command before Return"))
+        (session-submit-prompt! session)
+        (assert-equal #:expect "Describe key: C-x C-f"
+          #:got (prompt-title (session-prompt-buffer session))
+          #:name "Return opens a result prompt instead of a vanishing echo")
+        (let ((row (prompt-selected-row (session-prompt-buffer session))))
+          (assert-matches #:pattern (make-regexp "^C-x C-f runs open\\.")
+            #:got (prompt-row-title row)
+            #:name "whose row names the command")
+          (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
+            #:got (prompt-row-preview row)
+            #:name "and whose preview is the whole description"))
+        (assert-matches #:pattern (make-regexp "^C-x C-f runs open\\.")
+          #:got (car (session-echo session))
+          #:name "the same description is left in the echo area for M3-06")
+        (session-submit-prompt! session)
+        (assert-false (session-prompt-buffer session)
+          #:name "Return on the result closes it")))
+
+    (test "M-3-03 describe-key previews the whole prefix subtree"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'describe-key)))
+        (session-prompt-input! session "text" "C-x")
+        (let ((preview (prompt-row-preview (prompt-selected-row prompt))))
+          (assert-matches #:pattern (make-regexp "C-x is a prefix")
+            #:got preview
+            #:name "a prefix is named as one")
+          (assert-matches #:pattern (make-regexp "C-x C-f runs open")
+            #:got preview
+            #:name "and the preview lists the bindings under it"))))
+
+    (test "M-3-03 describe-key says what to type when Return arrives empty"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'describe-key)))
+        (assert-matches #:pattern (make-regexp "type a key sequence")
+          #:got (caught-command (lambda () (session-submit-prompt! session)))
+          #:name "the placeholder row refuses with an instruction")
+        (assert-true (eq? prompt (session-prompt-buffer session))
+          #:name "and the prompt stays open instead of silently swallowing Return")))
+
+    (test "M-3-03 describe-key refuses a typo without swallowing the prompt"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'describe-key)))
+        (session-prompt-input! session "text" "bogus")
+        (assert-matches #:pattern (make-regexp "is not a key")
+          #:got (prompt-row-preview (prompt-selected-row prompt))
+          #:name "the preview says a typo is not a key, without raising")
+        (assert-matches #:pattern (make-regexp "is not a key")
+          #:got (caught-command (lambda () (session-submit-prompt! session)))
+          #:name "Return refuses with a command error, not a key error that escapes")
+        (assert-true (eq? prompt (session-prompt-buffer session))
+          #:name "and the prompt stays open so the typo can be corrected")))
+
+    (test "M-3-03 C-h k is bound to describe-key and opens the prompt"
+      (let* ((session (quiet-session))
+             (binding (keymap-ref (key-scheme 'emacs) "C-h k"))
+             (prompt (call-interactively session binding)))
+        (assert-eq #:expect 'describe-key
+          #:got binding
+          #:name "C-h k is bound to the describe-key command")
+        (assert-equal #:expect
+          "Describe key: type a sequence such as C-x C-f, then Return"
+          #:got (prompt-title prompt)
+          #:name "and running that binding opens the description prompt")))
+
+    (test "M-3-03 M-x reaches describe-key without an argument-prompt refusal"
+      (let* ((session (quiet-session))
+             (palette (call-interactively session 'execute-extended-command)))
+        (prompt-set-input! palette "describe-key")
+        (let ((row (prompt-selected-row palette)))
+          (assert-equal #:expect "describe-key"
+            #:got (prompt-row-title row)
+            #:name "the command is listed under its name")
+          (assert-false (string-contains (prompt-row-detail row)
+                                         "argument prompt not available")
+            #:name "and is not marked as an argument command the core cannot run"))
+        (session-submit-prompt! session)
+        (assert-equal #:expect
+          "Describe key: type a sequence such as C-x C-f, then Return"
+          #:got (prompt-title (session-prompt-buffer session))
+          #:name "choosing it opens the description prompt")))
 
     ;; ====== Hooks (M3-02) ======
     (test "M-3-02 the session dispatches an event to its hook and reports a failure"

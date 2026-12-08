@@ -294,10 +294,15 @@ never edits a prompt the core has not stated.  The prompt input has no cursor ye
 typing appends, =BS= removes from the end, and the Delete key is consumed and does
 nothing rather than editing a page behind the prompt.
 
-The live window routes the engine/=normal= and chrome/prompt rows.  The leader
-rows in the table belong to =insert= and =passthrough=; those modes arrive with
-M3.  Until then a leader or passthrough chord is forwarded rather than dropped,
-so no key disappears waiting for a mode that does not exist yet.
+The live window routes every row: =normal= bindings and prefixes become command
+events, an unbound chord goes to the engine, and =insert= and =passthrough= send
+every key but the leader to the engine.  The leader is the one chord the host
+sends to the core in every mode; it does so as the =escape= command, which
+returns the session to normal.  A mode change arrives as the next
+=keymap.changed= snapshot, =mode= included, so the host needs no branch for it.  A
+snapshot whose mode is =insert= or =passthrough= carries no bindings, prefixes or
+passthrough list: Section 5.4 gives those modes the page's keyboard, and routing
+a browser binding there would take a letter a person is typing.
 
 This is how an Emacs-like single-key browser stays fast: typing, scrolling
 and video never cross into Lisp, while the command grammar stays in Lisp.

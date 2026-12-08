@@ -141,6 +141,14 @@
 ;;          mode turns into a disable.  `dispatch-hook!' itself stays internal:
 ;;          events run hooks, and a user who could dispatch one could run another
 ;;          mode's handlers behind its back.
+;;   M3-03  engine modes and describing a key: the session's active mode
+;;          (`session-key-mode') and the three switches a scheme or a mode binds
+;;          (`insert-mode', `normal-mode', `passthrough-mode'), the `escape'
+;;          command the host sends when the leader arrives, and the `describe-key'
+;;          command behind `C-h k', which reads the sequence in the prompt buffer
+;;          M2-01 gave the session.  An insert or passthrough snapshot carries no
+;;          browser grammar, because
+;;          Section 5.4 gives those modes every key but the leader to the page.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  There are still no faces -- that is M3-08's, and a surface that
@@ -405,6 +413,10 @@
                add-hook-handler!
                remove-hook-handler!
                session-keymap
+               ;; M3-03: the engine mode a session routes with.  The three
+               ;; switches are commands, not API: a scheme or a mode binds
+               ;; `insert-mode', `normal-mode' or `passthrough-mode'.
+               session-key-mode
                enable-mode
                disable-mode
                describe-mode))

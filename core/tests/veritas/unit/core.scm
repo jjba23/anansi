@@ -508,6 +508,12 @@
 (define %prompt-snapshots '())
 (define %prompt-navigations '())
 
+;; What the C-h k host saw: the prompt that asked for a sequence and the result
+;; prompt that carried the answer.  They are separate because the whole point is
+;; that the answer outlives the input prompt.
+(define %key-description-input #f)
+(define %key-description-result #f)
+
 ;; A host that opens the core's prompt with the command a key would route, types
 ;; into it with `prompt.input', submits with `RET', and records the snapshot the
 ;; core refreshed and the navigation the action sent.  It is M2-03's live path at
@@ -578,6 +584,74 @@
                    (set! %prompt-snapshots (cons message %prompt-snapshots))
                    (send-input "key" "RET")
                    (loop 'submitting)]
+                  [else (loop phase)]))])))))
+  (close-port port))
+
+;; A host that opens C-h k the way the window does -- a command event for the
+;; key's command name -- types the sequence through `prompt.input', and records
+;; both the asking prompt and the result prompt.  This is the production path the
+;; session tests do not take: `apply-command!' runs the zero-argument command, the
+;; core publishes the prompt, and Return opens the result rather than vanishing.
+(define (host-with-a-key-description port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" "https://example.org/"))))
+  (define (send-command name sequence)
+    (write-message port (list (cons "event" "command")
+                              (cons "command" name)
+                              (cons "sequence" sequence))))
+  (define (send-input kind value)
+    (write-message port (list (cons "event" "prompt.input")
+                              (cons "kind" kind)
+                              (cons "value" value))))
+  (set! %keymap (read-message port))
+  (let loop ((phase 'page))
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop phase)]
+            [(equal? method "view.command")
+             (let ((command (assoc-ref (assoc-ref message "params") "command")))
+               (answer message '())
+               (if (and (eq? phase 'page) (equal? command "navigate"))
+                 (begin
+                   (page-finished)
+                   (send-command "describe-key" "C-h k")
+                   (loop 'asking))
+                 (loop phase)))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [else
+              (let ((event (assoc-ref message "event")))
+                (cond
+                  [(and (eq? phase 'asking) (equal? event "prompt"))
+                   (set! %key-description-input message)
+                   (send-input "text" "C-x C-f")
+                   (loop 'typed)]
+                  [(and (eq? phase 'typed) (equal? event "prompt")
+                     (equal? (assoc-ref message "input") "C-x C-f"))
+                   (send-input "key" "RET")
+                   (loop 'described)]
+                  [(and (eq? phase 'described) (equal? event "prompt")
+                     (equal? (assoc-ref message "title") "Describe key: C-x C-f"))
+                   (set! %key-description-result message)
+                   (send-command "quit" "C-x C-c")
+                   (loop 'quitting)]
                   [else (loop phase)]))])))))
   (close-port port))
 
@@ -1410,6 +1484,51 @@
           #:name "the routed command opened the prompt in the core")
         (assert-true (and (string-contains out "command quit") #t)
           #:name "and the fixture's quit ended the same session")))
+
+    (test "C-h k over the socket asks, previews and keeps the result on screen"
+      ;; M3-03's product path: the host routes the command event, the core opens
+      ;; its prompt (not a capability it does not have), Return opens a result
+      ;; prompt, and the description is still there after the input prompt closes.
+      (set! %key-description-input #f)
+      (set! %key-description-result #f)
+      (let* ((run (call-with-host host-with-a-key-description
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (out (assoc-ref run "stdout"))
+             (input %key-description-input)
+             (result %key-description-result)
+             (row (and result (vector-ref (assoc-ref result "rows") 0))))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the result prompt")
+        (assert-true (and input #t)
+          #:name "the core published the prompt the command event opened")
+        (assert-true (and (string-contains (assoc-ref input "title")
+                                           "type a sequence")
+                       #t)
+          #:name "whose title says the sequence is typed in notation")
+        (assert-true (and result #t)
+          #:name "Return opened a separate result prompt")
+        (assert-equal #:expect "Describe key: C-x C-f"
+          #:got (and result (assoc-ref result "title"))
+          #:name "named for the sequence it describes")
+        (assert-true (and (string-contains (assoc-ref row "title")
+                                           "C-x C-f runs open")
+                       #t)
+          #:name "the result row names the command")
+        (assert-true (and (string-contains (assoc-ref result "preview")
+                                           "Interactively it takes no arguments")
+                       #t)
+          #:name "and its preview carries the documentation")
+        (assert-true (and (string-contains out "command describe-key") #t)
+          #:name "the host's chord reached the command through `apply-command!'")))
 
     (test "an open prompt keeps the loop ticking with the idle policy off"
       ;; M2-01's promise is that the event loop polls a prompt's asynchronous

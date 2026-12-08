@@ -6,8 +6,8 @@
 //! Every row of Section 5.4's routing table, asserted.
 //!
 //! The milestone's *done when* is "a routing test table passes for every row", and
-//! this file is that table: six tests, one per row, plus the prefix state that the
-//! rows imply.  The snapshot is built in memory rather than decoded, because what is
+//! this file is that table: one test per row, plus the prefix and scheme state
+//! that the rows imply.  The snapshot is built in memory rather than decoded, because what is
 //! being proved here is the *table* -- the decoding is `tests/snapshot.rs`'s subject
 //! -- and a test that failed because a fixture moved would hide which of the two had
 //! broken.
@@ -31,14 +31,43 @@ fn normal() -> Snapshot {
     }
 }
 
-/// An `insert` snapshot: no bindings and no prefixes, because in an insert mode the
-/// grammar is the page's.
+/// An `insert` snapshot: no bindings, no prefixes and no passthrough list,
+/// because in an insert mode the grammar is the page's.
 fn insert() -> Snapshot {
     Snapshot {
         mode: "insert".to_owned(),
         bindings: BTreeMap::new(),
         prefixes: Vec::new(),
-        passthrough: vec!["C-z".to_owned()],
+        passthrough: Vec::new(),
+        leader: "ESC".to_owned(),
+    }
+}
+
+/// The vi scheme's normal map, in the shape the core compiles: a handful of its
+/// letters, `i' entering insert, and `ESC' as the leader.
+fn vi_normal() -> Snapshot {
+    Snapshot {
+        mode: "normal".to_owned(),
+        bindings: BTreeMap::from([
+            ("/".to_owned(), "find-in-page".to_owned()),
+            ("h".to_owned(), "back".to_owned()),
+            ("i".to_owned(), "insert-mode".to_owned()),
+            ("j".to_owned(), "tab-next".to_owned()),
+        ]),
+        prefixes: Vec::new(),
+        passthrough: Vec::new(),
+        leader: "ESC".to_owned(),
+    }
+}
+
+/// An insert snapshot for the vi scheme: the same page grammar, under the mode
+/// `i' enters.
+fn vi_insert() -> Snapshot {
+    Snapshot {
+        mode: "insert".to_owned(),
+        bindings: BTreeMap::new(),
+        prefixes: Vec::new(),
+        passthrough: Vec::new(),
         leader: "ESC".to_owned(),
     }
 }
@@ -83,6 +112,21 @@ fn escape() -> Chord {
 /// `z`.
 fn plain_z() -> Chord {
     Chord::new(Key::Char('z'))
+}
+
+/// `/`.
+fn slash() -> Chord {
+    Chord::new(Key::Char('/'))
+}
+
+/// `h`.
+fn plain_h() -> Chord {
+    Chord::new(Key::Char('h'))
+}
+
+/// `i`.
+fn plain_i() -> Chord {
+    Chord::new(Key::Char('i'))
 }
 
 #[test]
@@ -182,13 +226,18 @@ fn a_normal_mode_bound_chord_is_the_cores() {
 fn a_normal_mode_unbound_chord_is_the_pages() {
     // Section 5.4, row 4: "engine, normal | unbound chord | engine directly".
     let mut router = router(normal());
-    for (chord, name) in [(plain_f(), "f"), (plain_z(), "C-z"), (escape(), "ESC")] {
+    for (chord, name) in [(plain_f(), "f"), (plain_z(), "C-z")] {
         assert_eq!(
             router.route(Focus::Engine, &chord),
             Route::Engine,
             "{name} is not bound, and an unbound key belongs to the page"
         );
     }
+    assert_eq!(
+        router.route(Focus::Engine, &escape()),
+        Route::Leader,
+        "the leader reaches the core in normal mode too, as every-mode means"
+    );
 }
 
 #[test]
@@ -240,6 +289,55 @@ fn the_mode_is_the_snapshots_and_not_the_routers_opinion() {
     assert_eq!(
         insert_router.route(Focus::Engine, &control_x()),
         Route::Engine
+    );
+}
+
+#[test]
+fn the_vi_scheme_routes_its_letters_and_insert_gives_them_back() {
+    // The table is not an emacs table with different spellings: the vi scheme's
+    // normal letters are commands, `i' enters insert, and the same letters are the
+    // page's once the core says the mode is insert.
+    let mut normal = router(vi_normal());
+    assert_eq!(
+        normal.route(Focus::Engine, &plain_h()),
+        Route::Command {
+            sequence: "h".to_owned(),
+            command: "back".to_owned()
+        },
+        "h walks the visit tree in the vi normal map"
+    );
+    assert_eq!(
+        normal.route(Focus::Engine, &slash()),
+        Route::Command {
+            sequence: "/".to_owned(),
+            command: "find-in-page".to_owned()
+        },
+        "slash starts the page search"
+    );
+    assert_eq!(
+        normal.route(Focus::Engine, &plain_i()),
+        Route::Command {
+            sequence: "i".to_owned(),
+            command: "insert-mode".to_owned()
+        },
+        "i is the command that changes the next snapshot's mode"
+    );
+    assert_eq!(
+        normal.route(Focus::Engine, &escape()),
+        Route::Leader,
+        "the leader reaches the core in the vi normal map too"
+    );
+
+    let mut insert = router(vi_insert());
+    assert_eq!(
+        insert.route(Focus::Engine, &plain_h()),
+        Route::Engine,
+        "after i, h is a letter the page receives"
+    );
+    assert_eq!(
+        insert.route(Focus::Engine, &escape()),
+        Route::Leader,
+        "and ESC still reaches the core, so the page is escapable"
     );
 }
 

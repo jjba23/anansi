@@ -309,7 +309,7 @@ it without asking the core anything (invariant 2).  Three schemes ship:
 |--------+------------+---------------|
 | =emacs= | the default: =C-x= prefixes, =M-x=, =C-s= for the page search | =NAVIGISTO_KEYS=emacs= or unset |
 | =cua= | the chords a common-user-access application already taught | =NAVIGISTO_KEYS=cua= |
-| =vi= | a modal grammar's normal-mode half: single letters, =:= for commands | =NAVIGISTO_KEYS=vi= |
+| =vi= | a modal grammar: single letters, =i= for insert, =:= for commands | =NAVIGISTO_KEYS=vi= |
 
 #+begin_src shell
 NAVIGISTO_KEYS=cua maak window     # or maak browse, or your own launcher
@@ -330,18 +330,26 @@ gives =h= and =l= to the visit tree, =j= and =k= to the tab strip, =r= to reload
 palette, =C-w s= / =C-w v= / =C-w o= to the panes and =Z Z= to quit.
 
 =vi='s letters are the point and also its cost: =h=, =j=, =k=, =l=, =n=, =N=, =r=,
-=R= and =:= belong to the browser in that scheme, so a page receives them only in
-insert mode -- and insert mode, the =i= that enters it and the =ESC= that leaves
-it, is M3-03's.  Until then =vi= is a normal-mode map without a way out of normal
-mode: it is supported, selectable and compiled, it is not the default, and a key
-it does not bind still goes to the page.  That is the honest state of it, and
-=M-x= is one of the chords bound there so a person can always ask what a letter
-does.
+=R= and =:= belong to the browser in that scheme, so a page receives them only
+while the session is in insert or passthrough mode.  The engine mode is
+session-wide, not per scheme: =normal= composes the scheme with the enabled
+modes, while =insert= and =passthrough= publish a snapshot with no browser
+bindings at all, so every key but the leader reaches the page.  =ESC= is the
+leader in every mode and returns to normal; =vi= binds =i= to =insert-mode=, and
+=M-x insert-mode=, =M-x normal-mode= and =M-x passthrough-mode= are the same
+switch in every scheme.  A mode's keys apply only in normal mode, and =C-h k=
+reads the session's keymap, so it answers the same way in all three.  =vi= is
+not the default: =emacs= is what the tables above describe, and the modal grammar
+is a choice.
 
 =C-h k= answers for whichever scheme a session compiled, because it reads the same
-keymap: it says whether a sequence is a command, a prefix, a passthrough or
-unbound.  The passthrough chord (=C-z= in the emacs and cua schemes) is the one
-chord a page keeps whatever the grammar says.
+keymap: type the sequence in the notation the tables use (for example =C-x C-f=)
+and the prompt previews whether it is a command, a prefix, a passthrough or
+unbound.  Return opens a result prompt with the command and its documentation,
+which stays until Return or =ESC=; the same description is left in the echo area.
+It reads the sequence as text rather than capturing the next key event.  The
+passthrough chord (=C-z= in the emacs and cua schemes) is the one chord a page
+keeps whatever the grammar says.
 
 * Modes
 

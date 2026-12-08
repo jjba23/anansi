@@ -51,9 +51,9 @@
 ;; and because a scheme is a promise: a person who never opens a settings file
 ;; should get the keys the documentation describes.  `cua` is the same commands
 ;; spelled the way a common-user-access application spells them, and `vi` is a
-;; *modal* grammar's normal-mode half, whose insert mode is M3-03's: it is
-;; supported, selectable and compiled, and it is not the default until a page can
-;; be typed into under it.  The bindings are the commands the core actually has
+;; *modal* grammar whose `i' enters insert mode and whose `ESC' leaves it.  `vi`
+;; is supported, selectable and compiled, but it is not the default: `emacs` is
+;; what the manual's tables describe.  The bindings are the commands the core has
 ;; -- `open-url`, `reload`, `stop`, `restart`, `back`, `forward`, `visit-tree`,
 ;; `zoom`, the five page-search commands, `quit`, the two splits and
 ;; `other-window` -- because a keymap that bound a command nobody had defined
@@ -466,7 +466,8 @@ Emacs itself uses for an incremental search and for its match toggles: `C-s'
 starts or continues a search forward, `C-r' walks the matches backwards, `M-n'
 moves to the next one, and `M-c' and `M-r' flip the two match options.  All five
 are modifier chords, so no page letter is taken, and none of them stands in a
-prefix relation with a binding already here.
+prefix relation with a binding already here.  M3-03 adds `C-h k', Emacs's key
+description, which reads a sequence in a prompt and names the command it runs.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
@@ -483,6 +484,7 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "H" 'back)
     (define-key keymap "L" 'forward)
     (define-key keymap "C-x h" 'visit-tree)
+    (define-key keymap "C-h k" 'describe-key)
     (define-key keymap "C-x t 2" 'tab-new)
     (define-key keymap "C-x t 0" 'tab-close)
     (define-key keymap "C-x t o" 'tab-next)
@@ -510,8 +512,8 @@ emacs scheme.  `C-+' zooms, the
 same gesture the emacs scheme spells with its prefix, because a CUA user expects
 the zoom shortcut without a prefix; `M-LEFT' and `M-RIGHT' go back and forward in
 the visit tree, the chords a browser on this side of the fence already taught.
-There is no prefix, so a user of this scheme never waits for a second chord --
-which is the difference the two schemes exist to show.
+The one prefix is `C-h`, for `C-h k`; every other chord is whole, so a CUA user
+never waits for a second chord except to ask what a key does.
 
 The page search is bound the way a browser on this side of the fence binds a find
 bar (M2-04): `C-f' opens the prompt, `F3' moves to the next match and `S-F3' to
@@ -535,6 +537,7 @@ prefix of `F3': a chord either is a sequence of its own or it is not."
     (define-key keymap "M-c" 'find-toggle-case)
     (define-key keymap "M-r" 'find-toggle-regex)
     (define-key keymap "C-q" 'quit)
+    (define-key keymap "C-h k" 'describe-key)
     (define-passthrough keymap "C-z")
     keymap))
 
@@ -543,22 +546,22 @@ prefix of `F3': a chord either is a sequence of its own or it is not."
 
 Vim's grammar is *modal*: a letter is a command in normal mode and text in insert
 mode, and the two are different keymaps with a mode between them.  This is the
-normal-mode half of it, compiled like every other scheme -- the whole map travels
-to the host in one snapshot and no key asks the core which mode it is in
-(invariant 2) -- and its bindings are the browser commands that exist: `h' and
-`l' walk the visit tree, `j' and `k' move between tabs, `r' reloads and `R'
-restarts, `C-g' stops a load, `/', `n' and `N' are the page search, `:' is the
-command palette, `C-w' is the window prefix (`C-w s' splits below, `C-w v' splits
-to the right, `C-w o' moves focus) and `Z Z' quits.
+normal-mode map, compiled like every other scheme -- the whole map travels to the
+host in one snapshot and no key asks the core which mode it is in (invariant 2)
+-- and its bindings are the browser commands that exist: `h' and `l' walk the
+visit tree, `j' and `k' move between tabs, `r' reloads and `R' restarts, `C-g'
+stops a load, `/', `n' and `N' are the page search, `:' is the command palette,
+`C-w' is the window prefix (`C-w s' splits below, `C-w v' splits to the right,
+`C-w o' moves focus), `i' enters insert mode, `C-h k' describes a key, and `Z Z'
+quits.
 
 The letters are the point, and so is what they cost: in this scheme `h', `j',
-`k', `l', `n', `N', `r', `R' and `:' belong to the browser, so a page receives
-them only when the browser is in insert mode -- and insert mode, the `i' that
-enters it and the `ESC' that leaves it, is M3-03's.  Until then this scheme is a
-normal-mode map without a way out of normal mode, which is why it is not the
-default and why the manual says so in the same breath.  A key that is not bound
-here still goes to the page (Section 5.4's unbound row), so a page is not
-unreachable, only narrowed.
+`k', `l', `n', `N', `r', `R', `i' and `:' belong to the browser in normal mode,
+so a page receives them only after `i' enters insert mode.  `ESC' leaves insert
+mode for normal mode; the host sends it to the core even from a typing page, which
+is why Section 5.4 calls it the leader.  A key that is not bound here still goes
+to the page (Section 5.4's unbound row), so a page is not unreachable, only
+narrowed.
 
 The find options keep the `M-c' and `M-r' chords every scheme uses: an option is
 a property of the search and not of the scheme, and vim has no chord for it that
@@ -584,6 +587,8 @@ The map is fresh on every call, as the other two schemes' maps are."
     (define-key keymap "C-w s" 'split-window-below)
     (define-key keymap "C-w v" 'split-window-right)
     (define-key keymap "C-w o" 'other-window)
+    (define-key keymap "i" 'insert-mode)
+    (define-key keymap "C-h k" 'describe-key)
     (define-key keymap "Z Z" 'quit)
     keymap))
 
@@ -696,7 +701,10 @@ fixed order so that it serialises the same way twice:
 
 - @code{mode}: the mode the bindings apply in, as a string -- `normal' unless the
   caller names the mode the map belongs to (an engine mode is `insert`, `normal`
-  or `passthrough`);
+  or `passthrough`).  An `insert` or `passthrough` snapshot has no bindings, no
+  prefixes and no passthrough list: Section 5.4 gives those modes every chord but
+  the leader to the page, so a host that routed a browser binding there would take
+  a letter a person is typing;
 - @code{bindings}: an alist of canonical sequence to command name;
 - @code{prefixes}: the sequences that are half-typed grammar, sorted;
 - @code{passthrough}: the chords the page keeps, sorted;
@@ -725,11 +733,15 @@ event arrives (`session-dispatch` refuses it by name).
     (refuse 'keymap-snapshot
             "~s is not an engine mode; the modes are (insert normal passthrough)"
             mode))
-  (list (cons "mode" (symbol->string mode))
-        (cons "bindings"
-              (map (lambda (entry)
-                     (cons (car entry) (symbol->string (cdr entry))))
-                   (keymap-bindings keymap)))
-        (cons "prefixes" (list->vector (keymap-prefixes keymap)))
-        (cons "passthrough" (list->vector (keymap-passthrough keymap)))
-        (cons "leader" (key-sequence->string leader))))
+  (let ((typing? (memq mode '(insert passthrough))))
+    (list (cons "mode" (symbol->string mode))
+          (cons "bindings"
+                (if typing?
+                  '()
+                  (map (lambda (entry)
+                         (cons (car entry) (symbol->string (cdr entry))))
+                       (keymap-bindings keymap))))
+          (cons "prefixes" (list->vector (if typing? '() (keymap-prefixes keymap))))
+          (cons "passthrough"
+                (list->vector (if typing? '() (keymap-passthrough keymap))))
+          (cons "leader" (key-sequence->string leader)))))

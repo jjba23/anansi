@@ -125,7 +125,7 @@
   #:use-module ((navigisto hook)
                 #:select (make-hook-registry dispatch-hook!))
   #:use-module ((navigisto keys)
-                #:select (key-scheme key-schemes keymap-snapshot))
+                #:select (key-scheme key-schemes keymap-snapshot describe-key))
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -158,6 +158,7 @@
             session-dispatch-hooks!
             session-keymap
             session-keymap-snapshot
+            session-key-mode
             session-publish-keymap!
             enable-mode
             disable-mode
@@ -326,7 +327,7 @@
                  ;; snapshot the host was last sent.  The last one is what makes
                  ;; a publication happen only when the compiled map changes;
                  ;; `#f` means nothing has been sent yet.
-                 modes key-scheme keymap-sent
+                 modes key-scheme key-mode keymap-sent
                  ;; The `(buffer-id . mode-name)` pairs whose enable or disable
                  ;; callback is running right now (M3-01).  A callback that
                  ;; reaches the same mode on the same buffer again would recurse
@@ -405,6 +406,10 @@
   (find-prompt %session-find-prompt %set-session-find-prompt!)
   (modes %session-modes)
   (key-scheme %session-key-scheme)
+  ;; The engine mode whose grammar the host routes with (M3-03): `normal',
+  ;; `insert' or `passthrough'.  It is session-wide, because the keyboard is
+  ;; one, and it is what makes the vi scheme's `i' and the leader meaningful.
+  (key-mode %session-key-mode %set-session-key-mode!)
   (keymap-sent %session-keymap-sent %set-session-keymap-sent!)
   (mode-work %session-mode-work %set-session-mode-work!)
   (hooks %session-hooks))
@@ -538,7 +543,7 @@ is reachable through `session-workspace' and the policy through
                                  ;; snapshot sent yet.  The snapshot is taken
                                  ;; once the session exists, so the cache holds
                                  ;; exactly what `main' is about to send.
-                                 (make-mode-registry) key-scheme #f '()
+                                 (make-mode-registry) key-scheme 'normal #f '()
                                  (make-hook-registry))))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
@@ -951,6 +956,10 @@ instead of asking for input the native core cannot collect yet."
                     "Describe the modes enabled in the focused buffer."
                     describe-mode
                     #:interactive '())
+    (define-command registry 'describe-key '()
+                    "Describe what a key sequence does, reading the sequence in a prompt."
+                    describe-key-command
+                    #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
                     tab-new
@@ -1025,6 +1034,24 @@ instead of asking for input the native core cannot collect yet."
     (define-command registry 'other-window '()
                     "Move focus to the next pane of this frame, wrapping."
                     other-window
+                    #:interactive '())
+    ;; Engine modes (M3-03).  `insert-mode' lets the page type, `passthrough-mode'
+    ;; hands it every key but the leader, and `escape' is what the leader runs.
+    (define-command registry 'insert-mode '()
+                    "Let the focused page take the keyboard; ESC returns to normal mode."
+                    insert-mode
+                    #:interactive '())
+    (define-command registry 'normal-mode '()
+                    "Return the keyboard to the browser's normal grammar."
+                    normal-mode
+                    #:interactive '())
+    (define-command registry 'passthrough-mode '()
+                    "Hand the keyboard to the focused page except for the leader, ESC."
+                    passthrough-mode
+                    #:interactive '())
+    (define-command registry 'escape '()
+                    "Return to normal mode from insert or passthrough."
+                    escape
                     #:interactive '())
     session))
 
@@ -1361,24 +1388,153 @@ budget."
     reports))
 
 (define (session-keymap session)
-  "Return the keymap @var{session}'s focused buffer routes keys with.
+  "Return the normal-mode keymap @var{session}'s focused buffer routes keys with.
 
 It is the session's key scheme with the focused buffer's enabled modes composed
 over it, in priority order (M3-01).  With no modes enabled it is the scheme's own
 map, which is what a session starts with; with modes it is the map
-`session-keymap-snapshot' sends and `describe-key' can read."
+`session-keymap-snapshot' sends in normal mode and `describe-key' can read.  Modes
+are normal-mode grammar: an insert or passthrough page has no browser bindings."
   (composition-keymap
    (compose-modes (key-scheme (%session-key-scheme session))
                   (or (buffer-mode-values session (session-buffer session)) '()))))
 
+(define (session-key-mode session)
+  "Return @var{session}'s engine mode: @code{normal}, @code{insert} or @code{passthrough}.
+
+It is the mode the host routes the engine's keys by (Section 5.4, M3-03).  A
+session starts in @code{normal}; `insert-mode' and `passthrough-mode' change it,
+and `escape' -- what the leader sends -- returns it to @code{normal}."
+  (%session-key-mode session))
+
+;; Switch the session's engine mode and publish the map the host routes with.
+;; The publication compares snapshots, so a mode command that changes nothing
+;; sends nothing; an editor that reaches the loop twice cannot duplicate a map.
+(define (set-key-mode! session key-mode)
+  (unless (eq? key-mode (%session-key-mode session))
+    (%set-session-key-mode! session key-mode)
+    (session-publish-keymap! session))
+  session)
+
+(define (insert-mode session)
+  "Let the focused page take the keyboard; `escape' returns to normal mode."
+  (set-key-mode! session 'insert))
+
+(define (normal-mode session)
+  "Return the keyboard to the browser's normal grammar."
+  (set-key-mode! session 'normal))
+
+(define (passthrough-mode session)
+  "Hand the keyboard to the focused page except for the leader, `escape'."
+  (set-key-mode! session 'passthrough))
+
+(define (escape session)
+  "Return to normal mode from insert or passthrough; already normal does nothing.
+
+This is what the host sends when the leader is pressed in an engine mode
+(Section 5.4, M3-03).  It is a command rather than a binding because the leader
+must reach the core in every mode, including the modes whose maps have no
+bindings at all."
+  (set-key-mode! session 'normal))
+
+;; The description of SEQUENCE in the session's normal-mode map, as C-h k prints
+;; it, without leaving it in the echo.  It is parsed by the same grammar the host
+;; and the keymaps use, and a typo is a named `command-error` rather than a
+;; `key-error' escaping the loop.
+(define (key-description session sequence)
+  (catch 'key-error
+         (lambda ()
+           (describe-key (session-registry session)
+                         (session-keymap session)
+                         sequence))
+         (lambda (key procedure message arguments data)
+           (refuse-command 'describe-key
+                           (apply format #f message arguments)))))
+
+;; The same description, or the refusal's sentence, as a preview the prompt can
+;; draw while the person is still typing.  A preview must never throw: the prompt
+;; refreshes on every keystroke, and a partial chord is a normal state, not a
+;; failed command.
+(define (key-description-preview session sequence)
+  (catch 'command-error
+         (lambda () (key-description session sequence))
+         (lambda (key procedure message arguments data)
+           (apply format #f message arguments))))
+
+;; One row for the sequence typed so far.  The row's preview is the answer, so a
+;; person sees what the chord runs before pressing Return.  With no input the one
+;; row is the instruction: a prompt with no row at all would swallow Return
+;; without saying why.
+(define (describe-key-choice-rows session query)
+  (let ((text (string-trim-both query)))
+    (if (string-null? text)
+      (list
+       (make-prompt-row
+        #:id "key-sequence-empty"
+        #:title "Type a key sequence"
+        #:detail "For example C-x C-f, then press Return"
+        #:preview "Type a key sequence such as C-x C-f, then press Return."
+        #:action (lambda (row)
+                   (refuse-command
+                    'describe-key
+                    "type a key sequence such as C-x C-f, then press Return"))))
+      (list
+       (make-prompt-row
+        #:id "key-sequence"
+        #:title text
+        #:detail "Describe this key sequence"
+        #:preview (key-description-preview session text)
+        #:action (lambda (row)
+                   (let ((description (key-description session text)))
+                     (%set-session-echo! session (text->rows description))
+                     (show-description-prompt! session text description)
+                     description)))))))
+
+;; The description as its own prompt, instead of only echoing rows the M3-06
+;; chrome will draw later.  A result prompt is the one surface the window draws
+;; today, and it stays until Return or ESC, so the answer does not vanish when the
+;; input prompt closes.
+(define (show-description-prompt! session sequence description)
+  (show-command-prompt! session
+                        (format #f "Describe key: ~a" sequence)
+                        'description
+                        (lambda (query)
+                          (list
+                           (make-prompt-row
+                            #:id "key-description"
+                            #:title (car (text->rows description))
+                            #:detail "Press Return or ESC to close"
+                            #:preview description
+                            #:action (lambda (row) #t))))
+                        #:limit 1))
+
+(define (describe-key-command session)
+  "Read a key sequence and describe the command it runs.
+
+This is C-h k.  It uses the core's prompt buffer, not the synchronous M1-02
+`#:prompt' capability, because the native core never supplies that capability and
+a key-bound command that refused after the host had consumed its chord would be a
+command nobody could run.  The sequence is typed in the notation the keymaps use
+(`C-x C-f', not the chord itself), and the prompt says so; its row previews the
+description while it is typed.  Return opens the same description as a result
+prompt, so it is still on screen after the input prompt closes, and leaves the
+rows in the echo area for the chrome M3-06 will draw.  A sequence that is not in
+the key grammar refuses by name and leaves the prompt open, so a typo is corrected
+rather than swallowed."
+  (show-command-prompt! session
+                        "Describe key: type a sequence such as C-x C-f, then Return"
+                        'key
+                        (lambda (query) (describe-key-choice-rows session query))))
+
 (define (session-keymap-snapshot session)
-  "Return the compiled snapshot of @var{session}'s focused keymap.
+  "Return the compiled snapshot of @var{session}'s active grammar.
 
 It is the five-field value Section 5.4 makes the host's routing contract, built
-from the composed keymap of the focused buffer.  `main' sends it once after the
-handshake, and `session-publish-keymap!' sends it again when a mode or the focus
-changes it."
-  (keymap-snapshot (session-keymap session)))
+from the composed keymap of the focused buffer in normal mode, or the empty map of
+an insert or passthrough page, with the session's engine mode in `mode'.  `main'
+sends it once after the handshake, and `session-publish-keymap!' sends it again
+when a mode, the engine mode or the focus changes it."
+  (keymap-snapshot (session-keymap session) #:mode (%session-key-mode session)))
 
 (define (session-publish-keymap! session)
   "Publish @var{session}'s compiled keymap when it differs from the last one sent.

@@ -52,7 +52,7 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_five_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's twenty-six bindings, as the core compiles them: the
+    // The emacs scheme's twenty-seven bindings, as the core compiles them: the
     // two that were there first, M1-01's three window commands, M1-04's stop,
     // reload and zoom, M1-07's restart, M1-08's `H` back, `L` forward and
     // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload under
@@ -66,6 +66,7 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
         snapshot.bindings,
         [
             ("C-g".to_owned(), "stop".to_owned()),
+            ("C-h k".to_owned(), "describe-key".to_owned()),
             ("C-r".to_owned(), "find-previous".to_owned()),
             ("C-s".to_owned(), "find-in-page".to_owned()),
             ("C-x 2".to_owned(), "split-window-below".to_owned()),
@@ -97,7 +98,7 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
     );
     assert_eq!(
         snapshot.prefixes,
-        vec!["C-x".to_owned(), "C-x t".to_owned()]
+        vec!["C-h".to_owned(), "C-x".to_owned(), "C-x t".to_owned()]
     );
     assert_eq!(snapshot.passthrough, vec!["C-z".to_owned()]);
     assert_eq!(snapshot.leader, "ESC");
@@ -181,8 +182,8 @@ fn a_snapshot_whose_prefix_list_lies_is_refused() {
     snapshot.prefixes.clear();
     assert_eq!(
         snapshot.check(),
-        Err(SnapshotError::MissingPrefix("C-x".to_owned())),
-        "the host would route the first half of C-x C-f to the page"
+        Err(SnapshotError::MissingPrefix("C-h".to_owned())),
+        "the host would route the first half of C-h k to the page"
     );
     let mut snapshot = checked_fixture();
     snapshot.prefixes.push("M-g".to_owned());

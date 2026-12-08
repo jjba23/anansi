@@ -170,8 +170,8 @@ the set, not the walk."
     mode-registry-modes
     compose-modes composition? composition-keymap composition-conflicts
     describe-modes
-    buffer-modes session-modes session-keymap enable-mode disable-mode
-    describe-mode
+    buffer-modes session-modes session-keymap session-key-mode
+    enable-mode disable-mode describe-mode
     ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
     ;; budget and strict mode -- the session owns its registry, and the two
     ;; writers add and remove a handler.  Dispatching stays internal: events run

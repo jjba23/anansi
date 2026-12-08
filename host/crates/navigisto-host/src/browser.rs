@@ -991,9 +991,21 @@ impl Browser {
                 }
                 true
             }
-            // The chrome's own grammar and the leader have no command path here yet;
-            // forwarding them keeps a key from disappearing until they do.
-            Route::Chrome | Route::Leader | Route::Engine => false,
+            // The leader is how a page in insert or passthrough mode becomes
+            // escapable (M3-03): it is not in the snapshot's bindings, but Section
+            // 5.4 sends it to the core in every engine mode.  `escape' is the
+            // command that leaves the mode; the core decides whether it changes
+            // anything, because a leader pressed in normal mode is a no-op.
+            Route::Leader => {
+                self.consume(view, event);
+                if !event.repeat {
+                    self.send_command(&chord.canonical(), "escape");
+                }
+                true
+            }
+            // The chrome's own grammar has no command path here yet; forwarding it
+            // keeps a key from disappearing until it does.
+            Route::Chrome | Route::Engine => false,
         }
     }
 
@@ -3370,6 +3382,73 @@ mod tests {
             .count();
         assert_eq!(inputs, 2, "an unbound key and its text both reach the page");
         assert!(routed.try_recv().is_err(), "a, not g, is the page's key");
+    }
+
+    #[test]
+    fn an_insert_keymap_gives_typing_to_the_page_and_the_leader_to_the_core() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.create().expect("the double attaches a view");
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "insert",
+                    "bindings": {},
+                    "prefixes": [],
+                    "passthrough": [],
+                    "leader": "ESC"
+                }),
+            )
+            .expect("an insert keymap is applied");
+
+        // `g` is a normal-mode command, but an insert page is typing into the
+        // page: the host must not keep routing the scheme's grammar.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("g")),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "insert mode gives a letter to the page, not to the browser"
+        );
+
+        // The leader is the one chord that reaches the core in every mode, and
+        // `escape` is the command the core runs to leave the mode.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("Escape")),
+        ));
+        let leader = routed.try_recv().expect("the leader reaches the core");
+        assert_eq!(leader.name, EventName::Command);
+        assert_eq!(leader.payload["command"], "escape");
+        assert_eq!(leader.payload["sequence"], "ESC");
+
+        // The core's answer to `escape` is the normal snapshot again, and the
+        // browser's grammar comes back with it.
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": { "g": "reload" },
+                    "prefixes": [],
+                    "passthrough": [],
+                    "leader": "ESC"
+                }),
+            )
+            .expect("the normal keymap is applied");
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("g")),
+        ));
+        let reload = routed.try_recv().expect("normal mode routes g again");
+        assert_eq!(reload.payload["command"], "reload");
+        assert_eq!(reload.payload["sequence"], "g");
     }
 
     #[test]

@@ -484,25 +484,33 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    window, and strict mode disables the hook and skips its remaining handlers.
    A disabled hook stays in the registry until a reload replaces it, and every
    report is left in the echo area.
-3. *M3-03 Key schemes complete.*  =core/navigisto/keymap.scm= plus host
+3. *M3-03 Key schemes complete.*  =core/navigisto/keys.scm= plus host
    routing: insert/normal/passthrough and the vi scheme.  Done when every row
-   of the Section 5.4 table passes for both schemes and =C-h k= names the
+   of the Section 5.4 table passes for every scheme and =C-h k= names the
    command.
-   Started early, with M2-04's find work and at the maintainer's request: the
-   three schemes exist as values, all of them are *selectable*, and =emacs= is
-   the default.  =vi= is the normal-mode half -- =h=/=l= the visit tree, =j=/=k=
-   the tab strip, =r= reload, =R= restart, =/=/=n=/=N= the page search, =:= and
-   =M-x= the command palette, =C-w= the window prefix, =Z Z= quit -- and it is a
-   keymap like the other two, compiled into the same five-field snapshot, with
-   =C-h k= describing it.  `key-schemes' names all three, `key-scheme' builds any
-   of them, and the core reads =NAVIGISTO_KEYS= before it connects (M3-04's
-   settings file replaces the variable) and refuses a name it does not have in
-   one sentence that lists them.  What is *not* here is the other half of a modal
-   grammar: the `insert` and `normal` engine modes, the `i` that enters one and
-   the `ESC` that leaves it, and host routing that switches maps by mode.  That is
-   why =vi= is not the default, and why the manual says so where it lists the
-   schemes; the milestone stays open until the modes and the Section 5.4 table
-   pass for all three.
+   Delivered: `(navigisto keys)` holds the three schemes -- =emacs=, =cua= and
+   =vi= -- built from the same =define-key= grammar, and a session compiles the
+   scheme and its enabled modes into one snapshot carrying the session's engine
+   mode.  =normal= composes the scheme with the enabled modes; =insert= and
+   =passthrough= publish a snapshot with no bindings, no prefixes and no
+   passthrough list, so every key but the leader reaches the page.  =ESC= is the
+   leader in every mode and the host sends it to the core as the =escape=
+   command, which returns the session to normal; =vi= binds =i= to
+   =insert-mode=, and =M-x insert-mode=, =M-x normal-mode= and =M-x
+   passthrough-mode= are the same switch in every scheme.  =C-h k= is a real
+   command bound in all three schemes: it asks for a sequence in the core's
+   prompt buffer (in notation, such as =C-x C-f=), previews the command and its
+   documentation as the sequence is typed, and on Return opens a result prompt
+   carrying the same description -- and leaves it in the echo area too -- or says
+   the sequence is unbound, a prefix or the page's.
+   The host routes every row of Section 5.4 from the snapshot's =mode= -- normal
+   bindings and prefixes to the core, an unbound chord to the page, insert and
+   passthrough every key but the leader to the page -- and turns a leader chord
+   into =escape= rather than dropping it.  =vi= is still not the default: =emacs=
+   is what the manual's tables describe, and the modal grammar is a choice.
+   Known limit: =C-h k= reads the sequence as text in the prompt, not by
+   capturing the next key event; the result prompt is what the window can show
+   until M3-06 draws the echo area.
 4. *M3-04 Config file, key table, decoder.*  =core/navigisto/config.scm=,
    =config/key-specs.scm=, the host decoder, =--check-config=,
    =--dump-default-config=, =--print-config=, includes with cycle detection.

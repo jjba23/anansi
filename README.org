@@ -46,9 +46,10 @@ settings page; people who think a browser should be a program, not an appliance.
 
 * Status: experimental, and honest about it
 
-The last tag, =v0.2.1=, is an experimental snapshot; this checkout adds M2-01's
-prompt buffer, M2-02's host-side ranking, M2-03's prompt commands and M2-04's find
-in page on top of M1-10.  The tags were reset while the tree is still moving; the
+The last tag, =v0.2.1=, is an experimental snapshot; this checkout adds M3-01's
+modes, M3-02's hooks, M3-03's key schemes and engine modes, and M2-01's prompt
+buffer, M2-02's host-side ranking, M2-03's prompt commands and M2-04's find in
+page on top of M1-10.  The tags were reset while the tree is still moving; the
 plan towards =1.0.0= lives in the
 [[file:docs/milestones.org][milestone list]], and
 [[file:docs/release-notes.org][the release notes]] say what each snapshot added and what it is still missing.
@@ -217,7 +218,7 @@ talking, and the milestone is where it gets its number.
   =M1-10= and =M2=.
 - History and bookmarks as s-expression *trees*, with SQLite as a rebuildable
   index (=M4=).
-- =C-h k= and a live REPL (=M1–M3=).
+- A live REPL (=M1–M3=).
 - A background crawl and link checker that never touch your pages (=M6=).
 
 * Requirements

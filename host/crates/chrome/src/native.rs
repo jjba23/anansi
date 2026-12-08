@@ -255,6 +255,14 @@ impl NativeChrome {
         let prompt_input = gtk::Label::new(None);
         let prompt_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let prompt_preview = gtk::Label::new(None);
+        // A description can be many lines (C-h k on a prefix lists its whole
+        // subtree), and a label that grows to fit it would push the page off the
+        // window.  Wrap it, cap it at six lines and ellipsize the rest; the full
+        // text is still in the echo area and the prompt state.
+        prompt_preview.set_wrap(true);
+        prompt_preview.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        prompt_preview.set_lines(6);
+        prompt_preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let mode_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let echo = gtk::Label::new(None);
         echo.set_xalign(0.0);

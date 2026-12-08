@@ -248,17 +248,22 @@ impl Router {
                 self.pending = None;
                 Route::Chrome
             }
-            Focus::Engine => match self.mode() {
-                EngineMode::Insert | EngineMode::Passthrough => {
+            Focus::Engine => {
+                // The leader is one policy for every engine mode, not three mode
+                // branches that repeat it.  It is how a typing page is escapable
+                // and how a normal map can still say “escape” without binding it.
+                if chord.canonical() == self.snapshot.leader {
                     self.pending = None;
-                    if chord.canonical() == self.snapshot.leader {
-                        Route::Leader
-                    } else {
+                    return Route::Leader;
+                }
+                match self.mode() {
+                    EngineMode::Insert | EngineMode::Passthrough => {
+                        self.pending = None;
                         Route::Engine
                     }
+                    EngineMode::Normal => self.route_normal(chord),
                 }
-                EngineMode::Normal => self.route_normal(chord),
-            },
+            }
         }
     }
 
