@@ -25,7 +25,12 @@
 (define-module (veritas unit core)
   #:use-module (veritas veritas)
   #:use-module (navigisto core)
+  #:use-module (navigisto session)
+  #:use-module (navigisto window)
+  #:use-module (navigisto buffer)
+  #:use-module (navigisto hook)
   #:use-module (json)
+  #:use-module (ice-9 q)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 threads)
@@ -1634,7 +1639,82 @@
           #:name "the exit code is zero")
         (assert-equal #:expect ""
           #:got (assoc-ref run "stderr")
-          #:name "a host that went away is not a failure to report")))))
+          #:name "a host that went away is not a failure to report")))
+
+    ;; ====== Hooks (M3-02) ======
+    (test "M-3-02 an event reaching the core runs its hook after the buffer is written"
+      ;; The one seam the hook module cannot prove: `apply-event!' is where the
+      ;; loop hands a real host event to the session, and the dispatch there is
+      ;; what makes a hook part of the browser rather than of a test.  The
+      ;; private binding is deliberate: exporting it would widen `(navigisto
+      ;; core)' for a test, and the property is about the loop's own code.
+      (let* ((session (make-session #:request (lambda (method parameters) '())
+                                    #:close (lambda () #t)))
+             (registry (session-hooks session))
+             (seen '())
+             (hook (define-hook registry 'view.title-changed
+                                "Notice a title the engine reported.")))
+        (set-window-view! (session-window session) "v1")
+        (assert-eq #:expect hook
+          #:got (hook-registry-ref registry 'view.title-changed)
+          #:name "the session owns the hook the test defined")
+        (add-hook-handler! registry 'view.title-changed
+                           (lambda (session event)
+                             (set! seen (list (buffer-title (session-buffer session))
+                                              (assoc-ref event "title")))))
+        (add-hook-handler! registry 'view.title-changed
+                           (lambda (session event)
+                             (error "the core hook broke")))
+        (let ((settled ((@@ (navigisto core) apply-event!)
+                        session
+                        '(("event" . "view.title-changed")
+                          ("view" . "v1")
+                          ("title" . "Example")))))
+          (assert-equal #:expect #f
+            #:got settled
+            #:name "the event answers what the core said, not what the hook said")
+          (assert-equal #:expect '("Example" "Example")
+            #:got seen
+            #:name "the handler saw the title the core had already written")
+          (assert-equal #:expect 1
+            #:got (length (session-echo session))
+            #:name "and the raising handler left its report in the echo area"))))
+
+    (test "M-3-02 settle-title! prints a report the late title hook leaves"
+      (let* ((session (make-session #:request (lambda (method parameters) '())
+                                    #:close (lambda () #t)))
+             (registry (session-hooks session))
+             (queue (make-q))
+             (connection ((@@ (navigisto ipc) %make-connection)
+                          #f #f '() queue 0 #f #f #f)))
+        (set-window-view! (session-window session) "v1")
+        (define-hook registry 'view.title-changed "Notice a title.")
+        (add-hook-handler! registry 'view.title-changed
+                           (lambda (session event)
+                             (error "the title broke")))
+        ((@@ (navigisto ipc) enqueue-event!)
+         connection
+         '(("event" . "view.title-changed")
+           ("view" . "v1")
+           ("title" . "Example")))
+        (let ((output (with-output-to-string
+                       (lambda ()
+                         ((@@ (navigisto core) settle-title!)
+                          connection
+                          session)))))
+          (assert-equal #:expect
+            (string-append
+             "navigisto: view.title-changed v1 \"Example\"\n"
+             "navigisto: chrome the hook view.title-changed"
+             " handler 1 failed: the title broke\n")
+            #:got output
+            #:name "the report was drawn before the demo quit")
+          (assert-equal #:expect '()
+            #:got (session-echo session)
+            #:name "and the echo area was cleared, so it cannot print twice")
+          (assert-equal #:expect "Example"
+            #:got (buffer-title (session-buffer session))
+            #:name "the title event was still applied"))))))
 
 (define (spec)
   (veritas-run core-suite))

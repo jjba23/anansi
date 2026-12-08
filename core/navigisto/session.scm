@@ -122,6 +122,8 @@
   #:use-module (navigisto prompt)
   #:use-module (navigisto find)
   #:use-module (navigisto mode)
+  #:use-module ((navigisto hook)
+                #:select (make-hook-registry dispatch-hook!))
   #:use-module ((navigisto keys)
                 #:select (key-scheme key-schemes keymap-snapshot))
   #:use-module (navigisto command)
@@ -152,6 +154,8 @@
             session-workspace
             session-open-new-tab-policy
             session-modes
+            session-hooks
+            session-dispatch-hooks!
             session-keymap
             session-keymap-snapshot
             session-publish-keymap!
@@ -327,7 +331,12 @@
                  ;; callback is running right now (M3-01).  A callback that
                  ;; reaches the same mode on the same buffer again would recurse
                  ;; until the stack dies; the marker makes that a named refusal.
-                 mode-work)
+                 mode-work
+                 ;; The hook registry (M3-02): the handlers an event runs after
+                 ;; the core has applied it.  It is the session's for the same
+                 ;; reason the mode registry is: a value a test builds, and no
+                 ;; global list outlives the session that owns it.
+                 hooks)
   %session?
   (request %session-request)
   (close %session-close)
@@ -397,7 +406,8 @@
   (modes %session-modes)
   (key-scheme %session-key-scheme)
   (keymap-sent %session-keymap-sent %set-session-keymap-sent!)
-  (mode-work %session-mode-work %set-session-mode-work!))
+  (mode-work %session-mode-work %set-session-mode-work!)
+  (hooks %session-hooks))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -528,7 +538,8 @@ is reachable through `session-workspace' and the policy through
                                  ;; snapshot sent yet.  The snapshot is taken
                                  ;; once the session exists, so the cache holds
                                  ;; exactly what `main' is about to send.
-                                 (make-mode-registry) key-scheme #f '())))
+                                 (make-mode-registry) key-scheme #f '()
+                                 (make-hook-registry))))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; The host is handed the compiled keymap once, right after the handshake;
@@ -1311,6 +1322,43 @@ builds a session and defines the modes it needs, and a running browser holds the
 modes its files defined.  A buffer records the names of the modes enabled on it
 (`buffer-modes'); this is where those names are given a meaning."
   (%session-modes session))
+
+(define (session-hooks session)
+  "Return @var{session}'s hook registry.
+
+The registry is where a mode file defines the hooks it needs and where an event's
+name is looked up (M3-02).  It is a value the session owns, like the mode and
+command registries: a test builds a session and defines the hooks it needs, and a
+running browser holds the hooks its files defined."
+  (%session-hooks session))
+
+(define (session-dispatch-hooks! session event)
+  "Run the hooks named by @var{event} and return their reports.
+
+This is what the event loop calls after applying an event: the event's
+@code{event} field names the hook (a string from the host or a symbol a Scheme
+caller sends), and every handler of that hook runs in the order it was added.  A
+handler is user code and cannot abort the operation: `dispatch-hook!' isolates
+each one and answers the sentences to show, which are split into echo rows so a
+multi-line report is still one row per line.  An event nobody hooked answers
+@code{'()} and writes nothing, and so does an event whose hook was disabled by its
+budget."
+  (let* ((name (assoc-ref event "event"))
+         (hook (cond
+                 [(string? name) (string->symbol name)]
+                 [(symbol? name) name]
+                 [else #f]))
+         (reports (if hook
+                    (dispatch-hook! (%session-hooks session)
+                                    hook
+                                    session
+                                    event)
+                    '())))
+    (when (pair? reports)
+      (%set-session-echo! session
+                          (append (%session-echo session)
+                                  (append-map text->rows reports))))
+    reports))
 
 (define (session-keymap session)
   "Return the keymap @var{session}'s focused buffer routes keys with.

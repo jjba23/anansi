@@ -171,7 +171,15 @@ the set, not the walk."
     compose-modes composition? composition-keymap composition-conflicts
     describe-modes
     buffer-modes session-modes session-keymap enable-mode disable-mode
-    describe-mode))
+    describe-mode
+    ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
+    ;; budget and strict mode -- the session owns its registry, and the two
+    ;; writers add and remove a handler.  Dispatching stays internal: events run
+    ;; hooks, and a user who could dispatch one could run another mode's handlers.
+    define-hook hook-registry-ref hook-record? hook-name hook-documentation
+    hook-budget-ms hook-strict?
+    hook-enabled? hook-handlers add-hook-handler! remove-hook-handler!
+    session-hooks))
 
 (define (core-module)
   "Return the module @code{(navigisto api)}, or @code{#f} when it does not load."

@@ -5,7 +5,7 @@
 * Unreleased M3 -- experimental M3 snapshot
 
 This is the unreleased M3 tree; it builds on the snapshot tagged =v0.2.1=, not
-an installable release.  It adds modes and the three key schemes on top of find
+an installable release.  It adds modes, hooks and the three key schemes on top of find
 in page, the first prompt commands, the M2-01 prompt buffer and M2-02 host-side
 ranking, and all of it sits on the M1 tabs, tab unloading, real browser window
 and command/navigation work, which builds on the walking skeleton tagged
@@ -227,11 +227,48 @@ and command/navigation work, which builds on the walking skeleton tagged
   order, prefix and page-passthrough conflicts, lifecycle callback order, a
   callback that fails, focus-driven publication across tabs, and `describe-mode`
   over two conflicting modes.
-- Known limits: a mode's declared events and capabilities are declarations until
-  M3-02 (hooks) and M3-06 (the policy dump) read them; no mode ships yet (M3-08),
-  and `enable-mode` is the API a mode file calls, not an M-x command.  Closing a
-  tab does not run its buffers' disable callbacks yet: buffer teardown is still
-  to come.
+- Known limits: a mode's declared events are still metadata M3-06's policy
+  bundle will read, and capabilities stay declarations until that bundle too; a
+  mode that wants an event today adds a hook handler itself.  No mode ships yet
+  (M3-08), and `enable-mode` is the API a mode file calls, not an M-x command.
+  Closing a tab does not run its buffers' disable callbacks yet: buffer teardown
+  is still to come.
+
+** Hooks: define-hook, budgets, strict mode (M3-02)
+
+- `(navigisto hook)` makes a hook a value: the name of an event, a docstring,
+  handlers in the order they will run, a per-second budget in milliseconds and a
+  strict flag.  The session owns the registry (`session-hooks`), so a mode
+  defines its hook and adds its handlers once when its file loads and removes
+  them when it unloads (M3-05); enable/disable are per buffer and do not touch
+  the registry.  A second mode that wants the same event joins the hook with
+  `hook-registry-ref` instead of defining the name again, and both modes share
+  its budget and strict flag: one slow handler can spend the budget for all of
+  them.  The defaults are a 50 ms budget and non-strict mode.
+- A handler is added at file load and removed on unload (or explicitly with
+  `remove-hook-handler!` until M3-05's unload exists).  It is session-wide, so it
+  keeps running while its mode is disabled on every buffer; per-buffer gating is
+  M3-06's.
+- Every event the core applies is dispatched to the hook of that name after the
+  core's own work, so a handler sees the state the event produced.  A handler
+  that raises is reported and the handlers after it still run: a hook cannot
+  abort the operation that produced the event.
+- The budget is a stopwatch over a one-second window, not a deadline per event,
+  because a chatty event must not let one hook take the second.  An overrun is
+  reported once for that window; in strict mode the hook is disabled at that
+  point and the handlers that had not run yet are skipped.  A disabled hook stays
+  in the registry until a reload replaces it.
+- Reports -- a failed handler, an over-budget hook -- are left in the echo area,
+  one row per line, the same place a command's message goes; a failure names the
+  handler's position on the hook, and an event nobody hooked writes nothing.
+- Specs: the record and its refusals, definition order and duplicate names,
+  handler order, add/remove refusals, a raising handler with a later handler
+  still running, the budget window's once-per-second report with a test clock,
+  strict-mode disable and the skipped handlers, and the session's dispatch into
+  the echo area.
+- Known limits: `dispatch-hook!` stays internal, because events run hooks and a
+  user who could dispatch one could run another mode's handlers; a mode's
+  declared events are not yet wired to its hooks (M3-06 reads them).
 
 ** Tabs and unloading (M1-09 to M1-10)
 

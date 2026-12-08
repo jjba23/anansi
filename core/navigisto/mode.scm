@@ -23,9 +23,11 @@
 ;;   priority      a whole number.  Higher wins.  It is what decides between two
 ;;                 enabled modes that claim one key, and it is the only ordering
 ;;                 this module reads;
-;;   events        the engine and core events the mode wants delivered (M3-02
-;;                 gives them a hook to arrive at); declaring them is how the host
-;;                 can keep forwarding only what somebody is listening to;
+;;   events        the engine and core events the mode wants delivered; the file
+;;                 defines the hook and adds its handler once when it loads (M3-02);
+;;                 enable/disable are per buffer and do not touch the session's hook
+;;                 registry, and declaring them is how M3-06's policy bundle can keep
+;;                 forwarding only what somebody is listening to;
 ;;   capabilities  what the mode may ask the platform for (`network',
 ;;                 `filesystem', `clipboard', ...; M3-06 and Section 9), declared
 ;;                 so `describe-mode' can show them and `--dump-policy' can
@@ -272,10 +274,11 @@ reports which one won and which one lost."
 (define (mode-events mode)
   "Return the events @var{mode} declares it wants delivered, as a list of symbols.
 
-It is a declaration, not a subscription yet: M3-02 gives the hook that receives
-them, and M3-06's policy bundle reads the declaration to forward only what
-somebody listens to.  `describe-mode' prints it so a user can see what a mode
-touches."
+It is a declaration, not a subscription: a mode that wants them defines the hook
+of the same name and adds its handler once when its file loads; enable/disable
+run per buffer and do not touch the session's hook registry (M3-02), and M3-06's
+policy bundle reads the declaration to forward only what somebody listens to.
+`describe-mode' prints it so a user can see what a mode touches."
   (%mode-events mode))
 
 (define (mode-capabilities mode)

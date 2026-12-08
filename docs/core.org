@@ -51,7 +51,11 @@ documentation map in the README says which file holds which section.
 - =command=: name, argument spec, docstring, interactive spec,
   implementation.  One registry powers =M-x=, completion, =describe-*= and
   generated docs.
-- =hook=: named, ordered, error-isolated handlers with a policy for aborting.
+- =hook=: a name that is an event, a documentation paragraph, handlers in the
+  order they were added, a per-second budget and a strict flag.  The registry is
+  the session's; an event's handlers run after the core applies it, a raising
+  handler is reported instead of aborting the event, and an over-budget hook is
+  reported and, in strict mode, disabled (M3-02).
 - =prompt=: synchronous or asynchronous sources, filter, actions,
   attributes, multi-selection, preview.
 - =find=: one buffer's page search -- the query, the match-case and
@@ -89,9 +93,9 @@ sketch:
 - One event loop over the host socket, the REPL socket and timers.
 - The core never blocks on an engine: each request returns an id and a
   promise; replies and engine events arrive as messages.
-- Hooks are dispatched from a queue so a slow hook cannot reorder engine
-  events.  A hook that exceeds its budget is reported and, in strict mode,
-  disabled.
+- Hooks are dispatched after the core applies an event, one event at a time, so
+  a slow hook cannot reorder engine events.  A hook that exceeds its per-second
+  budget is reported and, in strict mode, disabled.
 - Long operations (history import, session restore, a crawl) are chunked,
   cancellable, and run as a job when they would otherwise block the loop.
 

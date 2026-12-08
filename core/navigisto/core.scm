@@ -28,8 +28,8 @@
 ;; after the handshake and holds nothing else.  It also routes the command event a
 ;; key produced through the same registry the open-url path uses; the event loop of
 ;; Section 4.3 is M0-09 and later, so there is still no timer driving commands.  A
-;; keymap is pushed at startup and commands run; modes, hooks and the prompt remain
-;; M2 and M3, and the visit tree is the session's (M1-08) -- a command that renders
+;; keymap is pushed at startup, commands run, and an event's hooks are run after
+;; the core applies it; the visit tree is the session's (M1-08) -- a command that renders
 ;; chrome rows (`C-x h') leaves them in the session's echo, and this file writes
 ;; them to the transcript, the smallest chrome a headless core has.  The one thing
 ;; this file does own is the shape of a *failure*: the
@@ -100,7 +100,8 @@
                                        ;; scheme, so the program asks the session
                                        ;; for the snapshot instead of compiling
                                        ;; one here.
-                                       session-keymap-snapshot))
+                                       session-keymap-snapshot
+                                       session-dispatch-hooks!))
   #:use-module ((navigisto tab) #:select (tab-id tab-parent))
   #:use-module ((navigisto keys) #:select (key-schemes))
   #:use-module ((navigisto buffer)
@@ -418,7 +419,7 @@
 ;; An event about a known view but no buffer, or an event this version does not know,
 ;; is ignored rather than refused: the host may send something a newer milestone added,
 ;; and a core that died on an unknown event would be a browser an upgrade could brick.
-(define (apply-event! session event)
+(define (apply-event-body! session event)
   (let ((name (assoc-ref event "event"))
         (view (assoc-ref event "view"))
         (buffer (and (assoc-ref event "view")
@@ -656,6 +657,17 @@
          #f)]
       [else #f])))
 
+;; Apply one event and then run the hooks named for it.  The core's own work comes
+;; first, so a handler sees the state the event produced; the session's dispatch
+;; isolates every handler, so a hook can never abort the operation or change what
+;; this procedure answers.  The reports -- a failed handler, an over-budget hook --
+;; are left in the echo area, which the loop prints after the event and
+;; `settle-title!' prints after its late title.
+(define (apply-event! session event)
+  (let ((settled (apply-event-body! session event)))
+    (session-dispatch-hooks! session event)
+    settled))
+
 ;; Give the host the grammar it routes keys with.  The snapshot is the session's
 ;; composed keymap -- the scheme it chose (`emacs` unless =NAVIGISTO_KEYS= names
 ;; another) with any mode the focused buffer has enabled laid over it (M3-01) --
@@ -707,7 +719,12 @@ before printing.  A timeout is normal: a page without a title has none to report
   (catch 'ipc-error
          (lambda ()
            (let ((event (ipc-next-event connection #:timeout 100)))
-             (when event (apply-event! session event))))
+             (when event
+               (apply-event! session event)
+               ;; The title is applied after the loop's own print for the settle,
+               ;; so a hook that reported on it would otherwise write a row nobody
+               ;; draws before the demo quits.
+               (print-echo session))))
          (lambda (key error)
            (unless (eq? (ipc-error-kind error) 'timeout)
              (throw key error)))))

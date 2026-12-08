@@ -64,6 +64,7 @@
   #:use-module (navigisto prompt)
   #:use-module (navigisto find)
   #:use-module (navigisto mode)
+  #:use-module (navigisto hook)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -4723,7 +4724,97 @@
           #:name "the report is left in the echo area for the chrome to draw")
         (assert-equal #:expect "2 modes are enabled, and 1 key conflict is reported."
           #:got (car (session-echo session))
-          #:name "its first row is the count a person reads first")))))
+          #:name "its first row is the count a person reads first")))
+
+    ;; ====== Hooks (M3-02) ======
+    (test "M-3-02 the session dispatches an event to its hook and reports a failure"
+      (let* ((session (quiet-session))
+             (registry (session-hooks session))
+             (hook (define-hook registry 'view.load-changed
+                                "React when a page's load state changes."))
+             (seen '()))
+        (assert-true (hook-registry? registry)
+          #:name "a session starts with a hook registry of its own")
+        (assert-equal #:expect '()
+          #:got (hook-handlers hook)
+          #:name "and nobody has hooked the event yet")
+        (add-hook-handler! registry 'view.load-changed
+                           (lambda (session event)
+                             (set! seen (cons (assoc-ref event "state") seen))))
+        (add-hook-handler! registry 'view.load-changed
+                           (lambda (session event)
+                             (error "the hook broke\nthe event")))
+        (let ((reports
+               (session-dispatch-hooks!
+                session
+                '(("event" . "view.load-changed") ("state" . "finished")))))
+          (assert-equal #:expect '("finished")
+            #:got seen
+            #:name "the handler saw the event as the host sent it")
+          (assert-equal #:expect 1
+            #:got (length reports)
+            #:name "the raising handler became one report, not an exception")
+          (assert-matches #:pattern
+            (make-regexp "the hook view.load-changed handler 2 failed")
+            #:got (car reports)
+            #:name "the report names the hook and the handler's position")
+          (assert-equal #:expect
+            '("the hook view.load-changed handler 2 failed: the hook broke"
+              "the event")
+            #:got (session-echo session)
+            #:name "a multi-line report is split into one echo row per line"))
+        (assert-equal #:expect '()
+          #:got (session-dispatch-hooks! session
+                                         '(("event" . "view.unhooked")))
+          #:name "an event nobody hooked is silent")))
+
+    (test "M-3-02 an event may name its hook with a symbol, as Scheme sends it"
+      (let* ((session (quiet-session))
+             (registry (session-hooks session))
+             (seen '()))
+        (define-hook registry 'view.crashed "A renderer ended.")
+        (add-hook-handler! registry 'view.crashed
+                           (lambda (session event)
+                             (set! seen (assoc-ref event "reason"))))
+        (assert-equal #:expect '()
+          #:got (session-dispatch-hooks!
+                 session
+                 '(("event" . view.crashed) ("reason" . "crashed")))
+          #:name "a symbol event name dispatches the same hook")
+        (assert-equal #:expect "crashed"
+          #:got seen
+          #:name "and the handler saw the reason")))
+
+    (test "M-3-02 hooks are session-wide, so enable and disable do not own a handler"
+      (let* ((session (quiet-session))
+             (hooks (session-hooks session))
+             (modes (session-modes session))
+             (runs (vector 0))
+             (handler (lambda (session event)
+                        (vector-set! runs 0 (+ 1 (vector-ref runs 0)))))
+             (hook (define-hook hooks 'view.load-changed "A load changed.")))
+        (define-mode modes 'watcher "Watch loads.")
+        ;; The mode's file adds its handler once, when it loads; enable/disable
+        ;; only manage the mode on a buffer.
+        (add-hook-handler! hooks 'view.load-changed handler)
+        (enable-mode session 'watcher)
+        (session-dispatch-hooks! session '(("event" . "view.load-changed")))
+        (assert-equal #:expect 1
+          #:got (vector-ref runs 0)
+          #:name "the handler ran while the mode was enabled")
+        (disable-mode session 'watcher)
+        (assert-equal #:expect 1
+          #:got (length (hook-handlers hook))
+          #:name "disabling the mode on its buffer leaves the handler alone")
+        (session-dispatch-hooks! session '(("event" . "view.load-changed")))
+        (assert-equal #:expect 2
+          #:got (vector-ref runs 0)
+          #:name "the session-wide hook still hears the event")
+        (remove-hook-handler! hooks 'view.load-changed handler)
+        (session-dispatch-hooks! session '(("event" . "view.load-changed")))
+        (assert-equal #:expect 2
+          #:got (vector-ref runs 0)
+          #:name "only removing the handler, as unload will, stops it")))))
 
 (define (spec)
   (veritas-run session-suite))

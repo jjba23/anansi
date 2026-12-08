@@ -132,13 +132,22 @@
 ;;          `disable-mode' -- are procedures a mode file calls, not setters; the
 ;;          buffer's own list writer stays internal for the same reason every
 ;;          buffer setter does.
+;;   M3-02  hooks: the hook value a mode defines (`define-hook' and its readers),
+;;          the registry a session holds (`session-hooks'), the lookup two modes
+;;          share an event's hook with (`hook-registry-ref'), and the two writers
+;;          (`add-hook-handler!', `remove-hook-handler!').  A handler is a
+;;          procedure called `(session event)', ordered by addition,
+;;          error-isolated, and measured against a per-second budget that strict
+;;          mode turns into a disable.  `dispatch-hook!' itself stays internal:
+;;          events run hooks, and a user who could dispatch one could run another
+;;          mode's handlers behind its back.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  There are still no faces and no hooks -- each is a later task
-;; (M3-02, M3-08) and a surface that guessed at it would promise a shape before
-;; the task that owns it had chosen one -- but modes arrived with M3-01; the visit
-;; tree is here as of M1-08, the tab forest as of M1-09, and the prompt buffer as
-;; of M2-01, as values a mode may read and the commands it may run.
+;; purpose.  There are still no faces -- that is M3-08's, and a surface that
+;; guessed at it would promise a shape before the task that owns it had chosen
+;; one -- but modes arrived with M3-01, hooks with M3-02; the visit tree is here
+;; as of M1-08, the tab forest as of M1-09, and the prompt buffer as of M2-01, as
+;; values a mode may read and the commands it may run.
 ;; `call-interactively' on a fresh session still refuses by name instead of
 ;; pretending a question was asked, because connecting the prompt buffer to
 ;; interactive invocation is M2-03's, not this module's.
@@ -177,6 +186,7 @@
   #:use-module (navigisto prompt)
   #:use-module (navigisto find)
   #:use-module (navigisto mode)
+  #:use-module (navigisto hook)
   #:use-module (navigisto session)
   #:use-module (navigisto keys)
   #:export (navigisto-version)
@@ -382,6 +392,18 @@
                describe-modes
                buffer-modes
                session-modes
+               session-hooks
+               define-hook
+               hook-registry-ref
+               hook-record?
+               hook-name
+               hook-documentation
+               hook-budget-ms
+               hook-strict?
+               hook-enabled?
+               hook-handlers
+               add-hook-handler!
+               remove-hook-handler!
                session-keymap
                enable-mode
                disable-mode

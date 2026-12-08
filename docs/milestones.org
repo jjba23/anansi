@@ -472,6 +472,18 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    isolation, per-second budget, strict mode.  Done when a raising handler
    does not abort the operation, and an over-budget hook is reported (and
    disabled in strict mode).
+   Delivered: =core/navigisto/hook.scm= holds a hook as a value -- a name (the
+   event), a documentation paragraph, handlers in the order they were added, a
+   per-second budget and a strict flag -- in a registry the session owns.  A mode
+   defines its hook and adds its handlers when its file loads and removes them
+   when it unloads; enable/disable are per buffer and do not touch that registry.
+   Every event the core applies is dispatched after the core's own work, so a
+   handler sees the state the event produced; each handler runs isolated, so a
+   raising handler becomes a report and the operation continues.  The budget is a
+   stopwatch over a one-second window: an overrun is reported once for the
+   window, and strict mode disables the hook and skips its remaining handlers.
+   A disabled hook stays in the registry until a reload replaces it, and every
+   report is left in the echo area.
 3. *M3-03 Key schemes complete.*  =core/navigisto/keymap.scm= plus host
    routing: insert/normal/passthrough and the vi scheme.  Done when every row
    of the Section 5.4 table passes for both schemes and =C-h k= names the

@@ -123,6 +123,11 @@ No tag promises anything yet.
   Chromium's own find through the adapter, or a content script the host runs in
   the page for a regular expression or an engine without native find -- and a
   search nobody can do is a named =capability-missing= refusal (=M2-04=);
+- *hooks*: a mode defines a hook named for an event when its file loads and adds
+  handlers in the order it wants them; the core runs them after applying the
+  event, so a handler sees the state the event produced.  A raising handler is
+  reported and the event's own work stands, and each hook has a per-second
+  budget: over it, the hook is reported and, in strict mode, disabled (=M3-02=);
 - the *command registry*, the *key grammar* (three schemes -- emacs, cua and vi --
   each one compiled snapshot the host routes without asking the core), the
   *window/buffer records* and the
@@ -130,7 +135,9 @@ No tag promises anything yet.
 
 **What does not exist yet:** no mode ships yet -- M3-01 makes a mode a value and
 a buffer records the modes enabled on it, but the first real modes are M3-08 --
-and there is no bookmark tree or on-disk bookmark or history store; the prompt
+and there is no bookmark tree or on-disk bookmark or history store; a mode's
+declared events are still metadata a policy bundle will read (M3-06), so a mode
+that wants one today adds a hook handler itself; the prompt
 commands filter in the core and do not call the host ranker yet.  A find's count is printed where the core's text
 goes -- the echo area, which a windowless session shows and the window's chrome
 draws when M3-06's row message lands -- and a mode cannot yet offer a find of its
@@ -160,11 +167,15 @@ talking, and the milestone is where it gets its number.
   =NAVIGISTO_KEYS= until the settings file owns it.  The core compiles one map
   and the host routes every key against it, so a scheme never puts Scheme on the
   input path.
-- **Modes are values.**  A mode is a name, a docstring, an optional keymap, a
-  whole-number priority, declared events and capabilities, and enable/disable
-  callbacks.  A buffer records the modes enabled on it; enabling composes the
-  scheme with them, higher priority over lower, and =describe-mode= reports every
-  conflict instead of dropping a binding silently.
+- **Modes and hooks are values.**  A mode is a name, a docstring, an optional
+  keymap, a whole-number priority, declared events and capabilities, and
+  enable/disable callbacks.  A buffer records the modes enabled on it; enabling
+  composes the scheme with them, higher priority over lower, and =describe-mode=
+  reports every conflict instead of dropping a binding silently.  A hook is an
+  event's name, its handlers in the order they run, a per-second budget and a
+  strict flag; an event reaches them after the core applies it, a raising handler
+  is reported and cannot abort the event, and strict mode disables a hook that
+  goes over its budget.
 - **Capabilities, not guesses.**  Every engine and platform feature is reported
   as =yes=, =negotiated= or =no= *with a reason*, and the tests assert the
   absence, not just the presence.
@@ -199,7 +210,7 @@ talking, and the milestone is where it gets its number.
   (=M2=).
 - Link hints and =C-h m= mode help (=M2=), and a find a mode can extend.
 - Modes that ship: blocklist, dark, force-HTTPS, user CSS and zoom (=M3-08=),
-  with hooks for the events a mode declares (=M3-02).
+  with hooks for the events a mode declares.
 - Tabs as a *tree*: v0 has parent and child tabs, pinned roots, manual and
   automatic unloading with suspend/resume; groups as interior nodes, collapse
   and reopening, the per-workspace unload cap, and the four strip layouts are

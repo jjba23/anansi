@@ -398,6 +398,63 @@ mode file uses.  Closing a tab does not run its buffers' =disable= callbacks
 yet: the callback runs when a mode is turned off, and buffer teardown is still
 to come.
 
+* Hooks
+
+A hook is how a mode hears about an event without the core knowing the mode
+exists.  It is a value too: a name that is the event (a symbol such as
+=view.load-changed=), a docstring, handlers in the order they were added, a
+per-second budget in milliseconds, and a strict flag.  The session owns the
+registry, like the command and mode registries; a mode defines its hook and adds
+its handlers once, when its file loads, and removes them when the file is
+unloaded (M3-05).  Enable and disable are per buffer and never touch the
+session's hook registry.  A hook is session-wide: it hears every event, whichever
+buffer is focused, and filtering by the event's view is M3-06's job.
+
+#+begin_src scheme
+(define last-title #f)
+
+(define (note-title session event)
+  (set! last-title (assoc-ref event "title")))
+
+(define-hook (session-hooks session) 'view.title-changed
+  "Remember each title the engine reports."
+  #:budget-ms 20)
+
+(add-hook-handler! (session-hooks session) 'view.title-changed note-title)
+(remove-hook-handler! (session-hooks session) 'view.title-changed note-title)
+#+end_src
+
+=define-hook= files the hook under its name; its defaults are a 50 ms budget and
+non-strict mode.  =add-hook-handler!= and =remove-hook-handler!= are the writers,
+and both refuse an unknown hook, a value that is not a procedure, a handler
+already on the hook, or one that is not there.  Handlers run in the order they
+were added, and each is called as =(handler session event)= with the event as the
+host sent it.  Two modes that want one event share its hook: the file that loads
+first defines it, and the second looks it up with =hook-registry-ref= and adds
+its own handler rather than defining the name again.  They share the hook's
+budget and strict flag too: one slow handler can spend the budget for every mode
+on the hook, and a strict overrun disables it for all of them.
+
+Every event the core applies is dispatched after the core's own work, so the
+buffer is already updated when a handler runs.  A handler that raises is
+reported and the handlers after it still run: a hook cannot abort the operation
+that produced the event.  A hook also has a budget in milliseconds per
+one-second window.  The first time a window goes over, the overrun is reported;
+in strict mode the hook is disabled at that point and the handlers that had not
+run yet are skipped.  A failure report names the hook and the handler's position
+(its 1-based place in the order), so a shared hook says which handler broke.  The
+report a failure or an overrun leaves is one row per line in the echo area, the
+same place a command's message goes.  A disabled hook stays in the registry until
+a reload replaces it.  Until M3-05's unload, removing a handler is the explicit
+=remove-hook-handler!= call; nothing removes it automatically.  And because the
+hook is session-wide, a handler added at load keeps running even when its mode is
+disabled on every buffer; per-buffer gating and mapping an event's view to a
+buffer are M3-06's.
+
+A mode's declared =#:events= is still metadata: M3-06's policy bundle will read
+it to forward only what somebody listens to, and today a mode subscribes by
+adding its handler.
+
 * Finding text in a page
 
 | Key (emacs) | Key (cua) | Command | What it does |
