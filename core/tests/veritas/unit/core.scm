@@ -167,6 +167,17 @@
        (thunk))
      (lambda () (set-unless-false %keys-variable before)))))
 
+;; Call THUNK with NAVIGISTO_CONFIG set to PATH, and put the environment back.
+;; The file is the only place a setting comes from in the test that uses this.
+(define (with-config path thunk)
+  (let ((before (getenv "NAVIGISTO_CONFIG")))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (setenv "NAVIGISTO_CONFIG" path)
+       (thunk))
+     (lambda () (set-unless-false "NAVIGISTO_CONFIG" before)))))
+
 ;; Run the keyboard fixture once with the key scheme SCHEME, and record the
 ;; snapshot the core pushed in `%keymap'.  It is a helper and not a nested
 ;; definition because a `test' body is one expression: veritas wraps what it is
@@ -186,6 +197,26 @@
                                   (with-keys scheme
                                              (lambda ()
                                                (with-window run-main)))))))))))
+
+;; Run the keyboard fixture with a configuration file, and with the environment
+;; naming a *different* scheme: the file's explicit row must win.
+(define (run-with-config-file path)
+  (set! %keymap #f)
+  (call-with-host host-with-a-keyboard
+                  (lambda (socket)
+                    (run-on socket
+                            (with-environment
+                             socket
+                             %token
+                             (lambda ()
+                               (with-open-url
+                                (lambda ()
+                                  (with-config
+                                   path
+                                   (lambda ()
+                                     (with-keys "cua"
+                                                (lambda ()
+                                                  (with-window run-main)))))))))))))
 
 (define (with-window thunk)
   (let ((before (getenv %window-variable)))
@@ -249,6 +280,24 @@
             (getpid)
             nanoseconds
             %sockets)))
+
+;; How many configuration files this process has asked for, for the same reason
+;; the socket counter exists: two tests must not share a path.
+(define %config-files
+  0)
+
+;; Run THUNK with a real configuration file holding TEXT, and remove it after.
+(define (call-with-config-file text thunk)
+  (set! %config-files (+ %config-files 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (path (format #f "~a/navigisto-core-config-~a-~a-~a.scm"
+                       (temporary-directory) (getpid) nanoseconds %config-files)))
+    (call-with-output-file path (lambda (port) (display text port)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk path))
+     (lambda () (when (file-exists? path) (delete-file path))))))
 
 ;; Bind a listening Unix domain socket at PATH, removing a stale file first: a
 ;; path left behind by a run that was killed would make `bind' fail with an
@@ -1438,6 +1487,24 @@
           #:got (and cua-bindings (assoc-ref cua-bindings "C-x C-f"))
           #:name "which has no emacs prefix either")))
 
+    (test "a configuration file chooses the key scheme the session compiles"
+      ;; The environment in this run says cua; the file says vi.  A file row is
+      ;; explicit and must win, and the snapshot is the proof that it reached the
+      ;; session rather than only the reader.
+      (call-with-config-file
+       "(navigisto! 'key-scheme 'vi)\n"
+       (lambda (config)
+         (let* ((run (run-with-config-file config))
+                (bindings (and %keymap (assoc-ref %keymap "bindings"))))
+           (assert-equal #:expect 0
+             #:got (assoc-ref run "code")
+             #:name "the configured session runs to its clean end")
+           (assert-equal #:expect "tab-next"
+             #:got (and bindings (assoc-ref bindings "j"))
+             #:name "the file's vi map reached the snapshot the host routes")
+           (assert-equal #:expect #f
+             #:got (and bindings (assoc-ref bindings "C-x C-f"))
+             #:name "the environment's cua map did not override the file")))))
     (test "an unknown key scheme stops the core before it connects"
       (let* ((run (with-environment
                    (fresh-socket-path)

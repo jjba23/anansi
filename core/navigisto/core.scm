@@ -136,12 +136,12 @@
 
 ;; The variable that sets the tab idle policy when the settings file is silent.
 ;;
-;; It is whole seconds, or `off' to keep every tab live.  Unset keeps the session
-;; default (`make-session`'s 1800), because a browser that unloaded tabs without
+;; It is whole seconds, or `off' to keep every tab live.  Unset keeps the key
+;; table's 1800-second default, because a browser that unloaded tabs without
 ;; being asked would be a policy its user never chose.  The core parses it before
-;; connecting, so a typo is one sentence and no host is bothered.  M3-04 gives
-;; `config.scm' the setting; this variable remains the override for a run that
-;; has no file, which is what the demo and the tests use.
+;; connecting, so a typo is one sentence and no host is bothered.  This variable
+;; remains the override for a run whose file is silent, which is what the demo
+;; and the tests use.
 (define %idle-variable
   "NAVIGISTO_TAB_UNLOAD_IDLE")
 

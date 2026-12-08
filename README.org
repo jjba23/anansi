@@ -383,7 +383,8 @@ file before it connects; a row the file does not name keeps the table's default.
 
 The default path is =$XDG_CONFIG_HOME/navigisto/config.scm=, or
 =$HOME/.config/navigisto/config.scm= when =XDG_CONFIG_HOME= is unset.  Pass
-=--config FILE= (or set =NAVIGISTO_CONFIG=) to read another file.
+=--config FILE= (or set =NAVIGISTO_CONFIG=) to read another file; set
+=NAVIGISTO_CONFIG_DIR= to move the directory the default lives in.
 
 #+begin_src scheme
 (navigisto! 'key-scheme 'cua)

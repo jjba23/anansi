@@ -126,6 +126,7 @@
                 #:select (make-hook-registry dispatch-hook!))
   #:use-module ((navigisto keys)
                 #:select (key-scheme key-schemes keymap-snapshot describe-key))
+  #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -438,16 +439,19 @@
 (define (session-default-idle-seconds)
   "Return the tab idle interval a session uses when its caller names none.
 
-The answer is 1800 seconds (half an hour), a whole number so that `make-session'
-can validate it like any other interval.  It is a procedure rather than a second
-constant so that the command line and the session cannot drift apart: both ask
-this one place."
-  1800)
+The answer is the key table's `tab-unload-idle' default, a whole number so that
+`make-session' can validate it like any other interval.  It is a procedure rather
+than a second constant so that the command line and the session cannot drift
+apart: both ask this one place."
+  (key-spec-default (key-spec-ref 'tab-unload-idle)))
 
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
-                       (engine %engine) (open-new-tab-policy 'child)
+                       (engine %engine)
+                       (open-new-tab-policy
+                        (key-spec-default (key-spec-ref 'open-new-tab-policy)))
                        (idle-seconds (session-default-idle-seconds))
-                       (key-scheme 'emacs))
+                       (key-scheme
+                        (key-spec-default (key-spec-ref 'key-scheme))))
   "Return a session, with the commands of the core registered in it.
 
 @var{request} is the procedure the session asks the host through: it is called

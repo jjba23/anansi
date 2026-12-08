@@ -35,7 +35,6 @@
             config-value
             config-resolved
             config-ok?
-            config-finding?
             config-finding-kind
             config-finding-message
             config-finding-file
