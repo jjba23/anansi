@@ -184,9 +184,9 @@
 ;; definition because a `test' body is one expression: veritas wraps what it is
 ;; given, and a `define' in the middle of it is a syntax error rather than a scoping
 ;; decision.
-(define (run-with-a-key-scheme scheme)
+(define* (run-with-keyboard body #:key (host host-with-a-keyboard))
   (set! %keymap #f)
-  (call-with-host host-with-a-keyboard
+  (call-with-host host
                   (lambda (path)
                     (run-on path
                             (with-environment
@@ -194,30 +194,23 @@
                              %token
                              (lambda ()
                                (with-open-url
-                                (lambda ()
-                                  (with-keys scheme
-                                             (lambda ()
-                                               (with-window run-main)))))))))))
+                                (lambda () (body)))))))))
+
+;; Run the keyboard fixture once with the key scheme SCHEME, and record the
+;; snapshot the core pushed in `%keymap'.
+(define (run-with-a-key-scheme scheme)
+  (run-with-keyboard
+   (lambda () (with-keys scheme (lambda () (with-window run-main))))))
 
 ;; Run the keyboard fixture with a configuration file, and with the environment
 ;; naming a *different* scheme: the file's explicit row must win.
 (define* (run-with-config-file path #:key (host host-with-a-keyboard))
-  (set! %keymap #f)
-  (call-with-host host
-                  (lambda (socket)
-                    (run-on socket
-                            (with-environment
-                             socket
-                             %token
-                             (lambda ()
-                               (with-open-url
-                                (lambda ()
-                                  (with-config
-                                   path
-                                   (lambda ()
-                                     (with-keys "cua"
-                                                (lambda ()
-                                                  (with-window run-main)))))))))))))
+  (run-with-keyboard
+   (lambda ()
+     (with-config path
+                  (lambda ()
+                    (with-keys "cua" (lambda () (with-window run-main))))))
+   #:host host))
 
 (define (with-window thunk)
   (let ((before (getenv %window-variable)))

@@ -269,8 +269,17 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
 /// path, or one named by `NAVIGISTO_CONFIG`, is different: the caller can say it
 /// does not exist, and `--check-config` lets the core report it.
 fn resolved_config(explicit: Option<PathBuf>) -> Option<PathBuf> {
+    resolved_config_with(explicit, environment)
+}
+
+/// The precedence rule, with the environment lookup as a parameter so a test can
+/// prove it without mutating the process.
+fn resolved_config_with(
+    explicit: Option<PathBuf>,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
     explicit
-        .or_else(|| environment(CONFIG_VARIABLE).map(PathBuf::from))
+        .or_else(|| lookup(CONFIG_VARIABLE).map(PathBuf::from))
         .or_else(|| config_cli::default_path().filter(|path| path.is_file()))
 }
 
@@ -447,8 +456,8 @@ impl Plan {
             })
     }
 
-    /// Start the core.
-    fn spawn_core(&self) -> Result<Child, LauncherError> {
+    /// The command that starts the core, before it is spawned.
+    fn core_command(&self) -> Command {
         let mut command = self.child(&self.guile);
         command
             .arg("-L")
@@ -460,14 +469,21 @@ impl Plan {
         if let Some(config) = &self.config {
             command.env(CONFIG_VARIABLE, config);
         }
-        command.spawn().map_err(|error| LauncherError::Io {
-            doing: format!(
-                "start the core with {} -L {}",
-                PathBuf::from(&self.guile).display(),
-                self.core_dir.display()
-            ),
-            error,
-        })
+        command
+    }
+
+    /// Start the core.
+    fn spawn_core(&self) -> Result<Child, LauncherError> {
+        self.core_command()
+            .spawn()
+            .map_err(|error| LauncherError::Io {
+                doing: format!(
+                    "start the core with {} -L {}",
+                    PathBuf::from(&self.guile).display(),
+                    self.core_dir.display()
+                ),
+                error,
+            })
     }
 
     /// Wait, bounded, until the host has bound its socket.
@@ -857,5 +873,55 @@ mod tests {
         let plan = Plan::from_env(Some(config.clone())).expect("the plan should be built");
         assert_eq!(plan.config, Some(config));
         assert!(plan.config.as_deref().is_some_and(Path::is_absolute));
+    }
+
+    #[test]
+    fn the_core_command_carries_the_config_file_to_the_child() {
+        let runtime_dir = RuntimeDir {
+            path: std::env::temp_dir().join(format!(
+                "navigisto-launcher-config-command-{}",
+                std::process::id()
+            )),
+            owned: false,
+        };
+        let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
+            .expect("the endpoint should be built");
+        let config = PathBuf::from("/tmp/navigisto-command-config.scm");
+        let plan = Plan {
+            endpoint,
+            runtime_dir,
+            host: PathBuf::from("navigisto-host"),
+            guile: OsString::from("guile"),
+            core_dir: PathBuf::from("core"),
+            config: Some(config.clone()),
+        };
+        let command = plan.core_command();
+        let carried = command
+            .as_std()
+            .get_envs()
+            .find(|(name, _)| *name == std::ffi::OsStr::new(CONFIG_VARIABLE))
+            .and_then(|(_, value)| value)
+            .map(PathBuf::from);
+        assert_eq!(
+            carried,
+            Some(config),
+            "the core must receive the file the plan resolved"
+        );
+    }
+
+    #[test]
+    fn an_explicit_config_path_wins_over_the_environment() {
+        let from_environment = table(&[(CONFIG_VARIABLE, "/tmp/from-environment.scm")]);
+        let explicit = PathBuf::from("/tmp/from-flag.scm");
+        assert_eq!(
+            resolved_config_with(Some(explicit.clone()), &from_environment),
+            Some(explicit),
+            "--config is the most specific thing a user can say"
+        );
+        assert_eq!(
+            resolved_config_with(None, &from_environment),
+            Some(PathBuf::from("/tmp/from-environment.scm")),
+            "without the flag, the environment names the file"
+        );
     }
 }

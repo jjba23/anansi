@@ -662,7 +662,7 @@ key table's default.
 
 The default path is =$XDG_CONFIG_HOME/navigisto/config.scm=, or
 =$HOME/.config/navigisto/config.scm= when =XDG_CONFIG_HOME= is unset.  Give
-=--config FILE= (or set =NAVISTO_CONFIG=) to read another file; set
+=--config FILE= (or set =NAVIGISTO_CONFIG=) to read another file; set
 =NAVIGISTO_CONFIG_DIR= to move the directory the default lives in.  The file is
 plain Scheme: it gets =navigisto!= and =navigisto-include= on top of the
 language, but no browser or session bindings, so it is configuration, not
