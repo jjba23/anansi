@@ -168,7 +168,8 @@
      (lambda () (set-unless-false %keys-variable before)))))
 
 ;; Call THUNK with NAVIGISTO_CONFIG set to PATH, and put the environment back.
-;; The file is the only place a setting comes from in the test that uses this.
+;; A test may also set an environment value, so that the file's precedence over
+;; it is the thing being proved rather than assumed.
 (define (with-config path thunk)
   (let ((before (getenv "NAVIGISTO_CONFIG")))
     (dynamic-wind*
@@ -200,9 +201,9 @@
 
 ;; Run the keyboard fixture with a configuration file, and with the environment
 ;; naming a *different* scheme: the file's explicit row must win.
-(define (run-with-config-file path)
+(define* (run-with-config-file path #:key (host host-with-a-keyboard))
   (set! %keymap #f)
-  (call-with-host host-with-a-keyboard
+  (call-with-host host
                   (lambda (socket)
                     (run-on socket
                             (with-environment
@@ -1505,6 +1506,49 @@
            (assert-equal #:expect #f
              #:got (and bindings (assoc-ref bindings "C-x C-f"))
              #:name "the environment's cua map did not override the file")))))
+    (test "a normal start reports a configuration finding and keeps going"
+      (call-with-config-file
+       "(navigisto! 'nope 1)\n"
+       (lambda (config)
+         (let* ((run (run-with-config-file config))
+                (err (assoc-ref run "stderr")))
+           (assert-equal #:expect 0
+             #:got (assoc-ref run "code")
+             #:name "an unknown row does not stop a normal session")
+           (assert-true (and (string-contains err "unknown setting nope") #t)
+             #:name "the finding is reported to stderr")
+           (assert-true (and (string-contains err "nope") #t)
+             #:name "the report names the row the file misspelled")))))
+    (test "a configuration file's idle interval reaches the core's clock"
+      (call-with-config-file
+       "(navigisto! 'tab-unload-idle 0)\n"
+       (lambda (config)
+         (let* ((run (run-with-config-file config #:host host-with-idle-tabs))
+                (out (assoc-ref run "stdout")))
+           (assert-equal #:expect 0
+             #:got (assoc-ref run "code")
+             #:name "a configured zero interval still ends through the host")
+           (assert-equal #:expect "v1"
+             #:got %idle-suspend-seen
+             #:name "the file's interval made the core suspend the hidden tab")
+           (assert-true (and (string-contains out "tab 2 parent 1") #t)
+             #:name "the configured run still opened the page's second tab")
+           (assert-equal #:expect ""
+             #:got (assoc-ref run "stderr")
+             #:name "the configured idle policy is not a failure")))))
+    (test "a configuration file's new-tab policy reaches the session"
+      (call-with-config-file
+       "(navigisto! 'open-new-tab-policy 'sibling)\n"
+       (lambda (config)
+         (let* ((run (run-with-config-file config #:host host-with-a-popup))
+                (out (assoc-ref run "stdout")))
+           (assert-equal #:expect 0
+             #:got (assoc-ref run "code")
+             #:name "the configured policy still ends cleanly")
+           (assert-true (and (string-contains out "tab 2 parent #f") #t)
+             #:name "sibling put the requested tab beside the root, not under it")
+           (assert-true (and (string-contains out "Popup Page") #t)
+             #:name "the requested tab's page still became the active page")))))
     (test "an unknown key scheme stops the core before it connects"
       (let* ((run (with-environment
                    (fresh-socket-path)

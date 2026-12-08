@@ -157,8 +157,8 @@
 ;; a *keymap*, not a mode: it is compiled once and pushed to the host as one
 ;; snapshot, and nothing about routing a key comes back to the core (invariant
 ;; 2).  The core parses the name before connecting, so a typo is one sentence and
-;; no host is bothered.  M3-04 gives `config.scm' the setting; the variable stays
-;; for a run without a file.
+;; no host is bothered.  A settings file overrides this variable; it stays for a
+;; run without one.
 (define %keys-variable
   "NAVIGISTO_KEYS")
 
@@ -352,8 +352,11 @@
 ;; schema does not define.
 (define* (connection-session connection window?
                              #:key (idle-seconds %default-idle-seconds)
-                             (key-scheme 'emacs)
-                             (open-new-tab-policy 'child))
+                             (key-scheme
+                              (key-spec-default (key-spec-ref 'key-scheme)))
+                             (open-new-tab-policy
+                              (key-spec-default
+                               (key-spec-ref 'open-new-tab-policy))))
   (make-session
    #:request (lambda (method params) (ipc-request connection method params))
    ;; The strip and the prompt are chrome, and a session with no window has

@@ -779,6 +779,7 @@ mod tests {
     //! starts the real launcher and stops it with a real signal.
 
     use super::*;
+    use std::path::Path;
 
     /// A lookup that answers from a fixed table, so no test mutates the
     /// environment.
@@ -845,5 +846,16 @@ mod tests {
         // extension is the platform's, and asking for it is the point.
         let name = format!("{HOST_PROGRAM}{}", std::env::consts::EXE_SUFFIX);
         assert!(name.starts_with("navigisto-host"));
+    }
+
+    #[test]
+    fn a_config_file_named_for_the_run_is_kept_in_the_plan() {
+        // The flag's decoder and the core are tested end to end; this is the seam
+        // between them.  A plan that dropped the path would start a core on the
+        // defaults while every diagnostic still read the file correctly.
+        let config = PathBuf::from("/tmp/navigisto-plan-config.scm");
+        let plan = Plan::from_env(Some(config.clone())).expect("the plan should be built");
+        assert_eq!(plan.config, Some(config));
+        assert!(plan.config.as_deref().is_some_and(Path::is_absolute));
     }
 }

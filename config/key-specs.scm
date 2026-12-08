@@ -60,13 +60,26 @@ states them."
     (unless (and (list? choices) (pair? choices) (every symbol? choices))
       (error "a closed-set key-spec needs a non-empty list of symbols, not ~s"
              choices)))
+  (when (eq? type 'closed-set)
+    (unless (memq default choices)
+      (error "a closed-set key-spec's default is one of its choices, not ~s"
+             default)))
   (when (eq? type 'integer)
     (unless (integer? default)
       (error "an integer key-spec's default is an integer, not ~s" default))
     (when (and minimum (not (integer? minimum)))
       (error "a key-spec's minimum is an integer or #f, not ~s" minimum))
     (when (and maximum (not (integer? maximum)))
-      (error "a key-spec's maximum is an integer or #f, not ~s" maximum)))
+      (error "a key-spec's maximum is an integer or #f, not ~s" maximum))
+    (when (and minimum (> minimum default))
+      (error "an integer key-spec's default is at least its minimum, not ~s"
+             default))
+    (when (and maximum (< maximum default))
+      (error "an integer key-spec's default is at most its maximum, not ~s"
+             default))
+    (when (and minimum maximum (> minimum maximum))
+      (error "a key-spec's minimum is at most its maximum, not ~s..~s"
+             minimum maximum)))
   (when (eq? type 'duration)
     (unless (or (eq? default 'off)
               (and (integer? default) (>= default 0)))
