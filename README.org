@@ -4,6 +4,10 @@
 #+options: toc:2 num:nil
 #+startup: overview
 
+#+attr_html: :width 200
+#+attr_org: :width 200
+[[file:resources/anansi-small.jpeg]]
+
 [[https://img.shields.io/badge/version-0.5.0-blue.svg][version]]
 [[https://img.shields.io/badge/license-MIT-green.svg][license]]
 [[https://img.shields.io/badge/Guile-3-ffcc00.svg][Guile 3]]
