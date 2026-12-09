@@ -43,10 +43,10 @@ jobs:
       # project, and a project it could not name is a clone it did not have.
       project: anansi
       branch-name: trunk
-      # The bridge hands the daemon no GitHub token, so a private repository
-      # names the SSH remote its daemon can read; the default HTTPS clone has
-      # no credentials to offer.
-      clone-url: git@github.com:jjba23/anansi.git
+      # The repository is public, so an HTTPS clone needs no credentials and
+      # does not depend on the daemon's known_hosts; the bridge still hands the
+      # daemon no GitHub token.
+      clone-url: https://github.com/jjba23/anansi.git
       tasks: maak-ci
       poll-limit: "450"
     secrets: inherit
@@ -58,9 +58,9 @@ jobs:
     with:
       project: anansi
       branch-name: trunk
-      # The bridge hands the daemon no GitHub token, so the private repository
-      # names the SSH remote its daemon can read.
-      clone-url: git@github.com:jjba23/anansi.git
+      # The repository is public, so the HTTPS clone needs no credentials; the
+      # bridge hands the daemon no GitHub token either way.
+      clone-url: https://github.com/jjba23/anansi.git
       # The daemon this runs on must name a CEF distribution, or keep the pinned
       # one in the standard cache, and must have a display or `xvfb-run';
       # otherwise the task fails with the named sentence, so this job cannot pass
