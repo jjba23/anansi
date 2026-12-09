@@ -230,7 +230,7 @@ talking, and the milestone is where it gets its number.
 | Linux (tier 1) | the 1.0 platform | Wayland, or X11 with a performance caveat |
 | Rust 1.92+, edition 2024 | the host, the adapter, the tests | =rustup= or the Guix manifest |
 | Guile 3 with =guile-json= | the core | the gate picks an interpreter that can =(use-modules (json))= |
-| A CEF distribution | only for the real engine | fetched and checksum-verified by the =cef= crates; see below |
+| A CEF distribution | only for the real engine | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below |
 | ~3.5 GB of disk | the pinned CEF runtime | not needed for =maak demo= or =maak ci= |
 
 macOS and Windows are [[file:docs/architecture.org][planned ports]] (M10, M11); WebKit (M9) and Servo (M12)
@@ -267,17 +267,32 @@ assuming the first =guile= on =PATH= is the right one, and says so if none can.
 ** Getting a CEF distribution (real Chromium only)
 
 =maak demo= and =maak ci= need no browser at all.  To drive Chromium you need a
-pinned CEF build, which the =cef= crates fetch and verify themselves under the
-cache root you name:
+pinned CEF build, and one task fetches it — no browser, no display, no core:
 
 #+begin_src shell
-export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef   # any directory you own
+maak cef-fetch
 #+end_src
 
-The first build downloads the pinned distribution (~340 MB compressed), verifies
-its digest, and copies the runtime files beside the binaries.  Where that
-guarantee comes from, why it is not vendored, and what the sandbox needs are all
-in [[file:docs/adr/041-cef-distribution.md][ADR-041]].
+It fills the standard cache, =~/.cache/navigisto/cef=.  The fetch itself is the
+=cef= crates' own build script: it reads =CEF_PATH=, asks the CEF index for the
+version =Cargo.lock= pins, downloads the archive (~340 MB compressed), verifies
+its SHA-1, unpacks it (~1.6 GB, unstripped) and writes the =archive.json= every
+later build checks.  It also copies the runtime files beside the binaries, so a
+first fetch costs about 3.5 GB of disk; a second run over a complete cache
+downloads nothing and needs no network.
+
+The CEF tasks look for the distribution in =NAVIGISTO_CEF=, then =CEF_PATH=, then
+that standard cache, so after a fetch nothing has to be exported.  To keep it
+somewhere else, name the directory — the same task fills it:
+
+#+begin_src shell
+export NAVIGISTO_CEF=$HOME/cef      # any directory you own
+maak cef-fetch
+#+end_src
+
+Where that guarantee comes from, why it is not vendored, and what the sandbox
+needs are all in [[file:docs/adr/041-cef-distribution.md][ADR-041]].  =maak
+cef-stop= is the cheapest proof that what landed runs.
 
 * Quick start
 
@@ -315,14 +330,16 @@ does not yet tell the core which one it chose.)
 ** 2. The real engine, on a real page (=maak cef=)
 
 #+begin_src shell
-export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak cef-fetch                           # once: no browser, no display
 maak cef
 #+end_src
 
 Two runs in one: the adapter's own probe (load, title, URL, evaluate, a frame,
 pointer/key/text/IME into a real field, a generated video reaching =readyState=
 4, and a load held open by a local server that must report its end), then the
-whole pipeline with Chromium and a =data:= URL.
+whole pipeline with Chromium and a =data:= URL.  =maak cef-fetch= is the fetch on
+its own, and it is optional: naming =NAVIGISTO_CEF= is enough, because the first
+build fetches into it.
 
 For the stop proof alone, and for a named skip when there is no distribution:
 
@@ -332,12 +349,12 @@ maak cef-stop
 
 =maak cef-stop= is skip-safe because its entry point uses only =std= and checks
 =NAVIGISTO_CEF= before CEF's libraries are loaded.  =maak cef= itself also prints
-that named skip when the variable is unset; =cef-stop= is the stop-only run.
+that named skip when there is no distribution to drive — no named root and no
+standard cache; =cef-stop= is the stop-only run.
 
 ** 3. Visit a page (=maak browse=)
 
 #+begin_src shell
-export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
 maak browse                              # Hacker News
 NAVIGISTO_URL=https://example.org maak browse
 #+end_src
@@ -358,7 +375,6 @@ walking.
 ** 4. The window (=maak window=)
 
 #+begin_src shell
-export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
 maak window                              # Hacker News, in a window
 NAVIGISTO_URL=https://example.org maak window
 #+end_src
@@ -422,7 +438,7 @@ unless you override it:
 |----------+---------+---------|
 | =NAVIGISTO_ENGINE= | which engine the host drives | =chromium= (=mock= for the double) |
 | =NAVIGISTO_OPEN_URL= | the page the core opens at start | unset: no page |
-| =NAVIGISTO_CEF= | cache root the CEF bindings fetch into | unset: no Chromium |
+| =NAVIGISTO_CEF= | cache root the CEF bindings find the distribution in | unset: =~/.cache/navigisto/cef=, else no Chromium |
 | =NAVIGISTO_CACHE_DIR= | where the browser profile lives | a directory under the temp dir |
 | =NAVIGISTO_GUILE= | interpreter that runs the core | =guile= |
 | =NAVIGISTO_CORE_DIR= | the core's load path | =core= |

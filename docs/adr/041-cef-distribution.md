@@ -209,3 +209,40 @@ described above.  The adapter's own failures found while adding the driver (a
 failed load ending in a misleading `finished`, a page's exception read as a
 timeout, a subframe's error read as the page's) are fixed in the adapter, not in
 this decision.
+
+## Update 2026-12-09: the standard cache is a root, and `maak cef-fetch` fills it
+
+The decision above splits releases from a source checkout: a release gets CEF from
+a checksum-pinned source, and a checkout builds the adapter when `NAVIGISTO_CEF`
+names a distribution.  In practice that second half was uneven: the tasks resolved
+the root in four slightly different ways, and only `conformance-chromium` and
+`bench-memory` accepted the standard cache (`~/.cache/navigisto/cef`) that the
+manual, the CI notes and this record all name as the place a distribution is kept.
+`maak cef`, `maak cef-stop`, `maak browse` and `maak window` insisted on
+`NAVIGISTO_CEF`, so a machine with a perfectly good cache printed the named skip.
+
+Two changes, both in `maak.scm`:
+
+- **One answer to "where is the distribution".**  `cef-root` returns
+  `NAVIGISTO_CEF`, else `CEF_PATH`, else the standard cache *when it exists*, and
+  every CEF task asks it.  A *named* root is still honoured when it does not exist
+  yet, because naming an empty directory is how a fetch lands there; the standard
+  cache is only accepted when it is really present, so an unset variable never
+  turns a task into a surprise 340 MB download.  The two variables are not
+  redundant: `NAVIGISTO_CEF` is the tree's name for the root and travels to the
+  probes that check it, while `CEF_PATH` is the one `cef-dll-sys` reads, which is
+  what decides where a fetch goes.
+- **`maak cef-fetch`.**  The download was reachable only as a side effect of a
+  build, so a first checkout had to start a browser to find out whether the
+  distribution could be fetched at all.  The new task resolves the same root,
+  creates it when neither variable names one, runs the smallest build that reaches
+  the build script (`--features cef-runtime --lib -p
+  navigisto-engine-chromium-cef`), and fails with a sentence when the build comes
+  back without a `libcef.so` under the root.  It needs no display and no core; on
+  a complete cache it downloads nothing.
+
+What this does not change: `maak ci` still needs neither a browser nor network,
+the sandbox is still never disabled, and nothing is vendored.  What it does mean is
+that the "standard cache" this record and the manual already pointed at is now the
+thing the code does, and that fetching it is a task with a name instead of a
+side effect.

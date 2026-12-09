@@ -16,6 +16,7 @@
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
+;;   maak cef-fetch fetch the pinned CEF distribution into the cache root, no browser
 ;;   maak cef-stop  the stop-only probe, or a named skip when CEF is absent
 ;;   maak conformance  the engine conformance suite with no engine at all
 ;;   maak conformance-chromium  the same suite against real Chromium, or a named reason
@@ -50,8 +51,9 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench bench-memory browse build cef cef-stop ci conformance
-           conformance-chromium demo docs fmt fmt-check lint unit window)
+  #:export (bakeoff bench bench-memory browse build cef cef-fetch cef-stop ci
+           conformance conformance-chromium demo docs fmt fmt-check lint unit
+           window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -315,6 +317,58 @@ disappeared is worse than one that is red."
           (system* "sh" "-c"
                    (string-append "command -v " program " >/dev/null 2>&1")))))
 
+(define (named-env name)
+  "Return the value of environment variable NAME, or #f when it is unset or empty.
+
+An exported-but-empty variable is not a name for anything: a shell that says
+@code{NAVIGISTO_CEF=} has not named a directory, and treating @code{\"\"} as a root
+would turn it into the current directory."
+  (let ((value (getenv name)))
+    (and value (not (string=? value "")) value)))
+
+(define (named-cef-root)
+  "The cache root the environment names, or #f.
+
+Two variables name it, and they are not redundant: @env{NAVIGISTO_CEF} is the
+tree's name for the root, and it is what every CEF task hands to the binaries it
+starts (the probes are what decide a skip, so they read it); @env{CEF_PATH} is the
+name @code{cef-dll-sys}'s build script reads, which is why it is the one that
+decides where a *fetch* lands.  The first wins, so a developer's own name beats
+the one a wrapper exported."
+  (or (named-env "NAVIGISTO_CEF") (named-env "CEF_PATH")))
+
+(define (cef-root)
+  "The cache root the pinned CEF distribution lives -- or is fetched -- under, or #f.
+
+@code{named-cef-root} first, then the standard cache @code{standard-cef-root} --
+the directory @code{cef-fetch} fills and the one a CI cache is expected to be --
+taken only when it is really there, so a machine that never fetched a distribution
+gets the named skip instead of a surprise 340 MB download.
+
+A *named* root is used whether or not it exists yet.  Naming an empty directory is
+how a distribution is fetched into it (ADR-041), so refusing a root for not
+existing would make every first run on a new path fail for the one reason the run
+meant to fix."
+  (or (named-cef-root)
+      (let ((standard (standard-cef-root)))
+        (and (file-exists? standard) standard))))
+
+(define (cef-distribution? root)
+  "Return #t when ROOT holds an unpacked CEF distribution.
+
+The bindings' build script unpacks the archive into
+@code{ROOT/<version>/<os>_<arch>}, and nothing in this file knows the version or
+the platform directory name it chose -- spelling them out here would be a second
+copy of a pin that lives in @code{Cargo.lock}, and it would rot at the next bump.
+So the answer is looked for instead: @code{libcef.so} three levels down is what a
+distribution is.  The path travels to the shell as an argument rather than inside
+the script, so a root with a space in it is not a quoting bug."
+  (and (file-exists? root)
+       (zero? (status:exit-val
+               (system* "sh" "-c"
+                        "find \"$1\" -maxdepth 3 -name libcef.so -print -quit | grep -q ."
+                        "sh" root)))))
+
 (define (conformance-display)
   "The wrapper that gives a windowless browser a display, when this machine has none.
 
@@ -356,18 +410,17 @@ names its skip when run directly without a distribution, but this task fails fir
 when no distribution is named.
 
 @env{NAVIGISTO_CEF} names the distribution, as it does for every CEF task; on a
-machine that keeps the pin in the standard cache the variable may be left unset.
-Without either, the task fails with a sentence naming what is missing instead of
-skipping: this is the task a CI job runs to prove the engine, and a green job that
-never started a browser would prove nothing.  @code{maak conformance} is the half that needs no browser at
-all, and a direct run of the test binary still prints its named skip (README.org,
-Section 9)."
-  (let* ((standard (standard-cef-root))
-         (root (or (getenv "NAVIGISTO_CEF")
-                   (and (file-exists? standard) standard))))
+machine that keeps the pin in the standard cache the variable may be left unset,
+because @code{cef-root} falls back to it (a cache @code{cef-fetch} can fill).
+Without a named root and without a cache, the task fails with a sentence naming
+what is missing instead of skipping: this is the task a CI job runs to prove the
+engine, and a green job that never started a browser would prove nothing.
+@code{maak conformance} is the half that needs no browser at all, and a direct run
+of the test binary still prints its named skip (README.org, Section 9)."
+  (let ((root (cef-root)))
     (if (not root)
         (task-error "no pinned CEF distribution is named, so the Chromium conformance suite cannot run"
-                    #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their distribution in (ADR-041), or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
+                    #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
         (begin
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
@@ -444,11 +497,11 @@ through its command registry, the host drives Chromium windowless on the thread
 CEF owns (ADR-042), and the core prints the mode line from the @code{view.*}
 events the real page reported.  It opens no window -- @code{maak window} is the
 same page in one -- so this is the engine and the pipeline seen from outside it."
-  (let* ((root (or (getenv "NAVIGISTO_CEF") (getenv "CEF_PATH")))
+  (let* ((root (cef-root))
          (url (or (getenv "NAVIGISTO_URL") %browse-url)))
     (unless root
       (task-error "no CEF distribution is named, so there is no Chromium to visit a page in"
-                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041)."))
+                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch` to fill the standard cache."))
     (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
                "--bins" "-p" "navigisto-host" "-p" "navigisto-chrome")
          #:env (list (string-append "CEF_PATH=" root))
@@ -496,11 +549,11 @@ Without CEF there is still a window: @code{NAVIGISTO_WINDOW=1 maak demo} runs th
 scripted double behind the same window, which is the path the tests and a machine
 with no browser use.  Both tasks build the window binary beside the host, because
 the host starts it as a sibling and refuses the session when it is missing."
-  (let* ((root (or (getenv "NAVIGISTO_CEF") (getenv "CEF_PATH")))
+  (let* ((root (cef-root))
          (url (or (getenv "NAVIGISTO_URL") %browse-url)))
     (unless root
       (task-error "no CEF distribution is named, so there is no Chromium to show in the window"
-                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `NAVIGISTO_WINDOW=1 maak demo' for the scripted double."))
+                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `NAVIGISTO_WINDOW=1 maak demo' for the scripted double."))
     (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
                "--bins" "-p" "navigisto-host" "-p" "navigisto-chrome")
          #:env (list (string-append "CEF_PATH=" root))
@@ -553,11 +606,9 @@ A checkout without one gets a named skip, the same rule as @code{maak cef}
 Not part of @code{ci}: a measurement is a report, not a gate, and it needs a
 340 MB browser.  @code{maak ci} still proves the lifecycle model, the suspend
 and resume events, and the idle policy without one."
-  (let* ((standard (standard-cef-root))
-         (root (or (getenv "NAVIGISTO_CEF")
-                   (and (file-exists? standard) standard))))
+  (let ((root (cef-root)))
     (if (not root)
-        (log-info "skipped: NAVIGISTO_CEF is not set and the standard cache root does not exist, so there is no pinned CEF distribution to measure (ADR-041)~%")
+        (log-info "skipped: no CEF distribution is named and the standard cache root does not exist, so there is no pinned CEF distribution to measure (ADR-041)~%")
         (begin
           (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
                      "--bins" "--examples" "-p" "navigisto-host")
@@ -590,11 +641,11 @@ with a local server, stops the load and requires a terminal load event.  The
 stop-only command is @code{cef-stop}.
 
 Not part of @code{ci}: CEF is a pinned 340 MB runtime and a checkout without one
-must still be able to run the gate (ADR-041).  What makes it runnable is
-@code{NAVIGISTO_CEF}, the cache root the bindings find their distribution under;
-without it this task says so and skips with a named reason, because a browser that
-is not there is not a passing test."
-  (let* ((root (getenv "NAVIGISTO_CEF"))
+must still be able to run the gate (ADR-041).  What makes it runnable is a cache
+root holding the distribution -- @env{NAVIGISTO_CEF}, @env{CEF_PATH}, or the
+standard cache @code{cef-fetch} fills; without one this task says so and skips
+with a named reason, because a browser that is not there is not a passing test."
+  (let* ((root (cef-root))
          (video (string-append (getcwd) "/reports/cef/video.webm"))
          (probe-env (and root
                          (append (cef-run-env root)
@@ -630,7 +681,7 @@ is not there is not a passing test."
                            (string-append "NAVIGISTO_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
                            (string-append "NAVIGISTO_OPEN_URL=" %cef-demo-url))
                #:verbose? #t))
-      (log-info "skipped: NAVIGISTO_CEF is not set, so there is no pinned CEF distribution to drive (ADR-041)~%"))))
+      (log-info "skipped: no CEF distribution is named and the standard cache root does not exist, so there is no pinned distribution to drive (ADR-041; `maak cef-fetch' fills the standard cache)~%"))))
 
 (define (cef-stop)
   "Run the stop-only CEF probe, or skip it with a named reason.
@@ -641,9 +692,12 @@ exits successfully.  With a distribution it builds @code{cef-probe} and runs
 @code{cef-probe --stop-only}, which holds a local page open, stops the load and
 requires a terminal load event.
 
-This task is the command-level way to reach the skip without a CEF runtime;
-@code{maak cef} also skips, but this task runs only the stop proof."
-  (let ((root (getenv "NAVIGISTO_CEF")))
+The distribution comes from @code{cef-root}, the same answer every other CEF task
+reads, and it is handed to the probe as @env{NAVIGISTO_CEF} -- the probe is what
+decides whether there is a skip, so a root found in the standard cache has to
+travel as a name.  This task is the command-level way to reach the skip without a
+CEF runtime; @code{maak cef} also skips, but this task runs only the stop proof."
+  (let ((root (cef-root)))
     ;; The wrapper has no CEF dependency, so this build works on every checkout.
     (run (list "cargo" "build" "--locked" "--bin" "cef-stop-probe")
          #:verbose? #t)
@@ -652,6 +706,51 @@ This task is the command-level way to reach the skip without a CEF runtime;
     (run (list "target/debug/cef-stop-probe")
          #:env (if root (cef-run-env root) '())
          #:verbose? #t)))
+
+(define (cef-fetch)
+  "Fetch the pinned CEF distribution into the cache root, without starting a browser.
+
+The download is not this file's code: @code{cef-dll-sys}'s build script reads
+@env{CEF_PATH}, asks the CEF index for the version the crate pins, fetches the
+archive, verifies its SHA-1, unpacks it under the root, writes the
+@code{archive.json} that every later build checks, and copies the runtime files
+beside the binaries.  So this task names the root and runs the smallest build that
+reaches that script: the adapter's own library with @code{cef-runtime} on.
+
+The root is @code{cef-root}'s answer, except that the standard cache is created
+here rather than only accepted -- fetching is what this task is for, so a machine
+that never fetched a distribution gets the standard root (ADR-041) instead of a
+refusal.  @env{NAVIGISTO_CEF} and @env{CEF_PATH} still win, so a distribution can
+be kept somewhere else.
+
+A second run over a complete cache downloads nothing and needs no network: the
+build script reruns on @env{CEF_PATH} and on the distribution directory, and both
+are unchanged.  The first one needs the network and a few minutes.
+
+What it leaves on disk, so the size is not a surprise: the verified archive (about
+340 MB) beside the unpacked distribution (about 1.6 GB, unstripped), and the
+runtime files the same build script copies into @code{target/debug} -- about
+3.5 GB in all on a first fetch.  Nothing here needs a display, and nothing here
+needs the core.
+
+It fails when the fetch fails.  A cache task that printed success without a
+distribution would be one nobody could trust, so a build that comes back without
+@code{libcef.so} under the root is an error here and not a warning.
+@code{cef-stop} is the cheapest proof that what landed actually runs; if the size
+or the location is wrong, the reader is one wrong variable away from downloading
+it again."
+  (let ((root (or (named-cef-root) (standard-cef-root))))
+    (log-info "fetching the pinned CEF distribution into ~a" root)
+    (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
+               "--lib" "-p" "navigisto-engine-chromium-cef")
+         #:env (list (string-append "CEF_PATH=" root))
+         #:verbose? #t)
+    (unless (cef-distribution? root)
+      (task-error "the CEF build finished without leaving a distribution under the cache root"
+                  #:hint (string-append "nothing was fetched into " root
+                                        ", so check that the network reaches the CEF index and run `maak cef-fetch` again; a `.so` three levels down is what this task looks for")))
+    (log-info "the pinned distribution is in ~a~%export NAVIGISTO_CEF=~a~%"
+              root root)))
 
 (define (bakeoff)
   "Measure `native' against `texture' and write M0-11's artifact.

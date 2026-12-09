@@ -26,9 +26,13 @@ a red gate on a fresh clone is a bug in the gate, not in you.
 For the real engine, also:
 
 #+begin_src shell
-export NAVIGISTO_CEF=$HOME/.cache/navigisto/cef
+maak cef-fetch    # once: the pinned CEF distribution, ~3.5 GB, needs the network
 maak cef
 #+end_src
+
+=maak cef-fetch= starts no browser, so it is the cheapest way to find out that the
+cache is fine; the CEF tasks read =NAVIGISTO_CEF=, then =CEF_PATH=, then the
+standard cache it fills, so nothing has to be exported.
 
 * The gate, step by step
 
