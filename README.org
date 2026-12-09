@@ -29,7 +29,7 @@ Chromium, through the whole pipeline, in a window, in about a minute.
 #+attr_html: :width 720
 #+attr_org: :width 720
 #+caption: anansi's window: the start page, the M-x palette, the config file, a child tab, a split, the visit tree, find in page, and a reload.
-[[file:resources/anansi-demo.gif][anansi demo]]
+[[file:resources/anansi-demo.gif]]
 
 The film is made by =maak gif= ([[file:scripts/demo-gif.scm][=scripts/demo-gif.scm=]]):
 the real window on a private Xvfb, a fixed scenario, the config in
