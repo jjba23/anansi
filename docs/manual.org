@@ -713,6 +713,30 @@ None of the three connects a socket or opens a window.  A start-up finding is
 printed to standard error and the session continues on the table's default for
 that row; =--check-config= is how a script makes a finding fatal.
 
+** Reloading the file
+
+A running browser reads its file again when the file changes.  The core looks at
+the file every half second, waits until a save has settled, and then applies it;
+=M-x reload-config= asks for the same reload by hand.  A reload changes policy
+only: the key scheme, the idle policy and the new-tab policy.  Buffers, tabs, the
+visit tree, scroll positions and an open prompt stay exactly as they were, so a
+key scheme can be tried without losing the page you were reading.
+
+A file that cannot be read whole -- an unclosed form, or a form that raises --
+changes nothing.  The configuration in force stays, and the report names the line
+and the form that failed:
+
+#+begin_example
+reload failed, so the configuration stays: /home/you/.config/navigisto/config.scm
+/home/you/.config/navigisto/config.scm: line 4: (car 1): In procedure car: Wrong type (expecting pair): 1
+#+end_example
+
+A reload that succeeds says so, and a row the file no longer names goes back to
+the table's default: while a file exists, the file is the whole truth about the
+settings it can name.  Every reload leaves what it said in =*Messages*=, and
+=M-x messages= shows the newest rows in the echo area.  A session started with no
+file has nothing to reload and says so.
+
 ** Environment variables
 
 The launcher sets these for its children; you can override them from your shell.

@@ -79,6 +79,14 @@
                                        show-start-page
                                        show-error-page show-crash-page
                                        session-echo clear-session-echo!
+                                       ;; M3-05: the file the session reads its
+                                       ;; settings from, and the tick that decides
+                                       ;; a save has settled.  The loop watches and
+                                       ;; the session decides, as the idle policy
+                                       ;; does; both names are selected here so a
+                                       ;; missing one is a load error and not a
+                                       ;; `unbound-variable' the loop's catch hides.
+                                       session-config-file session-config-tick!
                                        session-prompt-input!
                                        ;; The loop polls the prompt's asynchronous
                                        ;; deliveries on its own clock (M2-01), so the
@@ -277,6 +285,15 @@
 (define %prompt-tick-milliseconds
   100)
 
+;; How often the core looks at its configuration file (M3-05).  A save is noticed
+;; within half a second, which is less time than it takes to look back at the
+;; editor; a shorter interval would only make an idle browser wake more often, and
+;; the reload it triggers is measured against its own 100 ms budget, not this one.
+;; A session with no configuration file is not watched at all, so this interval
+;; costs nothing for a run on the table's defaults.
+(define %monitor-tick-milliseconds
+  500)
+
 ;; The event the core sends once, after the handshake, to give the host the grammar
 ;; it routes keys with.  Section 5.4 says the core pushes a compiled snapshot; the
 ;; host never reads Scheme, and a key route does not wait for a request.
@@ -351,7 +368,8 @@
 ;; protocol's vocabulary, so a host cannot make the core record an engine the
 ;; schema does not define.
 (define* (connection-session connection window?
-                             #:key (idle-seconds %default-idle-seconds)
+                             #:key (config #f) (config-file #f)
+                             (idle-seconds %default-idle-seconds)
                              (key-scheme
                               (key-spec-default (key-spec-ref 'key-scheme)))
                              (open-new-tab-policy
@@ -371,6 +389,11 @@
                 (ipc-send connection message))))
    #:close (lambda () (ipc-close connection))
    #:engine (or (ipc-host-engine connection) "chromium")
+   ;; The configuration and the file `main' read it from travel with the session
+   ;; so `reload-config' and the monitor have one thing to read again and no path
+   ;; of their own (M3-05).
+   #:config config
+   #:config-file config-file
    #:idle-seconds idle-seconds
    #:key-scheme key-scheme
    #:open-new-tab-policy open-new-tab-policy))
@@ -792,23 +815,51 @@ before printing.  A timeout is normal: a page without a title has none to report
   (inexact->exact (round (/ (* 1000 (get-internal-real-time))
                             internal-time-units-per-second))))
 
+;; The wait before the next maintenance tick, or `#f` when the session has nothing
+;; to maintain.  A prompt asks for the short interval because a slow source has no
+;; other wakeup; the idle policy and the configuration monitor ask for theirs only
+;; while they are on, and the shortest wins, because one tick runs every policy
+;; that is due.
+(define (maintenance-milliseconds session)
+  (let loop ((wanted (list
+                      (and (session-prompt-buffer session)
+                        %prompt-tick-milliseconds)
+                      (and (session-idle-seconds session)
+                        %idle-tick-milliseconds)
+                      (and (session-config-file session)
+                        %monitor-tick-milliseconds)))
+             (answer #f))
+    (cond
+      [(null? wanted) answer]
+      [(car wanted) (loop (cdr wanted)
+                          (if answer (min answer (car wanted)) (car wanted)))]
+      [else (loop (cdr wanted) answer)])))
+
 ;; The next event, or `#f` when a maintenance tick elapsed first.  The transport
 ;; reports a timeout as an `ipc-error`; that is a normal wakeup here, and every
-;; other kind is re-raised so the caller's `closed` handling is unchanged.  An
-;; open prompt asks for the short interval even when the idle policy is off.
+;; other kind is re-raised so the caller's `closed` handling is unchanged.
 (define (next-event-or-idle connection session)
   (catch 'ipc-error
          (lambda ()
-           (ipc-next-event
-            connection
-            #:timeout (cond
-                        [(session-idle-seconds session) %idle-tick-milliseconds]
-                        [(session-prompt-buffer session) %prompt-tick-milliseconds]
-                        [else #f])))
+           (ipc-next-event connection
+                           #:timeout (maintenance-milliseconds session)))
          (lambda (key error)
            (if (eq? (ipc-error-kind error) 'timeout)
              #f
              (throw key error)))))
+
+;; Ask the session whether its configuration file changed, and let it reload what
+;; it changed to.  The core's whole part is the stamp: the session decides what a
+;; different stamp means, which is what makes the debounce testable without a
+;; clock or a sleeping test (M3-05, `session-config-tick!').  A reload leaves what
+;; it said in the echo area, so this prints the rows and clears them, exactly as a
+;; command's own report is printed.
+(define (run-config-monitor! session)
+  (let ((file (session-config-file session)))
+    (when (string? file)
+      (when (session-config-tick! session (config-file-stamp file))
+        (print-echo session)))
+    session))
 
 ;; Apply the idle policy and report what it did.  A refusal is reported and the
 ;; session keeps serving: an idle unload is background maintenance, and a host
@@ -851,6 +902,7 @@ before printing.  A timeout is normal: a page without a title has none to report
                (cond
                  [(not event)
                   (run-idle-policy! session)
+                  (run-config-monitor! session)
                   (loop)]
                  [(equal? %quit-event (assoc-ref event "event")) 0]
                  [else
@@ -926,7 +978,8 @@ The exit code is returned rather than passed to @code{exit} from here, so that a
 test can run the core inside its own process and read both what it said and what
 it returned; the launcher is what turns the number into a process status."
   (let* ((action (config-action))
-         (config (load-config-file (getenv %config-variable)))
+         (config-file (getenv %config-variable))
+         (config (load-config-file config-file))
          (socket-path (getenv %socket-variable))
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
@@ -992,6 +1045,8 @@ it returned; the launcher is what turns the number into a process status."
                                        (let ((session
                                               (connection-session
                                                connection window?
+                                               #:config config
+                                               #:config-file config-file
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys
                                                #:open-new-tab-policy

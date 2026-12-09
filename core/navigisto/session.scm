@@ -101,9 +101,19 @@
 ;; commands and the three layout commands are the ones that produce the message
 ;; sequences the milestones ask for.
 ;;
-;; Nothing here names an OS, a path or an environment variable, and nothing here
-;; opens a socket: the session is browser policy, and the transport is somebody
-;; else's (invariant 12).
+;; *The configuration is the session's, and so is its reload (M3-05).*  The
+;; session holds the value the reader answered, the file it came from and the
+;; *Messages* log; `reload-config' reads the file again and swaps the policy it
+;; names -- key scheme, idle policy, new-tab policy -- while the buffers, tabs,
+;; visit tree and open prompt stay.  A file that cannot be read whole changes
+;; nothing.  The monitor is a tick like the idle policy's: `session-config-tick!'
+;; is handed a stamp the caller read from the file and decides when a save has
+;; settled, so the debounce is testable without a clock or a sleeping test.
+;;
+;; Nothing here names an OS or an environment variable, nothing here resolves a
+;; path (the configuration file is a value its caller gave), and nothing here
+;; opens a socket or reads a file: the session is browser policy, and the
+;; transport and the reader are somebody else's (invariant 12).
 
 (define-module (navigisto session)
   #:declarative? #t
@@ -127,6 +137,11 @@
   #:use-module ((navigisto keys)
                 #:select (key-scheme key-schemes keymap-snapshot describe-key))
   #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
+  #:use-module ((navigisto config)
+                #:select (load-config-file
+                          config-fatal?
+                          config-value
+                          config-diagnostics-text))
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -178,6 +193,11 @@
             session-bookmarks
             session-echo
             clear-session-echo!
+            session-config
+            session-config-file
+            session-messages
+            session-reload-config!
+            session-config-tick!
             session-buffer-for-view
             session-view-tab-unloaded?
             apply-buffer-zoom!
@@ -338,7 +358,19 @@
                  ;; the core has applied it.  It is the session's for the same
                  ;; reason the mode registry is: a value a test builds, and no
                  ;; global list outlives the session that owns it.
-                 hooks)
+                 hooks
+                 ;; The configuration this session runs (M3-05): the value the
+                 ;; reader answered, the file it came from (`#f` for a session on
+                 ;; the table's defaults), and the *Messages* log a reload writes
+                 ;; -- newest last, capped so a long session cannot grow it
+                 ;; without a limit.  The file is a value a caller gives; the
+                 ;; session never resolves a path of its own.
+                 config config-file messages
+                 ;; The monitor's memory (M3-05): the stamp the configuration is
+                 ;; running against, and the newer one seen on the previous tick.
+                 ;; `unseen` is the state before the first tick, which is what
+                 ;; makes that tick a baseline instead of a reload.
+                 config-seen config-pending)
   %session?
   (request %session-request)
   (close %session-close)
@@ -350,9 +382,9 @@
   ;; session but a reading of that frame, so the two cannot disagree.
   (workspace %session-workspace)
   ;; Where a `view.new-tab-request' lands: `child' (the default), `sibling' or
-  ;; `window'.  It is policy, not state: a command never changes it, and a config
-  ;; file will set it at M3-04.
-  (policy %session-open-new-tab-policy)
+  ;; `window'.  It is policy, not state: a command never changes it, and a reload
+  ;; of the configuration file is what does (M3-05).
+  (policy %session-open-new-tab-policy %set-session-open-new-tab-policy!)
   ;; The strip rows the host was last sent, as the wire messages.  It is a copy
   ;; for comparison, not a second model: the rows are always `workspace-strip',
   ;; and `publish-strip!' sends only when the rendered rows differ.
@@ -380,7 +412,7 @@
   ;; unused before its views are suspended, or `#f' when the policy is off.  It is
   ;; policy and not state, so the clock and the per-tab stamps below are the only
   ;; mutable parts.
-  (idle-seconds %session-idle-seconds)
+  (idle-seconds %session-idle-seconds %set-session-idle-seconds!)
   ;; The last moment the session's clock was read, in milliseconds, or `#f' before
   ;; the first tick.  The first tick is a baseline: every tab starts with a stamp at
   ;; that moment, so a session cannot unload its background tabs the instant a
@@ -406,14 +438,23 @@
   ;; searched answers `#f` -- there is no such prompt to edit.
   (find-prompt %session-find-prompt %set-session-find-prompt!)
   (modes %session-modes)
-  (key-scheme %session-key-scheme)
+  ;; The scheme the composed keymap starts from.  A reload that names another
+  ;; scheme replaces it (M3-05), which is why this one has a setter.
+  (key-scheme %session-key-scheme %set-session-key-scheme!)
   ;; The engine mode whose grammar the host routes with (M3-03): `normal',
   ;; `insert' or `passthrough'.  It is session-wide, because the keyboard is
   ;; one, and it is what makes the vi scheme's `i' and the leader meaningful.
   (key-mode %session-key-mode %set-session-key-mode!)
   (keymap-sent %session-keymap-sent %set-session-keymap-sent!)
   (mode-work %session-mode-work %set-session-mode-work!)
-  (hooks %session-hooks))
+  (hooks %session-hooks)
+  ;; The configuration and its *Messages* log (M3-05).
+  (config %session-config %set-session-config!)
+  (config-file %session-config-file %set-session-config-file!)
+  (messages %session-messages %set-session-messages!)
+  ;; The file monitor's two stamps (M3-05).  See the note on the record fields.
+  (config-seen %session-config-seen %set-session-config-seen!)
+  (config-pending %session-config-pending %set-session-config-pending!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -447,6 +488,7 @@ apart: both ask this one place."
 
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
                        (engine %engine)
+                       (config #f) (config-file #f)
                        (open-new-tab-policy
                         (key-spec-default (key-spec-ref 'open-new-tab-policy)))
                        (idle-seconds (session-default-idle-seconds))
@@ -487,6 +529,12 @@ buffer's engine, so a switch with `switch-engine' (M1-05) also decides what the
 next buffer starts on.  It defaults to @code{\"chromium\"}, the required engine;
 `main' passes the engine the host named in @code{hello-ack} instead, so a host
 driving the mock double gets a first buffer that records the mock.
+
+@var{config} and @var{config-file} are the configuration the session runs and the
+file it was read from (M3-05).  `main' reads the file before it connects and hands
+both over, so `reload-config' knows what to read again without resolving a path of
+its own; a caller that names neither gets a session on the key table's defaults
+that has nothing to reload and says so by name.
 
 The session starts with one tab, whose frame holds one focused window showing
 the start buffer -- the page M1-04 renders from SXML -- which is the pane the
@@ -548,7 +596,8 @@ is reachable through `session-workspace' and the policy through
                                  ;; once the session exists, so the cache holds
                                  ;; exactly what `main' is about to send.
                                  (make-mode-registry) key-scheme 'normal #f '()
-                                 (make-hook-registry))))
+                                 (make-hook-registry)
+                                 config config-file '() 'unseen #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; The host is handed the compiled keymap once, right after the handshake;
@@ -936,6 +985,16 @@ instead of asking for input the native core cannot collect yet."
                     "Load the focused window's URL again, replacing the page it shows."
                     reload
                     #:interactive '())
+    ;; M3-05: the configuration is read again on demand, and its log is
+    ;; readable.  Both take no argument, so `M-x' can reach every one of them.
+    (define-command registry 'reload-config '()
+                    "Read the configuration file again and apply the settings it names."
+                    reload-config
+                    #:interactive '())
+    (define-command registry 'messages '()
+                    "Show the *Messages* log in the echo area."
+                    messages
+                    #:interactive '())
     (define-command registry 'stop '()
                     "Stop the load in the focused window, if it is loading."
                     stop
@@ -1161,6 +1220,172 @@ A renderer calls this once it has drawn them, so a message is shown once instead
 of on every repaint: the echo area holds a message, not a log."
   (%set-session-echo! session '())
   session)
+
+;; ====== The configuration, its reload and its log (M3-05) ======
+
+;; How many rows the *Messages* log keeps.  A reload writes one row per finding
+;; and one for the file it read, so a couple of hundred rows is many sessions of
+;; configuration edits; a cap on the newest keeps a browser that runs for days
+;; from growing a log nobody asked to be unbounded.
+(define %maximum-messages 200)
+
+;; How many rows the `messages' command shows.  The echo area is a message and not
+;; a scrollback, so the newest rows are what it can honestly show.
+(define %echo-messages 20)
+
+(define (session-config session)
+  "Return the configuration @var{session} is running, or @code{#f}.
+
+It is the value `load-config-file' answered for the file the session started with
+(M3-05).  A successful `reload-config' replaces it; a failed one leaves it
+alone, which is what makes a mistaken edit a report rather than a session that
+stopped working.  A session a caller built without a configuration answers
+@code{#f}: it runs on the key table's defaults, and that is a different fact
+from a configuration whose values happen to be the defaults."
+  (%session-config session))
+
+(define (session-config-file session)
+  "Return the path of the file @var{session}'s configuration came from, or @code{#f}.
+
+The path is a value its caller gave (`main' reads it from the launcher's
+environment): the session does not resolve a platform directory or guess one.  It
+is what `reload-config' reads and what the file monitor watches."
+  (%session-config-file session))
+
+(define (append-messages! session rows)
+  "Append ROWS to @var{session}'s *Messages* log, keeping the newest ones."
+  (when (pair? rows)
+    (let ((all (append (%session-messages session) rows)))
+      (%set-session-messages!
+       session
+       (if (> (length all) %maximum-messages)
+         (list-tail all (- (length all) %maximum-messages))
+         all))))
+  session)
+
+(define (session-messages session)
+  "Return the rows of @var{session}'s *Messages* log, oldest first.
+
+The log is what a reload said: the file it read, and every finding that file or an
+earlier failed one produced.  It is the value the `messages' command shows and the
+one a chrome row will read when the echo area is drawn by a window (M3-06); the
+echo area itself holds only the newest of it, because an echo area is a message
+and not a log."
+  (%session-messages session))
+
+(define (session-reload-config! session)
+  "Read @var{session}'s configuration file again and apply what it says.
+
+This is the `reload-config' command (M3-05), and it is the whole of a reload: the
+same reader a start-up load uses -- a fresh module per file, the two configuration
+forms, no browser bindings -- reads the file again, and a file whose forms all
+read and evaluate replaces the key scheme, the idle policy and the new-tab policy
+in one step.  Everything else the session has stays: its buffers, its tabs, its
+visit tree, its scroll positions and the prompt that is open.  A file that cannot
+be read whole, or a form that raises, changes nothing at all -- the settings in
+force stay, because a half-applied file is one the user cannot predict from the
+text they saved -- and the finding names the line and the form that failed.
+
+Every attempt leaves what it said in the *Messages* log and in the echo area, and
+the host is sent a new compiled keymap only when the scheme really changed: the
+publication compares snapshots.  Answers @code{#t} when the file was applied.
+
+A session that started without a file has nothing to reload and says so rather
+than guessing a path: no file is a session on the table's defaults, and re-reading
+nothing would be a report about nothing."
+  (let ((file (%session-config-file session)))
+    (cond
+      [(not (string? file))
+       (let ((rows (list "there is no configuration file to reload")))
+         (append-messages! session rows)
+         (%set-session-echo! session (append (%session-echo session) rows))
+         #f)]
+      [else
+        (let* ((config (load-config-file file))
+               (diagnostics (text->rows (config-diagnostics-text config))))
+          (cond
+            [(config-fatal? config)
+             (let ((rows (append
+                          (list (format #f "reload failed, so the configuration stays: ~a"
+                                        file))
+                          diagnostics)))
+               (append-messages! session rows)
+               (%set-session-echo! session (append (%session-echo session) rows))
+               #f)]
+            [else
+              (let ((scheme (config-value config 'key-scheme))
+                    (idle (config-value config 'tab-unload-idle))
+                    (policy (config-value config 'open-new-tab-policy)))
+                (%set-session-key-scheme! session scheme)
+                (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
+                (%set-session-open-new-tab-policy! session policy)
+                (%set-session-config! session config)
+                (%set-session-config-file! session file)
+                (session-publish-keymap! session)
+                (let ((rows (append (list (format #f "reloaded ~a" file))
+                                    diagnostics)))
+                  (append-messages! session rows)
+                  (%set-session-echo! session
+                                      (append (%session-echo session) rows)))
+                #t)]))])))
+
+(define (session-config-tick! session stamp)
+  "Reload @var{session}'s configuration when its file changed and settled.
+
+@var{stamp} is what the caller read from the file -- the pair its modification
+time and size make, or @code{#f} when there is no file.  The session knows no
+clock and does not read the file: the caller watches and the session decides,
+exactly as `session-idle-tick!' is handed a moment and decides the idle policy.
+
+The first tick is a baseline, so starting a session does not reload the file it
+just read.  A change is applied only when a second tick sees the same stamp: a
+file being written by an editor is read once, when the writer has finished, which
+is the debounce a monitor has to have.  A stamp that goes back to the one in force
+is a save that was undone, and nothing is sent for it.  Answers @code{#t} when it
+reloaded."
+  (let ((seen (%session-config-seen session)))
+    (cond
+      [(eq? seen 'unseen)
+       (%set-session-config-seen! session stamp)
+       #f]
+      [(equal? stamp seen)
+       (%set-session-config-pending! session #f)
+       #f]
+      [(equal? stamp (%session-config-pending session))
+       (%set-session-config-seen! session stamp)
+       (%set-session-config-pending! session #f)
+       (session-reload-config! session)]
+      [else
+        (%set-session-config-pending! session stamp)
+        #f])))
+
+(define (reload-config session)
+  "Read the configuration file again and apply the settings it now names.
+
+This is the `reload-config' command, so a person can reach it from `M-x' without
+waiting for the monitor: a file saved while the browser runs is picked up within
+the monitor's interval, and this command is how the same reload is asked for by
+hand.  A failed reload keeps the configuration in force and names the form; the
+answer is whether the file was applied."
+  (session-reload-config! session))
+
+(define (messages session)
+  "Show the *Messages* log in the echo area, newest last.
+
+This is the `messages' command.  The log holds what a reload said -- the file it
+read, the findings a file produced, and the refusal of a session that has no file
+-- and the echo area shows the newest of it, which a windowless session prints and
+the window's chrome will draw when M3-06's chrome-row message lands."
+  (let ((rows (session-messages session)))
+    (%set-session-echo! session (append (%session-echo session) (take-newest rows)))
+    rows))
+
+;; The newest ROWS the echo can show, in the order it reads them.
+(define (take-newest rows)
+  (let ((length (length rows)))
+    (if (> length %echo-messages)
+      (list-tail rows (- length %echo-messages))
+      rows)))
 
 (define (session-registry session)
   "Return the command registry @var{session} dispatches against.

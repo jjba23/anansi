@@ -17,6 +17,13 @@
 ;; learns which rows this build does not know.  A known setting with a bad value
 ;; is also a finding, and the default is what the session uses.
 ;;
+;; A file that cannot be read whole is the one exception (M3-05).  An unclosed
+;; form, or a form that raises, stops the load: the finding names the line and
+;; quotes the form, and none of the file's settings are kept, because a
+;; half-applied file is one the user cannot predict from the text they saved.  A
+;; reload keeps the configuration already in force instead; a start-up load falls
+;; back to the table's defaults.
+;;
 ;; Every default comes from `(config key-specs)'.  This module adds semantics --
 ;; overlay, normalisation, includes, cycle detection, diagnostics -- but never a
 ;; second copy of a default.
@@ -35,51 +42,69 @@
             config-value
             config-resolved
             config-ok?
+            config-fatal?
             config-finding-kind
             config-finding-message
             config-finding-file
+            config-finding-line
             config-finding->string
             config-diagnostics-text
             config-print-text
             config-default-text
+            config-file-stamp
             load-config-file
             navigisto!
             navigisto-include))
 
 (define-record-type <finding>
-  (make-finding kind message file)
+  (make-finding kind message file line)
   config-finding?
   (kind config-finding-kind)
   (message config-finding-message)
-  (file config-finding-file))
+  (file config-finding-file)
+  ;; The line the form started on, when the finding is about a form.  It is kept
+  ;; apart from the message so a caller can point at it without reading a
+  ;; sentence, and the sentence names it too because that is what a person reads.
+  (line config-finding-line))
 
 (define-record-type <config>
-  (make-config explicit findings files)
+  (make-config explicit findings files fatal)
   config?
   (explicit config-explicit)
   (findings config-findings)
-  (files config-files))
+  (files config-files)
+  ;; Whether the file could not be read whole (M3-05).  A fatal config carries
+  ;; no settings: a file that stopped half-way is not a configuration, and a
+  ;; reload that applied the forms before the failure would leave a session
+  ;; nobody can predict from the file they wrote.
+  (fatal config-fatal?))
 
 ;; One load at a time: the core is single-threaded at start-up, and a reload is
 ;; a new dynamic extent rather than a second writer.
 (define %explicit '())
 (define %findings '())
 (define %files '())
+(define %fatal #f)
 (define %current-file (make-parameter #f))
+;; The line the form being read or evaluated starts on.  It is a parameter for the
+;; same reason the file is: an include nests inside the parent's load, and a
+;; finding written in the included file must not name the parent's line.
+(define %current-line (make-parameter #f))
 (define %include-stack (make-parameter '()))
 (define %maximum-include-depth 32)
 
 (define (reset-load!)
-  "Forget the previous file's settings, findings and file list."
+  "Forget the previous file's settings, findings, file list and outcome."
   (set! %explicit '())
   (set! %findings '())
-  (set! %files '()))
+  (set! %files '())
+  (set! %fatal #f))
 
 (define (add-finding! kind message)
-  "Record one diagnostic against the file being read, if any."
+  "Record one diagnostic against the file and line being read."
   (set! %findings
         (append %findings
-                (list (make-finding kind message (%current-file))))))
+                (list (make-finding kind message (%current-file) (%current-line))))))
 
 (define (remember-file! path)
   "Remember PATH in the order the load first reached it."
@@ -222,13 +247,105 @@ remain findings rather than errors.  Repeated calls overlay the earlier ones."
     (module-define! module 'navigisto-include navigisto-include)
     module))
 
+;; The longest form a finding quotes, in characters.  A finding is one line and
+;; one line is what an echo area row holds; a 400-character form would be a
+;; paragraph nobody reads in a report.  The truncated form still says which one.
+(define %maximum-form-length 120)
+
+(define (one-line text)
+  "Return TEXT with every newline folded to a space, so it fits one row."
+  (string-map (lambda (char) (if (char=? char #\newline) #\space char)) text))
+
+;; How many newlines FORM's source has, which is how many lines before the one
+;; the reader stopped on the form began.  The full source is counted, not the
+;; truncated quotation, so a long form still names the right line.
+;;
+;; Guile counts a port's lines from zero (`port-line' on the first line answers
+;; 0), so every line a finding names is one more than the port's; a person's
+;; editor counts from one, and that is who the sentence is for.
+(define (form-newlines form)
+  (let ((written (call-with-output-string (lambda (port) (write form port)))))
+    (let loop ((index 0) (count 0))
+      (if (>= index (string-length written))
+        count
+        (loop (+ index 1)
+              (if (char=? (string-ref written index) #\newline)
+                (+ count 1)
+                count))))))
+
+(define (form-text form)
+  "Return FORM as the short one-line source a finding quotes."
+  (let ((written (one-line (call-with-output-string
+                             (lambda (port) (write form port))))))
+    (if (> (string-length written) %maximum-form-length)
+      (string-append (substring written 0 %maximum-form-length) "...")
+      written)))
+
+;; The sentence an exception raised by KEY with ARGUMENTS reads as.  Guile's own
+;; reporter renders it -- "In procedure car: Wrong type (expecting pair): 1" --
+;; so a finding is the interpreter's sentence rather than this module's guess at
+;; it, folded onto one line because a finding is one row.
+(define (raised-sentence key arguments)
+  (one-line
+   (string-trim-right
+    (call-with-output-string
+      (lambda (port) (print-exception port #f key arguments)))
+    #\newline)))
+
+;; Evaluate FORM in MODULE.  A form that raises ends the load: the failure is a
+;; finding that names the line and the form, and what the file said before it is
+;; not applied either, because a half-applied file is one the user cannot predict
+;; from the text they saved.
+(define (eval-form! form module)
+  (let ((line (%current-line))
+        (text (form-text form)))
+    (catch #t
+           (lambda () (eval form module) #t)
+           (lambda (key . arguments)
+             (set! %fatal #t)
+             (add-finding! 'failed-form
+                           (format #f "line ~a: ~a: ~a"
+                                   (or line 0)
+                                   text
+                                   (raised-sentence key arguments)))
+             #f))))
+
 (define (read-forms port module)
-  "Evaluate every form from PORT in MODULE."
+  "Evaluate every form from PORT in MODULE, stopping at the first failure.
+
+A reader failure is fatal like a raising form: a file with an unclosed
+parenthesis has no form to evaluate there, and the load stops where the reader
+did (M3-05)."
   (let loop ()
-    (let ((form (read port)))
-      (unless (eof-object? form)
-        (eval form module)
-        (loop)))))
+    (unless %fatal
+      (let* ((before (port-line port))
+             (failed? #f)
+             (form (catch #t
+                          (lambda () (read port))
+                          (lambda (key . arguments)
+                            (set! failed? #t)
+                            (set! %fatal #t)
+                            (%current-line (+ 1 before))
+                            (add-finding!
+                             'failed-form
+                             (format #f "line ~a: cannot read a form: ~a"
+                                     (+ 1 before)
+                                     (raised-sentence key arguments)))
+                            #f))))
+        (cond
+          [failed? #f]
+          [(eof-object? form) #t]
+          [else
+            ;; The reader leaves the port just after the form, so the line it
+            ;; stopped on is the form's last one; the newlines inside the form say
+            ;; how many lines up the form starts, which is the line an editor
+            ;; shows.  The line is recorded here, in the extent that evaluates the
+            ;; form: a parameter set inside a reading procedure would be unwound
+            ;; before `eval-form!' could read it.
+            (%current-line
+             (max 1 (+ 1 (- (port-line port) (form-newlines form)))))
+            (eval-form! form module)
+            (loop)])))))
 
 (define (load-one-file path stack)
   "Evaluate PATH unless STACK already contains it."
@@ -249,16 +366,23 @@ remain findings rather than errors.  Repeated calls overlay the earlier ones."
       [else
         (remember-file! canonical)
         (parameterize ((%current-file canonical)
+                       (%current-line #f)
                        (%include-stack (cons canonical stack)))
           (catch #t
                  (lambda ()
                    (let ((module (config-user-module)))
                      (call-with-input-file canonical
                                            (lambda (port) (read-forms port module)))))
+                 ;; A failure outside a form is the file itself: open it failed, or
+                 ;; the reader left something behind.  It is fatal for the same
+                 ;; reason a failed form is, and it names the file rather than a
+                 ;; line because there may be no line to name.
                  (lambda (key . arguments)
+                   (set! %fatal #t)
                    (add-finding! 'unreadable
-                                 (format #f "cannot evaluate ~a: ~a ~s"
-                                         canonical key arguments)))))])))
+                                 (format #f "cannot read ~a: ~a"
+                                         canonical
+                                         (raised-sentence key arguments))))))])))
 
 (define (navigisto-include path)
   "Evaluate another configuration file, resolved beside the including file.
@@ -277,11 +401,30 @@ and a cycle are findings; the rest of the including file still loads."
   "Read the configuration file PATH and return a @code{<config>}.
 
 PATH may be @code{#f} for the defaults.  A missing or broken file is itself a
-finding, so this always returns a configuration the session can start with."
+finding, so this always returns a configuration the session can start with.
+
+A file that could not be read whole -- an unclosed form, or a form that raised --
+is *fatal*: it is reported with the line and the form, and none of its settings
+are kept, so the answer is the table's defaults.  A caller that already has a
+configuration (a reload, M3-05) keeps it instead of starting on a half-read file."
   (reset-load!)
   (when path
     (load-one-file path '()))
-  (make-config %explicit %findings %files))
+  (when %fatal
+    (set! %explicit '()))
+  (make-config %explicit %findings %files %fatal))
+
+(define (config-file-stamp path)
+  "Return a value that changes when the file at PATH changes, or @code{#f}.
+
+The stamp is the file's modification time and size: a save inside the same second
+still changes the size, and a file replaced by a rename has a new time.  It is the
+monitor's whole view of a file (M3-05) -- the session decides what a different
+stamp means, and nothing here reads the configuration.  @code{#f} answers for a
+path that names no file, which is also a value a monitor can compare."
+  (false-if-exception
+   (let ((info (stat path)))
+     (cons (stat:mtime info) (stat:size info)))))
 
 (define (config-value config name)
   "Return NAME's effective value in CONFIG: its explicit value or its default."

@@ -65,6 +65,7 @@
   #:use-module (navigisto find)
   #:use-module (navigisto mode)
   #:use-module (navigisto hook)
+  #:use-module (navigisto config)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -432,6 +433,47 @@
   (make-session #:request (lambda (method parameters)
                             (error "the quiet session was asked to talk: ~a" method))
                 #:close (lambda () #t)))
+
+;; ====== The reload fixture (M3-05) ======
+
+;; How many configuration files this process has asked for, for the reason the
+;; socket counter exists: two tests must not share a path.
+(define %config-files 0)
+
+;; Run THUNK with a real configuration file holding TEXT, and remove it after.
+;; The file is rewritten in place by a test, which is what a reload is about, so
+;; the path is handed over rather than the text alone.
+(define (call-with-config-file text thunk)
+  (set! %config-files (+ %config-files 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (path (format #f "~a/navigisto-session-config-~a-~a-~a.scm"
+                       (temporary-directory) (getpid) nanoseconds %config-files)))
+    (call-with-output-file path (lambda (port) (display text port)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk path))
+     (lambda () (when (file-exists? path) (delete-file path))))))
+
+;; Write TEXT to PATH, replacing what was there.
+(define (write-text path text)
+  (call-with-output-file path (lambda (port) (display text port))))
+
+;; A session on the recording host that knows which file its configuration came
+;; from, and holds the actual `<config>` a start-up load produces.  The config
+;; values are what a reload compares against, so a test that faked them would
+;; prove only that the fake agrees with itself.
+(define* (reloading-session path #:key (key-scheme 'emacs) (send #f))
+  (make-session #:request (lambda (method parameters) '())
+                #:close (lambda () #t)
+                #:send send
+                #:config (load-config-file path)
+                #:config-file path
+                #:key-scheme key-scheme))
+
+;; The binding a keymap snapshot gives SEQUENCE, or `#f` when it gives none.
+(define (snapshot-binding session sequence)
+  (assoc-ref (assoc-ref (session-keymap-snapshot session) "bindings") sequence))
 
 ;; ====== The M-x fixtures, with no socket ======
 
@@ -1135,7 +1177,8 @@
         (assert-equal
           #:expect '(open-url open switch-buffer history-search bookmark-jump
                               execute-extended-command
-                              reload stop restart back forward visit-tree
+                              reload reload-config messages
+                              stop restart back forward visit-tree
                               describe-mode describe-key
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
@@ -1148,7 +1191,7 @@
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((url) () () () () ()
-                     () () () () () () ()
+                     () () () () () () () () ()
                      () (url) () () () (offset)
                      () () (factor) () () () ()
                      () (engine) () () () ()
@@ -1254,8 +1297,8 @@
              (script (make-prompt-script '()))
              (session (scripted-session recorded script)))
         (define-command (session-registry session) 'helper '(url)
-                        "Open URL, from the REPL only."
-                        echo-url)
+          "Open URL, from the REPL only."
+          echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message (lambda () (call-interactively session 'frobnicate)))
           #:name "an unknown name is refused by name")
@@ -4937,6 +4980,112 @@
         (assert-equal #:expect "crashed"
           #:got seen
           #:name "and the handler saw the reason")))
+
+    (test "M-3-05 a reload applies the file and keeps the session's prompt and layout"
+      (call-with-config-file
+       "(navigisto! 'key-scheme 'emacs)\n"
+       (lambda (path)
+         (let* ((sent (make-log))
+                (session (reloading-session
+                          path
+                          #:send (lambda (message) (log! sent message))))
+                (buffer (session-buffer session))
+                (tabs (workspace-tabs (session-workspace session)))
+                (prompt (make-prompt #:title "Probe")))
+           (prompt-set-input! prompt "half typed")
+           (session-show-prompt! session prompt)
+           (write-text
+            path
+            (string-append "(navigisto! 'key-scheme 'vi)\n"
+                           "(navigisto! 'tab-unload-idle 90)\n"
+                           "(navigisto! 'open-new-tab-policy 'sibling)\n"))
+           (let* ((started (get-internal-real-time))
+                  (applied? (session-reload-config! session))
+                  (milliseconds
+                   (/ (* 1000.0 (- (get-internal-real-time) started))
+                      internal-time-units-per-second)))
+             (assert-true applied?
+               #:name "the reload applied the file it read")
+             (assert-true (< milliseconds 100)
+               #:name "a successful reload stays inside 100 ms with a prompt open")
+             (assert-equal #:expect "tab-next"
+               #:got (snapshot-binding session "j")
+               #:name "the file's vi map is the grammar the session now compiles")
+             (assert-equal #:expect 90
+               #:got (session-idle-seconds session)
+               #:name "the file's idle policy reached the session")
+             (assert-equal #:expect 'sibling
+               #:got (session-open-new-tab-policy session)
+               #:name "the file's new-tab policy reached the session")
+             (assert-true (eq? prompt (session-prompt-buffer session))
+               #:name "the prompt that was open is the prompt that is open")
+             (assert-equal #:expect "half typed"
+               #:got (prompt-input (session-prompt-buffer session))
+               #:name "and it still holds what the person typed")
+             (assert-true (eq? buffer (session-buffer session))
+               #:name "the buffer the session shows is the same buffer")
+             (assert-equal #:expect tabs
+               #:got (workspace-tabs (session-workspace session))
+               #:name "the tab forest is untouched")
+             (assert-true
+               (and (string-contains (car (session-echo session)) "reloaded") #t)
+               #:name "the reload left a row in the echo area")
+             (assert-equal #:expect 1
+               #:got (length (session-messages session))
+               #:name "and the *Messages* log holds it")
+             (assert-equal #:expect 1
+               #:got (length (filter (lambda (message)
+                                       (equal? (assoc-ref message "event")
+                                               "keymap.changed"))
+                                     (vector-ref sent 0)))
+               #:name "the host was sent the new grammar exactly once"))))))
+
+    (test "M-3-05 a failed reload keeps the old configuration and names the form"
+      (call-with-config-file
+       "(navigisto! 'key-scheme 'vi)\n"
+       (lambda (path)
+         (let* ((session (reloading-session path #:key-scheme 'vi))
+                (before (session-config session)))
+           (write-text path "(car 1)\n(navigisto! 'theme 'dark)\n")
+           (assert-equal #:expect #f
+             #:got (session-reload-config! session)
+             #:name "a file whose form raises is not applied")
+           (assert-true (eq? before (session-config session))
+             #:name "the configuration in force is the one that was in force")
+           (assert-equal #:expect "tab-next"
+             #:got (snapshot-binding session "j")
+             #:name "the scheme the host routes with did not change")
+           (let ((rows (session-echo session)))
+             (assert-true
+               (and (find (lambda (row) (string-contains row "line 1")) rows) #t)
+               #:name "the report names the line the form is on")
+             (assert-true
+               (and (find (lambda (row) (string-contains row "(car 1)")) rows) #t)
+               #:name "the report quotes the form that raised"))))))
+
+    (test "M-3-05 the monitor reloads a saved file once it has settled"
+      (call-with-config-file
+       "(navigisto! 'key-scheme 'emacs)\n"
+       (lambda (path)
+         (let ((session (reloading-session path)))
+           (assert-equal #:expect #f
+             #:got (session-config-tick! session (config-file-stamp path))
+             #:name "the first tick is a baseline, not a reload")
+           (write-text path
+                       (string-append "(navigisto! 'key-scheme 'vi)\n"
+                                      "(navigisto! 'tab-unload-idle 5)\n"))
+           (let ((stamp (config-file-stamp path)))
+             (assert-equal #:expect #f
+               #:got (session-config-tick! session stamp)
+               #:name "a change is pending rather than read while being written")
+             (assert-true (session-config-tick! session stamp)
+               #:name "a second tick that sees the same stamp reloads")
+             (assert-equal #:expect "tab-next"
+               #:got (snapshot-binding session "j")
+               #:name "the saved file's scheme is the one in force")
+             (assert-equal #:expect 5
+               #:got (session-idle-seconds session)
+               #:name "the saved file's idle policy is the one in force"))))))
 
     (test "M-3-02 hooks are session-wide, so enable and disable do not own a handler"
       (let* ((session (quiet-session))

@@ -535,6 +535,26 @@ four strip layouts render from the same state and a re-parent reloads nothing.
 5. *M3-05 Reload.*  Source evaluation, module reset, file monitor, session
    preserved.  Done when a failed reload keeps the old config and names the
    form, and a successful one stays inside 100 ms with the prompt open.
+   Delivered: =reload-config= reads the file again with the same reader a
+   start-up load uses -- a fresh module per file, the two configuration forms,
+   no browser bindings -- and applies the key scheme, the idle policy and the
+   new-tab policy in one step.  The session keeps everything else: buffers,
+   tabs, the visit tree, scroll positions and the prompt that is open, which is
+   asserted by identity in =(veritas unit session)=, together with the 100 ms
+   budget measured around the reload with a prompt open.  A file that cannot be
+   read whole is *fatal*: an unclosed form or a raising form is a finding that
+   names the line and quotes the form, nothing from that file is applied, and a
+   reload keeps the configuration in force (a start-up load falls back to the
+   table's defaults).  The reader now records the line of every form, and
+   =config-file-stamp= answers a file's modification time and size.  The monitor
+   is a tick: the core stamps the file every half second, the session decides
+   that a stamp seen twice has settled and reloads, and the host is sent a new
+   compiled keymap only when the scheme really changed.  Every attempt is left in
+   =*Messages*= -- the session's capped log -- and =M-x messages= shows the
+   newest rows in the echo area.  Known limit: the log is not yet a buffer of its
+   own, because the chrome row that would draw it is M3-06's; the monitor's
+   wiring in the loop is covered by the session's tick and the command's
+   end-to-end test, not by a test that waits on a real file change.
 6. *M3-06 The full policy bundle.*  Keys, events, prompt, intercept, chrome,
    content, capabilities; =--dump-policy=; diff and hot swap.  Done when
    golden bundles are asserted and a hot swap changes routing without a

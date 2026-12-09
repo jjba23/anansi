@@ -310,18 +310,65 @@
                #:got (config-value config 'strip-width)
                #:name "the tab strip keeps the table's default"))))))
 
-    (test "a file that cannot be evaluated is one finding"
+    (test "a file that cannot be read is one finding and no settings"
       (call-with-config-directory
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
            (write-text path "(navigisto! 'theme 'dark\n")
            (let ((config (load-config-file path)))
-             (assert-equal #:expect '(unreadable)
+             (assert-equal #:expect '(failed-form)
                #:got (finding-kinds config)
                #:name "a syntax error does not escape the loader")
+             (assert-true (config-fatal? config)
+               #:name "an unclosed form makes the file fatal")
              (assert-equal #:expect 'system
                #:got (config-value config 'theme)
                #:name "the session still has every default"))))))
+
+    (test "a form that raises is fatal, and the finding names the line and the form"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append "(navigisto! 'key-scheme 'vi)\n"
+                                      "(car 1)\n"
+                                      "(navigisto! 'theme 'dark)\n"))
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(failed-form)
+               #:got (finding-kinds config)
+               #:name "the raising form is the one finding")
+             (assert-true (config-fatal? config)
+               #:name "a form that raises makes the file fatal")
+             (assert-matches #:pattern (make-regexp "line 2")
+               #:got (finding-text config 'failed-form)
+               #:name "the finding names the line the form is on")
+             (assert-matches #:pattern (make-regexp (regexp-quote "(car 1)"))
+               #:got (finding-text config 'failed-form)
+               #:name "the finding quotes the form that raised")
+             (assert-equal #:expect 'emacs
+               #:got (config-value config 'key-scheme)
+               #:name "no setting from a failed file is applied, not even an earlier one")
+             (assert-equal #:expect 'system
+               #:got (config-value config 'theme)
+               #:name "and the form after the failure is not evaluated"))))))
+
+    (test "the file stamp is what a monitor compares"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (assert-equal #:expect #f
+             #:got (config-file-stamp path)
+             #:name "a path that names no file has no stamp")
+           (write-text path "(navigisto! 'theme 'dark)\n")
+           (let ((before (config-file-stamp path)))
+             (assert-true (pair? before)
+               #:name "a file has a stamp")
+             (write-text path "(navigisto! 'theme 'light)\n")
+             (assert-true (not (equal? before (config-file-stamp path)))
+               #:name "a rewrite changes the stamp")
+             (assert-true (equal? (config-file-stamp path)
+                                  (config-file-stamp path))
+               #:name "an unchanged file stamps the same twice"))))))
 
     (test "the starter file is rendered from the table"
       (let ((text (config-default-text)))

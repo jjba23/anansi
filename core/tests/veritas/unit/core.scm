@@ -194,7 +194,7 @@
                              %token
                              (lambda ()
                                (with-open-url
-                                (lambda () (body)))))))))
+                                 (lambda () (body)))))))))
 
 ;; Run the keyboard fixture once with the key scheme SCHEME, and record the
 ;; snapshot the core pushed in `%keymap'.
@@ -544,6 +544,70 @@
              (close-port port)]
             [else (loop)])))))
   (close-port port))
+
+;; The keymap the reloading host read after it asked the core for
+;; `reload-config' (M3-05).
+(define %reloaded-keymap #f)
+
+;; A host that serves one page, then changes the configuration file and sends the
+;; `reload-config' command a key would route, and then records the keymap the core
+;; publishes.  It proves the whole live path of a reload: the command reaches the
+;; loop, the core reads the file again, applies it, and throws the host a new
+;; grammar -- with no restart and no new view.
+(define (host-with-a-config-reload port config)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (send-command name sequence)
+    (write-message port (list (cons "event" "command")
+                              (cons "command" name)
+                              (cons "sequence" sequence))))
+  (define (page-finished)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" "https://example.org/"))))
+  (set! %keymap (read-message port))
+  (let loop ((phase 'page))
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method"))
+              (event (assoc-ref message "event")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop phase)]
+            [(equal? method "view.command")
+             (let ((command (assoc-ref (assoc-ref message "params") "command")))
+               (answer message '())
+               (cond
+                 [(and (eq? phase 'page) (equal? command "navigate"))
+                  (page-finished)
+                  ;; The file the core started from names emacs; this save names
+                  ;; vi, so a reload has something to change.
+                  (call-with-output-file
+                   config
+                   (lambda (out) (display "(navigisto! 'key-scheme 'vi)\n" out)))
+                  (send-command "reload-config" "C-c C-r")
+                  (loop 'reloading)]
+                 [(equal? command "quit")
+                  (answer message '())
+                  (loop 'quitting)]
+                 [else (loop phase)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [(and (eq? phase 'reloading) (equal? event "keymap.changed"))
+             (set! %reloaded-keymap message)
+             (send-command "quit" "C-x C-c")
+             (loop 'quitting)]
+            [else (loop phase)]))))))
 
 ;; What the prompt host saw: each prompt snapshot the core published, oldest
 ;; first, and every URL the core navigated a view to.  Like the keyboard fixture,
@@ -1272,7 +1336,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1318,8 +1382,8 @@
                                              %token
                                              (lambda ()
                                                (with-window
-                                                (lambda ()
-                                                  (with-no-open-url run-main)))))))))
+                                                 (lambda ()
+                                                   (with-no-open-url run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1380,7 +1444,7 @@
                               %token
                               (lambda ()
                                 (with-open-url
-                                 (lambda () (with-window run-main)))))))))
+                                  (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1427,7 +1491,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1512,6 +1576,28 @@
              #:name "the finding is reported to stderr")
            (assert-true (and (string-contains err "nope") #t)
              #:name "the report names the row the file misspelled")))))
+    (test "a routed reload-config applies the file and republishes the grammar"
+      (call-with-config-file
+       "(navigisto! 'key-scheme 'emacs)\n"
+       (lambda (config)
+         (set! %reloaded-keymap #f)
+         (let* ((run (run-with-keyboard
+                      (lambda () (with-config config (lambda () (with-window run-main))))
+                      #:host (lambda (port) (host-with-a-config-reload port config))))
+                (bindings (and %reloaded-keymap
+                            (assoc-ref %reloaded-keymap "bindings"))))
+           (assert-equal #:expect 0
+             #:got (assoc-ref run "code")
+             #:name "the session ends through the host's quit")
+           (assert-equal #:expect "tab-next"
+             #:got (and bindings (assoc-ref bindings "j"))
+             #:name "the reloaded file's vi map reached the host without a restart")
+           (assert-equal #:expect #f
+             #:got (and bindings (assoc-ref bindings "C-x C-f"))
+             #:name "and the emacs prefix it replaced is gone")
+           (assert-true
+             (and (string-contains (assoc-ref run "stdout") "reloaded") #t)
+             #:name "the reload left its row in the echo the transcript prints")))))
     (test "a configuration file's idle interval reaches the core's clock"
       (call-with-config-file
        "(navigisto! 'tab-unload-idle 0)\n"
@@ -1544,9 +1630,9 @@
              #:name "the requested tab's page still became the active page")))))
     (test "an unknown key scheme stops the core before it connects"
       (let* ((run (with-environment
-                   (fresh-socket-path)
-                   %token
-                   (lambda () (with-keys "vim" run-main))))
+                    (fresh-socket-path)
+                    %token
+                    (lambda () (with-keys "vim" run-main))))
              (code (assoc-ref run "code"))
              (sentence (report-of run)))
         (assert-equal #:expect 1
@@ -1571,7 +1657,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (inputs (map (lambda (snapshot) (assoc-ref snapshot "input"))
@@ -1603,7 +1689,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (input %key-description-input)
@@ -1657,9 +1743,9 @@
                                                (with-idle "off"
                                                           (lambda ()
                                                             (with-open-url
-                                                             (lambda ()
-                                                               (with-window
-                                                                run-main)))))))))))
+                                                              (lambda ()
+                                                                (with-window
+                                                                 run-main)))))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (err (assoc-ref run "stderr")))
@@ -1691,7 +1777,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1752,7 +1838,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1776,7 +1862,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1801,7 +1887,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1821,10 +1907,10 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda ()
-                                                  (with-window
-                                                   (lambda ()
-                                                     (with-idle "0" run-main)))))))))))
+                                                 (lambda ()
+                                                   (with-window
+                                                     (lambda ()
+                                                       (with-idle "0" run-main)))))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1844,9 +1930,9 @@
 
     (test "a malformed idle interval stops the core before it connects"
       (let* ((run (with-environment
-                   (fresh-socket-path)
-                   %token
-                   (lambda () (with-idle "soon" run-main))))
+                    (fresh-socket-path)
+                    %token
+                    (lambda () (with-idle "soon" run-main))))
              (code (assoc-ref run "code")))
         (assert-equal #:expect 1
           #:got code
@@ -1921,10 +2007,10 @@
            ("view" . "v1")
            ("title" . "Example")))
         (let ((output (with-output-to-string
-                       (lambda ()
-                         ((@@ (navigisto core) settle-title!)
-                          connection
-                          session)))))
+                        (lambda ()
+                          ((@@ (navigisto core) settle-title!)
+                           connection
+                           session)))))
           (assert-equal #:expect
             (string-append
              "navigisto: view.title-changed v1 \"Example\"\n"

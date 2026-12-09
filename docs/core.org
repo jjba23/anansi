@@ -133,12 +133,15 @@ sketch:
   configuration and names the form that raised.
 - *Reload preserves the session.*  Buffers, windows, scroll positions, the
   open prompt and history stay; only policy changes.  A file monitor on the
-  file (not its directory) triggers a debounced reload.
+  file (not its directory) triggers a debounced reload: the core stamps the
+  file's modification time and size on a half-second tick, and the session
+  reloads when a second tick sees the same stamp, so a file still being written
+  is read once.  =M-x reload-config= asks for the same reload by hand.
 - *Diagnostics are a feature.*  =--check-config= prints findings and exits
   non-zero; =--dump-default-config= writes a starter file from the key table;
   =--print-config= prints resolved values; =*Messages*= shows the same.  The
-  first three are M3-04 and connect no socket; the =*Messages*= half arrives with
-  the reload in M3-05.
+  first three are M3-04 and connect no socket; the =*Messages*= half arrived with
+  the reload in M3-05, as the session's capped log that =M-x messages= shows.
 - *Paths are a capability.*  Config/data/cache/runtime dirs come from the
   platform crate's path rules -- the launcher still resolves its own runtime
   directory by the same three rules until the task that moves it onto the
