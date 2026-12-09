@@ -5001,6 +5001,10 @@
             (string-append "(navigisto! 'key-scheme 'vi)\n"
                            "(navigisto! 'tab-unload-idle 90)\n"
                            "(navigisto! 'open-new-tab-policy 'sibling)\n"))
+           ;; The reload's budget is a budget for the reload, not for the heap
+           ;; 388 earlier tests left behind: collect first, so a GC pause cannot
+           ;; land inside the one timed sample and fail a reload that took 20 ms.
+           (gc)
            (let* ((started (get-internal-real-time))
                   (applied? (session-reload-config! session))
                   (milliseconds

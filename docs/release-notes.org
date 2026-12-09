@@ -67,8 +67,9 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   section is wire-ready and refused by name when it is not: an alist with string
   keys, a vector, a string.  =policy-diff= answers which sections changed.
 - The keys section is the same snapshot =keymap.changed= carries, so the two
-  cannot disagree about a key.  Events are the protocol's host-to-core set plus
-  the enabled modes' declarations, capabilities are their declarations, and
+  cannot disagree about a key.  Events are the protocol's host-to-core set; the
+  focused buffer's modes may declare only a name in that set, and one outside it
+  is refused rather than promised.  Capabilities are their declarations, and
   chrome is the theme and both sheets.  Intercept rules and content scripts are
   empty vectors: M3-08's blocklist and user CSS are their first producers.
 - =M-x describe-policy= prints one row per section in the echo area, and
@@ -417,9 +418,11 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Verification
 
-At this tag the core's gate is green: 389 Scheme tests and 1996 assertions,
-=maak docs= with 41 commands and 212 exports, and =sift format --check= on the
-changed files.  =cargo test -p navigisto-ipc= passes 45 tests, including the
+At this tag the core's gate is green: 390 Scheme tests and 1997 assertions,
+twice in a row, =maak docs= with 41 commands and 212 exports, and =sift format
+--check= on the changed files.  The reload's 100 ms budget test collects first,
+so a GC pause left by the tests before it cannot fail a reload that costs
+milliseconds; the reduced suite's heap is not the reload's cost.  =cargo test -p navigisto-ipc= passes 45 tests, including the
 =faces.changed= fixture line.  The GTK crates were not compiled on the machine
 that cut this tag (it has no GTK 4.18), so =maak build=, =maak demo=, the CEF
 runs, the windowed tests and the benches were not run here; the v0.2.1 notes

@@ -21,8 +21,11 @@
   #:use-module (navigisto session)
   #:use-module (navigisto mode)
   #:use-module (navigisto prompt)
+  #:use-module (navigisto config)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
+  ;; `dynamic-wind*', for the script fixture's temp-file bracket.
+  #:use-module (fibers scheduler)
   #:export (spec))
 
 ;; The refusal a thunk raises, as its message sentence, or `#f` when it raises
@@ -61,6 +64,14 @@
   (make-session #:request (lambda (method parameters)
                             (error "the quiet session was asked to talk: ~a" method))
                 #:close (lambda () #t)))
+
+;; The directory the script fixture writes in: the environment's temporary
+;; directory when it names one, and `/tmp' otherwise.
+(define (temporary-directory)
+  (let ((from-environment (getenv "TMPDIR")))
+    (if (and from-environment (> (string-length from-environment) 0))
+      from-environment
+      "/tmp")))
 
 (define policy-suite
   (suite "policy"
@@ -156,31 +167,57 @@
           #:got (policy-diff policy (session-policy session))
           #:name "so a second compile of the same session is the same bundle")))
 
-    (test "an enabled mode adds its declarations, and a duplicate changes nothing"
+    (test "a mode's declarations are checked against the forwarding set"
       (let* ((session (quiet-session))
              (registry (session-modes session)))
         (define-mode registry 'watcher
-                     "Watch a page's focus."
-                     #:events '(view.focus)
+                     "Watch an event the protocol already forwards."
+                     #:events '(view.load-changed)
                      #:capabilities '(clipboard network))
         (enable-mode session 'watcher)
-        (let* ((policy (session-policy session))
-               (events (vector->list (policy-events policy))))
-          (assert-true (and (member "view.focus" events) #t)
-            #:name "the mode's declared event is in the forwarded set")
+        (let ((policy (session-policy session)))
+          (assert-equal #:expect 8
+            #:got (vector-length (policy-events policy))
+            #:name "a declaration that names a forwarded event changes no byte")
           (assert-equal #:expect '("clipboard" "network")
             #:got (vector->list (policy-capabilities policy))
-            #:name "and its capabilities are sorted and named")
-          (assert-equal #:expect 9
-            #:got (length events)
-            #:name "the set grew by the one event the mode added"))
-        (define-mode registry 'quiet-watcher
-                     "Declares an event the protocol already forwards."
-                     #:events '(view.load-changed))
-        (enable-mode session 'quiet-watcher)
-        (assert-equal #:expect 9
-          #:got (vector-length (policy-events (session-policy session)))
-          #:name "an event already forwarded is not counted twice")))
+            #:name "and its capabilities are sorted and named"))
+        (define-mode registry 'bad-watcher
+                     "Declares an event the host does not forward."
+                     #:events '(view.focus))
+        (enable-mode session 'bad-watcher)
+        (assert-matches #:pattern (make-regexp "not an event the host forwards")
+          #:got (refusal-message (lambda () (session-policy session)))
+          #:name "a name the host cannot route is refused, not promised")))
+
+    ;; `scripts/policy-bundle.scm' refuses a named file with any finding, because
+    ;; a bundle of defaults would be a wrong answer a script cannot tell from a
+    ;; right one.  The script exits 1 on such a file (checked by hand for a typo
+    ;; and for a missing path); the rule it reads is the one tested here.
+    (test "a file the bundle program refuses has a finding"
+      (let ((good (format #f "~a/navigisto-policy-good-~a.scm"
+                          (temporary-directory) (getpid)))
+            (bad (format #f "~a/navigisto-policy-bad-~a.scm"
+                         (temporary-directory) (getpid))))
+        (call-with-output-file good
+                               (lambda (port) (display "(navigisto! 'theme 'dark)\n" port)))
+        (call-with-output-file bad
+                               (lambda (port) (display "(navigisto! 'no-such-row 1)\n" port)))
+        (dynamic-wind*
+         (lambda () #t)
+         (lambda ()
+           (assert-equal #:expect ""
+             #:got (config-diagnostics-text (load-config-file good))
+             #:name "a good file has no finding, so the program prints its bundle")
+           (assert-true
+             (and (string-contains
+                   (config-diagnostics-text (load-config-file bad))
+                   "no-such-row")
+               #t)
+             #:name "a typo'd row is a finding the program prints and exits 1 on"))
+         (lambda ()
+           (when (file-exists? good) (delete-file good))
+           (when (file-exists? bad) (delete-file bad))))))
 
     (test "the open prompt is the bundle's prompt section"
       (let* ((session (quiet-session))

@@ -32,12 +32,17 @@
 ;; A session with no host, compiled with FILE's rows when FILE is given.  The
 ;; request and close procedures are the ones a windowless caller uses: the
 ;; bundle is a value, so no view is created and nothing is asked.
+;;
+;; A named file with any finding exits 1 and prints the findings, like
+;; `--check-config': a file path in, and a bundle of defaults out, would be a
+;; wrong answer a script cannot tell from a right one.
 (define (session-for file)
   (let* ((config (and file (load-config-file file)))
          (key-scheme (if config (config-value config 'key-scheme) 'emacs))
-         (theme (if config (config-value config 'theme) 'system)))
-    (when (and config (config-fatal? config))
-      (format (current-error-port) "~a" (config-diagnostics-text config))
+         (theme (if config (config-value config 'theme) 'system))
+         (findings (if config (config-diagnostics-text config) "")))
+    (unless (string=? findings "")
+      (format (current-error-port) "~a" findings)
       (exit 1))
     (make-session #:request (lambda (method parameters)
                               (error "the policy bundle needs no host"))

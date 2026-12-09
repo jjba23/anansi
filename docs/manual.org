@@ -804,17 +804,19 @@ and =capabilities=, what the enabled modes declared.  A version number travels
 with the sections, so a core and a host can name a disagreement.
 
 =M-x describe-policy= shows the bundle as one line per section in the echo
-area.  A windowless reader can print all of it as JSON, compiled with a
-settings file when one is named:
+area.  In a window the echo area is the host's own rows, so a windowless run is
+where these read until M3-06's chrome wire lands.  A windowless reader can print
+all of it as JSON, compiled with a settings file when one is named:
 
 #+begin_src shell
 guile scripts/policy-bundle.scm                 # the table's defaults
 guile scripts/policy-bundle.scm ~/.config/navigisto/config.scm
 #+end_src
 
-A mode's declared events and capabilities are in the bundle, and the keys
-section is the same snapshot the window already routes with, so the two cannot
-disagree about what a key does.  Intercept rules and content scripts stay
+The focused buffer's modes are in the bundle as declared events and
+capabilities -- an event the host does not forward is refused, not promised --
+and the keys section is the same snapshot the window already routes with, so the
+two cannot disagree about what a key does.  Intercept rules and content scripts stay
 empty until M3-08's blocklist and user CSS compile them; a section with a
 placeholder would promise what the host cannot execute.
 

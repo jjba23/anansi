@@ -1459,9 +1459,9 @@ the window's chrome will draw when M3-06's chrome-row message lands."
 
 ;; The newest ROWS the echo can show, in the order it reads them.
 (define (take-newest rows)
-  (let ((length (length rows)))
-    (if (> length %echo-messages)
-      (list-tail rows (- length %echo-messages))
+  (let ((count (length rows)))
+    (if (> count %echo-messages)
+      (list-tail rows (- count %echo-messages))
       rows)))
 
 ;; ====== Faces and the theme (M3-06's first half) ======
@@ -1591,10 +1591,11 @@ stylesheets, and capabilities are the focused buffer's mode declarations.
 Intercept rules and content scripts are empty, because the core compiles neither
 yet -- M3-08's blocklist and user CSS are their first producers.
 
-The bundle is a value, so `policy-diff' answers what a reload changed without a
-second compile.  It is not yet on the wire: the host's decoder is the rest of
-M3-06, and until it lands a person reads the bundle through
-`scripts/policy-bundle.scm' and `describe-policy'."
+The bundle is a value, so a reader pays one compile and no state changes; a
+reload names the sections its config rows changed without compiling it again.
+It is not yet on the wire: the host's decoder is the rest of M3-06, and until it
+lands a person reads the bundle through `scripts/policy-bundle.scm' and
+`describe-policy'."
   (let ((modes (session-enabled-modes session))
         (prompt (session-prompt-buffer session)))
     (make-policy
@@ -1998,8 +1999,8 @@ when a mode, the engine mode or the focus changes it."
 ;; The compiled snapshot the session last had, which is the one the host was
 ;; sent or would have been sent with no host.  `make-session' seeds the cache
 ;; from the first compile and every change publishes through it, so reading it is
-;; the current map without composing a second time -- and a reload's policy diff
-;; is two reads of one compile rather than three compiles of the default scheme.
+;; the current map without composing a second time -- which is what keeps a
+;; bundle read off the same snapshot the window routes with.
 (define (session-compiled-keymap session)
   (or (%session-keymap-sent session) (session-keymap-snapshot session)))
 

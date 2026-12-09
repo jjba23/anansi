@@ -117,17 +117,30 @@
 (define (policy-forwarded-events modes)
   "Return the event names the host forwards, as a sorted vector of strings.
 
-The protocol's host-to-core names come first, then every event the enabled
-@var{modes} declared in `#:events'.  A declaration adds to the set; nothing a
-mode can say removes an event the core already routes, because a mode that
-quietly stopped a report would be a browser where another mode's hook never
-fires."
+The result is the protocol's host-to-core set.  The enabled @var{modes}'
+`#:events' declarations are checked against it: a mode may only name an event
+the protocol forwards, because a name the host has no route for would be a
+promise this section cannot keep.  A declaration does not grow the set today --
+the eight are the whole forwarding vocabulary -- and it can never shrink it: a
+mode that quietly stopped a report would be a browser where another mode's hook
+never fires."
   (unless (and (list? modes) (every mode? modes))
     (refuse 'policy-forwarded-events
             "the events are compiled from modes, not ~s"
             modes))
-  (string-set (append %forwarded-events
-                      (map symbol->string (append-map mode-events modes)))))
+  (for-each
+   (lambda (mode)
+     (for-each
+      (lambda (event)
+        (unless (member (symbol->string event) %forwarded-events)
+          (refuse 'policy-forwarded-events
+                  "the mode ~s declares ~s, which is not an event the host forwards; the forwarded events are ~s"
+                  (mode-name mode)
+                  event
+                  %forwarded-events)))
+      (mode-events mode)))
+   modes)
+  (string-set %forwarded-events))
 
 (define (policy-declared-capabilities modes)
   "Return the capabilities the enabled @var{modes} declared, as a sorted vector.
@@ -186,6 +199,12 @@ and not Scheme it evaluates."
     (string? (assoc-ref value "input"))
     (exact-integer? (assoc-ref value "selected"))))
 
+;; A vector of rule descriptors: each an alist the encoder writes as an object.
+;; A vector of symbols would be a rule nobody wrote, and `(json)' would stringify
+;; it silently -- a wrong bundle that looks valid.
+(define (rule-vector? value)
+  (and (vector? value) (every pair? (vector->list value))))
+
 (define (chrome? value)
   (and (list? value)
     (every pair? value)
@@ -230,14 +249,18 @@ read the sentence."
     (refuse 'make-policy
             "a bundle's prompt is a descriptor or #f, not ~s"
             prompt))
-  (unless (vector? intercept)
-    (refuse 'make-policy "a bundle's intercept rules are a vector, not ~s" intercept))
+  (unless (rule-vector? intercept)
+    (refuse 'make-policy
+            "a bundle's intercept rules are a vector of rules, not ~s"
+            intercept))
   (unless (chrome? chrome)
     (refuse 'make-policy
             "a bundle's chrome is a theme and two stylesheets, not ~s"
             chrome))
-  (unless (vector? content)
-    (refuse 'make-policy "a bundle's content scripts are a vector, not ~s" content))
+  (unless (rule-vector? content)
+    (refuse 'make-policy
+            "a bundle's content scripts are a vector of scripts, not ~s"
+            content))
   (unless (string-vector? capabilities)
     (refuse 'make-policy
             "a bundle's capabilities are a vector of names, not ~s"
@@ -321,7 +344,7 @@ of the same bundle is the same text twice.  Every value is already wire-ready;
 `make-policy' is what keeps that true."
   (unless (policy? policy)
     (refuse 'policy->alist "a bundle is asked for, not ~s" policy))
-  (list (cons "version" (policy-version))
+  (list (cons "version" (%policy-version-field policy))
         (cons "keys" (policy-keys policy))
         (cons "events" (policy-events policy))
         (cons "prompt" (policy-prompt policy))
