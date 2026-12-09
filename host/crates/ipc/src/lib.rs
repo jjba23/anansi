@@ -123,7 +123,7 @@ pub const METHODS: &[&str] = &[
 /// only the latest title, URL, load state, find count, rectangle, focus answer or keymap is
 /// meaningful.  `command` and `prompt.input` are reliable because a dropped
 /// keystroke is a command or a character the user gave and the core never saw.
-/// Eight travel host to core and ten core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// Eight travel host to core and eleven core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -137,6 +137,7 @@ pub const EVENTS: &[&str] = &[
     "view.focus",
     "keymap.changed",
     "faces.changed",
+    "chrome.rows",
     "view.new-tab-request",
     "view.hide",
     "view.suspend",

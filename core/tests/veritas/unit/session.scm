@@ -5150,6 +5150,12 @@
             (equal? (assoc-ref message "event") "faces.changed"))
           (sent-events sent)))
 
+;; The `chrome.rows' events SENT recorded, oldest first.
+(define (sent-chrome-rows sent)
+  (filter (lambda (message)
+            (equal? (assoc-ref message "event") "chrome.rows"))
+          (sent-events sent)))
+
 (define faces-suite
   (suite
     "faces and the theme"
@@ -5245,6 +5251,103 @@
                                          (session-echo session))))
           #:name "and a face a person would look for is there by name")))))
 
+;; ====== The echo area on the wire (M3-06) ======
+
+(define chrome-rows-suite
+  (suite
+    "the chrome's echo rows"
+
+    (test "M3-06 a command's echo rows are published to the window from their start"
+      (let* ((pair (sending-session))
+             (session (car pair))
+             (sent (cdr pair))
+             (rows (session-dispatch session 'list-faces '())))
+        (assert-true (> (length rows) 20)
+          #:name "list-faces writes more rows than a window may draw")
+        (assert-equal #:expect '()
+          #:got (sent-chrome-rows sent)
+          #:name "dispatching alone sends nothing, because the echo may not be drawn")
+        (session-publish-echo! session)
+        (let* ((messages (sent-chrome-rows sent))
+               (message (car messages))
+               (wire (vector->list (assoc-ref message "rows"))))
+          (assert-length #:expect 1
+            #:got messages
+            #:name "one message carries the whole echo area")
+          (assert-length #:expect 20
+            #:got wire
+            #:name "the window is sent the most rows it may draw")
+          (assert-equal #:expect (car rows)
+            #:got (car wire)
+            #:name "a long report is sent from its beginning, not its end")
+          (assert-equal #:expect (take rows 19)
+            #:got (take wire 19)
+            #:name "the first rows are the report's own, in its order")
+          (assert-equal #:expect
+            (format #f
+                    "~a more rows not shown; a windowless session prints all of them"
+                    (- (length rows) 19))
+            #:got (list-ref wire 19)
+            #:name "and the last row says exactly how many are not sent"))
+        (session-publish-echo! session)
+        (assert-length #:expect 1
+          #:got (sent-chrome-rows sent)
+          #:name "the same rows again send nothing, so a repaint is not a message")))
+
+    (test "M3-06 a short echo area is sent whole and an empty one is no message"
+      (let* ((pair (sending-session))
+             (session (car pair))
+             (sent (cdr pair))
+             (rows (session-dispatch session 'describe-policy '())))
+        (assert-true (and (pair? rows) (<= (length rows) 20))
+          #:name "the policy report is a short report")
+        (session-publish-echo! session)
+        (let* ((message (car (sent-chrome-rows sent)))
+               (wire (vector->list (assoc-ref message "rows"))))
+          (assert-equal #:expect rows
+            #:got wire
+            #:name "a short report is sent row for row, with no marker"))
+        (clear-session-echo! session)
+        (session-publish-echo! session)
+        (assert-length #:expect 1
+          #:got (sent-chrome-rows sent)
+          #:name "clearing the echo sends nothing; the window keeps the last message")))
+
+    (test "M3-06 a face description with a blank line and a long row is still wire-ready"
+      (let* ((pair (sending-session))
+             (session (car pair))
+             (sent (cdr pair)))
+        (defface (session-faces session) 'two-paragraph
+          (string-append "One line.\n\nSecond paragraph. "
+                         (make-string 4500 #\a))
+          #:class "navigisto-two-paragraph"
+          #:light '((:foreground . "black"))
+          #:dark '((:foreground . "white")))
+        (call-interactively session 'describe-face)
+        (session-prompt-input! session "text" "two-paragraph")
+        (session-submit-prompt! session)
+        (session-publish-echo! session)
+        (let* ((message (car (sent-chrome-rows sent)))
+               (wire (vector->list (assoc-ref message "rows"))))
+          (assert-length #:expect 6
+            #:got wire
+            #:name "the blank line is dropped, and the six real rows are sent")
+          (assert-true (not (member "" wire))
+            #:name "no empty row reaches a host that would refuse the whole event")
+          (assert-true (every (lambda (row) (<= (string-length row) 4000)) wire)
+            #:name "and a row over the schema's bound is shortened, not refused")
+          (assert-true (string-suffix? "..." (list-ref wire 2))
+            #:name "the shortened row ends where the ellipsis starts"))))
+
+    (test "M3-06 a session with no host publishes its echo rows and sends nothing"
+      (let* ((session (quiet-session))
+             (rows (session-dispatch session 'list-faces '())))
+        (assert-true (pair? rows) #:name "the command still answers its rows")
+        (session-publish-echo! session)
+        (assert-equal #:expect rows
+          #:got (session-echo session)
+          #:name "publishing without a send keeps the rows where a caller reads them")))))
+
 ;; ====== The policy bundle's reload report (M3-06) ======
 
 ;; The number of ROWS that are exactly SENTENCE, so a test can say "the first
@@ -5273,4 +5376,4 @@
              #:name "a reload that changed nothing adds no policy row")))))))
 
 (define (spec)
-  (veritas-run session-suite faces-suite policy-reload-suite))
+  (veritas-run session-suite faces-suite chrome-rows-suite policy-reload-suite))

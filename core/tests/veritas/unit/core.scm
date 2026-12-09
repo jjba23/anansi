@@ -1190,6 +1190,63 @@
             [else (loop)])))))
   (close-port port))
 
+;; The `chrome.rows' message the echo host saw after the routed `list-faces'
+;; command (M3-06), or #f.
+(define %echo-rows #f)
+
+;; A host that serves one page, routes `list-faces' as a key would, records the
+;; core's `chrome.rows' answer, and asks the session to quit.  It is the live
+;; path the echo area takes to a window: the command writes rows in the session,
+;; the loop publishes them, and the host applies them without asking the core
+;; for anything.
+(define (host-with-echo-rows port)
+  (define (answer message value)
+    (write-message port (list (cons "id" (assoc-ref message "id"))
+                              (cons "ok" #t)
+                              (cons "value" value))))
+  (define (page-finished)
+    (write-message port (list (cons "event" "view.title-changed")
+                              (cons "view" "v1")
+                              (cons "title" "Example Domain")))
+    (write-message port (list (cons "event" "view.load-changed")
+                              (cons "view" "v1")
+                              (cons "state" "finished")
+                              (cons "url" "https://example.org/"))))
+  (define (send-command name sequence)
+    (write-message port (list (cons "event" "command")
+                              (cons "command" name)
+                              (cons "sequence" sequence))))
+  (set! %keymap (read-message port))
+  (let loop ((phase 'page))
+    (let ((message (read-message port)))
+      (when message
+        (let ((method (assoc-ref message "method"))
+              (event (assoc-ref message "event")))
+          (cond
+            [(equal? method "view.create")
+             (answer message (list (cons "view" "v1")))
+             (loop phase)]
+            [(equal? method "view.command")
+             (let ((command (assoc-ref (assoc-ref message "params") "command")))
+               (answer message '())
+               (cond
+                 [(and (eq? phase 'page) (equal? command "navigate"))
+                  (page-finished)
+                  (send-command "list-faces" "l")
+                  (loop 'listing)]
+                 [(equal? command "quit") (loop 'quitting)]
+                 [else (loop phase)]))]
+            [(equal? method "quit")
+             (answer message '())
+             (let drain ()
+               (when (read-message port) (drain)))
+             (close-port port)]
+            [(and (eq? phase 'listing) (equal? event "chrome.rows"))
+             (set! %echo-rows message)
+             (send-command "quit" "C-x C-c")
+             (loop 'quitting)]
+            [else (loop phase)]))))))
+
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
 ;; the path, join that thread, and clean up whatever THUNK did.  Every host here
 ;; ends when the core closes the connection; joining before the next test keeps
@@ -1719,6 +1776,38 @@
           #:name "and its preview carries the documentation")
         (assert-true (and (string-contains out "command describe-key") #t)
           #:name "the host's chord reached the command through `apply-command!'")))
+
+    (test "list-faces reaches a window as chrome.rows over the socket"
+      ;; The user's flow end to end (M3-06): the host routes the command the key
+      ;; compiled to, the core writes the rows into its echo area, and the loop
+      ;; publishes them in the event the window draws.  No request is involved.
+      (set! %echo-rows #f)
+      (let* ((run (call-with-host host-with-echo-rows
+                                  (lambda (path)
+                                    (run-on path
+                                            (with-environment
+                                             path
+                                             %token
+                                             (lambda ()
+                                               (with-open-url
+                                                 (lambda () (with-window run-main)))))))))
+             (code (assoc-ref run "code"))
+             (rows (and %echo-rows
+                     (vector->list (assoc-ref %echo-rows "rows")))))
+        (assert-equal #:expect 0
+          #:got code
+          #:name "the session ends cleanly after the window was sent the rows")
+        (assert-true (and %echo-rows #t)
+          #:name "the core published the echo area the command wrote")
+        (assert-length #:expect 20
+          #:got rows
+          #:name "in the twenty rows a window may draw")
+        (assert-matches #:pattern (make-regexp "^default -- ")
+          #:got (car rows)
+          #:name "starting with the first face, which a truncated tail would lose")
+        (assert-matches #:pattern (make-regexp "^6 more rows not shown")
+          #:got (list-ref rows 19)
+          #:name "and ending with the count the window is not shown")))
 
     (test "an open prompt keeps the loop ticking with the idle policy off"
       ;; M2-01's promise is that the event loop polls a prompt's asynchronous

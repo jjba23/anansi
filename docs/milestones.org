@@ -213,8 +213,8 @@ Exit criteria:
    keys are in the compiled snapshot the host routes; the CUA arrows belong to
    that scheme's map and are not in the emacs fixture.  The prompt sources over the tree
    ("subtree", "siblings", "path to root") are M2-07's, the file and the index
-   are M4-02's, and the host chrome message for arbitrary rows is M3-06's; until
-   then the rows are a value the core prints.  Two v0 limits are known and not
+   are M4-02's, and the rows reach a window through M3-06's =chrome.rows= (a
+   windowless run prints them).  Two v0 limits are known and not
    hidden: a title event carries no URL, so a very late title from a retired
    document can rename the visit the buffer moved to (the mode line has the same
    ambiguity), and a host refusal during an =open-url= with two panes rolls the
@@ -418,8 +418,8 @@ a second; a key lookup never evaluates Scheme.
    match count, and a scroll keeps it", which the scripted double and real
    Chromium both pass; and the CEF probe's three find checks.  Two limits are
    known and not hidden: the count is shown in the core's echo area, which a
-   windowless session prints and the window's chrome draws when M3-06's chrome-row
-   message lands, and a Chromium search settles its count with no match active
+   windowless session prints and a window draws from M3-06's =chrome.rows=, and a
+   Chromium search settles its count with no match active
    (`active` 0) and reports the ordinal on the next pass, so the contract says an
    ordinal may not exceed the count rather than that a fresh search is on match
    one.
@@ -509,8 +509,9 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    into =escape= rather than dropping it.  =vi= is still not the default: =emacs=
    is what the manual's tables describe, and the modal grammar is a choice.
    Known limit: =C-h k= reads the sequence as text in the prompt, not by
-   capturing the next key event; the result prompt is what the window can show
-   until M3-06 draws the echo area.
+   capturing the next key event; the result prompt is what the window can show,
+   and the description also lands in the echo area a window draws from
+   =chrome.rows= (M3-06).
 4. *M3-04 Config file, key table, decoder.*  =core/navigisto/config.scm=,
    =config/key-specs.scm=, the host decoder, =--check-config=,
    =--dump-default-config=, =--print-config=, includes with cycle detection.
@@ -551,10 +552,11 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    that a stamp seen twice has settled and reloads, and the host is sent a new
    compiled keymap only when the scheme really changed.  Every attempt is left in
    =*Messages*= -- the session's capped log -- and =M-x messages= shows the
-   newest rows in the echo area.  Known limit: the log is not yet a buffer of its
-   own, because the chrome row that would draw it is M3-06's; the monitor's
-   wiring in the loop is covered by the session's tick and the command's
-   end-to-end test, not by a test that waits on a real file change.
+   newest rows in the echo area, which a window draws from =chrome.rows= (M3-06).
+   Known limit: the log is not yet a buffer of its own, so the echo area shows the
+   newest rows and not the whole log; the monitor's wiring in the loop is covered
+   by the session's tick and the command's end-to-end test, not by a test that
+   waits on a real file change.
 6. *M3-06 The full policy bundle.*  Keys, events, prompt, intercept, chrome,
    content, capabilities; =--dump-policy=; diff and hot swap.  Done when
    golden bundles are asserted and a hot swap changes routing without a
@@ -564,7 +566,10 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    the =theme= row names.  The core's bundle is next: =core/navigisto/policy.scm=
    compiles the seven sections into one versioned value, =M-x describe-policy=
    and =scripts/policy-bundle.scm= print it, and a reload reports the sections
-   it changed.  The host's decoder and =--dump-policy= are what remain.
+   it changed.  The echo area crosses the wire too: =chrome.rows= carries the
+   rows a command wrote (=list-faces=, =describe-face=, =describe-policy=), the
+   window draws them below the page, and a run with no window keeps the
+   transcript.  The bundle's own decoder and =--dump-policy= are what remain.
 7. *M3-07 REPL.*  Opt-in socket, =navigisto repl=, =C-x C-e=, =*REPL*=
    buffer, main-loop marshaling.  Done when the socket is =0600=, a
    UI-touching call marshals to the main loop, and the round-trip budget

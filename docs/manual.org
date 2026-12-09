@@ -461,9 +461,11 @@ hook is session-wide, a handler added at load keeps running even when its mode i
 disabled on every buffer; per-buffer gating and mapping an event's view to a
 buffer are M3-06's.
 
-A mode's declared =#:events= is still metadata: M3-06's policy bundle will read
-it to forward only what somebody listens to, and today a mode subscribes by
-adding its handler.
+A mode's declared =#:events= is checked by the policy bundle (M3-06) against the
+events the host forwards; a name outside that set is refused, not promised.  The
+declaration does not narrow what the host sends yet -- forwarding only what
+somebody listens to is the bundle's remaining work -- and today a mode
+subscribes by adding its handler.
 
 * Finding text in a page
 
@@ -517,9 +519,8 @@ property of the page a buffer is showing, so each buffer has its own query and
 options, and each pane showing that buffer is told the same search.
 
 The count is shown in the core's echo area, which a windowless session prints as
-a =chrome= line.  The window's chrome draws the mode line, the tab strip and the
-prompt from state it is sent; the counts join it with the chrome-row message of
-M3-06, the same task the visit tree's rows wait for.
+a =chrome= line and a window draws below the page from =chrome.rows= (M3-06),
+as it draws the visit tree's rows.
 
 * The visit tree
 
@@ -539,10 +540,9 @@ the order the visits happened, with the buffer's visit marked by =>= and each
 visit labelled by its title or, before the title arrives, its URL.  A title the
 engine reports after the navigation is recorded on the same visit, so a row that
 first showed an address gains the page's name when the page names itself.  The
-core composes the rows and leaves them in its echo area; the windowless program prints
-them as =chrome= lines.  The window's own chrome bar draws the mode line, and the
-chrome message that draws arbitrary rows is M3-06's, so =C-x h= is complete at
-the core and reaches a window's row area when that message lands.
+core composes the rows and leaves them in its echo area; the windowless program
+prints them as =chrome= lines, and a window draws them below the page from
+=chrome.rows= (M3-06).
 
 A visit records the URL verbatim (canonicalisation is araneola's), the title when
 the buffer had one, the time the navigation was asked for, the engine as the
@@ -757,8 +757,9 @@ Two commands describe them:
 
 In a window, =describe-face='s prompt preview shows the description as it is
 typed.  Both commands leave their rows in the echo area, and the window draws
-the core's echo area with M3-06: until then, a windowless run is where the rows
-read.
+them below the page from the core's =chrome.rows= event (M3-06).  The window
+draws the first 20 rows of a report; a longer report ends with a sentence that
+says how many rows it did not send, and a windowless run prints them all.
 
 A mode can add a face of its own from its enable callback, which receives the
 session.  It writes into the session's registry and publishes the new
@@ -804,9 +805,9 @@ and =capabilities=, what the enabled modes declared.  A version number travels
 with the sections, so a core and a host can name a disagreement.
 
 =M-x describe-policy= shows the bundle as one line per section in the echo
-area.  In a window the echo area is the host's own rows, so a windowless run is
-where these read until M3-06's chrome wire lands.  A windowless reader can print
-all of it as JSON, compiled with a settings file when one is named:
+area, and the window draws the same rows below the page.  A reader who wants
+the whole bundle as JSON can print it, compiled with a settings file when one is
+named:
 
 #+begin_src shell
 guile scripts/policy-bundle.scm                 # the table's defaults

@@ -102,6 +102,14 @@ use crate::NAME;
 /// from growing the host without limit (ADR-045).
 const PENDING_EVENTS: usize = 64;
 
+/// The most rows a `chrome.rows` event may carry, as the schema says.
+///
+/// The core already sends at most this many (its own bound is the same number), so
+/// this is the host's half of one rule: a peer that sent more would be one the
+/// schema and the code agree to refuse, by name, rather than draw an echo bar no
+/// window has room for.
+const ECHO_ROWS_MAX: usize = 20;
+
 /// The variable that names the engine this host drives.
 ///
 /// `chromium` (the default) is what a user asked for and what this build cannot yet
@@ -554,6 +562,11 @@ pub struct Browser {
     /// the palette; this host just hands the sheet to the window, which installs
     /// it for the theme the sheet names.
     faces: Faces,
+    /// The rows the core's echo area holds, oldest first (M3-06).  Empty is the
+    /// state before `chrome.rows` arrives and after a core that has said nothing;
+    /// the window draws them below the page, and this host never writes a row of
+    /// its own into the echo while the core has one.
+    echo_rows: Vec<String>,
 }
 
 /// One key press this host consumed instead of forwarding.
@@ -629,6 +642,7 @@ impl Browser {
             strip: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
+            echo_rows: Vec::new(),
         };
         browser.refresh_window();
         browser
@@ -648,8 +662,10 @@ impl Browser {
     /// What the window would draw, from what this host knows.
     ///
     /// The mode line is the focused view's, or the first view's before the core has
-    /// focused one; the echo area says there is no page yet when there is none, and is
-    /// empty otherwise.  The panes are every view at the rectangle the core stated and
+    /// focused one; the echo area is the core's rows when it has sent any, else the
+    /// engine's refusal when it could not attach, else says there is no page yet when
+    /// nothing loaded, and is empty otherwise.  The panes are
+    /// every view at the rectangle the core stated and
     /// showing the frame its engine last painted (ADR-044); a pane with no frame is an
     /// empty page, which is what a page still loading looks like.
     fn window_state(&self) -> WindowState {
@@ -659,7 +675,17 @@ impl Browser {
             .filter(|open| open.visible)
             .map(|open| Pane::new(open.id, open.rect, open.focused).showing(open.frame))
             .collect();
-        let echo = if let Some(reason) = self.engine.reason() {
+        // The core's own message comes first: an engine error explains why there is
+        // no page, but a person who asked for `list-faces` is owed the answer they
+        // asked for, and the kind still says the engine is missing (the error is
+        // announced at construction).  With no rows, the engine's sentence stands.
+        let echo = if !self.echo_rows.is_empty() {
+            // The rows are the core's; joining them keeps every one a person was
+            // meant to read, and the label wraps them below the page.  A row is
+            // never empty (the event's schema says so), so a newline is the only
+            // separator that cannot be mistaken for the message's own text.
+            Echo::message(self.echo_rows.join("\n"))
+        } else if let Some(reason) = self.engine.reason() {
             Echo::error(format!("no engine to attach: {reason}"))
         } else if self
             .views
@@ -1380,6 +1406,7 @@ impl Browser {
             EventName::ViewResume => self.resume(payload),
             EventName::TabStrip => self.set_strip(payload),
             EventName::FacesChanged => self.set_faces(payload),
+            EventName::ChromeRows => self.set_echo_rows(payload),
             EventName::Prompt => self.set_prompt(payload),
             EventName::PromptClose => self.close_prompt(),
             EventName::ViewFocus => self.focus_view(payload),
@@ -1387,7 +1414,7 @@ impl Browser {
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, states its tab strip with tab.strip, its open prompt with prompt and its closed prompt with prompt.close, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, installs its palette with faces.changed, states its tab strip with tab.strip, its echo area with chrome.rows, its open prompt with prompt and its closed prompt with prompt.close, and {other} is one the host reports"
                 ),
             )),
         }
@@ -1606,6 +1633,17 @@ impl Browser {
         &self.strip
     }
 
+    /// The faces sheet the core last stated (M3-06).
+    ///
+    /// It is the value the window is handed, and the theme it names is the core's
+    /// answer; `system` is left for the window to resolve against the platform's
+    /// dark preference.  Empty is the state before `faces.changed` arrives, which
+    /// draws exactly as the chrome did before faces.
+    #[must_use]
+    pub fn faces(&self) -> &Faces {
+        &self.faces
+    }
+
     /// Apply the core's faces sheet: the theme and both stylesheets (M3-06).
     ///
     /// The core owns the palette and sends both sheets, so nothing is chosen here;
@@ -1613,8 +1651,24 @@ impl Browser {
     /// answer.  A sheet the window cannot read is the host's refusal and not a
     /// crash: the schema validated the line, so a failure here names the field.
     /// An empty sheet is a sheet with no rules, which draws as before faces.
+    ///
+    /// `Faces` is `#[serde(default)]` so that an older peer's state can be read,
+    /// which also makes a payload that omits `dark` deserialize as an empty dark
+    /// sheet.  A `faces.changed` line is required by the schema to carry all three
+    /// fields, so they are checked here before the value is built: a missing or
+    /// non-string field is a refusal that names it, not a sheet that blanks one
+    /// theme silently.
     fn set_faces(&mut self, payload: &Value) -> Result<(), ErrorBody> {
         let event = EventName::FacesChanged;
+        for field in ["theme", "light", "dark"] {
+            if payload.get(field).and_then(Value::as_str).is_none() {
+                return Err(refusal(
+                    event,
+                    field,
+                    "is missing or is not a string; a sheet names its theme and both stylesheets",
+                ));
+            }
+        }
         let faces: Faces = serde_json::from_value(payload.clone()).map_err(|error| {
             refusal(
                 event,
@@ -1624,6 +1678,58 @@ impl Browser {
         })?;
         self.faces = faces;
         self.refresh_window();
+        Ok(())
+    }
+
+    /// Apply the rows the core's echo area holds (M3-06).
+    ///
+    /// The whole list replaces the last one: the core writes what the latest
+    /// command said, so a new list is the echo area's new content and an empty
+    /// list is how a core that has nothing to say clears it.  This host does not
+    /// keep a log, number the rows or wrap a message of its own around them.
+    /// The schema says a row is a non-empty string; `serde` does not enforce a
+    /// schema, so an empty row and an over-long list are refused here by name --
+    /// a row a person cannot see, or a list the core did not promise, would be a
+    /// chrome the core and the host disagree about.
+    fn set_echo_rows(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ChromeRows;
+        let listed = payload
+            .get("rows")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                refusal(
+                    event,
+                    "rows",
+                    "is missing or is not an array; the echo area is a list of rows",
+                )
+            })?;
+        if listed.len() > ECHO_ROWS_MAX {
+            return Err(refusal(
+                event,
+                "rows",
+                format!(
+                    "has {} rows; the echo area holds at most {ECHO_ROWS_MAX}",
+                    listed.len()
+                ),
+            ));
+        }
+        let mut rows = Vec::with_capacity(listed.len());
+        for row in listed {
+            let text = row.as_str().filter(|text| !text.is_empty());
+            let Some(text) = text else {
+                return Err(refusal(
+                    event,
+                    "rows",
+                    format!("has a row that is not a non-empty string: {row}"),
+                ));
+            };
+            rows.push(text.to_owned());
+        }
+        if rows != self.echo_rows {
+            announce(&format!("chrome.rows with {} row(s)", rows.len()));
+            self.echo_rows = rows;
+            self.refresh_window();
+        }
         Ok(())
     }
 
@@ -2776,6 +2882,87 @@ mod tests {
         assert!(
             last.chrome().echo().is_empty(),
             "a page that exists needs no explanation in the echo area"
+        );
+    }
+
+    #[test]
+    fn the_core_s_echo_rows_are_drawn_below_the_page() {
+        // The echo area is core state (M3-06): `list-faces` and `describe-face`
+        // write rows there, and the window draws the rows it is sent instead of
+        // deciding what to say.  The sink is a recording one, so this needs no
+        // display.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<navigisto_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+
+        browser
+            .apply_event(
+                EventName::ChromeRows,
+                &json!({
+                    "event": "chrome.rows",
+                    "rows": [
+                        "mode-line-url -- The address the mode line shows.",
+                        "echo-area -- The echo area: what the last command said."
+                    ]
+                }),
+            )
+            .expect("a well-formed chrome.rows is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the rows sent a state to the window");
+        assert_eq!(
+            last.chrome().echo().text(),
+            "mode-line-url -- The address the mode line shows.\necho-area -- The echo area: what the last command said.",
+            "the echo is the core's rows, in the order the core wrote them"
+        );
+        assert_eq!(
+            last.chrome().echo().kind(),
+            navigisto_chrome::EchoKind::Message,
+            "a core report is an ordinary message, not an error"
+        );
+
+        // A row a person cannot see is a row the core and the host disagree
+        // about, so the host refuses it by name rather than drawing a blank line.
+        let refusal = browser
+            .apply_event(
+                EventName::ChromeRows,
+                &json!({ "event": "chrome.rows", "rows": ["a row", ""] }),
+            )
+            .expect_err("an empty row is refused");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("non-empty"),
+            "the refusal names the rule, got {:?}",
+            refusal.message
+        );
+
+        // An empty list is the core clearing its echo; with no page yet the
+        // window falls back to what it knows, exactly as before chrome.rows.
+        browser
+            .apply_event(
+                EventName::ChromeRows,
+                &json!({ "event": "chrome.rows", "rows": [] }),
+            )
+            .expect("an empty row list is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("clearing the echo sent a state");
+        assert_eq!(
+            last.chrome().echo().text(),
+            "no page yet",
+            "an empty core echo leaves the host's own sentence when there is no page"
         );
     }
 

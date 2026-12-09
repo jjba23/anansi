@@ -297,6 +297,12 @@ impl NativeChrome {
         let mode_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let echo = gtk::Label::new(None);
         echo.set_xalign(0.0);
+        // The core may send several rows (`chrome.rows`), and a label with no
+        // wrapping would widen the window until a long report moved the page.
+        // Wrapping keeps the text inside the strip; a message of one row draws
+        // exactly as it did before rows could be several.
+        echo.set_wrap(true);
+        echo.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         // Nothing is echoed until a state says something is.
         echo.set_visible(false);
         // A session before its core sends a strip has no row to draw.
@@ -531,6 +537,8 @@ impl NativeChrome {
     /// empty sheet is the state before `faces.changed` arrives: nothing is
     /// installed, so the backend draws exactly as it did before faces existed.
     fn install_faces(&mut self, faces: &Faces) {
+        // Before faces there is nothing to style, so do not ask GTK for the
+        // platform's preference on every render of that state.
         if faces.is_empty() {
             return;
         }
@@ -539,14 +547,15 @@ impl NativeChrome {
             Theme::Light => false,
             Theme::System => platform_prefers_dark(),
         };
-        let css = faces.css(dark);
-        if self
+        // The decision is a value (`Faces::to_install`), so the cache rule is
+        // tested without a display; this method only carries it out.
+        let installed = self
             .installed
             .as_ref()
-            .is_some_and(|(installed, was_dark)| installed == css && *was_dark == dark)
-        {
+            .map(|(css, dark)| (css.as_str(), *dark));
+        let Some((dark, css)) = faces.to_install(installed, dark) else {
             return;
-        }
+        };
         // No display means no window is being drawn (a bar built on a display-less
         // thread fails earlier, in `gtk::init`), so there is nothing to style.
         let Some(display) = gtk::gdk::Display::default() else {

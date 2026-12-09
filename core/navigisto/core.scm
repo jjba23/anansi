@@ -78,7 +78,8 @@
                                        note-new-tab-request! note-find-report!
                                        show-start-page
                                        show-error-page show-crash-page
-                                       session-echo clear-session-echo!
+                                       session-echo session-publish-echo!
+                                       clear-session-echo!
                                        ;; M3-05: the file the session reads its
                                        ;; settings from, and the tick that decides
                                        ;; a save has settled.  The loop watches and
@@ -419,19 +420,19 @@
   (apply format #t (string-append "navigisto: " format-string "~%") arguments)
   (force-output))
 
-;; The chrome rows a command left for the echo area, if any, written to the
-;; transcript and then forgotten.
+;; The chrome rows a command left for the echo area, if any: sent to the window
+;; as `chrome.rows', written to the transcript, and then forgotten.
 ;;
 ;; The session owns the echo -- `visit-tree' is the first command that writes
-;; there (M1-08) -- and this program is what draws it without a window.  A windowed
-;; session draws the host's chrome bar from the engine's events, which is M0-08's
-;; and the chrome message of M3-06's; until that message lands, a row the core
-;; composes is shown here, once, and then cleared so an unrelated event cannot
-;; repeat it.  One `chrome' line per row, because the rows are exactly what a chrome
-;; backend will be handed.
+;; there (M1-08) -- and this is the one place the rows leave it.  A windowed
+;; session has the host's chrome, which draws the rows below the page (M3-06); a
+;; windowless run writes one `chrome' line per row instead.  The rows are cleared
+;; after the publication so an unrelated event cannot repeat them, which is what
+;; makes the echo a message and not a log.
 (define (print-echo session)
   (for-each (lambda (row) (trace "chrome ~a" row))
             (session-echo session))
+  (session-publish-echo! session)
   (clear-session-echo! session))
 
 ;; The mode line, as one line of text.

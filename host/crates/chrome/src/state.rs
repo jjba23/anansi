@@ -252,7 +252,13 @@ impl fmt::Display for EchoKind {
     }
 }
 
-/// The echo area: one line of spans, and what kind of line it is.
+/// The echo area: spans of text, and what kind of text it is.
+///
+/// A message of one row is the common case, and the backend draws it as one line.
+/// A core report can be several rows (`list-faces`, `describe-face`), and the
+/// host keeps them in one span with line breaks between them: the rows are the
+/// core's text, not a second list the chrome would have to decide how to space.
+/// The backend wraps the span, so a long row cannot widen the window.
 ///
 /// # Why the constructor normalises emptiness
 ///
@@ -322,11 +328,12 @@ impl Echo {
         self.spans.is_empty()
     }
 
-    /// The line's text: its spans concatenated in order, with nothing inserted between
-    /// them.
+    /// The text: its spans concatenated in order, with nothing inserted between them.
     ///
-    /// A separator would be the state inventing layout; the spans are one line, and a
-    /// backend that draws them as several labels still draws them adjacent.
+    /// A separator would be the state inventing layout; the spans are the message, and
+    /// a backend that draws them as several labels still draws them adjacent.  A
+    /// multi-row core report carries its line breaks inside its span, so the breaks are
+    /// the core's text and not a separator the chrome chose.
     #[must_use]
     pub fn text(&self) -> String {
         self.spans.iter().map(Span::text).collect()
@@ -693,6 +700,32 @@ impl Faces {
     #[must_use]
     pub fn css(&self, dark: bool) -> &str {
         if dark { &self.dark } else { &self.light }
+    }
+
+    /// The sheet a backend should install, or `None` when it already has it.
+    ///
+    /// @var{installed} is the `(css, dark)` pair the backend last loaded into the
+    /// window, and @var{dark} is the platform's preference for a `system` theme.
+    /// The pair is compared, and not only the CSS text: a theme flip that leaves
+    /// the two sheets' text equal still has to reload the provider, because the
+    /// window asked a different question and a later change of the text alone
+    /// would otherwise be installed under the wrong answer.  An empty sheet is
+    /// the state before `faces.changed` arrives, and nothing is installed for it,
+    /// so a window that has never heard of faces draws exactly as before.
+    #[must_use]
+    pub fn to_install<'a>(
+        &'a self,
+        installed: Option<(&str, bool)>,
+        dark: bool,
+    ) -> Option<(bool, &'a str)> {
+        if self.is_empty() {
+            return None;
+        }
+        let css = self.css(dark);
+        if installed.is_some_and(|(text, was_dark)| text == css && was_dark == dark) {
+            return None;
+        }
+        Some((dark, css))
     }
 }
 

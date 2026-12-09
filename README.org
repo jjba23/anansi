@@ -95,9 +95,9 @@ No tag promises anything yet.
   opening a page from a page makes it a child, backing out and going elsewhere
   makes a sibling branch, and a buffer holds a cursor into the tree; =H= and =L=
   walk it (=M-LEFT= and =M-RIGHT= in cua), =C-x h= (the emacs scheme) renders
-  the path and the branch as rows (the core's echo and a headless transcript
-  until the host's chrome-row message, M3-06), and the whole tree round-trips
-  through its versioned s-expression (=M1-08=);
+  the path and the branch as echo rows (sent as =chrome.rows= for the window to
+  draw below the page, and printed by a headless run, M3-06), and the whole tree
+  round-trips through its versioned s-expression (=M1-08=);
 - *tabs*: a tab owns a frame, so every tab keeps its own splits and scroll
   anchors across a switch; =tab-new=, =tab-close=, =tab-next=, =tab-previous=,
   =tab-move= and =tab-pin= are commands, =target=_blank= and popups open a
@@ -139,12 +139,12 @@ No tag promises anything yet.
 **What does not exist yet:** no mode ships yet -- M3-01 makes a mode a value and
 a buffer records the modes enabled on it, but the first real modes are M3-08 --
 and there is no bookmark tree or on-disk bookmark or history store; a mode's
-declared events are still metadata a policy bundle will read (M3-06), so a mode
-that wants one today adds a hook handler itself; the prompt
-commands filter in the core and do not call the host ranker yet.  A find's count is printed where the core's text
-goes -- the echo area, which a windowless session shows and the window's chrome
-draws when M3-06's row message lands -- and a mode cannot yet offer a find of its
-own.  Tabs exist as a
+declared events are checked by the policy bundle (M3-06) but do not narrow
+forwarding yet, so a mode that wants one today adds a hook handler itself; the
+prompt commands filter in the core and do not call the host ranker yet.  A find's
+count is printed where the core's text goes -- the echo area, which a windowless
+session prints and a window draws from =chrome.rows= (M3-06) -- and a mode cannot
+yet offer a find of its own.  Tabs exist as a
 v0 tree with a lifecycle: =C-x t U= releases a tab's engine surfaces while
 keeping its page, layout, cursor and view handles, activation resumes and
 reloads them, and an idle policy releases hidden tabs after half an hour

@@ -64,11 +64,11 @@
 ;;
 ;; *The echo area the core owns is one more feature of the session.*  A command
 ;; that has something to show writes rows of chrome text into `session-echo';
-;; `visit-tree' is the first, and the program prints and clears them.  The rest of
-;; the chrome tree -- mode lines, prompts, hints and arbitrary rows -- is the
-;; policy bundle's (M3-06), so the session carries the smallest piece of it that a
-;; command has a use for; the tab strip is M1-09's and travels as `tab.strip`.
-;; The session does not pretend the host already draws arbitrary rows.
+;; `visit-tree' is the first, and the window draws them from `chrome.rows' (M3-06)
+;; while a windowless program prints and clears them.  The rest of the chrome tree
+;; -- mode lines, prompt rows and hints -- is the policy bundle's and the prompt's
+;; work, so the session carries the piece of it a command can reach; the tab
+;; strip is M1-09's and travels as `tab.strip'.
 ;;
 ;; *The page search is the session's (M2-04).*  A buffer's find is a value of
 ;; `(navigisto find)' kept in the buffer's variables, beside its zoom factor; the
@@ -196,6 +196,9 @@
             session-bookmarks
             session-echo
             clear-session-echo!
+            session-echo-rows
+            session-echo-message
+            session-publish-echo!
             session-config
             session-config-file
             session-messages
@@ -382,11 +385,15 @@
                  ;; `unseen` is the state before the first tick, which is what
                  ;; makes that tick a baseline instead of a reload.
                  config-seen config-pending
-                 ;; The faces the chrome draws with (M3-06's first half): the
-                 ;; registry a mode may redefine, the theme the config row chose,
-                 ;; and the message the host was last sent, so a publication
-                 ;; happens only when the stylesheet really changed.
-                 faces theme faces-sent)
+                 ;; The faces the chrome draws with (M3-06): the registry a mode
+                 ;; may redefine, the theme the config row chose, and the message
+                 ;; the host was last sent, so a publication happens only when the
+                 ;; stylesheet really changed.
+                 faces theme faces-sent
+                 ;; The echo rows the host was last sent, so a command that says
+                 ;; the same thing twice does not redraw the window, and an empty
+                 ;; echo area is never sent as a clear.
+                 echo-sent)
   %session?
   (request %session-request)
   (close %session-close)
@@ -476,7 +483,8 @@
   ;; global list outlives the session that owns it.
   (faces %session-faces)
   (theme %session-theme %set-session-theme!)
-  (faces-sent %session-faces-sent %set-session-faces-sent!))
+  (faces-sent %session-faces-sent %set-session-faces-sent!)
+  (echo-sent %session-echo-sent %set-session-echo-sent!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -632,7 +640,7 @@ is reachable through `session-workspace' and the policy through
                                  (make-mode-registry) key-scheme 'normal #f '()
                                  (make-hook-registry)
                                  config config-file '() 'unseen #f
-                                 faces theme #f)))
+                                 faces theme #f '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; The host is handed the compiled keymap once, right after the handshake;
@@ -1263,8 +1271,9 @@ M4-03 indexes it; `history->sexp' is already the shape those tasks read."
 The echo area is chrome state the core owns: a command with something to show
 writes rows here, and whoever draws the chrome takes them and clears them.  The
 empty list is the normal state -- nothing has been said -- and `visit-tree' is the
-first command that writes it (M1-08); the prompt and modes join it when they
-arrive (M2/M3), and the host's chrome tree is the policy bundle's (M3-06)."
+first command that writes it (M1-08); the prompt, modes and faces join it in
+M2/M3.  A window draws these rows from `chrome.rows' (M3-06); a windowless session
+prints them."
   (%session-echo session))
 
 (define (clear-session-echo! session)
@@ -1273,6 +1282,78 @@ arrive (M2/M3), and the host's chrome tree is the policy bundle's (M3-06)."
 A renderer calls this once it has drawn them, so a message is shown once instead
 of on every repaint: the echo area holds a message, not a log."
   (%set-session-echo! session '())
+  session)
+
+;; The event a window's echo area is drawn from (M3-06).  It carries the rows a
+;; command or an event left, and it is not sent when the echo is empty: the window
+;; keeps the last message until the next one, exactly as a terminal echo line does.
+(define %chrome-rows
+  "chrome.rows")
+
+;; The longest row the schema accepts.  A row that would break a peer's line is
+;; shortened here, where the row is still text a person can read, and not by the
+;; transport, which would have to drop the whole message.
+(define %echo-row-length 4000)
+
+;; ROW, shortened to the schema's row bound with an ellipsis when it was longer.
+(define (echo-row-shortened row)
+  (if (> (string-length row) %echo-row-length)
+    (string-append (substring row 0 (- %echo-row-length 3)) "...")
+    row))
+
+(define (session-echo-rows session)
+  "Return the rows @var{session}'s echo area sends, in wire order.
+
+The rows are the first `%echo-messages' the session holds, not the newest: a
+report such as `list-faces' is read from its beginning, and cutting the beginning
+would hide the face a person looked for.  Rows past the bound are not sent, and
+the last row says how many, so a window never shows a long report as if it were
+complete.  Empty rows are dropped -- a blank line in a docstring is layout in a
+buffer, not a row a window can draw -- and a row over the schema's bound is
+shortened rather than refused, because one long URL must not close a window."
+  (let* ((written (filter (lambda (row) (not (string=? row "")))
+                          (%session-echo session)))
+         (total (length written))
+         (kept (if (> total %echo-messages)
+                 (take written (1- %echo-messages))
+                 written))
+         (hidden (- total (length kept))))
+    (append
+     (map echo-row-shortened kept)
+     (if (> hidden 0)
+       (list (format #f
+                     "~a more rows not shown; a windowless session prints all of them"
+                     hidden))
+       '()))))
+
+(define (session-echo-message session)
+  "Return @var{session}'s echo area as the `chrome.rows' message.
+
+The rows are the ones `session-echo-rows' answers, and a vector because
+`(navigisto ipc)' writes a vector as a JSON array.  The schema says a row is a
+non-empty string of at most 4000 characters; `session-echo-rows' is where both
+rules are met, so the message is always one a host can accept."
+  (list (cons "event" %chrome-rows)
+        (cons "rows" (list->vector (session-echo-rows session)))))
+
+(define (session-publish-echo! session)
+  "Publish @var{session}'s echo rows when they differ from the last ones sent.
+
+This is how `list-faces', `describe-face' and every other writer of the echo area
+reach the window: the rows are a value, so they are compared and sent only when
+they changed, and a session with no `#:send' keeps the value and sends nothing,
+exactly as the faces and the keymap do.  An empty echo area is not a message: the
+window keeps the last one until a newer one arrives.  The comparison is over the
+rows that are sent, not over the raw echo, so a blank line or a shortening does
+not redraw a window with the same visible text.  The caller clears the rows once
+they are drawn, which is what makes the echo a message and not a log."
+  (let ((rows (session-echo-rows session)))
+    (when (and (pair? rows) (not (equal? rows (%session-echo-sent session))))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-echo!
+                     %chrome-rows
+                     (session-echo-message session)))
+      (%set-session-echo-sent! session rows)))
   session)
 
 ;; ====== The configuration, its reload and its log (M3-05) ======
@@ -1322,9 +1403,8 @@ is what `reload-config' reads and what the file monitor watches."
 
 The log is what a reload said: the file it read, and every finding that file or an
 earlier failed one produced.  It is the value the `messages' command shows and the
-one a chrome row will read when the echo area is drawn by a window (M3-06); the
-echo area itself holds only the newest of it, because an echo area is a message
-and not a log."
+one a window draws from `chrome.rows' (M3-06); the echo area itself holds only the
+newest of it, because an echo area is a message and not a log."
   (%session-messages session))
 
 (define (session-reload-config! session)
@@ -1452,7 +1532,7 @@ answer is whether the file was applied."
 This is the `messages' command.  The log holds what a reload said -- the file it
 read, the findings a file produced, and the refusal of a session that has no file
 -- and the echo area shows the newest of it, which a windowless session prints and
-the window's chrome will draw when M3-06's chrome-row message lands."
+a window draws from `chrome.rows' (M3-06)."
   (let ((rows (session-messages session)))
     (%set-session-echo! session (append (%session-echo session) (take-newest rows)))
     rows))
@@ -1518,8 +1598,8 @@ as the keymap and the strip do."
 
 ;; The prompt rows `describe-face' offers: one per face whose name contains the
 ;; query, with the face's documentation as the detail and its whole description
-;; as the preview.  The action leaves the description in the echo area, which is
-;; where a windowless session prints it and where the chrome will draw it.
+;; as the preview.  The action leaves the description in the echo area, which a
+;; windowless session prints and a window draws from `chrome.rows'.
 (define (face-choice-rows session query)
   (filter-map
    (lambda (face)
@@ -1950,10 +2030,10 @@ bindings at all."
                      (show-description-prompt! session text description)
                      description)))))))
 
-;; The description as its own prompt, instead of only echoing rows the M3-06
-;; chrome will draw later.  A result prompt is the one surface the window draws
-;; today, and it stays until Return or ESC, so the answer does not vanish when the
-;; input prompt closes.
+;; The description as its own prompt as well as echo rows the window draws from
+;; `chrome.rows' (M3-06).  A result prompt stays until Return or ESC, so the answer
+;; does not vanish when the input prompt closes, and the echo area keeps it after
+;; the prompt goes.
 (define (show-description-prompt! session sequence description)
   (show-command-prompt! session
                         (format #f "Describe key: ~a" sequence)
@@ -1978,7 +2058,7 @@ command nobody could run.  The sequence is typed in the notation the keymaps use
 (`C-x C-f', not the chord itself), and the prompt says so; its row previews the
 description while it is typed.  Return opens the same description as a result
 prompt, so it is still on screen after the input prompt closes, and leaves the
-rows in the echo area for the chrome M3-06 will draw.  A sequence that is not in
+rows in the echo area for the chrome to draw (M3-06).  A sequence that is not in
 the key grammar refuses by name and leaves the prompt open, so a typo is corrected
 rather than swallowed."
   (show-command-prompt! session

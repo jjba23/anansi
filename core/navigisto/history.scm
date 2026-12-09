@@ -34,11 +34,10 @@
 ;; with the current visit marked.  This is the "show the visit tree" of design.org
 ;; and Section 4.5, expressed in the chrome's unit -- a row of text -- without
 ;; drawing anything: the core composes, the chrome draws (invariant 2).  The
-;; session leaves the rows in its echo area, and the host's chrome tree that draws
-;; arbitrary rows arrives with the policy bundle (M3-06); until then the headless
-;; core writes them to its transcript.  A visit's *label* prefers the page's title
-;; and falls back to the URL, so the rows are readable before an engine has
-;; reported a title.
+;; session leaves the rows in its echo area; a window draws them below the page
+;; from `chrome.rows' (M3-06), and the headless core writes them to its transcript.
+;; A visit's *label* prefers the page's title and falls back to the URL, so the rows
+;; are readable before an engine has reported a title.
 ;;
 ;; *What M1-08 does not build.*  `canonical' (araneola's canonical URL) and the
 ;; `visits' count a sibling merge keeps are M4-04's, and the loads and merges
@@ -401,10 +400,9 @@ line of text, indented two spaces per level; a visit is labelled by its title,
 or by its URL when no title was recorded.
 
 The rendering is a value and not a draw: the core composes the rows and a chrome
-backend draws them (invariant 2).  The session leaves them in its echo area, and
-the host's chrome tree that draws arbitrary rows is the policy bundle's (M3-06);
-until then the headless core writes the rows to its transcript.  Nothing here
-runs on a frame or input path.
+backend draws them (invariant 2).  The session leaves them in its echo area; a
+window draws them from `chrome.rows' (M3-06), and the headless core writes the
+rows to its transcript.  Nothing here runs on a frame or input path.
 
 @example
 (history-chrome history 3)

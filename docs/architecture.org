@@ -162,10 +162,10 @@ follows a page whose title changes under the person's fingers.
 
 In M0 the walking skeleton's mode line was composed in the chrome crate from the
 facts the host already has (the URL, the title and the load state the view
-events carried), because the core sent no chrome rows then.  M1-09's =tab.strip=
-and M2-01's =prompt=/=prompt.close= now carry core-owned chrome state; the rest
-moves to the core with the chrome message that arrives beside modes
-(M1/M3).  The renderer does not change when it does: the state is the same shape
+events carried), because the core sent no chrome rows then.  M1-09's =tab.strip=,
+M2-01's =prompt=/=prompt.close= and M3-06's =chrome.rows= now carry core-owned
+chrome state (the tab strip, the prompt and the echo area); the rest moves to
+the core with the chrome message that arrives beside modes (M1/M3).  The renderer does not change when it does: the state is the same shape
 either way.  Prompt *ranking* is not chrome state: a source too large to scan
 in Scheme sends up to 4,096 inline rows through =prompt.rank=, and the host
 returns ordered ids and scores that the core turns back into its own rows

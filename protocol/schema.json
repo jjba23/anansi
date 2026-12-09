@@ -108,7 +108,7 @@
       "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command and prompt input to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, and what its tab strip and prompt show through view.show, view.focus, keymap.changed, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command and prompt.input are reliable, because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command and prompt input to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, and what its tab strip, prompt and echo area show through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command and prompt.input are reliable, because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that this enum, the keys of $defs.events and navigisto_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -122,6 +122,7 @@
         "view.focus",
         "keymap.changed",
         "faces.changed",
+        "chrome.rows",
         "view.new-tab-request",
         "view.hide",
         "view.suspend",
@@ -289,6 +290,7 @@
         { "$ref": "#/$defs/events/view.focus" },
         { "$ref": "#/$defs/events/keymap.changed" },
         { "$ref": "#/$defs/events/faces.changed" },
+        { "$ref": "#/$defs/events/chrome.rows" },
         { "$ref": "#/$defs/events/view.new-tab-request" },
         { "$ref": "#/$defs/events/view.hide" },
         { "$ref": "#/$defs/events/view.suspend" },
@@ -805,6 +807,22 @@
           "dark": {
             "type": "string",
             "description": "The stylesheet the dark theme draws with, as CSS text."
+          }
+        }
+      },
+      "chrome.rows": {
+        "description": "The rows the core's echo area holds, oldest first, for the window to draw below the page. The echo area is core state: a command such as list-faces or describe-face writes its report there, and whoever draws the chrome shows the rows without deciding them. Sent when a command or an event left rows, not when the echo area is empty: the window keeps the last message until the next one, exactly as the core does. Coalescible: the newest echo area is the only one a window can show (M3-06).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "rows"],
+        "properties": {
+          "event": { "const": "chrome.rows" },
+          "rows": {
+            "type": "array",
+            "maxItems": 20,
+            "items": { "type": "string", "minLength": 1, "maxLength": 4000 },
+            "description": "One string per echo row, oldest first. A single-row message is the common case; list-faces and describe-face write several. A row is never empty, because an empty line would be a row a person cannot see."
           }
         }
       },

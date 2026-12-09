@@ -276,9 +276,10 @@ reports which one won and which one lost."
 
 It is a declaration, not a subscription: a mode that wants them defines the hook
 of the same name and adds its handler once when its file loads; enable/disable
-run per buffer and do not touch the session's hook registry (M3-02), and M3-06's
-policy bundle reads the declaration to forward only what somebody listens to.
-`describe-mode' prints it so a user can see what a mode touches."
+run per buffer and do not touch the session's hook registry (M3-02).  M3-06's
+policy bundle checks the declaration against the events the host forwards, but it
+does not narrow forwarding yet.  `describe-mode' prints it so a user can see what
+a mode touches."
   (%mode-events mode))
 
 (define (mode-capabilities mode)
@@ -593,8 +594,8 @@ first entry names the lowest pair of layers that disagreed.
     ;; that guarantee in one place instead of in every layer.
     (for-each (lambda (binding)
                 (define-key keymap
-                            (binding-sequence binding)
-                            (binding-command binding)))
+                  (binding-sequence binding)
+                  (binding-command binding)))
               bindings)
     (for-each (lambda (entry)
                 (define-passthrough keymap (car entry)))
@@ -716,15 +717,15 @@ no modes is a fact worth stating, not an error.
          (count (length modes))
          (conflict-count (length conflicts)))
     (with-output-to-string
-     (lambda ()
-       (format #t "~a mode~a enabled, and ~a key conflict~a reported.~%~%"
-               count
-               (if (= count 1) " is" "s are")
-               conflict-count
-               (if (= conflict-count 1) " is" "s are"))
-       (for-each (lambda (mode) (display (mode-paragraph mode))) modes)
-       (when (pair? conflicts)
-         (display "Conflicts (the higher priority wins):\n")
-         (for-each (lambda (conflict)
-                     (display (conflict-sentence conflict modes)))
-                   conflicts))))))
+      (lambda ()
+        (format #t "~a mode~a enabled, and ~a key conflict~a reported.~%~%"
+                count
+                (if (= count 1) " is" "s are")
+                conflict-count
+                (if (= conflict-count 1) " is" "s are"))
+        (for-each (lambda (mode) (display (mode-paragraph mode))) modes)
+        (when (pair? conflicts)
+          (display "Conflicts (the higher priority wins):\n")
+          (for-each (lambda (conflict)
+                      (display (conflict-sentence conflict modes)))
+                    conflicts))))))

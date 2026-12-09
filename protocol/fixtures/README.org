@@ -41,8 +41,10 @@ side by side.
 
 The M1 conversation: the handshake (its =hello-ack= names the engine the host
 drives, the field M1-05 added; =valid-m0.jsonl= keeps the older ack without it,
-so the optional field is covered both ways), the =keymap.changed= and =faces.changed= events the core pushes
-before its first request, a =view.create=, a =view.command= =navigate= with the
+so the optional field is covered both ways), the =keymap.changed= and
+=faces.changed= events the core pushes before its first request, a =chrome.rows=
+event of the shape a command's answer leaves (the echo area a window draws; here
+two rows, not a cleared area), a =view.create=, a =view.command= =navigate= with the
 four events its load produces, a =command= event routing =g= to =reload=, a
 =view.command= =reload= with an empty =arguments= object and the started and title
 events its load reports on the host's frame clock, a =command= event routing =C-g=

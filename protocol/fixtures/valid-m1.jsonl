@@ -2,6 +2,7 @@
 {"hello-ack":{"protocol":1,"engine":"chromium"}}
 {"event":"keymap.changed","mode":"normal","bindings":{"C-g":"stop","C-x 2":"split-window-below","C-x 3":"split-window-right","C-x C-+":"zoom","C-x C-c":"quit","C-x C-f":"open-url","C-x o":"other-window","F5":"reload","g":"reload"},"prefixes":["C-x"],"passthrough":["C-z"],"leader":"ESC"}
 {"event":"faces.changed","theme":"system","light":".navigisto-url { color: #0b57d0; }\n.navigisto-mode-line { background-color: #f4f6f8; }\n","dark":".navigisto-url { color: #8ab4f8; }\n.navigisto-mode-line { background-color: #1f2429; }\n"}
+{"event":"chrome.rows","rows":["mode-line-url -- The address the mode line shows.","echo-area -- The echo area: what the last command said."]}
 {"id":51,"method":"view.create","params":{"buffer":"b8","engine":"chromium"}}
 {"id":51,"ok":true,"value":{"view":"v8"}}
 {"id":52,"method":"view.command","params":{"view":"v8","command":"navigate","arguments":{"url":"https://example.org/"}}}
