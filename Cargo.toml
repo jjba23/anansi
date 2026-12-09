@@ -23,7 +23,7 @@ members = ["host/crates/*"]
 # experimenting, so its tags were reset and this is an experimental snapshot of the
 # walking skeleton -- not the 0.6.0 the release line below once planned for the end
 # of M0.  `maak release' (M8-05) is what will move it.
-version = "0.2.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

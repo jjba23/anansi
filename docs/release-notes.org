@@ -2,16 +2,81 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
-* Unreleased M3 -- experimental M3 snapshot
+* v0.4.0 -- experimental M3 snapshot: configuration, reload, faces, policy
 
-This is the unreleased M3 tree; it builds on the snapshot tagged =v0.2.1=, not
-an installable release.  It adds modes, hooks, the three key schemes and their
-engine modes on top of find in page, the first prompt commands, the M2-01 prompt
-buffer and M2-02 host-side ranking, and all of it sits on the M1 tabs, tab
-unloading, real browser window
-and command/navigation work, which builds on the walking skeleton tagged
-=v0.2.0=.  Nothing here promises an interface: the milestones in
-[[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
+This is the snapshot tagged =v0.4.0=.  It is not installable: no package
+carries the pinned CEF distribution yet, and the window needs GTK 4.18, so the
+tag names a known commit and its notes, not a product.  It builds on =v0.2.1=
+with the M3 work: the three key schemes and their engine modes, a Scheme
+configuration file with a decoder and a key table, a reload that swaps policy
+without losing the session, faces the core owns, and the core's policy bundle.
+With them it carries the M2-01 prompt buffer, M2-02 host-side ranking, M2-03's
+prompt commands and M2-04's find in page, and all of it sits on the M1 tabs, tab
+unloading, real browser window and command/navigation work, which builds on the
+walking skeleton tagged =v0.2.0=.  Nothing here promises an interface: the
+milestones in [[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
+
+** Configuration file and key table (M3-04)
+
+- =core/navigisto/config.scm= reads one Scheme file of =navigisto!= rows over a
+  table in =config/key-specs.scm=: =key-scheme=, =tab-unload-idle=,
+  =open-new-tab-policy=, =strip-position=, =strip-width= and =theme=.  Each row
+  has a type, a default, a closed vocabulary where it has one, and a
+  documentation paragraph; a row the table does not name, a value of the wrong
+  type and a closed-set typo are findings that name the line.
+- Includes resolve beside the including file, a cycle is reported, and the rest
+  of the file still loads.  =--check-config=, =--print-config= and
+  =--dump-default-config= read the same reader without a socket or a window; a
+  start-up finding falls back to that row's default, and =--check-config= makes
+  a finding fatal for a script.
+- The key table compiles the session's grammar: =emacs=, =cua= and =vi=, with
+  =insert=, =normal= and =passthrough= engine modes.  =C-h k= describes a
+  sequence read in the prompt and previews the command as it is typed.
+
+** Reload (M3-05)
+
+- =M-x reload-config= reads the file again, and the core reads it on a half
+  second tick once a save has settled.  A reload swaps only policy: the key
+  scheme, the idle policy, the new-tab policy and the theme.  Buffers, tabs, the
+  visit tree, scroll positions and the open prompt stay as they were.
+- A file that cannot be read whole is fatal: the finding names the line and
+  quotes the form, nothing from that file is applied, and the configuration in
+  force stays.  Every attempt is left in the capped =*Messages*= log, and
+  =M-x messages= shows the newest rows.
+
+** Faces and the theme (M3-06)
+
+- =core/navigisto/face.scm= holds faces as values: a name, a documentation
+  paragraph, a CSS class and one attribute alist per theme.  =defface= writes
+  one into a registry the session owns, replaces a name in place, and refuses a
+  typo in the attribute vocabulary by name.  The default set covers the window,
+  the mode line's roles, the tabs and their states, the echo area and the
+  prompt.
+- The session publishes both stylesheets in one =faces.changed= event, after
+  =keymap.changed= and again when a reload or a mode restyles one.  The window
+  installs the sheet its theme names and keeps no palette of its own; =system=
+  stays the window's question, because the core has no display.
+- =M-x describe-face= and =M-x list-faces= make the table readable, the =theme=
+  row now changes what is drawn, and a mode can restyle the chrome from its
+  enable callback.
+
+** The policy bundle (M3-06, core half)
+
+- =core/navigisto/policy.scm= compiles the session's keys, events, prompt,
+  intercept, chrome, content and capabilities into one versioned value.  Every
+  section is wire-ready and refused by name when it is not: an alist with string
+  keys, a vector, a string.  =policy-diff= answers which sections changed.
+- The keys section is the same snapshot =keymap.changed= carries, so the two
+  cannot disagree about a key.  Events are the protocol's host-to-core set plus
+  the enabled modes' declarations, capabilities are their declarations, and
+  chrome is the theme and both sheets.  Intercept rules and content scripts are
+  empty vectors: M3-08's blocklist and user CSS are their first producers.
+- =M-x describe-policy= prints one row per section in the echo area, and
+  =scripts/policy-bundle.scm [FILE]= prints the whole bundle as JSON, compiled
+  with a settings file when one is named.  A reload names the sections its rows
+  changed in =*Messages*= (for example =policy changed: keys=), which is how the
+  hot swap reports itself.  The host's decoder and the launcher's
+  =--dump-policy= are the rest of M3-06.
 
 ** Prompt buffer (M2-01)
 
@@ -352,15 +417,15 @@ and command/navigation work, which builds on the walking skeleton tagged
 
 ** Verification
 
-=maak ci= is green: the core suite runs the M2-04 find tests and the M2-03 command
-and classifier tests beside the earlier suites, and every Rust crate's tests
-pass.  =maak demo= runs the real launcher, host and core end to
-end; =maak bench= ranks 100,000 prompt rows and runs the 4,096-row handler,
-writing the ranker's p95 beside the startup, IPC and present numbers (roughly
-5–12 ms across runs, inside the 16 ms budget).  The Chromium adapter's clippy and conformance
-runs are green when CEF is present, and the conformance suite's find check passes
-against both the scripted double and real Chromium.  The GUI window's drawing itself still needs
-a display; CI proves the state, input routing and protocol, not the pixels.
+At this tag the core's gate is green: 389 Scheme tests and 1996 assertions,
+=maak docs= with 41 commands and 212 exports, and =sift format --check= on the
+changed files.  =cargo test -p navigisto-ipc= passes 45 tests, including the
+=faces.changed= fixture line.  The GTK crates were not compiled on the machine
+that cut this tag (it has no GTK 4.18), so =maak build=, =maak demo=, the CEF
+runs, the windowed tests and the benches were not run here; the v0.2.1 notes
+stand for those M1 and M2 numbers, and =maak ci= must run on a GTK 4.18 host
+before anything is called installable.  The GUI window's drawing still needs a
+display: the state, input routing and protocol are proved without pixels.
 
 ** Known limitations
 
@@ -370,10 +435,10 @@ inline rows; no command asks for a ranking yet.  A source larger than one line
 waits for the host index (M4-03).  Find in page is the core's and the engine's,
 and its count is printed where the core's text goes; the window's chrome shows it
 when M3-06's chrome-row message lands, and a mode cannot yet add a find of its
-own.  There are no modes, bookmark tree, history file or installable
-packaging.  Tabs are v0: manual and automatic unloading exist, but groups, restore and
-the strip layouts do not.  The browser keeps one live view per pane, so a hidden
-tab is only cheap after the idle policy or =tab-unload= has released it.  The released
-=v0.2.1= tag predates the end-to-end CEF popup test that this tree runs in
-=host/crates/navigisto-host/tests/cef_popup.rs=, and the old =v0.2.0= tag remains
-the previous snapshot.
+own.  There is no bookmark tree, history file or installable packaging.  Tabs
+are v0: manual and automatic unloading exist, but groups, restore and the strip
+layouts do not.  The browser keeps one live view per pane, so a hidden tab is
+only cheap after the idle policy or =tab-unload= has released it.  =v0.4.0= is a
+snapshot, not a product: its window has not been seen on a GTK 4.18 machine, its
+policy bundle is not yet on the wire, and =v0.2.1= and =v0.2.0= remain the
+earlier snapshots.

@@ -134,7 +134,7 @@ documentation map in the README says which file holds which section.
   kept.
 
 #+begin_example
-core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"9f2a…"}}
+core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.4.0","token":"9f2a…"}}
 host -> core   {"hello-ack":{"protocol":1,"engine":"chromium"}}
 core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}

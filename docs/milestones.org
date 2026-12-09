@@ -909,7 +909,8 @@ Exit criteria:
 |-----+------------+-------------|
 | =0.2.0= | walking skeleton: M0-06 closed | no |
 | =0.2.1= | snapshot: M1-09 tabs, strip and popups | no |
-| =next= | this checkout: M2-02 host-side prompt ranking on top of M2-01 | no |
+| =0.4.0= | snapshot: M3 configuration, reload, faces and the policy bundle | no |
+| =next= | later M3 work: the bundle's host decoder, the REPL, real modes | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |
@@ -918,8 +919,8 @@ Exit criteria:
 | =1.4.0= | M12: Servo, experimental | experimental |
 | =1.5.0= | M13: the Emacs Lisp client | yes |
 
-Tags were reset while the tree is still experimenting: =v0.2.0= and =v0.2.1= are
-snapshots, not promises.  A release is a real release: tagged, with notes,
+Tags were reset while the tree is still experimenting: =v0.2.0=, =v0.2.1= and
+=v0.4.0= are snapshots, not promises.  A release is a real release: tagged, with notes,
 saying what it is not.  1.0 does not wait for M9-M13; a slip moves the tag, not
 the release.  M13's row is a place in the plan, not a dependency: an editor
 client needs a frozen core, not WebKit, macOS or Windows, so it can ship in

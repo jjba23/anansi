@@ -1367,40 +1367,44 @@ nothing would be a report about nothing."
                (%set-session-echo! session (append (%session-echo session) rows))
                #f)]
             [else
-              ;; The bundle is compiled before and after, and the diff is what
-              ;; the report names: the hot swap changes routing without a
-              ;; restart, and this says which sections it changed.
-              (let ((before (session-policy session)))
-                (let ((scheme (config-value config 'key-scheme))
-                      (idle (config-value config 'tab-unload-idle))
-                      (policy (config-value config 'open-new-tab-policy))
-                      (theme (config-value config 'theme)))
-                  (%set-session-key-scheme! session scheme)
-                  (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
-                  (%set-session-open-new-tab-policy! session policy)
-                  (%set-session-theme! session theme)
-                  (%set-session-config! session config)
-                  (%set-session-config-file! session file)
-                  (session-publish-keymap! session)
-                  ;; A theme row that changed is a new stylesheet for the window;
-                  ;; one that did not sends nothing, because the message is
-                  ;; compared before it is sent.
-                  (session-publish-faces! session)
-                  (let* ((changed (policy-diff before (session-policy session)))
-                         (report (if (null? changed)
-                                   '()
-                                   (list
-                                    (format #f "policy changed: ~a"
-                                            (string-join
-                                             (map symbol->string changed)
-                                             ", ")))))
-                         (rows (append (list (format #f "reloaded ~a" file))
-                                       report
-                                       diagnostics)))
-                    (append-messages! session rows)
-                    (%set-session-echo! session
-                                        (append (%session-echo session) rows)))
-                  #t))]))])))
+              ;; The report names the bundle sections this reload changes.  Only
+              ;; two config rows are in the bundle -- the key scheme and the theme
+              ;; -- so the answer is the rows that differ, read before they are
+              ;; overwritten.  Diffing two compiled bundles would say the same and
+              ;; cost two compiles inside the reload's 100 ms budget.
+              (let* ((previous-scheme (%session-key-scheme session))
+                     (previous-theme (%session-theme session))
+                     (scheme (config-value config 'key-scheme))
+                     (idle (config-value config 'tab-unload-idle))
+                     (policy (config-value config 'open-new-tab-policy))
+                     (theme (config-value config 'theme)))
+                (%set-session-key-scheme! session scheme)
+                (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
+                (%set-session-open-new-tab-policy! session policy)
+                (%set-session-theme! session theme)
+                (%set-session-config! session config)
+                (%set-session-config-file! session file)
+                (session-publish-keymap! session)
+                ;; A theme row that changed is a new stylesheet for the window;
+                ;; one that did not sends nothing, because the message is
+                ;; compared before it is sent.
+                (session-publish-faces! session)
+                (let* ((changed (append (if (eq? previous-scheme scheme) '() '(keys))
+                                        (if (eq? previous-theme theme) '() '(chrome))))
+                       (report (if (null? changed)
+                                 '()
+                                 (list
+                                  (format #f "policy changed: ~a"
+                                          (string-join
+                                           (map symbol->string changed)
+                                           ", ")))))
+                       (rows (append (list (format #f "reloaded ~a" file))
+                                     report
+                                     diagnostics)))
+                  (append-messages! session rows)
+                  (%set-session-echo! session
+                                      (append (%session-echo session) rows)))
+                #t)]))])))
 
 (define (session-config-tick! session stamp)
   "Reload @var{session}'s configuration when its file changed and settled.

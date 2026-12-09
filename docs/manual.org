@@ -818,10 +818,11 @@ disagree about what a key does.  Intercept rules and content scripts stay
 empty until M3-08's blocklist and user CSS compile them; a section with a
 placeholder would promise what the host cannot execute.
 
-A reload compiles the bundle before and after and names the sections it
-changed in =*Messages*=, such as =policy changed: keys=.  That is how the hot
-swap reports itself: the keymap event already changed routing without a
-restart, and the report says what else moved.  The launcher's =--dump-policy=
+A reload names the bundle sections its rows changed in =*Messages*=, such as
+=policy changed: keys=.  That is how the hot swap reports itself: the keymap
+event already changed routing without a restart, and the report says what else
+moved.  Only two config rows are in the bundle (the key scheme and the theme),
+so the report is the rows that differ, read before they are overwritten.  The launcher's =--dump-policy=
 flag and the host's decoder for the bundle are the rest of M3-06.
 
 ** Environment variables

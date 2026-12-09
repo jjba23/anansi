@@ -433,18 +433,18 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.2.1")
+  "0.4.0")
 
 (define (navigisto-version)
   "Return the version of this checkout as a string.
 
 The result is a semantic version, @code{\"MAJOR.MINOR.PATCH\"}, such as
-@code{\"0.2.1\"}.  It names the tree the running core was read from and it is
+@code{\"0.4.0\"}.  It names the tree the running core was read from and it is
 the string the host reports, so a user filing a report and a developer reading
 the checkout are talking about one thing.
 
 @example
 (navigisto-version)
-@result{} \"0.2.1\"
+@result{} \"0.4.0\"
 @end example"
   %version)

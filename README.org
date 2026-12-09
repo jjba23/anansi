@@ -4,7 +4,7 @@
 #+options: toc:2 num:nil
 #+startup: overview
 
-[[https://img.shields.io/badge/version-0.2.1-blue.svg][version]]
+[[https://img.shields.io/badge/version-0.4.0-blue.svg][version]]
 [[https://img.shields.io/badge/license-MIT-green.svg][license]]
 [[https://img.shields.io/badge/Guile-3-ffcc00.svg][Guile 3]]
 [[https://img.shields.io/badge/Rust-2024%20edition-dea584.svg][Rust]]
@@ -46,10 +46,12 @@ settings page; people who think a browser should be a program, not an appliance.
 
 * Status: experimental, and honest about it
 
-The last tag, =v0.2.1=, is an experimental snapshot; this checkout adds M3-01's
-modes, M3-02's hooks, M3-03's key schemes and engine modes, and M2-01's prompt
-buffer, M2-02's host-side ranking, M2-03's prompt commands and M2-04's find in
-page on top of M1-10.  The tags were reset while the tree is still moving; the
+The last tag, =v0.4.0=, is an experimental snapshot.  It adds M3's configuration
+file, reload, faces and policy bundle, and with them M3-01's modes, M3-02's hooks
+and M3-03's key schemes and engine modes, on M2-01's prompt buffer, M2-02's
+host-side ranking, M2-03's prompt commands and M2-04's find in page, and M1-10's
+tabs, window and navigation.  It is not installable: no package includes the CEF
+distribution yet, and the window needs GTK 4.18.  The tags were reset while the tree is still moving; the
 plan towards =1.0.0= lives in the
 [[file:docs/milestones.org][milestone list]], and
 [[file:docs/release-notes.org][the release notes]] say what each snapshot added and what it is still missing.
@@ -295,7 +297,7 @@ its mode line, and quits with the same =quit= command =C-x C-c= will run.
 
 #+begin_src text
 navigisto-host: listening on …/reports/demo/runtime/navigisto.sock
-navigisto-host: core connected (navigisto-core 0.2.1)
+navigisto-host: core connected (navigisto-core 0.4.0)
 navigisto-host: engine mock attached
 navigisto: opening https://example.org/
 navigisto-host: view.create v1 attached
