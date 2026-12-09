@@ -14,6 +14,7 @@
 ;;   maak unit      the gate's fifth step on its own
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
+;;   maak gif       film the window and the config as one reproducible demo GIF
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
 ;;   maak cef-fetch fetch the pinned CEF distribution into the cache root, no browser
@@ -52,8 +53,8 @@
 (define-module (maak)
   #:declarative? #t
   #:export (bakeoff bench bench-memory browse build cef cef-fetch cef-stop ci
-           conformance conformance-chromium demo docs fmt fmt-check lint unit
-           window)
+           conformance conformance-chromium demo docs fmt fmt-check gif lint
+           unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -620,6 +621,25 @@ the host starts it as a sibling and refuses the session when it is missing."
                      (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
                      (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
          #:verbose? #t)))
+
+(define (gif)
+  "Film the window, its chrome and the config as one reproducible demo GIF.
+
+This is `scripts/demo-gif.scm` as a task.  The script starts a private Xvfb at a
+fixed size and DPI, runs the real `maak window' on the core's own start page
+with `resources/demo/config.scm', drives the window with the chords a person
+would press -- `M-x', a split, the config page, a child tab, the visit tree,
+find in page and a reload -- captures each settled state, and assembles the
+shots into `reports/demo-gif/anansi-demo.gif'.
+
+The default is not part of `ci': a film needs a display, the pinned CEF
+distribution and `ffmpeg' with `x11grab', and a gate that needed a browser would
+not run on a machine without one (ADR-041).  The script itself is the authority
+on what is missing: it names `ffmpeg', `xdotool', `Xvfb', a Guile that can load
+`(json)', and CEF, and it refuses with one sentence instead of a half-started
+session.  `--out' and `--work' are the script's own options, so a maintainer who
+wants to publish a GIF runs it directly rather than through this task."
+  (run (list (core-interpreter) "scripts/demo-gif.scm") #:verbose? #t))
 
 (define (bench)
   "Measure the walking skeleton and write the artifact M0-10 asks for.

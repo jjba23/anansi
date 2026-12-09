@@ -30,6 +30,21 @@ A machine that already fetched the engine moves one directory (the old cache is
 one keep their old names, because history is not renamed.  =v0.5.0= is the first
 anansi.
 
+** A film of the window
+
+- =maak gif= runs =maak window= on the core's own start page under a private
+  Xvfb, drives it with the chords a person presses -- =M-x=, a split, the config
+  page, a child tab, the visit tree, find in page and a reload -- and writes
+  =reports/demo-gif/anansi-demo.gif= with its SHA-256 and a manifest beside it.
+  The script is =scripts/demo-gif.scm=; the config it films is
+  =resources/demo/config.scm=, and the README carries the result near the top.
+- The film is reproducible where the tree is: no network, a fixed display,
+  window rectangle, frame rate and scene duration, a per-run GTK settings file
+  with the caret blink and animations off, and a cleared browser profile.  A
+  rerun in the same pinned environment builds the same film from the same
+  inputs; the manifest records the hash instead of promising a byte-identical
+  file, because a font or a toolkit can still move a pixel.
+
 ** The core's echo reaches the window (M3-06)
 
 - =list-faces=, =describe-face= and =describe-policy= left rows in the session

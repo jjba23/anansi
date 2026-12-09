@@ -1,0 +1,24 @@
+anansi demo gif
+================
+output: resources/anansi-demo.gif
+sha256: 6f75e12728234df595c0435a49a04aa6efafb01ffdba11990b860fc588c2c38c
+bytes: 414479
+scenes: 9
+duration-seconds: 23.0
+frame-rate: 12
+gif-width: 960
+window: 1280x1080+0,0
+display: :160
+script: scripts/demo-gif.scm
+script-sha256: 2d841d952eea598d4d1ac3d3ccc81ac832fd08c06a6741b808c412b7c3744e29
+config: reports/demo-gif/config.scm
+config-sha256: 9d5f963e079a8d7629cce4dcedabd15eef983fa4d70c42a255078188f9ab2d9b
+git-commit: 31aed8da50644235e7665db4a03d10149dca090b
+
+git-status: dirty
+tools:
+  guile (core): guile (GNU Guile) 3.0.11
+  maak: maak 1.6.8
+  ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
+  xdotool: xdotool version 4.20260303.1
+  xvfb: /gnu/store/n8azg5mz2k1zqmmf0m72xqryig3cl8zn-xorg-server-21.1.26/bin/Xvfb

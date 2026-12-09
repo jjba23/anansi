@@ -26,6 +26,16 @@ history, bookmarks, and the session itself.
 =maak window= from the tree's own shell and watch Hacker News load in real
 Chromium, through the whole pipeline, in a window, in about a minute.
 
+#+attr_html: :width 720
+#+attr_org: :width 720
+#+caption: anansi's window: the start page, the M-x palette, the config file, a child tab, a split, the visit tree, find in page, and a reload.
+[[file:resources/anansi-demo.gif][anansi demo]]
+
+The film is made by =maak gif= ([[file:scripts/demo-gif.scm][=scripts/demo-gif.scm=]]):
+the real window on a private Xvfb, a fixed scenario, the config in
+[[file:resources/demo/config.scm][=resources/demo/config.scm=]], and a SHA-256 and
+manifest beside the GIF that name the tools and inputs that made it.
+
 * What is anansi?
 
 *Anansi* is the West African trickster spider god, the master weaver of stories
@@ -96,6 +106,12 @@ No tag promises anything yet.
   type reaches the mode line (ADR-045); a window that stops reading cannot freeze
   the session, and a frame that arrives between a state and its read is skipped
   rather than drawn at the wrong size (ADR-046);
+- a *reproducible demo film*: =maak gif= runs =maak window= on the core's own
+  start page under a private Xvfb, drives it with the chords a person presses,
+  and writes =reports/demo-gif/anansi-demo.gif= with its SHA-256 and a manifest
+  of the git commit, the config's hash, the window rectangle and the tool
+  versions.  The script is =scripts/demo-gif.scm=; the film near the top of
+  this file is the result;
 - *navigation commands*: =reload= asks the engine for the page again and =stop=
   cancels a load in progress, both through the same command registry as every
   other browser action; =g= and =F5= reload, =C-g= stops, and each reports its
