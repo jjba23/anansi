@@ -79,8 +79,8 @@ use std::io::{self, Write as _};
 use serde_json::{Value, json};
 
 use navigisto_chrome::{
-    ChromeState, ChromeWindow, Echo, ModeLine, PageEvent, PageFrame, PageInput, PageSurface, Pane,
-    Prompt, TabStrip, WindowState,
+    ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame, PageInput, PageSurface,
+    Pane, Prompt, TabStrip, WindowState,
 };
 use navigisto_engine_chromium_cef::Bitmap;
 use navigisto_engine_mock::{MockEngine, Script};
@@ -550,6 +550,10 @@ pub struct Browser {
     /// by a newer `prompt` event; this host never filters, selects or runs a row,
     /// because all four are the core's (M2-01).
     prompt: Option<Prompt>,
+    /// The core's faces sheet, when it has published one (M3-06).  The core owns
+    /// the palette; this host just hands the sheet to the window, which installs
+    /// it for the theme the sheet names.
+    faces: Faces,
 }
 
 /// One key press this host consumed instead of forwarding.
@@ -624,6 +628,7 @@ impl Browser {
             swallow_text: false,
             strip: TabStrip::empty(),
             prompt: None,
+            faces: Faces::default(),
         };
         browser.refresh_window();
         browser
@@ -689,7 +694,8 @@ impl Browser {
         WindowState::new(
             ChromeState::from_parts(mode_line, echo)
                 .with_tabs(self.strip.clone())
-                .with_prompt(self.prompt.clone()),
+                .with_prompt(self.prompt.clone())
+                .with_faces(self.faces.clone()),
             panes,
         )
     }
@@ -1373,6 +1379,7 @@ impl Browser {
             EventName::ViewSuspend => self.suspend(payload),
             EventName::ViewResume => self.resume(payload),
             EventName::TabStrip => self.set_strip(payload),
+            EventName::FacesChanged => self.set_faces(payload),
             EventName::Prompt => self.set_prompt(payload),
             EventName::PromptClose => self.close_prompt(),
             EventName::ViewFocus => self.focus_view(payload),
@@ -1597,6 +1604,27 @@ impl Browser {
     #[must_use]
     pub fn strip(&self) -> &TabStrip {
         &self.strip
+    }
+
+    /// Apply the core's faces sheet: the theme and both stylesheets (M3-06).
+    ///
+    /// The core owns the palette and sends both sheets, so nothing is chosen here;
+    /// the window installs the one the theme names, and `system` is left for it to
+    /// answer.  A sheet the window cannot read is the host's refusal and not a
+    /// crash: the schema validated the line, so a failure here names the field.
+    /// An empty sheet is a sheet with no rules, which draws as before faces.
+    fn set_faces(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::FacesChanged;
+        let faces: Faces = serde_json::from_value(payload.clone()).map_err(|error| {
+            refusal(
+                event,
+                "faces",
+                format!("could not be read as a stylesheet: {error}"),
+            )
+        })?;
+        self.faces = faces;
+        self.refresh_window();
+        Ok(())
     }
 
     /// Replace the prompt the chrome draws with the one the core stated.

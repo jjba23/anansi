@@ -142,6 +142,7 @@
                           config-fatal?
                           config-value
                           config-diagnostics-text))
+  #:use-module (navigisto face)
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -198,6 +199,12 @@
             session-messages
             session-reload-config!
             session-config-tick!
+            session-faces
+            session-theme
+            session-faces-message
+            session-publish-faces!
+            describe-face
+            list-faces
             session-buffer-for-view
             session-view-tab-unloaded?
             apply-buffer-zoom!
@@ -370,7 +377,12 @@
                  ;; running against, and the newer one seen on the previous tick.
                  ;; `unseen` is the state before the first tick, which is what
                  ;; makes that tick a baseline instead of a reload.
-                 config-seen config-pending)
+                 config-seen config-pending
+                 ;; The faces the chrome draws with (M3-06's first half): the
+                 ;; registry a mode may redefine, the theme the config row chose,
+                 ;; and the message the host was last sent, so a publication
+                 ;; happens only when the stylesheet really changed.
+                 faces theme faces-sent)
   %session?
   (request %session-request)
   (close %session-close)
@@ -454,7 +466,13 @@
   (messages %session-messages %set-session-messages!)
   ;; The file monitor's two stamps (M3-05).  See the note on the record fields.
   (config-seen %session-config-seen %set-session-config-seen!)
-  (config-pending %session-config-pending %set-session-config-pending!))
+  (config-pending %session-config-pending %set-session-config-pending!)
+  ;; The faces and the theme (M3-06).  The registry is the session's for the
+  ;; reason the mode and hook registries are: a value a test builds, and no
+  ;; global list outlives the session that owns it.
+  (faces %session-faces)
+  (theme %session-theme %set-session-theme!)
+  (faces-sent %session-faces-sent %set-session-faces-sent!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -489,6 +507,7 @@ apart: both ask this one place."
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
                        (engine %engine)
                        (config #f) (config-file #f)
+                       (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
                         (key-spec-default (key-spec-ref 'open-new-tab-policy)))
                        (idle-seconds (session-default-idle-seconds))
@@ -536,6 +555,12 @@ both over, so `reload-config' knows what to read again without resolving a path 
 its own; a caller that names neither gets a session on the key table's defaults
 that has nothing to reload and says so by name.
 
+@var{theme} is the theme the chrome draws with: @code{light}, @code{dark} or
+@code{system}.  It is the config row's value, and @code{system} is published as
+itself rather than guessed at -- the window is what knows which theme the system
+prefers.  The session's face registry starts with the chrome's default faces
+(`define-default-faces!'), and a mode may redefine any of them.
+
 The session starts with one tab, whose frame holds one focused window showing
 the start buffer -- the page M1-04 renders from SXML -- which is the pane the
 first URL opens in.  The buffer has a readable URL (@code{navigisto:start}) and the data URL
@@ -578,7 +603,12 @@ is reachable through `session-workspace' and the policy through
                     "the session's key scheme is one of ~s, not ~s"
                     (key-schemes)
                     key-scheme))
-  (let* ((buffer (make-buffer #:id (mint-buffer-id 1)
+  (unless (memq theme '(light dark system))
+    (refuse-session 'make-session
+                    "the session's theme is light, dark or system, not ~s"
+                    theme))
+  (let* ((faces (define-default-faces! (make-face-registry)))
+         (buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
                               #:engine engine))
          (frame (make-frame #:window (make-window #:buffer buffer)))
@@ -597,7 +627,8 @@ is reachable through `session-workspace' and the policy through
                                  ;; exactly what `main' is about to send.
                                  (make-mode-registry) key-scheme 'normal #f '()
                                  (make-hook-registry)
-                                 config config-file '() 'unseen #f)))
+                                 config config-file '() 'unseen #f
+                                 faces theme #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; The host is handed the compiled keymap once, right after the handshake;
@@ -605,6 +636,11 @@ is reachable through `session-workspace' and the policy through
     ;; when the map really differs.  A session with no `#:send' still records the
     ;; value; it is what the next `session-publish-keymap!' compares against.
     (%set-session-keymap-sent! session (session-keymap-snapshot session))
+    ;; The faces are the second write after the handshake, for the same reason.
+    ;; Recording the value here is what makes the first `reload-config' after a
+    ;; start with an unchanged file send nothing, instead of a second copy of the
+    ;; sheet the handshake already carried.
+    (%set-session-faces-sent! session (session-faces-message session))
     session))
 
 ;; ====== Prompt commands (M2-03) ======
@@ -1023,6 +1059,16 @@ instead of asking for input the native core cannot collect yet."
                     "Describe what a key sequence does, reading the sequence in a prompt."
                     describe-key-command
                     #:interactive '())
+    ;; The faces (M3-06): what the chrome's text looks like, and what a person
+    ;; can read about it.  Both take no argument, so `M-x' can reach them.
+    (define-command registry 'describe-face '()
+                    "Describe a face: its documentation and both themes' attributes."
+                    describe-face
+                    #:interactive '())
+    (define-command registry 'list-faces '()
+                    "Show every face and its documentation in the echo area."
+                    list-faces
+                    #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
                     tab-new
@@ -1315,13 +1361,19 @@ nothing would be a report about nothing."
             [else
               (let ((scheme (config-value config 'key-scheme))
                     (idle (config-value config 'tab-unload-idle))
-                    (policy (config-value config 'open-new-tab-policy)))
+                    (policy (config-value config 'open-new-tab-policy))
+                    (theme (config-value config 'theme)))
                 (%set-session-key-scheme! session scheme)
                 (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
                 (%set-session-open-new-tab-policy! session policy)
+                (%set-session-theme! session theme)
                 (%set-session-config! session config)
                 (%set-session-config-file! session file)
                 (session-publish-keymap! session)
+                ;; A theme row that changed is a new stylesheet for the window;
+                ;; one that did not sends nothing, because the message is
+                ;; compared before it is sent.
+                (session-publish-faces! session)
                 (let ((rows (append (list (format #f "reloaded ~a" file))
                                     diagnostics)))
                   (append-messages! session rows)
@@ -1386,6 +1438,103 @@ the window's chrome will draw when M3-06's chrome-row message lands."
     (if (> length %echo-messages)
       (list-tail rows (- length %echo-messages))
       rows)))
+
+;; ====== Faces and the theme (M3-06's first half) ======
+
+;; The event the core sends when the chrome's stylesheet changes: after the
+;; handshake, and again after a reload that changed the theme.  It carries both
+;; themes' stylesheets because `system' is the window's question to answer, not
+;; the core's (see `(navigisto face)').
+(define %faces-changed
+  "faces.changed")
+
+(define (session-faces session)
+  "Return @var{session}'s face registry.
+
+The registry starts with the chrome's default faces (`define-default-faces!'),
+and a mode redefines one with `defface' when it wants another colour.  It is the
+session's for the reason the mode and hook registries are: a value a test builds,
+and no global list outlives the session that owns it."
+  (%session-faces session))
+
+(define (session-theme session)
+  "Return the theme @var{session}'s chrome draws with: `light', `dark' or `system'.
+
+It is the config row's value.  `system' is published as itself rather than
+resolved here: the core has no display, and the window is what knows which theme
+the system prefers."
+  (%session-theme session))
+
+(define (session-faces-message session)
+  "Return the `faces.changed' message @var{session}'s chrome is drawn from.
+
+One message carries the theme and both stylesheets, so a window that follows the
+system can pick the dark one without asking the core again, and a reload that
+changes only the theme is one message and not two."
+  (list (cons "event" %faces-changed)
+        (cons "theme" (symbol->string (%session-theme session)))
+        (cons "light" (faces-css (%session-faces session) 'light))
+        (cons "dark" (faces-css (%session-faces session) 'dark))))
+
+(define (session-publish-faces! session)
+  "Publish @var{session}'s stylesheet when it differs from the last one sent.
+
+This is how a face a mode redefined, or a theme the config row changed, reaches
+the window: the message is a value, so it is compared and sent only when it
+changed.  A session with no `#:send' keeps the value and sends nothing, exactly
+as the keymap and the strip do."
+  (let ((message (session-faces-message session)))
+    (unless (equal? message (%session-faces-sent session))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-faces!
+                     %faces-changed message))
+      (%set-session-faces-sent! session message)))
+  session)
+
+;; The prompt rows `describe-face' offers: one per face whose name contains the
+;; query, with the face's documentation as the detail and its whole description
+;; as the preview.  The action leaves the description in the echo area, which is
+;; where a windowless session prints it and where the chrome will draw it.
+(define (face-choice-rows session query)
+  (filter-map
+   (lambda (face)
+     (let ((name (symbol->string (face-name face))))
+       (and (string-contains name query)
+         (make-prompt-row
+          #:id (string-append "face-" name)
+          #:title name
+          #:detail (face-documentation face)
+          #:preview (describe-face-text face)
+          #:action (lambda (row)
+                     (%set-session-echo!
+                      session
+                      (append (%session-echo session)
+                              (text->rows (describe-face-text face))))
+                     #t)))))
+   (face-registry-faces (%session-faces session))))
+
+(define (describe-face session)
+  "Read a face name and describe it in the echo area.
+
+This is the `describe-face' command, and it is the Emacs habit the faces are
+for: a person who wonders what `mode-line-url' is types its name, sees the
+documentation and both themes' attributes, and can then change it in a mode file
+without guessing.  The name is typed in the core's prompt buffer, and the
+preview follows the selection as it narrows."
+  (show-command-prompt! session
+                        "Describe face: type a name, then Return"
+                        'face
+                        (lambda (query) (face-choice-rows session query))))
+
+(define (list-faces session)
+  "Show every face and its documentation in the echo area.
+
+This is the `list-faces' command: one row per face, in the order the registry
+holds them, so a person can see the vocabulary the chrome draws with before
+redefining one.  The rows are left in the echo area and returned."
+  (let ((rows (text->rows (list-faces-text (%session-faces session)))))
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
 
 (define (session-registry session)
   "Return the command registry @var{session} dispatches against.

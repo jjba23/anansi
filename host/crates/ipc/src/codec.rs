@@ -171,6 +171,8 @@ pub enum EventName {
     ViewFocus,
     /// `keymap.changed`: the core compiled a keymap for the host to route with.
     KeymapChanged,
+    /// `faces.changed`: the core published the stylesheet its faces render to.
+    FacesChanged,
     /// `view.new-tab-request`: the engine asked for a new tab.
     ViewNewTabRequest,
     /// `view.hide`: the core took a view out of the window without destroying it.
@@ -231,7 +233,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -242,6 +244,7 @@ impl EventName {
         Self::ViewShow,
         Self::ViewFocus,
         Self::KeymapChanged,
+        Self::FacesChanged,
         Self::ViewNewTabRequest,
         Self::ViewHide,
         Self::ViewSuspend,
@@ -265,6 +268,7 @@ impl EventName {
             Self::ViewShow => "view.show",
             Self::ViewFocus => "view.focus",
             Self::KeymapChanged => "keymap.changed",
+            Self::FacesChanged => "faces.changed",
             Self::ViewNewTabRequest => "view.new-tab-request",
             Self::ViewHide => "view.hide",
             Self::ViewSuspend => "view.suspend",
@@ -290,6 +294,7 @@ impl EventName {
             Self::ViewShow
             | Self::ViewFocus
             | Self::KeymapChanged
+            | Self::FacesChanged
             | Self::ViewHide
             | Self::ViewSuspend
             | Self::ViewResume

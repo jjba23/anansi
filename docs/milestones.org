@@ -558,7 +558,10 @@ four strip layouts render from the same state and a re-parent reloads nothing.
 6. *M3-06 The full policy bundle.*  Keys, events, prompt, intercept, chrome,
    content, capabilities; =--dump-policy=; diff and hot swap.  Done when
    golden bundles are asserted and a hot swap changes routing without a
-   restart.
+   restart.  Faces come first: =core/navigisto/face.scm= holds faces as values
+   (a name, a class, light and dark attributes), the session publishes both
+   stylesheets in one =faces.changed= event, and the window installs the sheet
+   the =theme= row names.
 7. *M3-07 REPL.*  Opt-in socket, =navigisto repl=, =C-x C-e=, =*REPL*=
    buffer, main-loop marshaling.  Done when the socket is =0600=, a
    UI-touching call marshals to the main loop, and the round-trip budget

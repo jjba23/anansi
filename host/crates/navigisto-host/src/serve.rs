@@ -432,6 +432,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         | EventName::ViewResume
         | EventName::ViewFocus
         | EventName::KeymapChanged
+        | EventName::FacesChanged
         | EventName::TabStrip
         | EventName::Prompt
         | EventName::PromptClose => None,

@@ -66,6 +66,7 @@
   #:use-module (navigisto mode)
   #:use-module (navigisto hook)
   #:use-module (navigisto config)
+  #:use-module (navigisto face)
   #:use-module (navigisto session)
   #:use-module ((navigisto failures) #:select (make-ipc-error))
   #:use-module (json)
@@ -1180,6 +1181,7 @@
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
+                              describe-face list-faces
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
@@ -1191,7 +1193,7 @@
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((url) () () () () ()
-                     () () () () () () () () ()
+                     () () () () () () () () () () ()
                      () (url) () () () (offset)
                      () () (factor) () () () ()
                      () (engine) () () () ()
@@ -5118,5 +5120,123 @@
           #:got (vector-ref runs 0)
           #:name "only removing the handler, as unload will, stops it")))))
 
+;; ====== The faces (M3-06) ======
+
+;; A session that records every event it sends, for the tests that are about
+;; what reaches the window rather than what the session holds.
+(define (sending-session)
+  (let ((sent (vector '())))
+    (cons (make-session #:request (lambda (method parameters) '())
+                        #:close (lambda () #t)
+                        #:send (lambda (message)
+                                 (vector-set! sent 0
+                                              (cons message (vector-ref sent 0)))))
+          sent)))
+
+;; The events SENT recorded, oldest first.
+(define (sent-events sent)
+  (reverse (vector-ref sent 0)))
+
+;; The `faces.changed' events SENT recorded, oldest first.
+(define (sent-faces sent)
+  (filter (lambda (message)
+            (equal? (assoc-ref message "event") "faces.changed"))
+          (sent-events sent)))
+
+(define faces-suite
+  (suite
+    "faces and the theme"
+
+    (test "M3-06 a session starts with the default faces and the key table's theme"
+      (let ((session (quiet-session)))
+        (assert-equal #:expect 'system
+          #:got (session-theme session)
+          #:name "the theme is the key table's default until a config row says otherwise")
+        (assert-true (face? (face-registry-ref (session-faces session) 'mode-line-url))
+          #:name "the chrome's faces are defined before the first page")
+        (assert-true (face? (face-registry-ref (session-faces session) 'tab-active))
+          #:name "including the ones the strip draws with")))
+
+    (test "M3-06 the faces message carries the theme and both stylesheets"
+      (let* ((session (quiet-session))
+             (message (session-faces-message session)))
+        (assert-equal #:expect "faces.changed"
+          #:got (assoc-ref message "event")
+          #:name "the event is the one the host routes")
+        (assert-equal #:expect "system"
+          #:got (assoc-ref message "theme")
+          #:name "system is published as itself, because the window answers it")
+        (assert-matches #:pattern (make-regexp "\\.navigisto-url \\{")
+          #:got (assoc-ref message "light")
+          #:name "the light stylesheet is the one the faces render to")
+        (assert-matches #:pattern (make-regexp "\\.navigisto-tab-active \\{")
+          #:got (assoc-ref message "dark")
+          #:name "and the dark one is its own, not the light one again")
+        (assert-true (not (string=? (assoc-ref message "light")
+                                    (assoc-ref message "dark")))
+          #:name "the two sheets differ, so the theme is a real choice")))
+
+    (test "M3-06 a reload that changes the theme publishes one new stylesheet"
+      (call-with-config-file
+       "(navigisto! 'theme 'dark)\n"
+       (lambda (path)
+         (let* ((sent (vector '()))
+                (session (reloading-session
+                          path
+                          #:send (lambda (message)
+                                   (vector-set! sent 0
+                                                (cons message (vector-ref sent 0)))))))
+           (assert-equal #:expect 'system
+             #:got (session-theme session)
+             #:name "the session starts on the table's theme, not the file's")
+           (session-dispatch session 'reload-config '())
+           (assert-equal #:expect 'dark
+             #:got (session-theme session)
+             #:name "the reload applies the theme row")
+           (assert-length #:expect 1
+             #:got (sent-faces sent)
+             #:name "and publishes one stylesheet, not one per face")
+           (assert-equal #:expect "dark"
+             #:got (assoc-ref (car (sent-faces sent)) "theme")
+             #:name "the message names the theme the file chose")
+           (session-dispatch session 'reload-config '())
+           (assert-length #:expect 1
+             #:got (sent-faces sent)
+             #:name "a reload that changed nothing sends nothing")))))
+
+    (test "M3-06 describe-face asks for a name and leaves the description in the echo"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'describe-face)))
+        (assert-equal #:expect "Describe face: type a name, then Return"
+          #:got (prompt-title prompt)
+          #:name "the command opens the core's prompt buffer")
+        (session-prompt-input! session "text" "mode-line-url")
+        (let ((row (prompt-selected-row prompt)))
+          (assert-equal #:expect "mode-line-url"
+            #:got (prompt-row-title row)
+            #:name "the typed name is the row")
+          (assert-matches #:pattern (make-regexp "Light: :foreground")
+            #:got (prompt-row-preview row)
+            #:name "and its preview is the whole description before Return"))
+        (session-submit-prompt! session)
+        (assert-matches #:pattern (make-regexp "^mode-line-url\n")
+          #:got (string-join (session-echo session) "\n")
+          #:name "Return leaves the description in the echo area")
+        (assert-matches #:pattern (make-regexp "Class: navigisto-url")
+          #:got (string-join (session-echo session) "\n")
+          #:name "including the class the window draws it with")))
+
+    (test "M3-06 list-faces writes one row per face to the echo area"
+      (let* ((session (quiet-session))
+             (rows (session-dispatch session 'list-faces '())))
+        (assert-true (> (length rows) 20)
+          #:name "every default face is a row")
+        (assert-matches #:pattern (make-regexp "^default -- ")
+          #:got (car (session-echo session))
+          #:name "the first row is the first face, with its documentation")
+        (assert-true (not (null? (member "tab-active -- The tab the core made current."
+                                         (session-echo session))))
+          #:name "and a face a person would look for is there by name")))))
+
 (define (spec)
-  (veritas-run session-suite))
+  (veritas-run session-suite faces-suite))

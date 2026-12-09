@@ -75,7 +75,8 @@ use navigisto_view::Support;
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::{
-    ChromeState, Echo, EchoKind, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow, TabStrip,
+    ChromeState, Echo, EchoKind, Faces, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow,
+    TabStrip, Theme,
 };
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
@@ -101,6 +102,13 @@ const fn mode_class(role: SpanRole) -> &'static str {
         SpanRole::Echo => "navigisto-echo",
     }
 }
+
+/// The CSS class the window itself carries, so the core's `default` face can
+/// paint the page's background behind every widget.
+const WINDOW: &str = "navigisto-window";
+
+/// The CSS class the tab strip's box carries.
+const TAB_STRIP: &str = "navigisto-tab-strip";
 
 /// The CSS class every tab row carries.
 const TAB: &str = "navigisto-tab";
@@ -128,6 +136,21 @@ const ECHO_MESSAGE: &str = "navigisto-message";
 
 /// The CSS class an echoed error carries.
 const ECHO_ERROR: &str = "navigisto-error";
+
+/// The CSS class the mode line's box carries.
+const MODE_LINE: &str = "navigisto-mode-line";
+
+/// The CSS class the echo area's label carries.
+const ECHO_AREA: &str = "navigisto-echo";
+
+/// The CSS class the prompt's question carries.
+const PROMPT_TITLE: &str = "navigisto-prompt-title";
+
+/// The CSS class the prompt's typed input carries.
+const PROMPT_INPUT: &str = "navigisto-prompt-input";
+
+/// The CSS class the prompt's preview carries.
+const PROMPT_PREVIEW: &str = "navigisto-prompt-preview";
 
 /// The text a tab row draws: indentation, pin, active marker, then the title.
 ///
@@ -195,6 +218,13 @@ pub struct NativeChrome {
     prompt_rows: Vec<gtk::Label>,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
+    /// The provider installed for the core's stylesheet (M3-06), kept so a
+    /// repaint with the same sheet does not rebuild CSS and a new one can
+    /// remove the old.
+    provider: Option<gtk::CssProvider>,
+    /// The CSS text and dark choice the installed provider was built from, so a
+    /// restyled face with the same theme still reinstalls the sheet.
+    installed: Option<(String, bool)>,
 }
 
 impl NativeChrome {
@@ -219,6 +249,7 @@ impl NativeChrome {
 
         let window = gtk::Window::new();
         window.set_title(Some(WINDOW_TITLE));
+        window.add_css_class(WINDOW);
         // Header-less: the chrome draws no title bar of its own.  README.org, Section 3.4
         // makes the chrome a *row of state*, and a decoration of our own would be a second
         // drawing of the same window's identity.
@@ -276,8 +307,14 @@ impl NativeChrome {
             label.set_xalign(0.0);
         }
         prompt_title.add_css_class(PROMPT_ROW);
+        prompt_title.add_css_class(PROMPT_TITLE);
         prompt_input.add_css_class(PROMPT_ROW);
+        prompt_input.add_css_class(PROMPT_INPUT);
         prompt_preview.add_css_class(PROMPT_ROW);
+        prompt_preview.add_css_class(PROMPT_PREVIEW);
+        tabs.add_css_class(TAB_STRIP);
+        mode_line.add_css_class(MODE_LINE);
+        echo.add_css_class(ECHO_AREA);
         prompt.append(&prompt_title);
         prompt.append(&prompt_input);
         prompt.append(&prompt_list);
@@ -302,6 +339,8 @@ impl NativeChrome {
             prompt_rows: Vec::new(),
             mode_labels: Vec::new(),
             presented: false,
+            provider: None,
+            installed: None,
         })
     }
 
@@ -319,6 +358,7 @@ impl NativeChrome {
         let bar = Self::bar()?;
         let window = gtk::Window::new();
         window.set_title(Some(WINDOW_TITLE));
+        window.add_css_class(WINDOW);
         window.set_resizable(false);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.append(&bar.tabs);
@@ -481,6 +521,59 @@ impl NativeChrome {
             }
         }
     }
+
+    /// Install the core's stylesheet, when it changed or when the platform's dark
+    /// preference flipped under it (M3-06).
+    ///
+    /// The core owns the palette and sends both themes; the only decision left here
+    /// is which sheet `theme: system` means, and that is answered by GTK's own
+    /// settings because only the toolkit can see the platform's preference.  An
+    /// empty sheet is the state before `faces.changed` arrives: nothing is
+    /// installed, so the backend draws exactly as it did before faces existed.
+    fn install_faces(&mut self, faces: &Faces) {
+        if faces.is_empty() {
+            return;
+        }
+        let dark = match faces.theme() {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => platform_prefers_dark(),
+        };
+        let css = faces.css(dark);
+        if self
+            .installed
+            .as_ref()
+            .is_some_and(|(installed, was_dark)| installed == css && *was_dark == dark)
+        {
+            return;
+        }
+        // No display means no window is being drawn (a bar built on a display-less
+        // thread fails earlier, in `gtk::init`), so there is nothing to style.
+        let Some(display) = gtk::gdk::Display::default() else {
+            return;
+        };
+        if let Some(old) = self.provider.take() {
+            gtk::style_context_remove_provider_for_display(&display, &old);
+        }
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(css);
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        self.provider = Some(provider);
+        self.installed = Some((css.to_owned(), dark));
+    }
+}
+
+/// Whether the platform's settings ask for dark chrome.
+///
+/// GTK exposes the preference as a setting, and a machine with no settings daemon
+/// answers `false`, which is the light sheet: a chrome that guessed dark on a
+/// settings-less machine would be dark for no reason.
+fn platform_prefers_dark() -> bool {
+    gtk::Settings::default().is_some_and(|settings| settings.is_gtk_application_prefer_dark_theme())
 }
 
 impl ChromeBackend for NativeChrome {
@@ -493,9 +586,10 @@ impl ChromeBackend for NativeChrome {
     }
 
     fn render(&mut self, state: &ChromeState) -> Result<(), ChromeError> {
-        // The whole state, and nothing but the state: the strip first, the mode line's
-        // spans, then the echo area.  There is no page content in reach (README.org,
-        // Section 5.1).
+        // The whole state, and nothing but the state: the stylesheet the core
+        // published (M3-06), then the strip, the mode line's spans and the echo
+        // area.  There is no page content in reach (README.org, Section 5.1).
+        self.install_faces(state.faces());
         self.show_tabs(state.tabs());
         self.show_prompt(state.prompt());
         self.show_mode_line(state.mode_line_spans());

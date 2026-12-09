@@ -121,6 +121,7 @@
         "view.show",
         "view.focus",
         "keymap.changed",
+        "faces.changed",
         "view.new-tab-request",
         "view.hide",
         "view.suspend",
@@ -287,6 +288,7 @@
         { "$ref": "#/$defs/events/view.show" },
         { "$ref": "#/$defs/events/view.focus" },
         { "$ref": "#/$defs/events/keymap.changed" },
+        { "$ref": "#/$defs/events/faces.changed" },
         { "$ref": "#/$defs/events/view.new-tab-request" },
         { "$ref": "#/$defs/events/view.hide" },
         { "$ref": "#/$defs/events/view.suspend" },
@@ -780,6 +782,29 @@
           "focused": {
             "type": "boolean",
             "description": "Whether this view is the focused one. Both the newly focused view and the one that lost focus are told, so a host never has to infer which view gave focus up."
+          }
+        }
+      },
+      "faces.changed": {
+        "description": "The core published the stylesheet its faces render to: the theme the config row chose (light, dark or system) and both themes' CSS, one rule per classed face. The host installs the sheet for the effective theme; system is left for the window to answer, because only it sees the platform's dark-mode setting. Coalescible: only the newest sheet is worth drawing, so an undelivered older one may be dropped. Sent once when the session starts, after keymap.changed, and again when a reload or a mode restyles a face or changes the theme (M3-06).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "theme", "light", "dark"],
+        "properties": {
+          "event": { "const": "faces.changed" },
+          "theme": {
+            "type": "string",
+            "enum": ["light", "dark", "system"],
+            "description": "The theme the core's configuration asked for; system leaves the choice to the window."
+          },
+          "light": {
+            "type": "string",
+            "description": "The stylesheet the light theme draws with, as CSS text."
+          },
+          "dark": {
+            "type": "string",
+            "description": "The stylesheet the dark theme draws with, as CSS text."
           }
         }
       },

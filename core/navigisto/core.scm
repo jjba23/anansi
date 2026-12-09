@@ -87,6 +87,11 @@
                                        ;; missing one is a load error and not a
                                        ;; `unbound-variable' the loop's catch hides.
                                        session-config-file session-config-tick!
+                                       ;; M3-06: the stylesheet the window draws
+                                       ;; with.  `send-faces!' is the second write
+                                       ;; after the handshake, so the name is
+                                       ;; selected here for the same reason.
+                                       session-faces-message
                                        session-prompt-input!
                                        ;; The loop polls the prompt's asynchronous
                                        ;; deliveries on its own clock (M2-01), so the
@@ -369,6 +374,7 @@
 ;; schema does not define.
 (define* (connection-session connection window?
                              #:key (config #f) (config-file #f)
+                             (theme (key-spec-default (key-spec-ref 'theme)))
                              (idle-seconds %default-idle-seconds)
                              (key-scheme
                               (key-spec-default (key-spec-ref 'key-scheme)))
@@ -394,6 +400,9 @@
    ;; of their own (M3-05).
    #:config config
    #:config-file config-file
+   ;; The theme the chrome draws with (M3-06).  It travels from the config row
+   ;; through `main' to the session, which publishes it with the stylesheet.
+   #:theme theme
    #:idle-seconds idle-seconds
    #:key-scheme key-scheme
    #:open-new-tab-policy open-new-tab-policy))
@@ -766,6 +775,24 @@
            (unless (eq? (ipc-error-kind error) 'closed)
              (throw key error)))))
 
+;; Give the host the stylesheet the chrome draws with.  It follows the keymap
+;; because both are what the window needs before it can draw anything: the
+;; grammar routes a key, and the faces say what the result looks like.  The
+;; message carries both themes, so a window that follows the system picks the
+;; dark sheet without asking the core again (M3-06).
+(define (send-faces connection session)
+  (ipc-send connection (session-faces-message session)))
+
+;; Send the faces, treating a host that has already gone as the clean end
+;; `send-keymap!' does: the write is the second thing after the handshake, and a
+;; host that hangs up immediately meets it rather than a request.
+(define (send-faces! connection session)
+  (catch 'ipc-error
+         (lambda () (send-faces connection session))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
+
 ;; ====== Staying on the connection ======
 
 ;; Stay on the connection until the host is done with the core, applying every event
@@ -1047,11 +1074,13 @@ it returned; the launcher is what turns the number into a process status."
                                                connection window?
                                                #:config config
                                                #:config-file config-file
+                                               #:theme (config-value config 'theme)
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys
                                                #:open-new-tab-policy
                                                open-new-tab-policy)))
                                          (send-keymap! connection session)
+                                         (send-faces! connection session)
                                          (cond
                                            [open-url
                                              (trace "opening ~a" open-url)

@@ -130,8 +130,8 @@ pub use page::{PageFrame, PageSurface};
 pub use page_input::{PageEvent, PageInput};
 pub use repaint::{BoxedChrome, Chrome};
 pub use state::{
-    ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow,
-    TabStrip,
+    ChromeState, Echo, EchoKind, Faces, ModeLine, Prompt, PromptRow, Span, SpanRole, TabLifecycle,
+    TabRow, TabStrip, Theme,
 };
 pub use window::{ChromeWindow, Pane, WindowState, run_window_process};
 

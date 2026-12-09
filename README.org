@@ -400,8 +400,9 @@ include resolves beside the including file; a missing file or a cycle is
 reported, and the rest of the file still loads.
 
 The rows are =key-scheme=, =tab-unload-idle=, =open-new-tab-policy=,
-=strip-position=, =strip-width= and =theme=.  The first three take effect now;
-the strip and theme rows are carried and printed for M2-09 and M3-08.
+=strip-position=, =strip-width= and =theme=.  The first three and =theme= take
+effect now: the theme picks the stylesheet the core publishes and the window
+installs.  The strip rows are carried and printed for M2-09.
 
 #+begin_src shell
 navigisto --check-config       # findings; exit non-zero when there are any

@@ -695,10 +695,11 @@ file and a cycle are findings, and the rest of the including file still loads.
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
 | =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
 
-The key scheme, idle policy and new-tab policy take effect now.  =strip-position=,
-=strip-width= and =theme= are carried and validated by the table; the vertical
-strip (M2-09) and the dark/light modes (M3-08) are their consumers, so changing
-them today changes what =--print-config= reports and nothing visual yet.
+The key scheme, idle policy, new-tab policy and theme take effect now: a changed
+theme picks the stylesheet the window installs (see *Faces and the theme* below).
+=strip-position= and =strip-width= are carried and validated by the table; the
+vertical strip (M2-09) is their consumer, so changing them today changes what
+=--print-config= reports and nothing visual yet.
 
 ** Checking and printing
 
@@ -736,6 +737,61 @@ the table's default: while a file exists, the file is the whole truth about the
 settings it can name.  Every reload leaves what it said in =*Messages*=, and
 =M-x messages= shows the newest rows in the echo area.  A session started with no
 file has nothing to reload and says so.
+
+** Faces and the theme
+
+The chrome is styled by *faces*, as Emacs styles its buffers.  A face has a
+name, a documentation paragraph, a CSS class the window draws it with, and two
+attribute lists: one for the light theme and one for the dark theme.  The core
+owns the palette.  The window installs the stylesheet the faces render to, so
+two backends draw the same colours instead of each deciding its own.
+
+The default faces cover the window, the mode line's roles, the URL, the title,
+the load state, the echo area, the tab strip and its states, and the prompt.
+Two commands describe them:
+
+| Command | What it does |
+|---------+--------------|
+| =M-x describe-face= | prints one face's documentation and both attribute lists |
+| =M-x list-faces= | prints every face, one per line |
+
+In a window, =describe-face='s prompt preview shows the description as it is
+typed.  Both commands leave their rows in the echo area, and the window draws
+the core's echo area with M3-06: until then, a windowless run is where the rows
+read.
+
+A mode can add a face of its own from its enable callback, which receives the
+session.  It writes into the session's registry and publishes the new
+stylesheet:
+
+#+begin_src scheme
+(use-modules (navigisto face))
+
+(define (my-mode-enable session buffer mode)
+  (defface (session-faces session) 'my-marked-link
+    "A link the user marked, in a green that reads on both themes."
+    #:class "my-marked-link"
+    #:light '((:foreground . "darkgreen") (:underline . #t))
+    #:dark '((:foreground . "palegreen") (:underline . #t)))
+  (session-publish-faces! session))
+#+end_src
+
+The attribute names are =:foreground=, =:background=, =:weight=, =:slant=,
+=:underline=, =:padding=, =:box= and =:border-radius=.  A colour is any CSS
+colour; =:weight= is =normal= or =bold=; =:slant= is =normal= or =italic=;
+=:underline= is =#t= or =#f=; the other attributes take CSS text.  The class is
+the hook: a face whose class the window already draws restyles that element, and
+a class it does not know yet is a value a mode's own stylesheet can draw
+(M3-08's user CSS).  The default set also names =link=, =region=, =warning=,
+=success= and =shadow= with no class: they are vocabulary a mode can draw, and
+the chrome itself is not their consumer yet.
+
+The =theme= row names =light=, =dark= or =system=, and =M-x reload-config=
+applies a changed row.  The core sends both stylesheets in one message, so a
+change of theme needs no new palette.  =system= leaves the choice to the window,
+because only it can see the desktop's preference.  Until the window receives
+the sheets it draws exactly as it did before faces existed, so a core that
+cannot publish them changes nothing.
 
 ** Environment variables
 

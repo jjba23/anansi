@@ -643,6 +643,59 @@ impl Prompt {
     }
 }
 
+/// The theme the core's faces sheet is drawn with (M3-06).
+///
+/// `system` is not resolved here: the core publishes both sheets and this type
+/// records which one the configuration asked for, because only the window can see
+/// the platform's dark-mode setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follow the platform's preference; the window decides which sheet to use.
+    #[default]
+    System,
+    /// The light sheet, whatever the platform prefers.
+    Light,
+    /// The dark sheet, whatever the platform prefers.
+    Dark,
+}
+
+/// The stylesheets the core's faces render to, and the theme that chose them
+/// (M3-06).
+///
+/// The core owns the palette (`defface` in Scheme) and sends both sheets, so a
+/// window that follows the system can pick one without asking again.  Empty
+/// sheets are the state before the core's `faces.changed` arrives, and a backend
+/// must draw exactly as it did before rather than guess a colour.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Faces {
+    theme: Theme,
+    light: String,
+    dark: String,
+}
+
+impl Faces {
+    /// The theme the configuration asked for.
+    #[must_use]
+    pub fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Whether the core has published no sheet at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.light.is_empty() && self.dark.is_empty()
+    }
+
+    /// The sheet to install for a window whose platform prefers (or does not
+    /// prefer) dark text.
+    #[must_use]
+    pub fn css(&self, dark: bool) -> &str {
+        if dark { &self.dark } else { &self.light }
+    }
+}
+
 /// Everything the chrome draws, as one comparable value.
 ///
 /// Compare two of these and you have the answer to M0-08's question.  The type is
@@ -661,6 +714,11 @@ pub struct ChromeState {
     /// no prompt to draw.
     #[serde(default)]
     prompt: Option<Prompt>,
+    /// The faces sheet the core published, and the theme it chose (M3-06).
+    /// Optional on the wire for the reason `tabs` and `prompt` are: a state from
+    /// a peer before faces has no sheet to install.
+    #[serde(default)]
+    faces: Faces,
 }
 
 impl ChromeState {
@@ -679,6 +737,7 @@ impl ChromeState {
             echo: Echo::nothing(),
             tabs: TabStrip::empty(),
             prompt: None,
+            faces: Faces::default(),
         }
     }
 
@@ -690,6 +749,7 @@ impl ChromeState {
             echo,
             tabs: TabStrip::empty(),
             prompt: None,
+            faces: Faces::default(),
         }
     }
 
@@ -711,6 +771,19 @@ impl ChromeState {
     pub fn with_prompt(mut self, prompt: Option<Prompt>) -> Self {
         self.prompt = prompt;
         self
+    }
+
+    /// The state with `faces` as the stylesheet a window draws with.
+    #[must_use]
+    pub fn with_faces(mut self, faces: Faces) -> Self {
+        self.faces = faces;
+        self
+    }
+
+    /// The faces sheet and the theme that chose it.
+    #[must_use]
+    pub fn faces(&self) -> &Faces {
+        &self.faces
     }
 
     /// The open prompt, or `None` when no prompt is showing.
