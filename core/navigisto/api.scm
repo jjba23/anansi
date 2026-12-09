@@ -151,9 +151,12 @@
 ;;          Section 5.4 gives those modes every key but the leader to the page.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  There are still no faces -- that is M3-08's, and a surface that
-;; guessed at it would promise a shape before the task that owns it had chosen
-;; one -- but modes arrived with M3-01, hooks with M3-02; the visit tree is here
+;; purpose.  Faces arrived with M3-06 and the policy bundle with the rest of it,
+;; but neither is on this surface: M3-08 owns the user-facing face vocabulary,
+;; and a bundle whose host decoder is still to come would promise a shape before
+;; the wire exists.  A mode reads them from `(navigisto face)' and `(navigisto
+;; policy)' today; the surface waits for the tasks that own them.  Modes arrived
+;; with M3-01, hooks with M3-02; the visit tree is here
 ;; as of M1-08, the tab forest as of M1-09, and the prompt buffer as of M2-01, as
 ;; values a mode may read and the commands it may run.
 ;; `call-interactively' on a fresh session still refuses by name instead of

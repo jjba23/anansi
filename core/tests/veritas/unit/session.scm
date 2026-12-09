@@ -1181,7 +1181,7 @@
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
-                              describe-face list-faces
+                              describe-face list-faces describe-policy
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
@@ -1194,10 +1194,10 @@
         (assert-equal
           #:expect '((url) () () () () ()
                      () () () () () () () () () () ()
-                     () (url) () () () (offset)
-                     () () (factor) () () () ()
-                     () (engine) () () () ()
-                     () () () ())
+                     () () (url) () () ()
+                     (offset) () () (factor) () ()
+                     () () () (engine) () ()
+                     () () () () () ())
           #:got (map command-arguments commands)
           #:name
           (string-append "the URL, number and engine commands take one; the rest "
@@ -5032,9 +5032,12 @@
              (assert-true
                (and (string-contains (car (session-echo session)) "reloaded") #t)
                #:name "the reload left a row in the echo area")
-             (assert-equal #:expect 1
+             (assert-equal #:expect 2
                #:got (length (session-messages session))
-               #:name "and the *Messages* log holds it")
+               #:name "and the *Messages* log holds it and the policy report")
+             (assert-equal #:expect "policy changed: keys"
+               #:got (cadr (session-messages session))
+               #:name "the report names the sections the file changed")
              (assert-equal #:expect 1
                #:got (length (filter (lambda (message)
                                        (equal? (assoc-ref message "event")
@@ -5238,5 +5241,32 @@
                                          (session-echo session))))
           #:name "and a face a person would look for is there by name")))))
 
+;; ====== The policy bundle's reload report (M3-06) ======
+
+;; The number of ROWS that are exactly SENTENCE, so a test can say "the first
+;; reload added one and the second added none" without the first row hiding the
+;; second run's silence.
+(define (row-count rows sentence)
+  (length (filter (lambda (row) (string=? row sentence)) rows)))
+
+(define policy-reload-suite
+  (suite "policy reload"
+    (test "M-3-06 a reload reports the policy sections it changed"
+      (call-with-config-file
+       "(navigisto! 'theme 'light)\n"
+       (lambda (path)
+         (let ((session (reloading-session path)))
+           (write-text path "(navigisto! 'theme 'dark)\n")
+           (session-reload-config! session)
+           (assert-equal #:expect 1
+             #:got (row-count (session-messages session)
+                              "policy changed: chrome")
+             #:name "a theme change is one row naming the chrome section")
+           (session-reload-config! session)
+           (assert-equal #:expect 1
+             #:got (row-count (session-messages session)
+                              "policy changed: chrome")
+             #:name "a reload that changed nothing adds no policy row")))))))
+
 (define (spec)
-  (veritas-run session-suite faces-suite))
+  (veritas-run session-suite faces-suite policy-reload-suite))

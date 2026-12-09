@@ -793,6 +793,37 @@ because only it can see the desktop's preference.  Until the window receives
 the sheets it draws exactly as it did before faces existed, so a core that
 cannot publish them changes nothing.
 
+** The policy bundle
+
+The core compiles the policy the browser runs on into one value, the *policy
+bundle*.  The sections are the ones the spec names: =keys=, the snapshot the
+host routes with; =events=, the events the host forwards; =prompt=, the open
+prompt's question and input; =intercept= and =content=, the rules the core
+compiles for the engine (empty today); =chrome=, the theme and both sheets;
+and =capabilities=, what the enabled modes declared.  A version number travels
+with the sections, so a core and a host can name a disagreement.
+
+=M-x describe-policy= shows the bundle as one line per section in the echo
+area.  A windowless reader can print all of it as JSON, compiled with a
+settings file when one is named:
+
+#+begin_src shell
+guile scripts/policy-bundle.scm                 # the table's defaults
+guile scripts/policy-bundle.scm ~/.config/navigisto/config.scm
+#+end_src
+
+A mode's declared events and capabilities are in the bundle, and the keys
+section is the same snapshot the window already routes with, so the two cannot
+disagree about what a key does.  Intercept rules and content scripts stay
+empty until M3-08's blocklist and user CSS compile them; a section with a
+placeholder would promise what the host cannot execute.
+
+A reload compiles the bundle before and after and names the sections it
+changed in =*Messages*=, such as =policy changed: keys=.  That is how the hot
+swap reports itself: the keymap event already changed routing without a
+restart, and the report says what else moved.  The launcher's =--dump-policy=
+flag and the host's decoder for the bundle are the rest of M3-06.
+
 ** Environment variables
 
 The launcher sets these for its children; you can override them from your shell.

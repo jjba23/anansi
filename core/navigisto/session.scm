@@ -119,6 +119,7 @@
   #:declarative? #t
   #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
   #:use-module (navigisto buffer)
   #:use-module ((navigisto engines) #:select (engine-name?))
   #:use-module ((navigisto failures)
@@ -143,6 +144,7 @@
                           config-value
                           config-diagnostics-text))
   #:use-module (navigisto face)
+  #:use-module (navigisto policy)
   #:use-module (navigisto command)
   #:use-module ((navigisto internal lenkesamler)
                 #:select (absolute-url? url-or-search))
@@ -205,6 +207,8 @@
             session-publish-faces!
             describe-face
             list-faces
+            session-policy
+            describe-policy
             session-buffer-for-view
             session-view-tab-unloaded?
             apply-buffer-zoom!
@@ -1069,6 +1073,10 @@ instead of asking for input the native core cannot collect yet."
                     "Show every face and its documentation in the echo area."
                     list-faces
                     #:interactive '())
+    (define-command registry 'describe-policy '()
+                    "Describe the policy bundle: keys, events, prompt, chrome and the rest."
+                    describe-policy
+                    #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
                     tab-new
@@ -1359,27 +1367,40 @@ nothing would be a report about nothing."
                (%set-session-echo! session (append (%session-echo session) rows))
                #f)]
             [else
-              (let ((scheme (config-value config 'key-scheme))
-                    (idle (config-value config 'tab-unload-idle))
-                    (policy (config-value config 'open-new-tab-policy))
-                    (theme (config-value config 'theme)))
-                (%set-session-key-scheme! session scheme)
-                (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
-                (%set-session-open-new-tab-policy! session policy)
-                (%set-session-theme! session theme)
-                (%set-session-config! session config)
-                (%set-session-config-file! session file)
-                (session-publish-keymap! session)
-                ;; A theme row that changed is a new stylesheet for the window;
-                ;; one that did not sends nothing, because the message is
-                ;; compared before it is sent.
-                (session-publish-faces! session)
-                (let ((rows (append (list (format #f "reloaded ~a" file))
-                                    diagnostics)))
-                  (append-messages! session rows)
-                  (%set-session-echo! session
-                                      (append (%session-echo session) rows)))
-                #t)]))])))
+              ;; The bundle is compiled before and after, and the diff is what
+              ;; the report names: the hot swap changes routing without a
+              ;; restart, and this says which sections it changed.
+              (let ((before (session-policy session)))
+                (let ((scheme (config-value config 'key-scheme))
+                      (idle (config-value config 'tab-unload-idle))
+                      (policy (config-value config 'open-new-tab-policy))
+                      (theme (config-value config 'theme)))
+                  (%set-session-key-scheme! session scheme)
+                  (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
+                  (%set-session-open-new-tab-policy! session policy)
+                  (%set-session-theme! session theme)
+                  (%set-session-config! session config)
+                  (%set-session-config-file! session file)
+                  (session-publish-keymap! session)
+                  ;; A theme row that changed is a new stylesheet for the window;
+                  ;; one that did not sends nothing, because the message is
+                  ;; compared before it is sent.
+                  (session-publish-faces! session)
+                  (let* ((changed (policy-diff before (session-policy session)))
+                         (report (if (null? changed)
+                                   '()
+                                   (list
+                                    (format #f "policy changed: ~a"
+                                            (string-join
+                                             (map symbol->string changed)
+                                             ", ")))))
+                         (rows (append (list (format #f "reloaded ~a" file))
+                                       report
+                                       diagnostics)))
+                    (append-messages! session rows)
+                    (%set-session-echo! session
+                                        (append (%session-echo session) rows)))
+                  #t))]))])))
 
 (define (session-config-tick! session stamp)
   "Reload @var{session}'s configuration when its file changed and settled.
@@ -1533,6 +1554,62 @@ This is the `list-faces' command: one row per face, in the order the registry
 holds them, so a person can see the vocabulary the chrome draws with before
 redefining one.  The rows are left in the echo area and returned."
   (let ((rows (text->rows (list-faces-text (%session-faces session)))))
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
+
+;; ====== The policy bundle (M3-06) ======
+
+;; The modes enabled on the focused buffer, in enable order.  The bundle's
+;; events and capabilities sections compile from them: the keyboard's modes are
+;; what the next key and the focused page may ask for, and the keymap snapshot
+;; already answers for the same buffer.
+(define (session-enabled-modes session)
+  (filter-map (lambda (name)
+                (mode-registry-ref (%session-modes session) name))
+              (buffer-modes (session-buffer session))))
+
+;; The open prompt as the policy bundle spells it: the question, the typed input
+;; and the selected row's index.  Rows are not in the bundle because they are the
+;; prompt event's work, not the host's routing contract.
+(define (session-prompt-descriptor prompt)
+  (list (cons "title" (prompt-title prompt))
+        (cons "input" (prompt-input prompt))
+        (cons "selected" (prompt-selected-index prompt))))
+
+(define (session-policy session)
+  "Return @var{session}'s policy bundle: the data the host could execute.
+
+It is Section 7.3's seven sections, compiled from the session the spec names:
+keys are the same snapshot `keymap.changed' carries, events are the protocol's
+host-to-core set plus the focused buffer's mode declarations, the prompt is the
+open prompt's descriptor (or @code{#f}), chrome is the theme and both
+stylesheets, and capabilities are the focused buffer's mode declarations.
+Intercept rules and content scripts are empty, because the core compiles neither
+yet -- M3-08's blocklist and user CSS are their first producers.
+
+The bundle is a value, so `policy-diff' answers what a reload changed without a
+second compile.  It is not yet on the wire: the host's decoder is the rest of
+M3-06, and until it lands a person reads the bundle through
+`scripts/policy-bundle.scm' and `describe-policy'."
+  (let ((modes (session-enabled-modes session))
+        (prompt (session-prompt-buffer session)))
+    (make-policy
+     #:keys (session-compiled-keymap session)
+     #:events (policy-forwarded-events modes)
+     #:prompt (and prompt (session-prompt-descriptor prompt))
+     #:chrome (list (cons "theme" (symbol->string (session-theme session)))
+                    (cons "light" (faces-css (%session-faces session) 'light))
+                    (cons "dark" (faces-css (%session-faces session) 'dark)))
+     #:capabilities (policy-declared-capabilities modes))))
+
+(define (describe-policy session)
+  "Show @var{session}'s policy bundle as one row per section, in the echo area.
+
+This is the `describe-policy' command: the readable half of `--dump-policy',
+with counts where a full section would be thousands of characters (the two
+stylesheets).  The rows are left in the echo area and returned, so a windowless
+session prints them."
+  (let ((rows (policy-report (session-policy session))))
     (%set-session-echo! session (append (%session-echo session) rows))
     rows))
 
@@ -1913,6 +1990,14 @@ an insert or passthrough page, with the session's engine mode in `mode'.  `main'
 sends it once after the handshake, and `session-publish-keymap!' sends it again
 when a mode, the engine mode or the focus changes it."
   (keymap-snapshot (session-keymap session) #:mode (%session-key-mode session)))
+
+;; The compiled snapshot the session last had, which is the one the host was
+;; sent or would have been sent with no host.  `make-session' seeds the cache
+;; from the first compile and every change publishes through it, so reading it is
+;; the current map without composing a second time -- and a reload's policy diff
+;; is two reads of one compile rather than three compiles of the default scheme.
+(define (session-compiled-keymap session)
+  (or (%session-keymap-sent session) (session-keymap-snapshot session)))
 
 (define (session-publish-keymap! session)
   "Publish @var{session}'s compiled keymap when it differs from the last one sent.

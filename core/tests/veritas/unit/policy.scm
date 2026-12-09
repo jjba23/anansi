@@ -1,0 +1,233 @@
+;; navigisto -- the policy bundle, spec for `(navigisto policy)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; M3-06's second half until the host's decoder is "the core compiles one
+;; bundle".  The claims here are the ones a person can check by reading a dump:
+;; the seven sections are the spec's and in its order, a section that is not
+;; wire-ready is refused by name, a diff names exactly what changed, and the
+;; session's bundle says the same keys it publishes and the same chrome its
+;; faces render to.
+;;
+;; The bundle is asserted as values and as the report's text, because those are
+;; the two things a reader has: `scripts/policy-bundle.scm' prints the JSON and
+;; `M-x describe-policy' prints the rows, and both read the same value this spec
+;; pins down.
+
+(define-module (veritas unit policy)
+  #:use-module (veritas veritas)
+  #:use-module (navigisto policy)
+  #:use-module (navigisto session)
+  #:use-module (navigisto mode)
+  #:use-module (navigisto prompt)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
+  #:export (spec))
+
+;; The refusal a thunk raises, as its message sentence, or `#f` when it raises
+;; nothing.  A bundle mistake is a `policy-error', so the test can say which
+;; layer refused without matching the whole error object.
+(define (refusal-message thunk)
+  (catch 'policy-error
+         (lambda () (thunk) #f)
+         (lambda (key subr message arguments data)
+           (apply format #f message arguments))))
+
+;; A minimal keymap snapshot, the value `keymap-snapshot' would return for a
+;; normal-mode map with one binding, one prefix and one passthrough chord.
+(define* (snapshot #:key (mode "normal"))
+  (list (cons "mode" mode)
+        (cons "bindings" (list (cons "q" "quit")))
+        (cons "prefixes" (vector "C-x"))
+        (cons "passthrough" (vector "C-z"))
+        (cons "leader" "ESC")))
+
+(define* (chrome-section #:key (theme "system"))
+  (list (cons "theme" theme)
+        (cons "light" ".navigisto-url { color: #0b57d0; }\n")
+        (cons "dark" ".navigisto-url { color: #8ab4f8; }\n")))
+
+;; A bundle from the fixtures above, with every optional section filled by its
+;; default so a test names only the section it is about.
+(define* (bundle #:key (keys (snapshot)) (events '#()) (prompt #f)
+                 (intercept '#()) (chrome (chrome-section)) (content '#())
+                 (capabilities '#()))
+  (make-policy #:keys keys #:events events #:prompt prompt
+               #:intercept intercept #:chrome chrome #:content content
+               #:capabilities capabilities))
+
+(define (quiet-session)
+  (make-session #:request (lambda (method parameters)
+                            (error "the quiet session was asked to talk: ~a" method))
+                #:close (lambda () #t)))
+
+(define policy-suite
+  (suite "policy"
+
+    (test "the bundle is versioned and lists the seven sections in the spec's order"
+      (let ((policy (bundle)))
+        (assert-equal #:expect 1
+          #:got (policy-version)
+          #:name "the bundle's version is 1")
+        (assert-equal #:expect '(keys events prompt intercept chrome content capabilities)
+          #:got (policy-sections)
+          #:name "the sections are Section 7.3's table, in its order")
+        (assert-equal
+          #:expect '("version" "keys" "events" "prompt" "intercept" "chrome"
+                     "content" "capabilities")
+          #:got (map car (policy->alist policy))
+          #:name "a dump writes the version first, then the sections in order")))
+
+    (test "a section that is not wire-ready is refused by name"
+      (assert-matches #:pattern (make-regexp "keys are a keymap snapshot")
+        #:got (refusal-message
+               (lambda () (make-policy #:keys '() #:chrome (chrome-section))))
+        #:name "keys that are not a snapshot are refused")
+      (assert-matches #:pattern (make-regexp "events are a vector of names")
+        #:got (refusal-message
+               (lambda () (make-policy #:keys (snapshot)
+                                       #:events '("command")
+                                       #:chrome (chrome-section))))
+        #:name "a list of events is refused: the wire carries an array")
+      (assert-matches #:pattern (make-regexp "prompt is a descriptor or #f")
+        #:got (refusal-message
+               (lambda () (make-policy #:keys (snapshot)
+                                       #:prompt '()
+                                       #:chrome (chrome-section))))
+        #:name "a prompt that is neither a descriptor nor #f is refused")
+      (assert-matches #:pattern (make-regexp "chrome is a theme and two stylesheets")
+        #:got (refusal-message
+               (lambda () (make-policy #:keys (snapshot)
+                                       #:chrome (chrome-section #:theme "fog"))))
+        #:name "a theme outside light, dark and system is refused")
+      (assert-matches #:pattern (make-regexp "capabilities are a vector of names")
+        #:got (refusal-message
+               (lambda () (make-policy #:keys (snapshot)
+                                       #:chrome (chrome-section)
+                                       #:capabilities (vector 'network))))
+        #:name "a capability that is a symbol is refused: the bundle is data"))
+
+    (test "a diff names exactly the sections that differ, in the spec's order"
+      (let ((base (bundle)))
+        (assert-equal #:expect '()
+          #:got (policy-diff base (bundle))
+          #:name "two bundles from the same facts are equal")
+        (assert-false (policy-changed? base (bundle))
+          #:name "and a changed? test says no")
+        (assert-equal #:expect '(chrome)
+          #:got (policy-diff base (bundle #:chrome (chrome-section #:theme "dark")))
+          #:name "a new theme is the chrome section")
+        (assert-equal #:expect '(capabilities)
+          #:got (policy-diff base (bundle #:capabilities (vector "network")))
+          #:name "a new declaration is the capabilities section")
+        (assert-equal #:expect '(chrome capabilities)
+          #:got (policy-diff
+                 base
+                 (bundle #:chrome (chrome-section #:theme "dark")
+                         #:capabilities (vector "network")))
+          #:name "and two changes are named in the order a dump prints them")
+        (assert-true (policy-changed? base
+                                      (bundle #:keys (snapshot #:mode "insert")))
+          #:name "a changed keymap is a change")))
+
+    (test "the session compiles the keys and chrome it publishes"
+      (let* ((session (quiet-session))
+             (policy (session-policy session)))
+        (assert-equal #:expect (session-keymap-snapshot session)
+          #:got (policy-keys policy)
+          #:name "the keys are the snapshot `keymap.changed' carries")
+        (assert-equal #:expect "system"
+          #:got (assoc-ref (policy-chrome policy) "theme")
+          #:name "the chrome carries the theme the config row chose")
+        (assert-matches #:pattern (make-regexp "navigisto-url")
+          #:got (assoc-ref (policy-chrome policy) "light")
+          #:name "and the stylesheet the faces render to")
+        (assert-equal #:expect 8
+          #:got (vector-length (policy-events policy))
+          #:name "with no mode declaring one, the protocol's eight events are forwarded")
+        (assert-equal #:expect #f
+          #:got (policy-prompt policy)
+          #:name "a session with no prompt open carries #f")
+        (assert-equal #:expect 0
+          #:got (vector-length (policy-capabilities policy))
+          #:name "and no mode has declared a capability")
+        (assert-equal #:expect '()
+          #:got (policy-diff policy (session-policy session))
+          #:name "so a second compile of the same session is the same bundle")))
+
+    (test "an enabled mode adds its declarations, and a duplicate changes nothing"
+      (let* ((session (quiet-session))
+             (registry (session-modes session)))
+        (define-mode registry 'watcher
+                     "Watch a page's focus."
+                     #:events '(view.focus)
+                     #:capabilities '(clipboard network))
+        (enable-mode session 'watcher)
+        (let* ((policy (session-policy session))
+               (events (vector->list (policy-events policy))))
+          (assert-true (and (member "view.focus" events) #t)
+            #:name "the mode's declared event is in the forwarded set")
+          (assert-equal #:expect '("clipboard" "network")
+            #:got (vector->list (policy-capabilities policy))
+            #:name "and its capabilities are sorted and named")
+          (assert-equal #:expect 9
+            #:got (length events)
+            #:name "the set grew by the one event the mode added"))
+        (define-mode registry 'quiet-watcher
+                     "Declares an event the protocol already forwards."
+                     #:events '(view.load-changed))
+        (enable-mode session 'quiet-watcher)
+        (assert-equal #:expect 9
+          #:got (vector-length (policy-events (session-policy session)))
+          #:name "an event already forwarded is not counted twice")))
+
+    (test "the open prompt is the bundle's prompt section"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'describe-key))
+             (descriptor (policy-prompt (session-policy session))))
+        (assert-true (prompt? prompt)
+          #:name "describe-key opened a prompt to describe")
+        (assert-equal #:expect (prompt-title prompt)
+          #:got (assoc-ref descriptor "title")
+          #:name "the section's title is the prompt's question")
+        (assert-equal #:expect (prompt-input prompt)
+          #:got (assoc-ref descriptor "input")
+          #:name "its input is what the person typed")
+        (assert-equal #:expect (prompt-selected-index prompt)
+          #:got (assoc-ref descriptor "selected")
+          #:name "and its selected row is the index the prompt holds")))
+
+    (test "describe-policy leaves one row per section in the echo area"
+      (let* ((session (quiet-session))
+             (rows (session-dispatch session 'describe-policy '())))
+        (assert-length #:expect 8
+          #:got rows
+          #:name "the version and one row per section")
+        (assert-equal #:expect "Policy version 1"
+          #:got (car rows)
+          #:name "the first row names the version")
+        (assert-matches #:pattern (make-regexp "^keys: normal; bindings ")
+          #:got (list-ref rows 1)
+          #:name "the keys row has the mode and the counts")
+        (assert-matches #:pattern (make-regexp "^events: 8 forwarded -- command")
+          #:got (list-ref rows 2)
+          #:name "the events row lists the protocol's set")
+        (assert-equal #:expect "prompt: none"
+          #:got (list-ref rows 3)
+          #:name "an open prompt is named, and none says so")
+        (assert-equal #:expect "intercept: no rules"
+          #:got (list-ref rows 4)
+          #:name "the core compiles no intercept rules yet, and says so")
+        (assert-equal #:expect "content: no scripts"
+          #:got (list-ref rows 6)
+          #:name "nor content scripts")
+        (assert-equal #:expect "capabilities: none"
+          #:got (list-ref rows 7)
+          #:name "and no mode has declared one")
+        (assert-equal #:expect rows
+          #:got (take-right (session-echo session) 8)
+          #:name "the rows are left where a windowless session prints them")))))
+
+(define (spec)
+  (veritas-run policy-suite))
