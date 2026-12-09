@@ -1,11 +1,11 @@
-#+title: navigisto — Milestones and tasks
-#+subtitle: Section 11 of the navigisto spec
+#+title: anansi — Milestones and tasks
+#+subtitle: Section 11 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -53,7 +53,7 @@ numbers recorded.
    =core/= skeleton, =protocol/schema.json=, =maak.scm= (=ci=: fmt, lint,
    build, unit), =manifest.scm=.  Done when =maak ci= passes on a clean
    checkout and fails when a lint violation is introduced on purpose.
-2. *M0-02 IPC hello.*  =host/crates/ipc=, =core/navigisto/ipc.scm=, launcher
+2. *M0-02 IPC hello.*  =host/crates/ipc=, =core/anansi/ipc.scm=, launcher
    spawning both, version handshake, request ids, timeouts, events.  Done
    when tests prove round-trip, timeout, unknown-method error and malformed
    message rejection, and a =socat= transcript is in the test output.
@@ -165,7 +165,7 @@ Exit criteria:
    crash and =R=).  =R= is =restart= in both key schemes: it navigates every view
    showing the buffer back to the kept address, clears the marker and leaves the
    load state =started=; if the buffer was on the start page it loads the start
-   document instead of the unloadable =navigisto:start=, and =g= on a crash page
+   document instead of the unloadable =anansi:start=, and =g= on a crash page
    takes the same recovery path.  It refuses by name a buffer that has not
    crashed (that is =g='s job), a session with no page and a window with no view.
    The buffer's identity, address, variables and its visit cursor are untouched,
@@ -186,7 +186,7 @@ Exit criteria:
    and the same view's fresh load, the pump test proves the wire mapping, and the
    core's fake-host test proves the crash page and =R=; together they cover the
    path, in three pieces rather than one.
-8. *M1-08 Visit tree v0.*  =core/navigisto/tree.scm= and =history.scm=: node
+8. *M1-08 Visit tree v0.*  =core/anansi/tree.scm= and =history.scm=: node
    records with parent links, a per-buffer cursor, branch creation on
    navigation, =C-x h= rendering the subtree through the chrome.  Done when a
    test walks a branch (A -> B -> back -> C) and both B and C are children of
@@ -219,7 +219,7 @@ Exit criteria:
    document can rename the visit the buffer moved to (the mode line has the same
    ambiguity), and a host refusal during an =open-url= with two panes rolls the
    buffer back but cannot un-navigate a pane that was already sent the page.
-9. *M1-09 Tabs v0.*  =core/navigisto/tab.scm=: a tab owns a frame, a workspace
+9. *M1-09 Tabs v0.*  =core/anansi/tab.scm=: a tab owns a frame, a workspace
    holds a tab forest, and the horizontal strip is chrome state;
    =tab-new=, =tab-close=, =tab-next=, =tab-previous=, =tab-move=, =tab-pin=,
    and =open-new-tab-policy= (=child= by default) for =target=_blank= and
@@ -272,15 +272,15 @@ Exit criteria:
     for the same handles and navigates each pane back to its page, so the host
     rebuilds the surface under the id the frame and buffers already name.  The
     automatic idle policy is core-owned: the event loop wakes once a second,
-    unloads only hidden, unpinned, live tabs past =NAVIGISTO_TAB_UNLOAD_IDLE=
+    unloads only hidden, unpinned, live tabs past =ANANSI_TAB_UNLOAD_IDLE=
     seconds (1800 by default, =off= disables), and publishes one strip for a
-    whole tick.  The real 20-tab benchmark ([[file:../host/crates/navigisto-host/examples/memory.rs][examples/memory.rs]],
+    whole tick.  The real 20-tab benchmark ([[file:../host/crates/anansi-host/examples/memory.rs][examples/memory.rs]],
     =maak bench-memory=) measured 3206.0 MiB in 28 processes with twenty tabs and
     978.7 MiB in 9 processes after suspending nineteen, a release of 2227.3 MiB
     (69.5%) on 2026-12-07.  The stray 456 MiB over the empty browser is one live
     CEF view plus its shared browser processes, which is the tab the policy is
     meant to keep.  The harness drives the host over IPC, because CEF must
-    re-exec `navigisto-host`; the core's own `tab-unload` and idle-tick path is
+    re-exec `anansi-host`; the core's own `tab-unload` and idle-tick path is
     proved separately, including a test that waits for the event loop to suspend
     a hidden tab.
 
@@ -291,7 +291,7 @@ a second; a key lookup never evaluates Scheme.
 
 ** M2 -- Prompt, find, hints (3-4 weeks)
 
-1. *M2-01 Prompt buffer.*  =core/navigisto/prompt.scm= plus prompt rows in
+1. *M2-01 Prompt buffer.*  =core/anansi/prompt.scm= plus prompt rows in
    the chrome.  Sources (sync and async), actions, attributes,
    multi-selection, preview; the core renders the top-N.  Done when a slow
    source updates the prompt without blocking, and fake-source tests cover
@@ -306,7 +306,7 @@ a second; a key lookup never evaluates Scheme.
    run for the selected row or, when rows are marked, for every marked row in
    mark order, and a marked row without an action refuses before any action
    runs.  `make-prompt', its rows and sources, the selection/input editors and
-   the action runner are re-exported from `(navigisto api)`.  The chrome models
+   the action runner are re-exported from `(anansi api)`.  The chrome models
    the open prompt as one comparable value (or none), draws title, input, rows
    with text markers for selected and marked, and the preview above the mode
    line, and hides the area when no prompt is open.  The core's
@@ -349,7 +349,7 @@ a second; a key lookup never evaluates Scheme.
    the core; none asks for a host ranking yet.
 3. *M2-03 Prompt commands.*  Open URL/search, switch buffer, history search,
    bookmark jump.  URL-versus-search is decided by the scheme list in
-   =navigisto/internal/lenkesamler.scm= (=url-string-with-protocol=,
+   =anansi/internal/lenkesamler.scm= (=url-string-with-protocol=,
    =absolute-url?=), so =codeberg.org/x=, =mailto:…= and =magnet:…= need no
    special cases.  Done when each command appears in =M-x= with a docstring
    and has a fake-host test.  Delivered: the local prelude keeps the documented
@@ -376,7 +376,7 @@ a second; a key lookup never evaluates Scheme.
    count comes from the engine, survives scroll, and a missing capability is
    a named error.
    Delivered: the contract grew one engine capability and one view report.  A
-   buffer's search is a value of `(navigisto find)' kept in its variables beside
+   buffer's search is a value of `(anansi find)' kept in its variables beside
    `zoom': the query, the match-case and regex options, and the engine's answer
    -- how many matches the page has and the one-based ordinal of the match the
    engine is on.  `find-apply-report' is the one writer of a count, and it
@@ -398,7 +398,7 @@ a second; a key lookup never evaluates Scheme.
    which is what next and previous are: an engine keeps one match state per view,
    so a scroll leaves the count and the active match where they were.  No
    engine's native find takes a regular expression, so `regex` is searched by a
-   content script the host evaluates in the page (`navigisto-host`'s `find`
+   content script the host evaluates in the page (`anansi-host`'s `find`
    module): it counts non-overlapping matches literally or with `RegExp`, moves
    the match into view, highlights through the browser's Custom Highlight API and
    never mutates the DOM; the same script searches an engine that cannot find but
@@ -453,10 +453,10 @@ four strip layouts render from the same state and a re-parent reloads nothing.
 
 ** M3 -- Modes, hooks, configuration, REPL (4-6 weeks)
 
-1. *M3-01 =define-mode=.*  =core/navigisto/mode.scm=: lifecycle, keymap
+1. *M3-01 =define-mode=.*  =core/anansi/mode.scm=: lifecycle, keymap
    composition, priority, =describe-mode=.  Done when two modes claiming one
    key resolve by priority and the conflict is reported.
-   Delivered: =core/navigisto/mode.scm= holds modes as values -- a name, a
+   Delivered: =core/anansi/mode.scm= holds modes as values -- a name, a
    documentation paragraph, an optional keymap built with the same =define-key=
    grammar, a whole-number priority, declared events and capabilities, and
    optional =enable=/=disable= callbacks -- with a registry the session owns and
@@ -468,11 +468,11 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    conflicts in the echo area, and the host receives a new =keymap.changed=
    snapshot only when the composed map differs.  No mode ships yet: the first
    real ones are M3-08.
-2. *M3-02 =define-hook=.*  =core/navigisto/hook.scm=: ordered handlers, error
+2. *M3-02 =define-hook=.*  =core/anansi/hook.scm=: ordered handlers, error
    isolation, per-second budget, strict mode.  Done when a raising handler
    does not abort the operation, and an over-budget hook is reported (and
    disabled in strict mode).
-   Delivered: =core/navigisto/hook.scm= holds a hook as a value -- a name (the
+   Delivered: =core/anansi/hook.scm= holds a hook as a value -- a name (the
    event), a documentation paragraph, handlers in the order they were added, a
    per-second budget and a strict flag -- in a registry the session owns.  A mode
    defines its hook and adds its handlers when its file loads and removes them
@@ -484,11 +484,11 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    window, and strict mode disables the hook and skips its remaining handlers.
    A disabled hook stays in the registry until a reload replaces it, and every
    report is left in the echo area.
-3. *M3-03 Key schemes complete.*  =core/navigisto/keys.scm= plus host
+3. *M3-03 Key schemes complete.*  =core/anansi/keys.scm= plus host
    routing: insert/normal/passthrough and the vi scheme.  Done when every row
    of the Section 5.4 table passes for every scheme and =C-h k= names the
    command.
-   Delivered: `(navigisto keys)` holds the three schemes -- =emacs=, =cua= and
+   Delivered: `(anansi keys)` holds the three schemes -- =emacs=, =cua= and
    =vi= -- built from the same =define-key= grammar, and a session compiles the
    scheme and its enabled modes into one snapshot carrying the session's engine
    mode.  =normal= composes the scheme with the enabled modes; =insert= and
@@ -512,7 +512,7 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    capturing the next key event; the result prompt is what the window can show,
    and the description also lands in the echo area a window draws from
    =chrome.rows= (M3-06).
-4. *M3-04 Config file, key table, decoder.*  =core/navigisto/config.scm=,
+4. *M3-04 Config file, key table, decoder.*  =core/anansi/config.scm=,
    =config/key-specs.scm=, the host decoder, =--check-config=,
    =--dump-default-config=, =--print-config=, includes with cycle detection.
    The tab keys (=strip-position=, =strip-width=, =open-new-tab-policy=,
@@ -523,7 +523,7 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    choices or bounds, and documentation for =key-scheme=, =tab-unload-idle=,
    =open-new-tab-policy=, =strip-position=, =strip-width= and =theme=.  The
    core's =config.scm= evaluates a real file in a fresh module with
-   =navigisto!= and =navigisto-include= and no browser bindings; repeated calls overlay,
+   =anansi!= and =anansi-include= and no browser bindings; repeated calls overlay,
    last write wins, a closed set accepts a symbol or a string (so ='dark= and
    ="dark"= agree), and =#:allow-other-keys= reads a newer file.  Unknown names,
    bad values, unreadable files and include cycles are findings: the default
@@ -560,24 +560,24 @@ four strip layouts render from the same state and a re-parent reloads nothing.
 6. *M3-06 The full policy bundle.*  Keys, events, prompt, intercept, chrome,
    content, capabilities; =--dump-policy=; diff and hot swap.  Done when
    golden bundles are asserted and a hot swap changes routing without a
-   restart.  Faces come first: =core/navigisto/face.scm= holds faces as values
+   restart.  Faces come first: =core/anansi/face.scm= holds faces as values
    (a name, a class, light and dark attributes), the session publishes both
    stylesheets in one =faces.changed= event, and the window installs the sheet
-   the =theme= row names.  The core's bundle is next: =core/navigisto/policy.scm=
+   the =theme= row names.  The core's bundle is next: =core/anansi/policy.scm=
    compiles the seven sections into one versioned value, =M-x describe-policy=
    and =scripts/policy-bundle.scm= print it, and a reload reports the sections
    it changed.  The echo area crosses the wire too: =chrome.rows= carries the
    rows a command wrote (=list-faces=, =describe-face=, =describe-policy=), the
    window draws them below the page, and a run with no window keeps the
    transcript.  The bundle's own decoder and =--dump-policy= are what remain.
-7. *M3-07 REPL.*  Opt-in socket, =navigisto repl=, =C-x C-e=, =*REPL*=
+7. *M3-07 REPL.*  Opt-in socket, =anansi repl=, =C-x C-e=, =*REPL*=
    buffer, main-loop marshaling.  Done when the socket is =0600=, a
    UI-touching call marshals to the main loop, and the round-trip budget
    holds.
 8. *M3-08 First real modes:* blocklist, dark, force-HTTPS, user CSS, zoom.
    Done when each is a file that loads in a headless core with its own tests,
    and the core diff is empty.
-9. *M3-09 Jobs.*  =core/navigisto/job.scm= and =host/crates/jobs/=: spawn a
+9. *M3-09 Jobs.*  =core/anansi/job.scm= and =host/crates/jobs/=: spawn a
    supervised child, stream coalesced progress, enforce a time and URL budget,
    cancel by signal, surface state in a =*Jobs*= buffer.  Done when a fake job
    that hangs is cancelled within a second and reports why.
@@ -593,7 +593,7 @@ Goal: the visit tree and the bookmark tree are real, portable s-expressions
 with a SQLite index behind them; the two sibling libraries are wired in.
 
 1. *M4-01 Pinned siblings.*  =siblings/=, =manifest.scm=, =guix.scm=, the
-   flake and =maak siblings=; =navigisto/internal/lenkesamler.scm= and
+   flake and =maak siblings=; =anansi/internal/lenkesamler.scm= and
    =araneola.scm= wrappers with a smoke test per consumed module.  Done when
    the pin check fails on a mismatched tag and the upstream tests we depend on
    run in =maak ci=.
@@ -610,7 +610,7 @@ with a SQLite index behind them; the two sibling libraries are wired in.
    back-then-elsewhere, sibling merge by canonical URL with a visit count,
    =C-x h= tree view, retention job.  Done when a day-long scripted session
    produces the expected branch shape and the append budget holds.
-5. *M4-05 Bookmark tree.*  =core/navigisto/bookmark.scm= on the
+5. *M4-05 Bookmark tree.*  =core/anansi/bookmark.scm= on the
    =lenkesamler= shape: add/move/rename/delete folders, links with tags and
    dates, write the file back, and answer prompts from the index.  Done when
    =lenkesamler --file <our bookmarks file> --mode scheme= returns the same
@@ -675,7 +675,7 @@ do it say so.
 5. *M6-05 Reader and small-web modes* as content scripts, plus the docs that
    prove a mode needs no core change.  Done when the core diff for both is
    empty.
-6. *M6-06 Site crawl.*  =core/navigisto/crawl.scm= and the =navigisto crawl=
+6. *M6-06 Site crawl.*  =core/anansi/crawl.scm= and the =anansi crawl=
    job over =(araneola araneola)=: robots.txt, crawl delay, scope, include and
    exclude, canonical and noindex handling, capped by URL and depth budgets.
    Results are an outline tree (s-expression plus =outline_node= rows) and an
@@ -734,7 +734,7 @@ cross-platform core tests pass; the README says macOS/Windows are M10/M11.
 
 ** M9 -- WebKit renderer (5-6 weeks, post-1.0)
 
-1. *M9-01* =navigisto-webkit= helper or in-process GTK 4 view; sandbox on;
+1. *M9-01* =anansi-webkit= helper or in-process GTK 4 view; sandbox on;
    the spike decides which.
 2. *M9-02* Adapter behind the renderer interface: lifecycle, load, history,
    evaluate, scripts/styles, find, zoom, print, screenshot, inspector,
@@ -796,7 +796,7 @@ adapter leaves the browser intact.
 Goal: one more reader of the core, not one more browser.  An Emacs Lisp client
 connects to the core's own client socket, sees the session a person is using --
 buffers, tabs, the mode line, the echo, the two trees -- and runs the same
-commands a keypress runs, while the page stays in navigisto's window and its
+commands a keypress runs, while the page stays in anansi's window and its
 keys stay with that window (ADR-049).  Nothing here is an engine, a platform or
 a chrome backend, so the milestone adds one endpoint in the core and a directory
 of Elisp: no renderer, no page text, no second writer of a tree.  If it needs
@@ -828,8 +828,8 @@ slot.
    diff the chrome already renders (ADR-010, ADR-040).  Done when fixtures
    validate in both directions, an unknown method fails by name, an unknown
    field is ignored, and a stale snapshot is replaced rather than queued.
-2. *M13-02 The core's client endpoint.*  =core/navigisto/client.scm=: an
-   opt-in socket in the runtime directory (=NAVIGISTO_CLIENT_SOCKET=, mode
+2. *M13-02 The core's client endpoint.*  =core/anansi/client.scm=: an
+   opt-in socket in the runtime directory (=ANANSI_CLIENT_SOCKET=, mode
    =0600=, the launcher's minted token compared in the handshake), several
    concurrent clients, the REPL's marshalling rule (ADR-018) and a different
    shape from the REPL: a client gets state and commands, never an evaluator.
@@ -847,8 +847,8 @@ slot.
    is M13's row in =docs/quality.org=), two clients see the same revision, a
    wrong token closes the socket, and a killed core is replaced by one the same
    client reconnects to.
-3. *M13-03 The Elisp client.*  =editors/emacs/navigisto-client.el= (transport,
-   protocol, reconnect) and =editors/emacs/navigisto.el= (commands, the session
+3. *M13-03 The Elisp client.*  =editors/emacs/anansi-client.el= (transport,
+   protocol, reconnect) and =editors/emacs/anansi.el= (commands, the session
    buffer, its header line).  Emacs 28.1 is the floor, so
    =make-network-process= with =:family 'local=, =json-serialize= and
    =json-parse-buffer= are all there; a process filter assembles lines, and a
@@ -863,7 +863,7 @@ slot.
    with warnings as errors, connects, lists the live registry, runs a
    no-argument command, and reconnects to a restarted core with a fresh snapshot
    and no lost buffer.
-4. *M13-04 The commands an Emacs user wants next.*  =navigisto-open= and the
+4. *M13-04 The commands an Emacs user wants next.*  =anansi-open= and the
    =browse-url-browser-function= handler; an org link type that =org-store-link=
    stores with the page's title and URL and =org-insert-link= follows; an
    =org-capture= template for the page being read; the tab tree as an
@@ -873,7 +873,7 @@ slot.
    =client.search=; and the bookmark file read, never written, because the core
    is the only writer of a tree (ADR-006, ADR-035) and an edit from outside is
    the one change an index rebuild cannot see.  Done when =browse-url= from
-   dired and org opens in navigisto, a capture carries the title and the URL,
+   dired and org opens in anansi, a capture carries the title and the URL,
    =RET= in the outline switches a tab, and the bookmark file's checksum is
    unchanged after a whole client session.
 5. *M13-05 The double, the gate, the package, the manual.*
@@ -887,7 +887,7 @@ slot.
    =editors/emacs/README.org=; =docs/manual.org= gains the section that says
    what the client is and, one sentence each, what it is not.  Done when =maak
    emacs= passes with no core and no display, =maak ci= includes it, the package
-   version equals =navigisto --version=, and the manual's non-goals are the ones
+   version equals =anansi --version=, and the manual's non-goals are the ones
    ADR-049 decides.
 
 Exit criteria:
@@ -915,6 +915,7 @@ Exit criteria:
 | =0.2.0= | walking skeleton: M0-06 closed | no |
 | =0.2.1= | snapshot: M1-09 tabs, strip and popups | no |
 | =0.4.0= | snapshot: M3 configuration, reload, faces and the policy bundle | no |
+| =0.5.0= | snapshot: M3-06's echo in the window, =maak cef-fetch=, GTK in the environment | no |
 | =next= | later M3 work: the bundle's host decoder, the REPL, real modes | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
@@ -924,8 +925,8 @@ Exit criteria:
 | =1.4.0= | M12: Servo, experimental | experimental |
 | =1.5.0= | M13: the Emacs Lisp client | yes |
 
-Tags were reset while the tree is still experimenting: =v0.2.0=, =v0.2.1= and
-=v0.4.0= are snapshots, not promises.  A release is a real release: tagged, with notes,
+Tags were reset while the tree is still experimenting: =v0.2.0=, =v0.2.1=,
+=v0.4.0= and =v0.5.0= are snapshots, not promises.  A release is a real release: tagged, with notes,
 saying what it is not.  1.0 does not wait for M9-M13; a slip moves the tag, not
 the release.  M13's row is a place in the plan, not a dependency: an editor
 client needs a frozen core, not WebKit, macOS or Windows, so it can ship in

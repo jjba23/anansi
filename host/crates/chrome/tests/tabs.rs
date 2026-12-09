@@ -1,4 +1,4 @@
-// navigisto-chrome -- the tab strip, allocated by GTK above the page.
+// anansi-chrome -- the tab strip, allocated by GTK above the page.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -25,10 +25,10 @@ use std::process::{Command, ExitCode, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use anansi_chrome::{ChromeBackend, ChromeState, NativeChrome, TabRow, TabStrip};
+use anansi_view::LoadState;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use navigisto_chrome::{ChromeBackend, ChromeState, NativeChrome, TabRow, TabStrip};
-use navigisto_view::LoadState;
 
 /// A page area large enough that the strip gets its natural height above it.
 const PAGE_WIDTH: i32 = 640;
@@ -38,7 +38,7 @@ const PAGE_HEIGHT: i32 = 480;
 const ACTIVE_TITLE: &str = "Active";
 
 /// The CSS class the active row carries.
-const ACTIVE_CLASS: &str = "navigisto-tab-active";
+const ACTIVE_CLASS: &str = "anansi-tab-active";
 
 /// How long GTK may take to map and allocate the window.
 const SETTLE_PATIENCE: Duration = Duration::from_secs(10);

@@ -1,9 +1,9 @@
-// navigisto-platform-linux -- the Linux implementation of the platform services.
+// anansi-platform-linux -- the Linux implementation of the platform services.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The four directories navigisto keeps, resolved the way the XDG base-directory
+//! The four directories anansi keeps, resolved the way the XDG base-directory
 //! rules describe them (README.org, Sections 3.5, 4.4 and 5.3; task M0-04).
 //!
 //! Paths are a *capability*, not a guess (README.org, Section 4.4).  Neither the
@@ -13,16 +13,16 @@
 //!
 //! # The rules, in order
 //!
-//! | Directory | Override (used as given) | XDG base (with `navigisto` appended) | Fallback |
+//! | Directory | Override (used as given) | XDG base (with `anansi` appended) | Fallback |
 //! |-----------+--------------------------+--------------------------------------+----------|
-//! | config | `NAVIGISTO_CONFIG_DIR` | `$XDG_CONFIG_HOME` | `$HOME/.config` |
-//! | data | `NAVIGISTO_DATA_DIR` | `$XDG_DATA_HOME` | `$HOME/.local/share` |
-//! | cache | `NAVIGISTO_CACHE_DIR` | `$XDG_CACHE_HOME` | `$HOME/.cache` |
-//! | runtime | `NAVIGISTO_RUNTIME_DIR` | `$XDG_RUNTIME_DIR` | the temporary directory, per process |
+//! | config | `ANANSI_CONFIG_DIR` | `$XDG_CONFIG_HOME` | `$HOME/.config` |
+//! | data | `ANANSI_DATA_DIR` | `$XDG_DATA_HOME` | `$HOME/.local/share` |
+//! | cache | `ANANSI_CACHE_DIR` | `$XDG_CACHE_HOME` | `$HOME/.cache` |
+//! | runtime | `ANANSI_RUNTIME_DIR` | `$XDG_RUNTIME_DIR` | the temporary directory, per process |
 //!
 //! An override names the directory *itself* and is used as given, because the
 //! person who set it has already decided where the files go.  An XDG variable is a
-//! *base*: `navigisto` is appended to it, so that an `XDG_DATA_HOME` shared with
+//! *base*: `anansi` is appended to it, so that an `XDG_DATA_HOME` shared with
 //! fifty other programs keeps one directory per program.  The three
 //! home-directory fallbacks are the ones the XDG specification names; they are the
 //! rule and not a guess, and a process with no `HOME` is a process whose
@@ -31,7 +31,7 @@
 //! working directory.
 //!
 //! The runtime directory keeps the three rules the launcher has had since M0-02
-//! (`navigisto_host::launcher::runtime_dir`), including the last one: a session
+//! (`anansi_host::launcher::runtime_dir`), including the last one: a session
 //! with no desktop has no `$XDG_RUNTIME_DIR`, so the fallback is a directory of
 //! this run's own under the temporary directory, named after the process id so
 //! that two launchers cannot share a socket by accident.  [`Paths::runtime_owned`]
@@ -82,23 +82,23 @@ use std::path::{Path, PathBuf};
 // 5.1: a platform module must not leak OS types upward).
 use std::os::unix::fs::PermissionsExt as _;
 
-/// The directory name navigisto appends to every XDG base directory.
-pub const APP_DIR: &str = "navigisto";
+/// The directory name anansi appends to every XDG base directory.
+pub const APP_DIR: &str = "anansi";
 
 /// The variable that overrides the config directory.
-pub const CONFIG_DIR_VARIABLE: &str = "NAVIGISTO_CONFIG_DIR";
+pub const CONFIG_DIR_VARIABLE: &str = "ANANSI_CONFIG_DIR";
 
 /// The variable that overrides the data directory.
-pub const DATA_DIR_VARIABLE: &str = "NAVIGISTO_DATA_DIR";
+pub const DATA_DIR_VARIABLE: &str = "ANANSI_DATA_DIR";
 
 /// The variable that overrides the cache directory.
-pub const CACHE_DIR_VARIABLE: &str = "NAVIGISTO_CACHE_DIR";
+pub const CACHE_DIR_VARIABLE: &str = "ANANSI_CACHE_DIR";
 
 /// The variable that overrides the runtime directory.
 ///
-/// The name is the launcher's, not a new one: `navigisto_host::launcher` reads it
+/// The name is the launcher's, not a new one: `anansi_host::launcher` reads it
 /// today, and one variable with two spellings would be two contracts.
-pub const RUNTIME_DIR_VARIABLE: &str = "NAVIGISTO_RUNTIME_DIR";
+pub const RUNTIME_DIR_VARIABLE: &str = "ANANSI_RUNTIME_DIR";
 
 /// The base directory a desktop session sets for non-essential configuration.
 pub const XDG_CONFIG_HOME_VARIABLE: &str = "XDG_CONFIG_HOME";
@@ -120,7 +120,7 @@ pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 pub const HOME_VARIABLE: &str = "HOME";
 
 /// The socket's file name inside the runtime directory (README.org, Section 5.3).
-pub const SOCKET_FILE: &str = "navigisto.sock";
+pub const SOCKET_FILE: &str = "anansi.sock";
 
 /// The bookmarks file's name inside the data directory.
 ///
@@ -356,7 +356,7 @@ impl Paths {
     ///
     /// True only for the fallback under the temporary directory, which is named
     /// after this process and so cannot be anyone else's.  A directory a user
-    /// named with `NAVIGISTO_RUNTIME_DIR`, or a desktop named with
+    /// named with `ANANSI_RUNTIME_DIR`, or a desktop named with
     /// `XDG_RUNTIME_DIR`, is theirs to keep: a browser that deleted it would take
     /// the sockets of everything else in it.  The removal itself belongs to
     /// whichever process owns the session end (the launcher, until its task points
@@ -423,8 +423,8 @@ impl Paths {
     }
 }
 
-/// The config directory: override, else `$XDG_CONFIG_HOME/navigisto`, else
-/// `$HOME/.config/navigisto`.
+/// The config directory: override, else `$XDG_CONFIG_HOME/anansi`, else
+/// `$HOME/.config/anansi`.
 fn resolve_config(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, PathError> {
     base(
         lookup,
@@ -435,8 +435,8 @@ fn resolve_config(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, 
     )
 }
 
-/// The data directory: override, else `$XDG_DATA_HOME/navigisto`, else
-/// `$HOME/.local/share/navigisto`.
+/// The data directory: override, else `$XDG_DATA_HOME/anansi`, else
+/// `$HOME/.local/share/anansi`.
 fn resolve_data(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, PathError> {
     base(
         lookup,
@@ -447,8 +447,8 @@ fn resolve_data(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, Pa
     )
 }
 
-/// The cache directory: override, else `$XDG_CACHE_HOME/navigisto`, else
-/// `$HOME/.cache/navigisto`.
+/// The cache directory: override, else `$XDG_CACHE_HOME/anansi`, else
+/// `$HOME/.cache/anansi`.
 fn resolve_cache(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, PathError> {
     base(
         lookup,
@@ -463,7 +463,7 @@ fn resolve_cache(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, P
 ///
 /// They differ in three strings and nothing else, so they are one function: three
 /// copies of "override, then XDG base, then home" would be three chances to spell
-/// `navigisto` differently.
+/// `anansi` differently.
 fn base(
     lookup: &dyn Fn(&str) -> Option<OsString>,
     kind: DirKind,
@@ -505,7 +505,7 @@ fn base(
 /// The runtime directory, and whether it is this run's own.
 ///
 /// Three rules, in the launcher's order: the override as given, the desktop's
-/// runtime directory with `navigisto` inside it, and the per-process directory
+/// runtime directory with `anansi` inside it, and the per-process directory
 /// under the temporary directory.  The temporary directory itself comes from
 /// [`std::env::temp_dir`], which is `TMPDIR` when it is set and `/tmp` otherwise;
 /// asking `std` rather than spelling `TMPDIR` is what keeps the fallback from

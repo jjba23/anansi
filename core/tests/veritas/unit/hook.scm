@@ -1,4 +1,4 @@
-;; navigisto -- hooks, spec for `(navigisto hook)'
+;; anansi -- hooks, spec for `(anansi hook)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -23,7 +23,7 @@
 
 (define-module (veritas unit hook)
   #:use-module (veritas veritas)
-  #:use-module (navigisto hook)
+  #:use-module (anansi hook)
   #:export (spec))
 
 ;; ====== Tools ======

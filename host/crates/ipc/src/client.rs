@@ -1,4 +1,4 @@
-// navigisto-ipc -- the client side: request ids, deadlines and events.
+// anansi-ipc -- the client side: request ids, deadlines and events.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

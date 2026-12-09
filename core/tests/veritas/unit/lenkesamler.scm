@@ -1,4 +1,4 @@
-;; navigisto -- URL-versus-search, spec for `(navigisto internal lenkesamler)'
+;; anansi -- URL-versus-search, spec for `(anansi internal lenkesamler)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -10,7 +10,7 @@
 
 (define-module (veritas unit lenkesamler)
   #:use-module (veritas veritas)
-  #:use-module (navigisto internal lenkesamler)
+  #:use-module (anansi internal lenkesamler)
   #:use-module (srfi srfi-1)
   #:export (spec))
 

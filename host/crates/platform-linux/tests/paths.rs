@@ -1,4 +1,4 @@
-// navigisto-platform-linux -- the path rules, proved against a real environment.
+// anansi-platform-linux -- the path rules, proved against a real environment.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -42,7 +42,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use navigisto_platform_linux::paths::{
+use anansi_platform_linux::paths::{
     BOOKMARKS_FILE, CACHE_DIR_VARIABLE, CONFIG_DIR_VARIABLE, DATA_DIR_VARIABLE, DirKind,
     HISTORY_FILE, HOME_VARIABLE, PRIVATE_DIR_MODE, PathError, Paths, RUNTIME_DIR_VARIABLE,
     SESSION_FILE, SOCKET_FILE, XDG_CACHE_HOME_VARIABLE, XDG_CONFIG_HOME_VARIABLE,
@@ -58,7 +58,7 @@ use std::os::unix::fs::PermissionsExt as _;
 ///
 /// It is set by [`child_report`] and by nothing else, so a developer's environment
 /// cannot accidentally turn this binary into a child that asserts nothing.
-const CHILD_MARKER: &str = "NAVIGISTO_PLATFORM_PATHS_TEST_CHILD";
+const CHILD_MARKER: &str = "ANANSI_PLATFORM_PATHS_TEST_CHILD";
 
 /// One named scenario: a function that returns a sentence saying what went wrong,
 /// or `Ok` when the scenario held.
@@ -75,8 +75,8 @@ fn main() {
             overrides_are_used_as_given,
         ),
         (
-            "an XDG base gets one navigisto directory inside it",
-            xdg_bases_get_one_navigisto_directory,
+            "an XDG base gets one anansi directory inside it",
+            xdg_bases_get_one_anansi_directory,
         ),
         (
             "the home fallbacks are the rules the XDG specification names",
@@ -210,7 +210,7 @@ fn expect_contains(
 /// evidence somewhere a person can look at it.
 fn scratch(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "navigisto-platform-linux-{}-{name}",
+        "anansi-platform-linux-{}-{name}",
         std::process::id()
     ))
 }
@@ -264,7 +264,7 @@ fn overrides_are_used_as_given() -> Result<(), String> {
     Ok(())
 }
 
-fn xdg_bases_get_one_navigisto_directory() -> Result<(), String> {
+fn xdg_bases_get_one_anansi_directory() -> Result<(), String> {
     let root = scratch("xdg");
     let report = child_report(&[
         (
@@ -279,18 +279,14 @@ fn xdg_bases_get_one_navigisto_directory() -> Result<(), String> {
         ),
         (HOME_VARIABLE, as_environment(&root.join("home"))),
     ])?;
-    expect(&report, "config", &as_value(&root.join("config/navigisto")))?;
-    expect(&report, "data", &as_value(&root.join("data/navigisto")))?;
-    expect(&report, "cache", &as_value(&root.join("cache/navigisto")))?;
-    expect(
-        &report,
-        "runtime",
-        &as_value(&root.join("runtime/navigisto")),
-    )?;
+    expect(&report, "config", &as_value(&root.join("config/anansi")))?;
+    expect(&report, "data", &as_value(&root.join("data/anansi")))?;
+    expect(&report, "cache", &as_value(&root.join("cache/anansi")))?;
+    expect(&report, "runtime", &as_value(&root.join("runtime/anansi")))?;
     expect(
         &report,
         "socket",
-        &as_value(&root.join("runtime/navigisto").join(SOCKET_FILE)),
+        &as_value(&root.join("runtime/anansi").join(SOCKET_FILE)),
     )?;
     expect(&report, "owned", "false")?;
     Ok(())
@@ -302,17 +298,17 @@ fn the_home_fallbacks_are_the_xdg_rules() -> Result<(), String> {
     expect(
         &report,
         "config",
-        &as_value(&root.join("home/.config/navigisto")),
+        &as_value(&root.join("home/.config/anansi")),
     )?;
     expect(
         &report,
         "data",
-        &as_value(&root.join("home/.local/share/navigisto")),
+        &as_value(&root.join("home/.local/share/anansi")),
     )?;
     expect(
         &report,
         "cache",
-        &as_value(&root.join("home/.cache/navigisto")),
+        &as_value(&root.join("home/.cache/anansi")),
     )?;
     // The runtime directory is the one with a fourth rule: no desktop means a
     // directory of this run's own, named after the process, and the process is the
@@ -324,7 +320,7 @@ fn the_home_fallbacks_are_the_xdg_rules() -> Result<(), String> {
     expect(
         &report,
         "runtime",
-        &as_value(&temp.join(format!("navigisto-{pid}"))),
+        &as_value(&temp.join(format!("anansi-{pid}"))),
     )?;
     expect(&report, "owned", "true")?;
     Ok(())

@@ -1,4 +1,4 @@
-;; navigisto -- the compiled keymap snapshot, printed
+;; anansi -- the compiled keymap snapshot, printed
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -22,7 +22,7 @@
 ;; (`--dump-policy` of Section 7.3 will print this once the bundle has its other
 ;; sections).  And the gate compares its output for the emacs scheme, byte for
 ;; byte, with `protocol/fixtures/keys-emacs.json` -- the file the host crate
-;; `navigisto-input` decodes in its own tests.  So the two halves of the keymap
+;; `anansi-input` decodes in its own tests.  So the two halves of the keymap
 ;; cannot drift: the core's text is the fixture, and the fixture is what the host
 ;; is proved against.
 ;;
@@ -31,7 +31,7 @@
 
 (use-modules (ice-9 format)
              (json)
-             (navigisto keys))
+             (anansi keys))
 
 ;; Everything the program prints, as one JSON string: the snapshot the host
 ;; decodes, keyed in the order Section 5.4 lists its fields.

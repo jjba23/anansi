@@ -1,4 +1,4 @@
-;; navigisto -- a keyboard-driven browser whose policy is Guile Scheme
+;; anansi -- a keyboard-driven browser whose policy is Guile Scheme
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

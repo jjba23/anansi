@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -6,7 +6,7 @@
 //! The one contract a chrome backend implements (README.org, Section 3.4; task M0-08).
 //!
 //! Section 3.4's table names three backends for one state: `native` (GTK 4 in the host
-//! window), `page` (a `navigisto:ui` page rendered by an engine) and `headless` (tests,
+//! window), `page` (a `anansi:ui` page rendered by an engine) and `headless` (tests,
 //! "deterministic, no display").  The host must not know which one it has, so it holds a
 //! `Box<dyn ChromeBackend>` and a capability set, and everything it can ask is in this
 //! trait.

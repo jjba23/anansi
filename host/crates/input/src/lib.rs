@@ -1,4 +1,4 @@
-// navigisto-input -- the host's key routing, from the core's compiled keymap.
+// anansi-input -- the host's key routing, from the core's compiled keymap.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

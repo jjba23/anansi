@@ -1,10 +1,10 @@
-# navigisto-input -- the host's key routing
+# anansi-input -- the host's key routing
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-input"
+name = "anansi-input"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ description = "Pointer, key, wheel and IME routing against the core's compiled k
 publish = false
 
 [lib]
-name = "navigisto_input"
+name = "anansi_input"
 path = "src/lib.rs"
 
 # The snapshot is JSON and is decoded with serde, which is also what the ipc crate

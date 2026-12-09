@@ -1,4 +1,4 @@
-;; navigisto -- the core's frame record, spec for `(navigisto frame)'
+;; anansi -- the core's frame record, spec for `(anansi frame)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -20,9 +20,9 @@
 
 (define-module (veritas unit frame)
   #:use-module (veritas veritas)
-  #:use-module (navigisto buffer)
-  #:use-module (navigisto window)
-  #:use-module (navigisto frame)
+  #:use-module (anansi buffer)
+  #:use-module (anansi window)
+  #:use-module (anansi frame)
   #:use-module (srfi srfi-1)
   #:export (spec))
 

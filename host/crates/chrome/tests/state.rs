@@ -1,4 +1,4 @@
-// navigisto-chrome -- the state tests: what a mode line says, and when two states differ.
+// anansi-chrome -- the state tests: what a mode line says, and when two states differ.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -15,8 +15,8 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use navigisto_chrome::{ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole};
-use navigisto_view::LoadState;
+use anansi_chrome::{ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole};
+use anansi_view::LoadState;
 
 /// The facts every test in this file starts from.
 const URL: &str = "https://example.org/";

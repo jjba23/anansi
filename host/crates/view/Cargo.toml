@@ -1,10 +1,10 @@
-# navigisto-view -- the display contract every engine view implements
+# anansi-view -- the display contract every engine view implements
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-view"
+name = "anansi-view"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ description = "The ViewBackend contract: geometry, damage, capability sets, forw
 publish = false
 
 [lib]
-name = "navigisto_view"
+name = "anansi_view"
 path = "src/lib.rs"
 
 # No dependencies, and that is a design decision rather than an accident: this
@@ -33,4 +33,4 @@ path = "src/lib.rs"
 # what it calls an event; the names are strings on the wire either way, and this
 # test is what keeps them from drifting.
 [dev-dependencies]
-navigisto-ipc = { path = "../ipc" }
+anansi-ipc = { path = "../ipc" }

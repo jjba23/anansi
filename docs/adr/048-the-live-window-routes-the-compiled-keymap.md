@@ -43,7 +43,7 @@ their own main thread (ADR-043), not because it should know what `C-x` means.
   `passthrough` and `leader`. It is coalescible: only the newest snapshot
   matters, and a host that missed one still routes the current map.
 - **The live host keeps the last snapshot and routes every page-area key through
-  `navigisto_input::Router`.** Focus is `Engine` and the mode is the snapshot's
+  `anansi_input::Router`.** Focus is `Engine` and the mode is the snapshot's
   normal mode. The window no longer feeds a recogniser; it sends the press, any
   committed text, and the release exactly as it does for the page.
 - **A bound chord becomes a reliable `command` event.** The event has the command

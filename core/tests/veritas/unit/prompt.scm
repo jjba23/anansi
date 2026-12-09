@@ -1,4 +1,4 @@
-;; navigisto -- the prompt buffer, spec for `(navigisto prompt)'
+;; anansi -- the prompt buffer, spec for `(anansi prompt)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -16,7 +16,7 @@
 
 (define-module (veritas unit prompt)
   #:use-module (veritas veritas)
-  #:use-module (navigisto prompt)
+  #:use-module (anansi prompt)
   #:use-module (ice-9 threads)
   #:use-module (json)
   #:use-module (srfi srfi-1)

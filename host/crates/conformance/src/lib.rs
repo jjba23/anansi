@@ -1,4 +1,4 @@
-// navigisto-conformance -- one scenario suite, every engine.
+// anansi-conformance -- one scenario suite, every engine.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -20,7 +20,7 @@
 //! # One suite, two drivers
 //!
 //! `tests/mock.rs` runs every check against the scripted double
-//! ([`navigisto-engine-mock`]), with no engine, no display, no network and no
+//! ([`anansi-engine-mock`]), with no engine, no display, no network and no
 //! browser: that half is what makes the suite itself provable on any machine, and it
 //! is the "core suite runs with no engine" half of M1-06's *done when*.
 //!
@@ -66,7 +66,7 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
-use navigisto_view::{
+use anansi_view::{
     Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, LoadState, Modifiers,
     Point, PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId,
     WheelEvent, device_size,
@@ -853,7 +853,7 @@ fn input(driver: &dyn Driver) -> Outcome {
             "key",
             engine.key(
                 id,
-                &navigisto_view::KeyEvent::pressed("a").with_modifiers(modifiers),
+                &anansi_view::KeyEvent::pressed("a").with_modifiers(modifiers),
             ),
         )?;
         deliver("text", engine.text(id, "hello"))?;
@@ -861,7 +861,7 @@ fn input(driver: &dyn Driver) -> Outcome {
             "ime",
             engine.ime(
                 id,
-                &navigisto_view::ImeEvent::commit("\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"),
+                &anansi_view::ImeEvent::commit("\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"),
             ),
         )?;
         deliver(

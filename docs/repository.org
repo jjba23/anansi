@@ -1,11 +1,11 @@
-#+title: navigisto — Repository layout and tooling
-#+subtitle: Section 10 of the navigisto spec
+#+title: anansi — Repository layout and tooling
+#+subtitle: Section 10 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -20,8 +20,8 @@ docs/
   manual.org                user manual
   hacking.org               contributor guide
   api.org                   generated from the live modules
-core/                       Guile 3 (navigisto-core)
-  navigisto/
+core/                       Guile 3 (anansi-core)
+  anansi/
     api.scm                 the only stable import
     buffer.scm window.scm frame.scm mode.scm command.scm keymap.scm hook.scm
     prompt.scm session.scm download.scm permission.scm ipc.scm config.scm
@@ -33,17 +33,17 @@ core/                       Guile 3 (navigisto-core)
     outline.scm             site outlines produced by a crawl
     tab.scm                 tabs, tab groups, the tab forest, unload policy
     job.scm                 supervised background children, progress, cancel
-    crawl.scm linkcheck.scm the job-side commands (navigisto crawl|check)
+    crawl.scm linkcheck.scm the job-side commands (anansi crawl|check)
     core.scm                the program the launcher starts: connect, handshake,
                             and hand the loop to the modules above
     internal/
       lenkesamler.scm       one wrapper over the lenkesamler modules we consume
       araneola.scm          one wrapper over the araneola modules we consume
-    pages/                  SXML -> HTML for navigisto: pages
+    pages/                  SXML -> HTML for anansi: pages
   tests/                    unit specs, tree fixtures, the local fixture site
-host/                       Rust workspace (navigisto-host)
+host/                       Rust workspace (anansi-host)
   crates/
-    navigisto-host/         binary, supervision, launcher integration, the CLI
+    anansi-host/         binary, supervision, launcher integration, the CLI
     guile-safe/             audited libguile boundary (shared)
     platform-linux/ platform-macos/ platform-windows/
     view/                   the =ViewBackend= contract, geometry, capabilities,
@@ -54,7 +54,7 @@ host/                       Rust workspace (navigisto-host)
                             headless backends in one crate; chrome-page joins it
                             when the page backend lands
     input/ engines/ ipc/ store/ a11y/
-    jobs/                   spawn/supervise navigisto crawl|check children
+    jobs/                   spawn/supervise anansi crawl|check children
     prompt-rank/            fuzzy scorer (hittir port), debounce, top-N
     engine-chromium-cef/ engine-webview2/ engine-webkit/ engine-servo/
   cef/                      small C++/Rust shim, pinned CEF version
@@ -69,7 +69,7 @@ cef/                        pinned CEF distribution and license notes
 siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
                             upstream tests we run, and their MIT licence text;
                             the record =manifest.scm=, =guix.scm= and the flake use
-editors/emacs/              navigisto.el and navigisto-client.el (M13, ADR-049):
+editors/emacs/              anansi.el and anansi-client.el (M13, ADR-049):
                             a remote control for a session, not a renderer
 config/                     default config, keymaps, modes, key table
 packaging/                  guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
@@ -87,7 +87,7 @@ and tests; =maak conformance= runs the engine conformance suite against the
 scripted double and =maak conformance-chromium= against real Chromium; =maak
 cef-fetch= fetches the pinned CEF distribution into the cache root and =maak cef=
 runs the real Chromium adapter when one is there, and
-=maak browse= visits a page in it (=NAVIGISTO_URL=, default
+=maak browse= visits a page in it (=ANANSI_URL=, default
 Hacker News) from the tree's own shell --
 =guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell
 with the same tools; =maak bench= writes artifacts; =maak emacs= (M13-05, not

@@ -1,4 +1,4 @@
-;; navigisto -- the core's window record, spec for `(navigisto window)'
+;; anansi -- the core's window record, spec for `(anansi window)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -10,14 +10,14 @@
 ;; anchor is a whole number of pixels rather than whatever a caller had, and its
 ;; view handle is the host's answer stored on the *pane* rather than on the buffer.
 ;;
-;; The frame that arranges several windows is the spec of `(navigisto frame)';
+;; The frame that arranges several windows is the spec of `(anansi frame)';
 ;; nothing here needs one, and no socket, thread or fixture is anywhere in sight: a
 ;; window that needs one is a window that has taken on the host's job.
 
 (define-module (veritas unit window)
   #:use-module (veritas veritas)
-  #:use-module (navigisto buffer)
-  #:use-module (navigisto window)
+  #:use-module (anansi buffer)
+  #:use-module (anansi window)
   #:export (spec))
 
 ;; The sentence of the `window-error' THUNK raised, or `#f' when it raised none.

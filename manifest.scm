@@ -1,4 +1,4 @@
-;; navigisto
+;; anansi
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -7,12 +7,14 @@
 ;;
 ;;   guix time-machine --channels=channels.scm -- shell -m manifest.scm
 ;;
-;; It holds what M0-01's gate needs and what the next tasks of M0 will need, and
-;; nothing that would make the environment impossible to build on a machine that
-;; has no display: the walking skeleton's host crate has no GTK, no CEF and no
-;; engine dependency yet.  Each milestone that adds one adds it here, beside the
-;; task that first uses it, so this file stays a description of what the tree
-;; actually builds against.
+;; It holds what the gate needs and what the tasks beside it need, and nothing
+;; that would make the environment impossible to build on a machine that has no
+;; display: GTK is here because the window compiles against it, and compiling it
+;; needs the headers, not a display.  The CEF runtime is not here and never will
+;; be -- it is fetched into a cache root instead (ADR-041), so the shell stays a
+;; few hundred megabytes rather than a browser.  Each milestone that adds a
+;; dependency adds it here, beside the task that first uses it, so this file
+;; stays a description of what the tree actually builds against.
 ;;
 ;; Two of the entries come from the jointhefreeworld channel that channels.scm
 ;; pins rather than from (gnu): `sift' and `maak' are that channel's, and so is
@@ -21,7 +23,7 @@
 ;; the suite is a gate that cannot run it.
 ;;
 ;; `Cargo.lock' pins the Rust dependency graph; the toolchain is pinned here.
-;; navigisto is edition-2024 Rust, so the manifest names the plain `rust'
+;; anansi is edition-2024 Rust, so the manifest names the plain `rust'
 ;; package and asks for the `cargo', `tools' and `rust-src' outputs the gate
 ;; calls (`cargo', `rustfmt' and `clippy').
 
@@ -29,6 +31,8 @@
              (gnu packages)
              (gnu)
              (gnu packages commencement)
+             (gnu packages compression)
+             (gnu packages gtk)
              (gnu packages guile)
              (gnu packages networking)
              (gnu packages pkg-config)
@@ -48,6 +52,22 @@
        (list rust "rust-src")
        gcc-toolchain
        pkg-config
+
+       ;; GTK 4, and this entry is why the pin matters: the window's crate is
+       ;; `gtk4-rs` with its `v4_18` feature, so the tree needs GTK 4.18 or newer
+       ;; -- development files included, since the build reads `gtk4.pc`.  The
+       ;; pinned channel carries 4.22; a distribution's 4.16 is too old, and a
+       ;; runtime library on its own is never enough.  `maak demo` builds the
+       ;; window's binary too, so this is a requirement of the shell and not only
+       ;; of `maak window` (README.org, Section 3).
+       gtk
+
+       ;; `gdk-pixbuf-2.0.pc' reaches `liblzma' through libtiff, and a shell
+       ;; carries a package's `.pc' files only when the package is in it: `xz'
+       ;; is what provides `liblzma.pc'.  The GTK stack does not propagate every
+       ;; `.pc' its own `.pc' files require, so a missing one reaches the build as
+       ;; a `-sys' crate refusing to compile rather than as a missing GTK.
+       xz
 
        ;; The Guile side: the interpreter, and the test framework with the two
        ;; libraries it loads with already propagated.  Those two are named here

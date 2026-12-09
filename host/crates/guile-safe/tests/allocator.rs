@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -8,11 +8,11 @@
 //!
 //! Two allocators meet at this boundary (README.org, Section 16, rule 5):
 //!
-//! - *Rust to Scheme.*  [`Runtime::string`](navigisto_guile_safe::Runtime::string)
+//! - *Rust to Scheme.*  [`Runtime::string`](anansi_guile_safe::Runtime::string)
 //!   hands a `&str` to `scm_from_utf8_stringn`, which copies the bytes into
 //!   Guile's heap.  The copy belongs to Guile's collector; the Rust string stays
 //!   the caller's and is freed by Rust's allocator.  Nothing changes hands.
-//! - *Scheme to Rust.*  [`Runtime::text`](navigisto_guile_safe::Runtime::text)
+//! - *Scheme to Rust.*  [`Runtime::text`](anansi_guile_safe::Runtime::text)
 //!   asks `scm_to_utf8_stringn` for a buffer, which libguile allocates with
 //!   `scm_malloc` -- the C library's `malloc` in Guile 3.  That buffer is **not**
 //!   a Scheme value and the collector will never free it, so the crate frees it
@@ -45,8 +45,8 @@
 
 mod harness;
 
+use anansi_guile_safe::{Value, init};
 use harness::{Cases, check, equal};
-use navigisto_guile_safe::{Value, init};
 
 /// The number of round trips the memory measurement covers.
 ///

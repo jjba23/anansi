@@ -1,4 +1,4 @@
-;; navigisto
+;; anansi
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -58,13 +58,24 @@
 
 ;; ====== What the tree is made of ======
 
-;; The directories that hold navigisto's own Scheme: `core/navigisto' is the
+;; The directories that hold anansi's own Scheme: `core/anansi' is the
 ;; user-facing and internal modules, `core/tests' the Veritas specs, `config/'
 ;; the configuration inventory and starter vocabulary, and `scripts/' the tree's
 ;; own tooling -- of which the portability lint and the docs gate are the first
 ;; two.  Naming the roots leaves the generated `reports/' directory out.
 (define %scheme-roots
   '("core" "config" "scripts"))
+
+;; sift is a Scheme reader, and this tree's Scheme is not all ASCII: the core's
+;; error-page spec holds a CJK character literal (`#\中'), and a Guile with no
+;; UTF-8 locale in its environment decodes those bytes as single characters --
+;; after which sift reports the literal as mis-formatted and offers a "fix" that
+;; would replace it with two question marks.  A gate that rewrites a test into
+;; nonsense and calls the tree unformatted is a gate nobody can trust, so the
+;; locale is set for the sift calls and nowhere else: it is a property of that
+;; one reader, and nothing else in the tree depends on it.
+(define %sift-env
+  (list "LC_ALL=C.UTF-8"))
 
 ;; The portability lint: the program that fails the gate when an OS conditional
 ;; appears outside the crates whose job is to be one platform's answer
@@ -84,7 +95,7 @@
 ;; `SCAN_DIR/TEST_TOP_DIR/TEST_MODULE/TEST_TYPE' and loads each file it finds as
 ;; the module `(veritas TEST_TYPE <path>)', so the specs at
 ;; `core/tests/veritas/unit/api.scm' are the module `(veritas unit api)'.
-;; `GUILE_LOAD_PATH' is what puts `(navigisto ...)' beside them: the runner
+;; `GUILE_LOAD_PATH' is what puts `(anansi ...)' beside them: the runner
 ;; derives the test tree's load path from the scan directory, but the core's own
 ;; sources are ours to name.
 (define %scheme-test-scan-dir
@@ -103,7 +114,7 @@
 ;; interpreter and a Guix profile's interpreter see different module trees, and
 ;; the first one on PATH is not always the one with guile-json.  So the
 ;; interpreter is chosen by asking it rather than by assuming it, and the choice
-;; travels to the test suites in `NAVIGISTO_GUILE' -- the same variable the
+;; travels to the test suites in `ANANSI_GUILE' -- the same variable the
 ;; launcher reads when it starts the core (README.org, Section 3.2).
 (define %interpreter-candidates
   '("guile" "/usr/bin/guile"))
@@ -122,19 +133,19 @@
 (define (core-interpreter)
   "Return the interpreter the core and its tests are run with.
 
-@code{NAVIGISTO_GUILE} wins when it is set, so a machine can name its own
+@code{ANANSI_GUILE} wins when it is set, so a machine can name its own
 interpreter; otherwise the candidates are tried in order and the first one that
 can load guile-json is the answer.  A checkout where none of them can is a
 checkout whose core cannot speak the protocol, and saying so here is better than
 letting every suite fail with the same missing-module backtrace."
   (let loop ((candidates
-              (if (getenv "NAVIGISTO_GUILE")
-                (cons (getenv "NAVIGISTO_GUILE") %interpreter-candidates)
+              (if (getenv "ANANSI_GUILE")
+                (cons (getenv "ANANSI_GUILE") %interpreter-candidates)
                 %interpreter-candidates)))
     (cond
       [(null? candidates)
        (task-error "no Guile on this machine can load (json)"
-                   #:hint "Install guile-json, or name the interpreter with NAVIGISTO_GUILE.")]
+                   #:hint "Install guile-json, or name the interpreter with ANANSI_GUILE.")]
       [(interpreter-can-load-json? (car candidates)) (car candidates)]
       [else (loop (cdr candidates))])))
 
@@ -148,10 +159,10 @@ letting every suite fail with the same missing-module backtrace."
 ;; point of the run is the browser, the IPC and the core, not the network, and a
 ;; machine in CI has none.
 (define %cef-demo-url
-  "data:text/html,<title>navigisto cef</title><h1>hello</h1>")
+  "data:text/html,<title>anansi cef</title><h1>hello</h1>")
 
 ;; The page `maak browse` opens by default: the one a browser has to survive.
-;; `NAVIGISTO_URL` overrides it, so the task is "visit a page" and not "visit this
+;; `ANANSI_URL` overrides it, so the task is "visit a page" and not "visit this
 ;; page".
 (define %browse-url
   "https://news.ycombinator.com/")
@@ -202,7 +213,9 @@ fixes.  A Scheme file is rewritten only where the formatter and the linter are
 allowed to disagree about whitespace -- sift rewrites nothing it would not lint
 afterwards -- so running this is always safe to commit."
   (run (list "cargo" "fmt" "--all") #:verbose? #t)
-  (run (append (list "sift" "format" "--write") %scheme-roots) #:verbose? #t))
+  (run (append (list "sift" "format" "--write") %scheme-roots)
+       #:env %sift-env
+       #:verbose? #t))
 
 (define (fmt-check)
   "Fail when the tree is not formatted, without touching a file.
@@ -210,7 +223,9 @@ afterwards -- so running this is always safe to commit."
 rustfmt is asked with `--check' and sift with `--check', and neither rewrites
 anything: what a gate reports has to be the tree as it was handed to it."
   (run (list "cargo" "fmt" "--all" "--check") #:verbose? #t)
-  (run (append (list "sift" "format" "--check") %scheme-roots) #:verbose? #t))
+  (run (append (list "sift" "format" "--check") %scheme-roots)
+       #:env %sift-env
+       #:verbose? #t))
 
 (define (lint)
   "Read the tree with clippy, sift and the portability lint, warnings fatal.
@@ -232,6 +247,7 @@ rather than aspirational (README.org, Section 2)."
              "-D" "warnings")
        #:verbose? #t)
   (run (append (list "sift" "lint" "--severity" "warning") %scheme-roots)
+       #:env %sift-env
        #:verbose? #t)
   ;; The portability lint is the third reader and the only one that knows what
   ;; the tree is made of: it is what makes invariant 12 a gate rather than a
@@ -248,7 +264,7 @@ generate the manual and the API reference (item 10).  `scripts/docs-gate.scm` is
 what turns both into a status: it loads the *live* core, takes the registry out of
 a session built the way `main' builds one, and asks the running image the two
 questions -- is every command documented and reachable, and does every name
-`(navigisto api)' exports say what it does.
+`(anansi api)' exports say what it does.
 
 The step is separate from `lint' because it is not a linter: it reads no source
 text, judges no style, and would pass a tree whose files were formatted
@@ -276,7 +292,7 @@ The Rust suite is `cargo test --workspace --locked', which is every crate's
 unit tests, every integration test and the documentation tests.  It includes the
 tests that start real processes -- the host's serve mode, the launcher with a
 real core beside it, and the `socat' transcript -- so the interpreter those tests
-spawn is named here, as `NAVIGISTO_GUILE', and the checkout's core is on their
+spawn is named here, as `ANANSI_GUILE', and the checkout's core is on their
 load path.
 
 The Scheme suite is the Veritas runner over `core/tests', run through the
@@ -292,7 +308,7 @@ disappeared is worse than one that is red."
     ;; A transcript from an earlier run is not evidence for this one.
     (when (file-exists? %socat-transcript) (delete-file %socat-transcript))
     (run (list "cargo" "test" "--workspace" "--locked")
-         #:env (list (string-append "NAVIGISTO_GUILE=" guile)
+         #:env (list (string-append "ANANSI_GUILE=" guile)
                      "GUILE_LOAD_PATH=./core:.")
          #:verbose? #t)
     (run (list "veritas"
@@ -309,7 +325,7 @@ disappeared is worse than one that is red."
 ;; Where a machine that did not name a distribution keeps the pinned CEF runtime:
 ;; the place ADR-041 and the manual name, and the one a CI cache is expected to be.
 (define (standard-cef-root)
-  (string-append (or (getenv "HOME") "") "/.cache/navigisto/cef"))
+  (string-append (or (getenv "HOME") "") "/.cache/anansi/cef"))
 
 (define (program-on-path? program)
   "Return #t when PROGRAM is a command this machine can run."
@@ -321,7 +337,7 @@ disappeared is worse than one that is red."
   "Return the value of environment variable NAME, or #f when it is unset or empty.
 
 An exported-but-empty variable is not a name for anything: a shell that says
-@code{NAVIGISTO_CEF=} has not named a directory, and treating @code{\"\"} as a root
+@code{ANANSI_CEF=} has not named a directory, and treating @code{\"\"} as a root
 would turn it into the current directory."
   (let ((value (getenv name)))
     (and value (not (string=? value "")) value)))
@@ -329,13 +345,13 @@ would turn it into the current directory."
 (define (named-cef-root)
   "The cache root the environment names, or #f.
 
-Two variables name it, and they are not redundant: @env{NAVIGISTO_CEF} is the
+Two variables name it, and they are not redundant: @env{ANANSI_CEF} is the
 tree's name for the root, and it is what every CEF task hands to the binaries it
 starts (the probes are what decide a skip, so they read it); @env{CEF_PATH} is the
 name @code{cef-dll-sys}'s build script reads, which is why it is the one that
 decides where a *fetch* lands.  The first wins, so a developer's own name beats
 the one a wrapper exported."
-  (or (named-env "NAVIGISTO_CEF") (named-env "CEF_PATH")))
+  (or (named-env "ANANSI_CEF") (named-env "CEF_PATH")))
 
 (define (cef-root)
   "The cache root the pinned CEF distribution lives -- or is fetched -- under, or #f.
@@ -369,6 +385,34 @@ the script, so a root with a space in it is not a quoting bug."
                         "find \"$1\" -maxdepth 3 -name libcef.so -print -quit | grep -q ."
                         "sh" root)))))
 
+(define (gtk-chrome-ok?)
+  "Return #t when this machine can build the GTK chrome, and so the window's binary.
+
+The question is asked of @code{pkg-config} rather than of a version parser here,
+because pkg-config is what @code{gdk4-sys}'s build script asks: one question, one
+answer, and the floor stays the one Cargo.toml already names (@code{gtk4} with the
+@code{v4_18} feature) instead of a second copy of it that a bump would leave
+behind.
+
+No display is involved, and a GTK *runtime* library is not enough: the build reads
+@code{gtk4.pc}, so the development files have to be installed."
+  (and (program-on-path? "pkg-config")
+       (zero? (status:exit-val
+               (system* "sh" "-c" "pkg-config --exists 'gtk4 >= 4.18' 2>/dev/null")))))
+
+(define (require-gtk-chrome! task)
+  "Refuse to start TASK when the GTK chrome cannot be built on this machine.
+
+Three tasks start by building the window's binary -- @code{demo} because it starts
+that binary beside the host, @code{browse} and @code{window} because the launcher
+needs it -- and cargo's answer to a missing @code{gtk4.pc} is a pkg-config essay
+in the middle of a build log.  A sentence that names the package is worth more,
+and it is the same rule as the rest of the tree: a missing thing is a named
+refusal, not a mystery."
+  (unless (gtk-chrome-ok?)
+    (task-error (string-append task " builds the window's binary, and GTK 4.18 or newer is not on this machine")
+                #:hint "Install the GTK 4 development files (`gtk4-devel' on Void and Fedora, `libgtk-4-dev' on Debian, `gtk4' on Arch).  The crate is gtk4-rs with the v4_18 feature, so pkg-config has to find gtk4.pc and answer 4.18 or newer; a runtime library alone is not enough, and no display is needed to build it.  `maak cef' and `maak cef-stop' need none of this.")))
+
 (define (conformance-display)
   "The wrapper that gives a windowless browser a display, when this machine has none.
 
@@ -388,7 +432,7 @@ its refusal, input, frames, unknown views and missing capabilities -- against th
 scripted double, with no browser, no display, no network and no fixture page.
 @code{maak ci} already runs it as part of @code{cargo test --workspace}; this task
 names the half, so it can be run and read on its own."
-  (run (list "cargo" "test" "--locked" "-p" "navigisto-conformance")
+  (run (list "cargo" "test" "--locked" "-p" "anansi-conformance")
        #:verbose? #t))
 
 (define (conformance-chromium)
@@ -402,14 +446,14 @@ runs on a machine with no browser, and this task runs where there is one.  The C
 workflow runs it as its own job beside the gate.
 
 The same browser is then driven through the whole process tree by
-@code{host/crates/navigisto-host/tests/cef_popup.rs}: the core opens a page that
+@code{host/crates/anansi-host/tests/cef_popup.rs}: the core opens a page that
 clicks a real @code{target=_blank} link, the host carries
 @code{view.new-tab-request} to the core, and the core's default @code{child} policy
 hides the parent, shows and focuses the child, and settles its mode line.  That test
 names its skip when run directly without a distribution, but this task fails first
 when no distribution is named.
 
-@env{NAVIGISTO_CEF} names the distribution, as it does for every CEF task; on a
+@env{ANANSI_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset,
 because @code{cef-root} falls back to it (a cache @code{cef-fetch} can fill).
 Without a named root and without a cache, the task fails with a sentence naming
@@ -420,16 +464,16 @@ of the test binary still prints its named skip (README.org, Section 9)."
   (let ((root (cef-root)))
     (if (not root)
         (task-error "no pinned CEF distribution is named, so the Chromium conformance suite cannot run"
-                    #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
+                    #:hint "Set ANANSI_CEF to the cache root the bindings find their distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
         (begin
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
-                             "--test" "conformance" "-p" "navigisto-engine-chromium-cef"
+                             "--test" "conformance" "-p" "anansi-engine-chromium-cef"
                              "--" "--nocapture"))
-               #:env (list (string-append "NAVIGISTO_CEF=" root)
+               #:env (list (string-append "ANANSI_CEF=" root)
                            (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/conformance"))
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance"))
                #:verbose? #t)
           ;; The popup path is not a scenario in the engine suite: it needs the
           ;; host's event translation and the core's tab policy, so it is one
@@ -439,18 +483,18 @@ of the test binary still prints its named skip (README.org, Section 9)."
           ;; the feature is on; otherwise the new test would be the one file in
           ;; the tree that no gate compiled with warnings denied.
           (run (list "cargo" "clippy" "--locked" "--features" "cef-runtime"
-                     "--test" "cef-popup" "-p" "navigisto-host" "--" "-D" "warnings")
+                     "--test" "cef-popup" "-p" "anansi-host" "--" "-D" "warnings")
                #:env (list (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug"))
                #:verbose? #t)
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
-                             "--test" "cef-popup" "-p" "navigisto-host"))
-               #:env (list (string-append "NAVIGISTO_CEF=" root)
+                             "--test" "cef-popup" "-p" "anansi-host"))
+               #:env (list (string-append "ANANSI_CEF=" root)
                            (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "NAVIGISTO_GUILE=" (core-interpreter))
-                           (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
+                           (string-append "ANANSI_GUILE=" (core-interpreter))
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
                #:verbose? #t)))))
 
 (define (demo)
@@ -462,33 +506,37 @@ host attaches a view to a display backend, the scripted double reports the load,
 the core applies the four @code{view.*} events, prints the mode line and quits with
 the same @code{quit} command @code{C-x C-c} will run.
 
-@code{NAVIGISTO_ENGINE=mock} is what makes it runnable today: the Chromium adapter is
+@code{ANANSI_ENGINE=mock} is what makes it runnable today: the Chromium adapter is
 M0-06, so what the demo proves is the pipeline and not the engine -- handshake,
 @code{view.create}, @code{view.command navigate}, the three events, and a clean end.
 The interpreter is named for the same reason the suites name it: the core cannot start
 without one that can load @code{(json)}.
 
 Not part of @code{ci}: a demo is a thing to look at, not a claim to assert.  The claim
-is @code{host/crates/navigisto-host/tests/demo.rs}, which starts the same binary and
-asserts the same transcript."
+is @code{host/crates/anansi-host/tests/demo.rs}, which starts the same binary and
+asserts the same transcript.
+
+The window's binary is built here even though no window opens -- the launcher starts
+it beside the host -- so a machine without GTK 4.18's development files gets a named
+refusal instead of a build log (README.org, Section 3's requirements)."
+  (require-gtk-chrome! "maak demo")
   (run (list "cargo" "build" "--locked" "--bins"
-             "-p" "navigisto-host" "-p" "navigisto-chrome")
+             "-p" "anansi-host" "-p" "anansi-chrome")
        #:verbose? #t)
-  (run (list "target/debug/navigisto")
-       #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
-                   "NAVIGISTO_CORE_DIR=core"
-                   "NAVIGISTO_ENGINE=mock"
-                   (string-append "NAVIGISTO_OPEN_URL=" %demo-url)
-                   (string-append "NAVIGISTO_RUNTIME_DIR=" (demo-runtime-dir)))
+  (run (list "target/debug/anansi")
+       #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                   "ANANSI_CORE_DIR=core"
+                   "ANANSI_ENGINE=mock"
+                   (string-append "ANANSI_RUNTIME_DIR=" (demo-runtime-dir)))
        #:verbose? #t))
 
 (define (browse)
   "Visit a page in the real Chromium engine, through the whole pipeline.
 
-The URL is @env{NAVIGISTO_URL}, defaulting to @code{%browse-url}
+The URL is @env{ANANSI_URL}, defaulting to @code{%browse-url}
 (https://news.ycombinator.com/).  Run it from the environment the tree is built
 in -- @code{guix time-machine --channels=channels.scm -- shell -m manifest.scm},
-or any shell with the same tools -- with @env{NAVIGISTO_CEF} naming the cache
+or any shell with the same tools -- with @env{ANANSI_CEF} naming the cache
 root the bindings find their pinned CEF distribution in (ADR-041; @code{maak cef}
 runs the probe that proves the distribution works on this machine).
 
@@ -497,25 +545,26 @@ through its command registry, the host drives Chromium windowless on the thread
 CEF owns (ADR-042), and the core prints the mode line from the @code{view.*}
 events the real page reported.  It opens no window -- @code{maak window} is the
 same page in one -- so this is the engine and the pipeline seen from outside it."
+  (require-gtk-chrome! "maak browse")
   (let* ((root (cef-root))
-         (url (or (getenv "NAVIGISTO_URL") %browse-url)))
+         (url (or (getenv "ANANSI_URL") %browse-url)))
     (unless root
       (task-error "no CEF distribution is named, so there is no Chromium to visit a page in"
-                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch` to fill the standard cache."))
-    (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
-               "--bins" "-p" "navigisto-host" "-p" "navigisto-chrome")
+                  #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch` to fill the standard cache."))
+    (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
+               "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
          #:env (list (string-append "CEF_PATH=" root))
          #:verbose? #t)
     (log-info "visiting ~a" url)
-    (run (list "target/debug/navigisto")
-         #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
-                     (string-append "NAVIGISTO_CORE_DIR=" (getcwd) "/core")
-                     "NAVIGISTO_ENGINE=chromium"
-                     (string-append "NAVIGISTO_OPEN_URL=" url)
+    (run (list "target/debug/anansi")
+         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                     "ANANSI_ENGINE=chromium"
+                     (string-append "ANANSI_OPEN_URL=" url)
                      (string-append "CEF_PATH=" root)
                      (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/browse/cache")
-                     (string-append "NAVIGISTO_RUNTIME_DIR=" (browse-runtime-dir)))
+                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
+                     (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
          #:verbose? #t)))
 
 (define (window)
@@ -535,40 +584,41 @@ chrome and the page, live.
 Closing the window -- or typing @code{C-x C-c} in it -- ends the session: the host
 closes the socket, the core stops through its clean `closed' path, and the launcher
 stops the other process.  So this task is a session to sit in front of, not a run
-that ends by itself; the URL is @env{NAVIGISTO_URL}, defaulting to
+that ends by itself; the URL is @env{ANANSI_URL}, defaulting to
 @code{%browse-url}.
 
-It needs what `browse' needs and one thing more: @env{NAVIGISTO_CEF} naming the
+It needs what `browse' needs and one thing more: @env{ANANSI_CEF} naming the
 pinned CEF distribution (@code{maak cef} proves it works), and a display.  With no
 display the host reports what GTK said and this task fails; it does not hang behind
 a window that cannot exist.  A session whose page surface cannot be created fails
 the same way, before the core connects, with the operating system's sentence: a
 page area with nowhere to put a page is not a window to serve behind.
 
-Without CEF there is still a window: @code{NAVIGISTO_WINDOW=1 maak demo} runs the
+Without CEF there is still a window: @code{ANANSI_WINDOW=1 maak demo} runs the
 scripted double behind the same window, which is the path the tests and a machine
 with no browser use.  Both tasks build the window binary beside the host, because
 the host starts it as a sibling and refuses the session when it is missing."
+  (require-gtk-chrome! "maak window")
   (let* ((root (cef-root))
-         (url (or (getenv "NAVIGISTO_URL") %browse-url)))
+         (url (or (getenv "ANANSI_URL") %browse-url)))
     (unless root
       (task-error "no CEF distribution is named, so there is no Chromium to show in the window"
-                  #:hint "Set NAVIGISTO_CEF to the cache root the bindings find their pinned distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `NAVIGISTO_WINDOW=1 maak demo' for the scripted double."))
-    (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
-               "--bins" "-p" "navigisto-host" "-p" "navigisto-chrome")
+                  #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `ANANSI_WINDOW=1 maak demo' for the scripted double."))
+    (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
+               "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
          #:env (list (string-append "CEF_PATH=" root))
          #:verbose? #t)
     (log-info "opening the window on ~a" url)
-    (run (list "target/debug/navigisto")
-         #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
-                     (string-append "NAVIGISTO_CORE_DIR=" (getcwd) "/core")
-                     "NAVIGISTO_ENGINE=chromium"
-                     "NAVIGISTO_WINDOW=1"
-                     (string-append "NAVIGISTO_OPEN_URL=" url)
+    (run (list "target/debug/anansi")
+         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                     "ANANSI_ENGINE=chromium"
+                     "ANANSI_WINDOW=1"
+                     (string-append "ANANSI_OPEN_URL=" url)
                      (string-append "CEF_PATH=" root)
                      (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/window/cache")
-                     (string-append "NAVIGISTO_RUNTIME_DIR=" (window-runtime-dir)))
+                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
+                     (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
          #:verbose? #t)))
 
 (define (bench)
@@ -582,24 +632,24 @@ itself writes `reports/bench/walking-skeleton.json' and prints it.  The
 interpreter is named here because the core cannot start without one that can
 load `(json)'."
   (run (list "cargo" "build" "--release" "--locked" "--bins" "--examples"
-             "-p" "navigisto-host")
+             "-p" "anansi-host")
        #:verbose? #t)
   (run (list "cargo" "run" "--release" "--locked" "--example" "bench"
-             "-p" "navigisto-host")
-       #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter)))
+             "-p" "anansi-host")
+       #:env (list (string-append "ANANSI_GUILE=" (core-interpreter)))
        #:verbose? #t))
 
 (define (bench-memory)
   "Measure what twenty real Chromium tabs cost and what suspending nineteen releases.
 
-This is M1-10's number: the harness starts the real @code{navigisto-host} with
+This is M1-10's number: the harness starts the real @code{anansi-host} with
 the @code{cef-runtime} feature, completes the real IPC handshake, creates and
 navigates twenty views, samples the resident set of the host's whole process
 tree from @code{/proc}, sends @code{view.suspend} for nineteen of them, and
 samples again once the tree stops shrinking.  It writes
 @code{reports/bench/memory-20-tabs.json} and exits non-zero when suspending
 released less than one MiB or no process exited.  The browser is the pinned CEF
-distribution: @code{NAVIGISTO_CEF}, or the standard cache root when it is present.
+distribution: @code{ANANSI_CEF}, or the standard cache root when it is present.
 A checkout without one gets a named skip, the same rule as @code{maak cef}
 (ADR-041); a non-skipped green run of this task must mean Chromium ran.
 
@@ -610,8 +660,8 @@ and resume events, and the idle policy without one."
     (if (not root)
         (log-info "skipped: no CEF distribution is named and the standard cache root does not exist, so there is no pinned CEF distribution to measure (ADR-041)~%")
         (begin
-          (run (list "cargo" "build" "--locked" "--features" "navigisto-host/cef-runtime"
-                     "--bins" "--examples" "-p" "navigisto-host")
+          (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
+                     "--bins" "--examples" "-p" "anansi-host")
                #:env (list (string-append "CEF_PATH=" root))
                #:verbose? #t)
           (run (list "target/debug/examples/memory")
@@ -620,20 +670,20 @@ and resume events, and the idle policy without one."
 
 (define (build-cef-probe root)
   (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
-             "--bin" "cef-probe" "-p" "navigisto-engine-chromium-cef")
+             "--bin" "cef-probe" "-p" "anansi-engine-chromium-cef")
        #:env (list (string-append "CEF_PATH=" root))
        #:verbose? #t))
 
 (define (cef-run-env root)
-  (list (string-append "NAVIGISTO_CEF=" root)
+  (list (string-append "ANANSI_CEF=" root)
         (string-append "CEF_PATH=" root)
         (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-        (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")))
+        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef")))
 
 (define (cef)
   "Run the real Chromium adapter against a real browser, through the engine contract.
 
-This is M0-06's probe: it builds @code{navigisto-engine-chromium-cef} with its
+This is M0-06's probe: it builds @code{anansi-engine-chromium-cef} with its
 @code{cef-runtime} feature and runs @code{cef-probe}, which attaches a windowless
 view, loads a @code{data:} URL, checks the three @code{view.*} facts it reports,
 evaluates a script, waits for a frame, types into a field, and holds a page open
@@ -642,14 +692,14 @@ stop-only command is @code{cef-stop}.
 
 Not part of @code{ci}: CEF is a pinned 340 MB runtime and a checkout without one
 must still be able to run the gate (ADR-041).  What makes it runnable is a cache
-root holding the distribution -- @env{NAVIGISTO_CEF}, @env{CEF_PATH}, or the
+root holding the distribution -- @env{ANANSI_CEF}, @env{CEF_PATH}, or the
 standard cache @code{cef-fetch} fills; without one this task says so and skips
 with a named reason, because a browser that is not there is not a passing test."
   (let* ((root (cef-root))
          (video (string-append (getcwd) "/reports/cef/video.webm"))
          (probe-env (and root
                          (append (cef-run-env root)
-                                 (list (string-append "NAVIGISTO_VIDEO=" video))))))
+                                 (list (string-append "ANANSI_VIDEO=" video))))))
     (if root
         (begin
           (build-cef-probe root)
@@ -668,32 +718,32 @@ with a named reason, because a browser that is not there is not a passing test."
           ;; host drives Chromium, and the three `view.*` events come back as the mode
           ;; line.  This is M0-06's *done when* minus video.
           (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
-                     "--bins" "-p" "navigisto-host")
+                     "--bins" "-p" "anansi-host")
                #:env (list (string-append "CEF_PATH=" root))
                #:verbose? #t)
-          (run (list "target/debug/navigisto")
-               #:env (list (string-append "NAVIGISTO_GUILE=" (core-interpreter))
-                           "NAVIGISTO_CORE_DIR=core"
-                           "NAVIGISTO_ENGINE=chromium"
+          (run (list "target/debug/anansi")
+               #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                           "ANANSI_CORE_DIR=core"
+                           "ANANSI_ENGINE=chromium"
                            (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "NAVIGISTO_CACHE_DIR=" (getcwd) "/reports/cef")
-                           (string-append "NAVIGISTO_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
-                           (string-append "NAVIGISTO_OPEN_URL=" %cef-demo-url))
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef")
+                           (string-append "ANANSI_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
+                           (string-append "ANANSI_OPEN_URL=" %cef-demo-url))
                #:verbose? #t))
       (log-info "skipped: no CEF distribution is named and the standard cache root does not exist, so there is no pinned distribution to drive (ADR-041; `maak cef-fetch' fills the standard cache)~%"))))
 
 (define (cef-stop)
   "Run the stop-only CEF probe, or skip it with a named reason.
 
-@code{cef-stop-probe} is plain @code{std}: it checks @code{NAVIGISTO_CEF} before
+@code{cef-stop-probe} is plain @code{std}: it checks @code{ANANSI_CEF} before
 CEF's libraries are loaded, prints the skip README.org, Section 9 asks for, and
 exits successfully.  With a distribution it builds @code{cef-probe} and runs
 @code{cef-probe --stop-only}, which holds a local page open, stops the load and
 requires a terminal load event.
 
 The distribution comes from @code{cef-root}, the same answer every other CEF task
-reads, and it is handed to the probe as @env{NAVIGISTO_CEF} -- the probe is what
+reads, and it is handed to the probe as @env{ANANSI_CEF} -- the probe is what
 decides whether there is a skip, so a root found in the standard cache has to
 travel as a name.  This task is the command-level way to reach the skip without a
 CEF runtime; @code{maak cef} also skips, but this task runs only the stop proof."
@@ -720,7 +770,7 @@ reaches that script: the adapter's own library with @code{cef-runtime} on.
 The root is @code{cef-root}'s answer, except that the standard cache is created
 here rather than only accepted -- fetching is what this task is for, so a machine
 that never fetched a distribution gets the standard root (ADR-041) instead of a
-refusal.  @env{NAVIGISTO_CEF} and @env{CEF_PATH} still win, so a distribution can
+refusal.  @env{ANANSI_CEF} and @env{CEF_PATH} still win, so a distribution can
 be kept somewhere else.
 
 A second run over a complete cache downloads nothing and needs no network: the
@@ -742,14 +792,14 @@ it again."
   (let ((root (or (named-cef-root) (standard-cef-root))))
     (log-info "fetching the pinned CEF distribution into ~a" root)
     (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
-               "--lib" "-p" "navigisto-engine-chromium-cef")
+               "--lib" "-p" "anansi-engine-chromium-cef")
          #:env (list (string-append "CEF_PATH=" root))
          #:verbose? #t)
     (unless (cef-distribution? root)
       (task-error "the CEF build finished without leaving a distribution under the cache root"
                   #:hint (string-append "nothing was fetched into " root
                                         ", so check that the network reaches the CEF index and run `maak cef-fetch` again; a `.so` three levels down is what this task looks for")))
-    (log-info "the pinned distribution is in ~a~%export NAVIGISTO_CEF=~a~%"
+    (log-info "the pinned distribution is in ~a~%export ANANSI_CEF=~a~%"
               root root)))
 
 (define (bakeoff)
@@ -765,9 +815,9 @@ Not part of `ci': a measurement is a report, not a gate, and a gate that timed
 things would fail on a busy machine.  The binary step comes first because the
 example is what writes the artifact, and `maak ci' still proves the module's own
 unit tests."
-  (run (list "cargo" "build" "--locked" "--examples" "-p" "navigisto-host")
+  (run (list "cargo" "build" "--locked" "--examples" "-p" "anansi-host")
        #:verbose? #t)
-  (run (list "cargo" "run" "--locked" "--example" "bakeoff" "-p" "navigisto-host")
+  (run (list "cargo" "run" "--locked" "--example" "bakeoff" "-p" "anansi-host")
        #:verbose? #t))
 
 (define (ci)

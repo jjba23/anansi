@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -41,8 +41,8 @@
 
 mod harness;
 
+use anansi_guile_safe::{Error, GUILE_VERSION, SCM_BYTES, Value, init, is_initialized};
 use harness::{Cases, check, equal};
-use navigisto_guile_safe::{Error, GUILE_VERSION, SCM_BYTES, Value, init, is_initialized};
 use std::mem::size_of;
 
 fn main() {

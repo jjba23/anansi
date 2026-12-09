@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -48,7 +48,7 @@ impl StatePipe {
         let slot = Arc::clone(&pending);
         let (wake, woken) = mpsc::sync_channel::<()>(1);
         let writer = std::thread::Builder::new()
-            .name("navigisto-window-writer".to_owned())
+            .name("anansi-window-writer".to_owned())
             .spawn(move || {
                 while woken.recv().is_ok() {
                     let line = slot.lock().ok().and_then(|mut pending| pending.take());

@@ -13,7 +13,7 @@ writes each frame into a page surface, and the window composites it into the pan
 The page was still a picture. Nothing in the window forwarded a click, a wheel turn
 or a key, so a person could look at a page and not use it.
 
-The engine contract already had the vocabulary: `navigisto_view::Engine` takes
+The engine contract already had the vocabulary: `anansi_view::Engine` takes
 `PointerEvent`, `WheelEvent`, `KeyEvent`, `text`, `ScrollEvent` and `ImeEvent`, and
 the CEF adapter answers all of them (`maak cef`'s probe types into a real field and
 reads it back). What was missing was the path from the toolkit to the host: the
@@ -55,7 +55,7 @@ control plane.
 
 **Option 4.** The path, from the toolkit to the page:
 
-- **The wire is one type with one prefix.** `navigisto_chrome::PageInput` is
+- **The wire is one type with one prefix.** `anansi_chrome::PageInput` is
   `{ view: ViewId, event: PageEvent }`, and `PageEvent` is `Pointer`, `Wheel`,
   `Key`, `Text` or `Scroll` -- the contract's events, not GTK's. It is written as
   one line of JSON after the word `input `, so `ready` and `closed` stay

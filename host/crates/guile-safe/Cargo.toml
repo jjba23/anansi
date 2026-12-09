@@ -1,21 +1,21 @@
-# navigisto-guile-safe -- the one audited libguile boundary
+# anansi-guile-safe -- the one audited libguile boundary
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-guile-safe"
+name = "anansi-guile-safe"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "The audited libguile boundary of navigisto: Guile is global, thread-affine and unsafe, so it is started, guarded and caught here and nowhere else"
+description = "The audited libguile boundary of anansi: Guile is global, thread-affine and unsafe, so it is started, guarded and caught here and nowhere else"
 publish = false
 
 [lib]
-name = "navigisto_guile_safe"
+name = "anansi_guile_safe"
 path = "src/lib.rs"
 
 # The build script finds Guile through pkg-config and emits the link

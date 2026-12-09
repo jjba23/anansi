@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- the CEF half (compiled with `cef-runtime`).
+// anansi-engine-chromium-cef -- the CEF half (compiled with `cef-runtime`).
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use cef::args::Args;
 use cef::*;
 
-use navigisto_view::{
+use anansi_view::{
     Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, Frame, FrameSerial,
     ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction,
     PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, Support, TabDisposition,
@@ -98,7 +98,7 @@ struct View {
     /// Where the pointer last was, in the view's points.  A wheel event has no position
     /// of its own and a click is preceded by a move: both take the position the pointer
     /// reported last (ADR-045).
-    pointer: navigisto_view::Point,
+    pointer: anansi_view::Point,
     /// The button that is down, when one is: a drag is a move with a button flag, and
     /// CEF needs the flag on the move to know it is a drag.
     pressed: Option<PointerButton>,
@@ -300,13 +300,13 @@ wrap_display_handler! {
             // marker the call minted.
             let message = message.to_string();
             if let Some((marker, value)) = message
-                .strip_prefix("navigisto-answer:")
+                .strip_prefix("anansi-answer:")
                 .and_then(|rest| rest.split_once(':'))
             {
                 let (marker, value) = (marker.to_owned(), value.to_owned());
                 STATE.with(|state| state.borrow_mut().answers.push((marker, value)));
             } else if let Some((marker, reason)) = message
-                .strip_prefix("navigisto-error:")
+                .strip_prefix("anansi-error:")
                 .and_then(|rest| rest.split_once(':'))
             {
                 let (marker, reason) = (marker.to_owned(), reason.to_owned());
@@ -647,9 +647,9 @@ pub fn bootstrap() -> Result<Option<i32>, &'static str> {
         return Ok(Some(exit));
     }
 
-    let cache = std::env::var_os("NAVIGISTO_CACHE_DIR")
+    let cache = std::env::var_os("ANANSI_CACHE_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("navigisto-cef"))
+        .unwrap_or_else(|| std::env::temp_dir().join("anansi-cef"))
         .join("chromium");
     let _ = std::fs::create_dir_all(&cache);
     let settings = Settings {
@@ -734,9 +734,9 @@ impl ChromiumEngine {
 
     /// The pixels of frame `serial` of `view`, when this engine still holds them.
     ///
-    /// This is the engine's own interface and not [`navigisto_view::Engine`]'s: a
+    /// This is the engine's own interface and not [`anansi_view::Engine`]'s: a
     /// frame in the display contract is a size and a serial and no pixels (README.org,
-    /// invariant 1, and `navigisto_view::Frame` says why), while the pixels are CEF's
+    /// invariant 1, and `anansi_view::Frame` says why), while the pixels are CEF's
     /// output in CEF's layout.  The adapter copies each paint into a [`Bitmap`] and
     /// keeps it beside the serial `take_frame` minted, so a caller asks for the frame
     /// it was told about: a stale serial answers `None` rather than another frame's
@@ -844,7 +844,7 @@ impl Engine for ChromiumEngine {
                     failed: false,
                     crashed: false,
                     bitmap: None,
-                    pointer: navigisto_view::Point::ORIGIN,
+                    pointer: anansi_view::Point::ORIGIN,
                     pressed: None,
                     find: None,
                 },
@@ -983,11 +983,11 @@ impl Engine for ChromiumEngine {
             state.markers.to_string()
         };
         let wrapped = format!(
-            "console.log((function(){{ try {{ return 'navigisto-answer:{marker}:' + String((function(){{ return ({script}); }})()); }} catch (error) {{ return 'navigisto-error:{marker}:' + ((error && error.message) || String(error)); }} }})())"
+            "console.log((function(){{ try {{ return 'anansi-answer:{marker}:' + String((function(){{ return ({script}); }})()); }} catch (error) {{ return 'anansi-error:{marker}:' + ((error && error.message) || String(error)); }} }})())"
         );
         frame.execute_java_script(
             Some(&CefString::from(wrapped.as_str())),
-            Some(&CefString::from("navigisto:evaluate")),
+            Some(&CefString::from("anansi:evaluate")),
             0,
         );
         let answered = pump_until(|| {
@@ -1041,7 +1041,7 @@ impl Engine for ChromiumEngine {
     ///
     /// A regular expression is refused by name: CEF's find compares literal text, and a
     /// host that offers one searches with its content script instead
-    /// (`navigisto-host`'s `find` module).  Refusing here rather than matching the
+    /// (`anansi-host`'s `find` module).  Refusing here rather than matching the
     /// expression as literal text is what keeps the count honest.
     fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError> {
         let host = self.host(view)?;
@@ -1433,9 +1433,9 @@ mod tests {
     //! The input mapping, without a browser: a name is a code, a flag is CEF's bit, and a
     //! held button is the flag a drag needs.
 
-    use navigisto_view::{Modifiers, PointerButton};
+    use anansi_view::{Modifiers, PointerButton};
 
-    use navigisto_view::KeyEvent;
+    use anansi_view::KeyEvent;
 
     use super::{
         NOTCH_PIXELS, PopupAction, TabDisposition, WindowOpenDisposition, button_flags,

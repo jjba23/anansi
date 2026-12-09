@@ -1,4 +1,4 @@
-;; navigisto -- the program the launcher starts, spec for `(navigisto core)'
+;; anansi -- the program the launcher starts, spec for `(anansi core)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,18 +17,18 @@
 ;;
 ;; Two tests need a host on a socket, and the fixture for it is miniature here:
 ;; this file proves that the handshake happens and that the two ways of ending
-;; are clean, while the conversation itself is the spec of `(navigisto ipc)'.
+;; are clean, while the conversation itself is the spec of `(anansi ipc)'.
 ;; What the *operating system* says about a refused socket is never asserted on:
 ;; `strerror' is localised, and a test that pinned an English message would fail
 ;; on a Dutch machine for no reason worth fixing.
 
 (define-module (veritas unit core)
   #:use-module (veritas veritas)
-  #:use-module (navigisto core)
-  #:use-module (navigisto session)
-  #:use-module (navigisto window)
-  #:use-module (navigisto buffer)
-  #:use-module (navigisto hook)
+  #:use-module (anansi core)
+  #:use-module (anansi session)
+  #:use-module (anansi window)
+  #:use-module (anansi buffer)
+  #:use-module (anansi hook)
   #:use-module (json)
   #:use-module (ice-9 q)
   #:use-module (ice-9 rdelim)
@@ -46,21 +46,21 @@
 ;; the name *is* the contract, and a test that reached into the module for a
 ;; variable would agree with the module even about a misspelling.
 (define %socket-variable
-  "NAVIGISTO_IPC_SOCKET")
+  "ANANSI_IPC_SOCKET")
 
 ;; The name the launcher sets the handshake token in.
 (define %token-variable
-  "NAVIGISTO_IPC_TOKEN")
+  "ANANSI_IPC_TOKEN")
 
 ;; The name that carries the tab idle policy until M3-04's settings file owns it.
 (define %idle-variable
-  "NAVIGISTO_TAB_UNLOAD_IDLE")
+  "ANANSI_TAB_UNLOAD_IDLE")
 
 ;; The name that carries the key scheme until M3-04's settings file owns it.  It is
 ;; a literal here for the same reason the other two are: the name is the contract a
 ;; user's shell and the manual both spell.
 (define %keys-variable
-  "NAVIGISTO_KEYS")
+  "ANANSI_KEYS")
 
 ;; The last view a core's idle tick suspended, as the fixture host saw it.
 (define %idle-suspend-seen #f)
@@ -73,13 +73,13 @@
 ;; It is a literal here for the same reason as the other two: the name is the
 ;; contract the host reads too.
 (define %window-variable
-  "NAVIGISTO_WINDOW")
+  "ANANSI_WINDOW")
 
 ;; The name the launcher sets the first URL in.  A core with no URL is a browser
 ;; waiting for its user and sends no view.create, so a fixture that serves a page
 ;; has to name one.
 (define %open-url-variable
-  "NAVIGISTO_OPEN_URL")
+  "ANANSI_OPEN_URL")
 
 ;; A token of the shape the launcher mints: 64 lowercase hex characters.
 (define %token
@@ -89,7 +89,7 @@
 ;; stopped and ends with a full stop.  A `.` does not match a newline, so a
 ;; two-line report cannot match this pattern either.
 (define %sentence-regexp
-  (make-regexp "^navigisto-core stopped: .+[.]$"))
+  (make-regexp "^anansi-core stopped: .+[.]$"))
 
 ;; ====== The environment ======
 
@@ -123,7 +123,7 @@
        (set-unless-false %socket-variable socket-before)
        (set-unless-false %token-variable token-before)))))
 
-;; Call THUNK with NAVIGISTO_OPEN_URL set to a page, and put the environment back
+;; Call THUNK with ANANSI_OPEN_URL set to a page, and put the environment back
 ;; afterwards.  The core opens it through the same command registry a key uses.
 (define (with-open-url thunk)
   (let ((before (getenv %open-url-variable)))
@@ -134,10 +134,10 @@
        (thunk))
      (lambda () (set-unless-false %open-url-variable before)))))
 
-;; Call THUNK with NAVIGISTO_WINDOW set to "1", and put the environment back
+;; Call THUNK with ANANSI_WINDOW set to "1", and put the environment back
 ;; afterwards.  It is the one variable that tells this core a user is at a window,
 ;; and the test below is the rule that follows from it.
-;; Call THUNK with NAVIGISTO_OPEN_URL unset, so the core takes its no-URL path.
+;; Call THUNK with ANANSI_OPEN_URL unset, so the core takes its no-URL path.
 (define (with-no-open-url thunk)
   (let ((before (getenv %open-url-variable)))
     (dynamic-wind*
@@ -167,17 +167,17 @@
        (thunk))
      (lambda () (set-unless-false %keys-variable before)))))
 
-;; Call THUNK with NAVIGISTO_CONFIG set to PATH, and put the environment back.
+;; Call THUNK with ANANSI_CONFIG set to PATH, and put the environment back.
 ;; A test may also set an environment value, so that the file's precedence over
 ;; it is the thing being proved rather than assumed.
 (define (with-config path thunk)
-  (let ((before (getenv "NAVIGISTO_CONFIG")))
+  (let ((before (getenv "ANANSI_CONFIG")))
     (dynamic-wind*
      (lambda () #t)
      (lambda ()
-       (setenv "NAVIGISTO_CONFIG" path)
+       (setenv "ANANSI_CONFIG" path)
        (thunk))
-     (lambda () (set-unless-false "NAVIGISTO_CONFIG" before)))))
+     (lambda () (set-unless-false "ANANSI_CONFIG" before)))))
 
 ;; Run the keyboard fixture once with the key scheme SCHEME, and record the
 ;; snapshot the core pushed in `%keymap'.  It is a helper and not a nested
@@ -194,7 +194,7 @@
                              %token
                              (lambda ()
                                (with-open-url
-                                 (lambda () (body)))))))))
+                                (lambda () (body)))))))))
 
 ;; Run the keyboard fixture once with the key scheme SCHEME, and record the
 ;; snapshot the core pushed in `%keymap'.
@@ -269,7 +269,7 @@
   (set! %sockets (+ %sockets 1))
   (let* ((now (gettimeofday))
          (nanoseconds (+ (* (car now) 1000000) (cdr now))))
-    (format #f "~a/navigisto-core-~a-~a-~a.sock"
+    (format #f "~a/anansi-core-~a-~a-~a.sock"
             (temporary-directory)
             (getpid)
             nanoseconds
@@ -285,7 +285,7 @@
   (set! %config-files (+ %config-files 1))
   (let* ((now (gettimeofday))
          (nanoseconds (+ (* (car now) 1000000) (cdr now)))
-         (path (format #f "~a/navigisto-core-config-~a-~a-~a.scm"
+         (path (format #f "~a/anansi-core-config-~a-~a-~a.scm"
                        (temporary-directory) (getpid) nanoseconds %config-files)))
     (call-with-output-file path (lambda (port) (display text port)))
     (dynamic-wind*
@@ -339,7 +339,7 @@
 ;; It answers the two requests a session makes -- `view.create' and the
 ;; `view.command' that navigates -- and then states the facts of a load that
 ;; finished, which is the moment the demo's shortcut is about.  An answer has the
-;; shape `navigisto ipc' defines: the request's id, `"ok": true', and the value.
+;; shape `anansi ipc' defines: the request's id, `"ok": true', and the value.
 (define* (host-with-a-page port #:key (quit-event? #t) (noise? #f))
   (define (answer message value)
     (write-message port (list (cons "id" (assoc-ref message "id"))
@@ -591,7 +591,7 @@
                   ;; vi, so a reload has something to change.
                   (call-with-output-file
                    config
-                   (lambda (out) (display "(navigisto! 'key-scheme 'vi)\n" out)))
+                   (lambda (out) (display "(anansi! 'key-scheme 'vi)\n" out)))
                   (send-command "reload-config" "C-c C-r")
                   (loop 'reloading)]
                  [(equal? command "quit")
@@ -1383,7 +1383,7 @@
     (test "with a window the core stays after the page settles"
       ;; The rule: a browser waits for its user, and the user arrives with the
       ;; window.  The proof is what the core does *not* print: the demo's last line
-      ;; is the shortcut, and it must not run when NAVIGISTO_WINDOW=1.  The host
+      ;; is the shortcut, and it must not run when ANANSI_WINDOW=1.  The host
       ;; then asks it to quit, which a core that had already stopped could not do.
       (let* ((run (call-with-host host-with-a-page
                                   (lambda (path)
@@ -1393,7 +1393,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1439,8 +1439,8 @@
                                              %token
                                              (lambda ()
                                                (with-window
-                                                 (lambda ()
-                                                   (with-no-open-url run-main)))))))))
+                                                (lambda ()
+                                                  (with-no-open-url run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1451,7 +1451,7 @@
           #:name "showing the start page is not a failure")
         (assert-true (and (string-contains out "showing the start page") #t)
           #:name "the core chose the start page before waiting")
-        (assert-true (and (string-contains out "navigisto:start") #t)
+        (assert-true (and (string-contains out "anansi:start") #t)
           #:name "the mode line names the readable start address")
         (assert-false (string-contains out "]  about:blank")
           #:name "and CEF's about:blank report did not replace it")
@@ -1501,7 +1501,7 @@
                               %token
                               (lambda ()
                                 (with-open-url
-                                  (lambda () (with-window run-main)))))))))
+                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1548,7 +1548,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1572,9 +1572,9 @@
           #:name "the core reports the reload command it was given")
         (assert-true (and (string-contains out "command quit") #t)
           #:name "the core reports the quit command it was given")))
-    (test "the session's key scheme is chosen by NAVIGISTO_KEYS"
+    (test "the session's key scheme is chosen by ANANSI_KEYS"
       ;; The schemes are values, but a value nobody can select is not a feature: the
-      ;; core reads =NAVIGISTO_KEYS= before it connects and compiles the scheme it
+      ;; core reads =ANANSI_KEYS= before it connects and compiles the scheme it
       ;; names, so `cua' and `vi' are reachable from a shell today and from the
       ;; settings file M3-04 will add.  The host fixture routes its commands as
       ;; command events rather than through the snapshot, so the session ends the
@@ -1607,7 +1607,7 @@
       ;; explicit and must win, and the snapshot is the proof that it reached the
       ;; session rather than only the reader.
       (call-with-config-file
-       "(navigisto! 'key-scheme 'vi)\n"
+       "(anansi! 'key-scheme 'vi)\n"
        (lambda (config)
          (let* ((run (run-with-config-file config))
                 (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1622,7 +1622,7 @@
              #:name "the environment's cua map did not override the file")))))
     (test "a normal start reports a configuration finding and keeps going"
       (call-with-config-file
-       "(navigisto! 'nope 1)\n"
+       "(anansi! 'nope 1)\n"
        (lambda (config)
          (let* ((run (run-with-config-file config))
                 (err (assoc-ref run "stderr")))
@@ -1635,7 +1635,7 @@
              #:name "the report names the row the file misspelled")))))
     (test "a routed reload-config applies the file and republishes the grammar"
       (call-with-config-file
-       "(navigisto! 'key-scheme 'emacs)\n"
+       "(anansi! 'key-scheme 'emacs)\n"
        (lambda (config)
          (set! %reloaded-keymap #f)
          (let* ((run (run-with-keyboard
@@ -1657,7 +1657,7 @@
              #:name "the reload left its row in the echo the transcript prints")))))
     (test "a configuration file's idle interval reaches the core's clock"
       (call-with-config-file
-       "(navigisto! 'tab-unload-idle 0)\n"
+       "(anansi! 'tab-unload-idle 0)\n"
        (lambda (config)
          (let* ((run (run-with-config-file config #:host host-with-idle-tabs))
                 (out (assoc-ref run "stdout")))
@@ -1674,7 +1674,7 @@
              #:name "the configured idle policy is not a failure")))))
     (test "a configuration file's new-tab policy reaches the session"
       (call-with-config-file
-       "(navigisto! 'open-new-tab-policy 'sibling)\n"
+       "(anansi! 'open-new-tab-policy 'sibling)\n"
        (lambda (config)
          (let* ((run (run-with-config-file config #:host host-with-a-popup))
                 (out (assoc-ref run "stdout")))
@@ -1687,9 +1687,9 @@
              #:name "the requested tab's page still became the active page")))))
     (test "an unknown key scheme stops the core before it connects"
       (let* ((run (with-environment
-                    (fresh-socket-path)
-                    %token
-                    (lambda () (with-keys "vim" run-main))))
+                   (fresh-socket-path)
+                   %token
+                   (lambda () (with-keys "vim" run-main))))
              (code (assoc-ref run "code"))
              (sentence (report-of run)))
         (assert-equal #:expect 1
@@ -1714,7 +1714,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (inputs (map (lambda (snapshot) (assoc-ref snapshot "input"))
@@ -1746,7 +1746,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (input %key-description-input)
@@ -1790,7 +1790,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (rows (and %echo-rows
                      (vector->list (assoc-ref %echo-rows "rows")))))
@@ -1832,9 +1832,9 @@
                                                (with-idle "off"
                                                           (lambda ()
                                                             (with-open-url
-                                                              (lambda ()
-                                                                (with-window
-                                                                 run-main)))))))))))
+                                                             (lambda ()
+                                                               (with-window
+                                                                run-main)))))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (err (assoc-ref run "stderr")))
@@ -1866,7 +1866,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1927,7 +1927,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1951,7 +1951,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1976,7 +1976,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda () (with-window run-main)))))))))
+                                                (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1996,10 +1996,10 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                 (lambda ()
-                                                   (with-window
-                                                     (lambda ()
-                                                       (with-idle "0" run-main)))))))))))
+                                                (lambda ()
+                                                  (with-window
+                                                   (lambda ()
+                                                     (with-idle "0" run-main)))))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -2019,9 +2019,9 @@
 
     (test "a malformed idle interval stops the core before it connects"
       (let* ((run (with-environment
-                    (fresh-socket-path)
-                    %token
-                    (lambda () (with-idle "soon" run-main))))
+                   (fresh-socket-path)
+                   %token
+                   (lambda () (with-idle "soon" run-main))))
              (code (assoc-ref run "code")))
         (assert-equal #:expect 1
           #:got code
@@ -2044,7 +2044,7 @@
       ;; The one seam the hook module cannot prove: `apply-event!' is where the
       ;; loop hands a real host event to the session, and the dispatch there is
       ;; what makes a hook part of the browser rather than of a test.  The
-      ;; private binding is deliberate: exporting it would widen `(navigisto
+      ;; private binding is deliberate: exporting it would widen `(anansi
       ;; core)' for a test, and the property is about the loop's own code.
       (let* ((session (make-session #:request (lambda (method parameters) '())
                                     #:close (lambda () #t)))
@@ -2063,7 +2063,7 @@
         (add-hook-handler! registry 'view.title-changed
                            (lambda (session event)
                              (error "the core hook broke")))
-        (let ((settled ((@@ (navigisto core) apply-event!)
+        (let ((settled ((@@ (anansi core) apply-event!)
                         session
                         '(("event" . "view.title-changed")
                           ("view" . "v1")
@@ -2083,27 +2083,27 @@
                                     #:close (lambda () #t)))
              (registry (session-hooks session))
              (queue (make-q))
-             (connection ((@@ (navigisto ipc) %make-connection)
+             (connection ((@@ (anansi ipc) %make-connection)
                           #f #f '() queue 0 #f #f #f)))
         (set-window-view! (session-window session) "v1")
         (define-hook registry 'view.title-changed "Notice a title.")
         (add-hook-handler! registry 'view.title-changed
                            (lambda (session event)
                              (error "the title broke")))
-        ((@@ (navigisto ipc) enqueue-event!)
+        ((@@ (anansi ipc) enqueue-event!)
          connection
          '(("event" . "view.title-changed")
            ("view" . "v1")
            ("title" . "Example")))
         (let ((output (with-output-to-string
-                        (lambda ()
-                          ((@@ (navigisto core) settle-title!)
-                           connection
-                           session)))))
+                       (lambda ()
+                         ((@@ (anansi core) settle-title!)
+                          connection
+                          session)))))
           (assert-equal #:expect
             (string-append
-             "navigisto: view.title-changed v1 \"Example\"\n"
-             "navigisto: chrome the hook view.title-changed"
+             "anansi: view.title-changed v1 \"Example\"\n"
+             "anansi: chrome the hook view.title-changed"
              " handler 1 failed: the title broke\n")
             #:got output
             #:name "the report was drawn before the demo quit")

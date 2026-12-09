@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -85,8 +85,8 @@
 //! # Example: the milestone's property, in one test's worth of code
 //!
 //! ```
-//! use navigisto_chrome::{Chrome, ChromeState, HeadlessChrome};
-//! use navigisto_view::LoadState;
+//! use anansi_chrome::{Chrome, ChromeState, HeadlessChrome};
+//! use anansi_view::LoadState;
 //!
 //! let mut chrome = Chrome::new(HeadlessChrome::new());
 //! let state = ChromeState::mode_line("https://example.org/", "Example Domain", LoadState::Finished);
@@ -139,4 +139,4 @@ pub use window::{ChromeWindow, Pane, WindowState, run_window_process};
 ///
 /// It is the package name spelled the way a log line and a JSON field would want it:
 /// lowercase, hyphenated, and the same token the workspace's member list uses.
-pub const NAME: &str = "navigisto-chrome";
+pub const NAME: &str = "anansi-chrome";

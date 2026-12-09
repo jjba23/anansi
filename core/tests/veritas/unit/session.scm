@@ -1,4 +1,4 @@
-;; navigisto -- the session and its two commands, spec for `(navigisto session)'
+;; anansi -- the session and its two commands, spec for `(anansi session)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -10,7 +10,7 @@
 ;; fake host runs in a thread over a real Unix domain socket, in the shape the IPC
 ;; spec established: it reads the handshake, answers it, answers each request with
 ;; a scripted value, and records every message it received in the order it
-;; received them.  The core side is the real one -- a real `(navigisto ipc)'
+;; received them.  The core side is the real one -- a real `(anansi ipc)'
 ;; connection, the real `make-session', the real commands reached by name through
 ;; `session-dispatch' -- because what is being asserted is a *protocol transcript*,
 ;; and a stub on either end would prove that the stub agrees with itself.
@@ -53,22 +53,22 @@
 
 (define-module (veritas unit session)
   #:use-module (veritas veritas)
-  #:use-module (navigisto ipc)
-  #:use-module (navigisto buffer)
-  #:use-module (navigisto window)
-  #:use-module (navigisto frame)
-  #:use-module (navigisto command)
-  #:use-module (navigisto keys)
-  #:use-module (navigisto history)
-  #:use-module (navigisto tab)
-  #:use-module (navigisto prompt)
-  #:use-module (navigisto find)
-  #:use-module (navigisto mode)
-  #:use-module (navigisto hook)
-  #:use-module (navigisto config)
-  #:use-module (navigisto face)
-  #:use-module (navigisto session)
-  #:use-module ((navigisto failures) #:select (make-ipc-error))
+  #:use-module (anansi ipc)
+  #:use-module (anansi buffer)
+  #:use-module (anansi window)
+  #:use-module (anansi frame)
+  #:use-module (anansi command)
+  #:use-module (anansi keys)
+  #:use-module (anansi history)
+  #:use-module (anansi tab)
+  #:use-module (anansi prompt)
+  #:use-module (anansi find)
+  #:use-module (anansi mode)
+  #:use-module (anansi hook)
+  #:use-module (anansi config)
+  #:use-module (anansi face)
+  #:use-module (anansi session)
+  #:use-module ((anansi failures) #:select (make-ipc-error))
   #:use-module (json)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 threads)
@@ -164,7 +164,7 @@
   (set! %sockets (+ %sockets 1))
   (let* ((now (gettimeofday))
          (nanoseconds (+ (* (car now) 1000000) (cdr now))))
-    (format #f "~a/navigisto-session-~a-~a-~a.sock"
+    (format #f "~a/anansi-session-~a-~a-~a.sock"
             (temporary-directory)
             (getpid)
             nanoseconds
@@ -415,7 +415,7 @@
 
 ;; The session `main' builds: the real commands, asking the host through the real
 ;; transport over CONNECTION.  The three procedures are the whole of the session's
-;; host access -- `(navigisto session)' does not import the transport, so that the
+;; host access -- `(anansi session)' does not import the transport, so that the
 ;; stable API can be loaded without a socket -- and handing over the real ones is
 ;; what makes the transcript below a transcript.
 (define* (session-over connection #:key (engine "chromium"))
@@ -448,7 +448,7 @@
   (set! %config-files (+ %config-files 1))
   (let* ((now (gettimeofday))
          (nanoseconds (+ (* (car now) 1000000) (cdr now)))
-         (path (format #f "~a/navigisto-session-config-~a-~a-~a.scm"
+         (path (format #f "~a/anansi-session-config-~a-~a-~a.scm"
                        (temporary-directory) (getpid) nanoseconds %config-files)))
     (call-with-output-file path (lambda (port) (display text port)))
     (dynamic-wind*
@@ -1224,7 +1224,7 @@
         (assert-equal #:expect "b1"
           #:got (buffer-id buffer)
           #:name "the start buffer is b1, so the first URL opens in b2")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (buffer-url buffer)
           #:name "its readable URL names the start page, not the encoded document")
         (assert-equal #:expect 'start
@@ -1299,8 +1299,8 @@
              (script (make-prompt-script '()))
              (session (scripted-session recorded script)))
         (define-command (session-registry session) 'helper '(url)
-          "Open URL, from the REPL only."
-          echo-url)
+                        "Open URL, from the REPL only."
+                        echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message (lambda () (call-interactively session 'frobnicate)))
           #:name "an unknown name is refused by name")
@@ -1501,13 +1501,13 @@
         (assert-equal #:expect "data:text/html;charset=utf-8,"
           #:got (substring (assoc-ref (assoc-ref params "arguments") "url") 0 29)
           #:name "the URL is the encoded SXML document, not a file name")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (assoc-ref (assoc-ref params "arguments") "display")
           #:name "the host is also given the readable address for its chrome")
         (assert-equal #:expect #f
           #:got (assoc-ref (assoc-ref params "arguments") "displayState")
           #:name "the start page's own finished state is enough")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (buffer-url buffer)
           #:name "while the buffer keeps the readable address the mode line shows")
         (assert-equal #:expect 'start
@@ -1939,7 +1939,7 @@
     (test "back to the start page loads its document and keeps its visit"
       ;; The start page's address is a name, not a document.  Walking back to it
       ;; must load the SXML document again and keep the page marker, or the
-      ;; engine is handed navigisto:start and the visit the cursor names is not
+      ;; engine is handed anansi:start and the visit the cursor names is not
       ;; the page on screen.
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
@@ -1953,7 +1953,7 @@
         (assert-equal #:expect start
           #:got (session-buffer session)
           #:name "back stays in the one buffer")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (buffer-url start)
           #:name "and its readable address is the start page's name")
         (assert-equal #:expect 'start
@@ -1972,7 +1972,7 @@
           (assert-equal #:expect start-page-url
             #:got (assoc-ref (assoc-ref params "arguments") "url")
             #:name "to the data URL, not to the unloadable name")
-          (assert-equal #:expect "navigisto:start"
+          (assert-equal #:expect "anansi:start"
             #:got (assoc-ref (assoc-ref params "arguments") "display")
             #:name "while the chrome keeps the readable address"))
         (assert-equal #:expect 2
@@ -1997,7 +1997,7 @@
                                             session 'open-url
                                             (list "https://a.example/")))))
           #:name "the refusal reaches the caller as the transport failure it is")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (buffer-url buffer)
           #:name "the buffer keeps the address it was on")
         (assert-equal #:expect 'start
@@ -2043,7 +2043,7 @@
         (let ((cursor (buffer-visit-cursor buffer)))
           (assert-true (and (integer? cursor) (> cursor 0))
             #:name "show-start-page records the visit it shows")
-          (assert-equal #:expect "navigisto:start"
+          (assert-equal #:expect "anansi:start"
             #:got (history-node-url (history-node tree cursor))
             #:name "whose readable address is the name, not the data URL")
           (assert-equal #:expect 1
@@ -2074,14 +2074,14 @@
             #:name "the crash of the start page is recovered by a navigation")
           (assert-equal #:expect start-url
             #:got (assoc-ref (assoc-ref params "arguments") "url")
-            #:name "to the start document, because navigisto:start is not loadable")
-          (assert-equal #:expect "navigisto:start"
+            #:name "to the start document, because anansi:start is not loadable")
+          (assert-equal #:expect "anansi:start"
             #:got (assoc-ref (assoc-ref params "arguments") "display")
-            #:name "while the readable address stays navigisto:start"))
+            #:name "while the readable address stays anansi:start"))
         (assert-equal #:expect 'start
           #:got (buffer-page buffer)
           #:name "the buffer is on the start page again, not on the crash page")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (buffer-url buffer)
           #:name "and its address is still the name people read")
         (assert-equal #:expect #f
@@ -4044,15 +4044,15 @@
         (show-start-page session)
         (session-dispatch session 'open-url (list "https://one.example/"))
         (let ((prompt (call-interactively session 'history-search)))
-          (prompt-set-input! prompt "navigisto:start")
-          (assert-equal #:expect "navigisto:start"
+          (prompt-set-input! prompt "anansi:start")
+          (assert-equal #:expect "anansi:start"
             #:got (prompt-row-detail (prompt-selected-row prompt))
             #:name "the start visit is a row")
           (session-submit-prompt! session)
           (assert-equal #:expect 'start
             #:got (buffer-page (session-buffer session))
             #:name "choosing it shows the start document again")
-          (assert-false (equal? "navigisto:start"
+          (assert-false (equal? "anansi:start"
                                 (last-request-url conversation "view.command"))
             #:name "and the engine is never asked to load the readable name"))))
 
@@ -4135,8 +4135,8 @@
           (assert-length #:expect 0
             #:got (find-requests conversation)
             #:name "opening the prompt with no query sends no search")
-          (session-prompt-input! session "text" "navigisto")
-          (assert-equal #:expect "navigisto"
+          (session-prompt-input! session "text" "anansi")
+          (assert-equal #:expect "anansi"
             #:got (prompt-input first)
             #:name "typing into the find prompt is the query, not a filter")
           (session-prompt-input! session "key" "RET")
@@ -4147,10 +4147,10 @@
           (assert-true (find-open? (buffer-find-state buffer))
             #:name "while the buffer keeps the search open")
           (let ((again (session-dispatch session 'find-in-page '())))
-            (assert-equal #:expect "navigisto"
+            (assert-equal #:expect "anansi"
               #:got (prompt-input again)
               #:name "running the command again starts from the stored query")
-            (assert-equal #:expect "navigisto"
+            (assert-equal #:expect "anansi"
               #:got (assoc-ref (last-find-arguments conversation) "query")
               #:name "and sends it first, the way a repeated search key does")
             (assert-equal #:expect #t
@@ -4162,7 +4162,7 @@
              (session (conversation-session conversation)))
         (session-dispatch session 'open-url (list "https://example.org/"))
         (session-dispatch session 'find-in-page '())
-        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "text" "anansi")
         (let ((requests (find-requests conversation))
               (arguments (last-find-arguments conversation)))
           (assert-length #:expect 1
@@ -4171,7 +4171,7 @@
           (assert-equal #:expect "v1"
             #:got (car (car requests))
             #:name "and it is addressed to the pane's own view")
-          (assert-equal #:expect "navigisto"
+          (assert-equal #:expect "anansi"
             #:got (assoc-ref arguments "query")
             #:name "the query is the text as it was typed")
           (assert-equal #:expect #t
@@ -4197,11 +4197,11 @@
              (session (conversation-session conversation)))
         (session-dispatch session 'open-url (list "https://example.org/"))
         (session-dispatch session 'find-in-page '())
-        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "text" "anansi")
         (session-prompt-input! session "key" "RET")
         (let* ((buffer (session-buffer session))
                (view (window-view (session-window session)))
-               (applied (note-find-report! session view "navigisto" 17 3 #t)))
+               (applied (note-find-report! session view "anansi" 17 3 #t)))
           (assert-eq #:expect buffer
             #:got applied
             #:name "the report is applied to the buffer the view shows")
@@ -4211,11 +4211,11 @@
           (assert-equal #:expect 3
             #:got (find-active (buffer-find-state buffer))
             #:name "and so is the match it moved to")
-          (assert-equal #:expect (list "3 of 17 matches for \"navigisto\"")
+          (assert-equal #:expect (list "3 of 17 matches for \"anansi\"")
             #:got (session-echo session)
             #:name "the final report leaves its sentence in the echo area")
           (clear-session-echo! session)
-          (note-find-report! session view "navigisto" 20 4 #f)
+          (note-find-report! session view "anansi" 20 4 #f)
           (assert-equal #:expect 20
             #:got (find-matches (buffer-find-state buffer))
             #:name "a partial report is still the count so far")
@@ -4230,9 +4230,9 @@
           (assert-equal #:expect '()
             #:got (session-echo session)
             #:name "with nothing said about a search nobody is looking at")
-          (assert-false (note-find-report! session view "navigisto" "17" 3 #t)
+          (assert-false (note-find-report! session view "anansi" "17" 3 #t)
             #:name "a malformed report is ignored rather than raised")
-          (assert-false (note-find-report! session "v99" "navigisto" 17 3 #t)
+          (assert-false (note-find-report! session "v99" "anansi" 17 3 #t)
             #:name "and so is a report for a view no window shows")
           (assert-equal #:expect 20
             #:got (find-matches (buffer-find-state buffer))
@@ -4250,18 +4250,18 @@
                                   (session-dispatch session 'find-previous '())))
           #:name "and so does find-previous")
         (session-dispatch session 'find-in-page '())
-        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "text" "anansi")
         (session-prompt-input! session "key" "RET")
         (forget-requests! conversation)
         (session-dispatch session 'find-next '())
-        (assert-equal #:expect "navigisto"
+        (assert-equal #:expect "anansi"
           #:got (assoc-ref (last-find-arguments conversation) "query")
           #:name "find-next sends the query the buffer stored")
         (assert-equal #:expect #t
           #:got (assoc-ref (last-find-arguments conversation) "forward")
           #:name "forward")
         (session-dispatch session 'find-previous '())
-        (assert-equal #:expect "navigisto"
+        (assert-equal #:expect "anansi"
           #:got (assoc-ref (last-find-arguments conversation) "query")
           #:name "find-previous sends the same query")
         (assert-equal #:expect #f
@@ -4276,14 +4276,14 @@
              (session (conversation-session conversation)))
         (session-dispatch session 'open-url (list "https://example.org/"))
         (session-dispatch session 'find-in-page '())
-        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "text" "anansi")
         (session-prompt-input! session "key" "RET")
         (forget-requests! conversation)
         (session-dispatch session 'find-toggle-case '())
         (let ((state (buffer-find-state (session-buffer session))))
           (assert-true (find-match-case? state)
             #:name "the case option is flipped on")
-          (assert-equal #:expect "navigisto"
+          (assert-equal #:expect "anansi"
             #:got (find-query state)
             #:name "the query is kept")
           (assert-equal #:expect 0
@@ -4334,7 +4334,7 @@
              (buffer (session-buffer session)))
         (session-dispatch session 'open-url (list "https://example.org/"))
         (session-dispatch session 'find-in-page '())
-        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "text" "anansi")
         (session-prompt-input! session "key" "ESC")
         (assert-equal #:expect ""
           #:got (assoc-ref (last-find-arguments conversation) "query")
@@ -4374,7 +4374,7 @@
              (prompt #f))
         (session-dispatch session 'open-url (list "https://example.org/"))
         (set! prompt (session-dispatch session 'find-in-page '()))
-        (session-prompt-input! session "text" "navigisto")
+        (session-prompt-input! session "text" "anansi")
         (assert-true (prompt-open? prompt)
           #:name "a refused search leaves the find prompt open for the next key")
         (assert-matches #:pattern (make-regexp "the command find could not search")
@@ -4985,7 +4985,7 @@
 
     (test "M-3-05 a reload applies the file and keeps the session's prompt and layout"
       (call-with-config-file
-       "(navigisto! 'key-scheme 'emacs)\n"
+       "(anansi! 'key-scheme 'emacs)\n"
        (lambda (path)
          (let* ((sent (make-log))
                 (session (reloading-session
@@ -4998,9 +4998,9 @@
            (session-show-prompt! session prompt)
            (write-text
             path
-            (string-append "(navigisto! 'key-scheme 'vi)\n"
-                           "(navigisto! 'tab-unload-idle 90)\n"
-                           "(navigisto! 'open-new-tab-policy 'sibling)\n"))
+            (string-append "(anansi! 'key-scheme 'vi)\n"
+                           "(anansi! 'tab-unload-idle 90)\n"
+                           "(anansi! 'open-new-tab-policy 'sibling)\n"))
            ;; The reload's budget is a budget for the reload, not for the heap
            ;; 388 earlier tests left behind: collect first, so a GC pause cannot
            ;; land inside the one timed sample and fail a reload that took 20 ms.
@@ -5051,11 +5051,11 @@
 
     (test "M-3-05 a failed reload keeps the old configuration and names the form"
       (call-with-config-file
-       "(navigisto! 'key-scheme 'vi)\n"
+       "(anansi! 'key-scheme 'vi)\n"
        (lambda (path)
          (let* ((session (reloading-session path #:key-scheme 'vi))
                 (before (session-config session)))
-           (write-text path "(car 1)\n(navigisto! 'theme 'dark)\n")
+           (write-text path "(car 1)\n(anansi! 'theme 'dark)\n")
            (assert-equal #:expect #f
              #:got (session-reload-config! session)
              #:name "a file whose form raises is not applied")
@@ -5074,15 +5074,15 @@
 
     (test "M-3-05 the monitor reloads a saved file once it has settled"
       (call-with-config-file
-       "(navigisto! 'key-scheme 'emacs)\n"
+       "(anansi! 'key-scheme 'emacs)\n"
        (lambda (path)
          (let ((session (reloading-session path)))
            (assert-equal #:expect #f
              #:got (session-config-tick! session (config-file-stamp path))
              #:name "the first tick is a baseline, not a reload")
            (write-text path
-                       (string-append "(navigisto! 'key-scheme 'vi)\n"
-                                      "(navigisto! 'tab-unload-idle 5)\n"))
+                       (string-append "(anansi! 'key-scheme 'vi)\n"
+                                      "(anansi! 'tab-unload-idle 5)\n"))
            (let ((stamp (config-file-stamp path)))
              (assert-equal #:expect #f
                #:got (session-config-tick! session stamp)
@@ -5179,10 +5179,10 @@
         (assert-equal #:expect "system"
           #:got (assoc-ref message "theme")
           #:name "system is published as itself, because the window answers it")
-        (assert-matches #:pattern (make-regexp "\\.navigisto-url \\{")
+        (assert-matches #:pattern (make-regexp "\\.anansi-url \\{")
           #:got (assoc-ref message "light")
           #:name "the light stylesheet is the one the faces render to")
-        (assert-matches #:pattern (make-regexp "\\.navigisto-tab-active \\{")
+        (assert-matches #:pattern (make-regexp "\\.anansi-tab-active \\{")
           #:got (assoc-ref message "dark")
           #:name "and the dark one is its own, not the light one again")
         (assert-true (not (string=? (assoc-ref message "light")
@@ -5191,7 +5191,7 @@
 
     (test "M3-06 a reload that changes the theme publishes one new stylesheet"
       (call-with-config-file
-       "(navigisto! 'theme 'dark)\n"
+       "(anansi! 'theme 'dark)\n"
        (lambda (path)
          (let* ((sent (vector '()))
                 (session (reloading-session
@@ -5235,7 +5235,7 @@
         (assert-matches #:pattern (make-regexp "^mode-line-url\n")
           #:got (string-join (session-echo session) "\n")
           #:name "Return leaves the description in the echo area")
-        (assert-matches #:pattern (make-regexp "Class: navigisto-url")
+        (assert-matches #:pattern (make-regexp "Class: anansi-url")
           #:got (string-join (session-echo session) "\n")
           #:name "including the class the window draws it with")))
 
@@ -5318,11 +5318,11 @@
              (session (car pair))
              (sent (cdr pair)))
         (defface (session-faces session) 'two-paragraph
-          (string-append "One line.\n\nSecond paragraph. "
-                         (make-string 4500 #\a))
-          #:class "navigisto-two-paragraph"
-          #:light '((:foreground . "black"))
-          #:dark '((:foreground . "white")))
+                 (string-append "One line.\n\nSecond paragraph. "
+                                (make-string 4500 #\a))
+                 #:class "anansi-two-paragraph"
+                 #:light '((:foreground . "black"))
+                 #:dark '((:foreground . "white")))
         (call-interactively session 'describe-face)
         (session-prompt-input! session "text" "two-paragraph")
         (session-submit-prompt! session)
@@ -5360,10 +5360,10 @@
   (suite "policy reload"
     (test "M-3-06 a reload reports the policy sections it changed"
       (call-with-config-file
-       "(navigisto! 'theme 'light)\n"
+       "(anansi! 'theme 'light)\n"
        (lambda (path)
          (let ((session (reloading-session path)))
-           (write-text path "(navigisto! 'theme 'dark)\n")
+           (write-text path "(anansi! 'theme 'dark)\n")
            (session-reload-config! session)
            (assert-equal #:expect 1
              #:got (row-count (session-messages session)

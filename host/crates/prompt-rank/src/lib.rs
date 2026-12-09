@@ -1,4 +1,4 @@
-// navigisto-prompt-rank -- fuzzy ranking for prompt rows.
+// anansi-prompt-rank -- fuzzy ranking for prompt rows.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -213,7 +213,7 @@ pub struct Request {
 ///
 /// ```
 /// use std::time::Duration;
-/// use navigisto_prompt_rank::Debouncer;
+/// use anansi_prompt_rank::Debouncer;
 ///
 /// let mut debouncer = Debouncer::new(Duration::from_millis(25));
 /// debouncer.request(Duration::ZERO, "f");

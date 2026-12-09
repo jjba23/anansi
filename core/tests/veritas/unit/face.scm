@@ -1,4 +1,4 @@
-;; navigisto -- faces, spec for `(navigisto face)'
+;; anansi -- faces, spec for `(anansi face)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,7 +17,7 @@
 
 (define-module (veritas unit face)
   #:use-module (veritas veritas)
-  #:use-module (navigisto face)
+  #:use-module (anansi face)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:export (spec))
@@ -36,7 +36,7 @@
   (let ((registry (make-face-registry)))
     (defface registry 'sample
              "A face the tests read back."
-             #:class "navigisto-sample"
+             #:class "anansi-sample"
              #:light '((:foreground . "#111111") (:weight . bold))
              #:dark '((:foreground . "#eeeeee") (:slant . italic)))
     registry))
@@ -55,7 +55,7 @@
         (assert-equal #:expect "A face the tests read back."
           #:got (face-documentation face)
           #:name "the documentation is the paragraph, unchanged")
-        (assert-equal #:expect "navigisto-sample"
+        (assert-equal #:expect "anansi-sample"
           #:got (face-class face)
           #:name "the class is the renderer's hook")
         (assert-equal #:expect '((:foreground . "#111111") (:weight . bold))
@@ -69,7 +69,7 @@
       (let ((registry (make-face-registry)))
         (defface registry 'first "The first face." #:light '() #:dark '())
         (defface registry 'second "The second face."
-                 #:class "navigisto-second"
+                 #:class "anansi-second"
                  #:light '((:foreground . "#000000")) #:dark '())
         (assert-equal #:expect '(first second)
           #:got (face-names registry)
@@ -78,13 +78,13 @@
           #:got (face-class (face-registry-ref registry 'first))
           #:name "a face defined without a class has none")
         (assert-false (string-contains (faces-css registry 'light)
-                                       ".navigisto-first")
+                                       ".anansi-first")
           #:name "a face with no class contributes no rule")
         (assert-true (not (not (string-contains (faces-css registry 'light)
-                                                ".navigisto-second")))
+                                                ".anansi-second")))
           #:name "and a classed face is in the sheet")
         (defface registry 'first "The first face, restyled."
-                 #:class "navigisto-first"
+                 #:class "anansi-first"
                  #:light '((:foreground . "#000000")) #:dark '())
         (assert-equal #:expect '(first second)
           #:got (face-names registry)
@@ -128,11 +128,11 @@
              (light (faces-css registry 'light))
              (dark (faces-css registry 'dark)))
         (assert-equal
-          #:expect ".navigisto-sample { color: #111111; font-weight: bold; }"
+          #:expect ".anansi-sample { color: #111111; font-weight: bold; }"
           #:got light
           #:name "the light rule is the class and its declarations, in order")
         (assert-equal
-          #:expect ".navigisto-sample { color: #eeeeee; font-style: italic; }"
+          #:expect ".anansi-sample { color: #eeeeee; font-style: italic; }"
           #:got dark
           #:name "the dark rule is the other set, and the theme picks it")
         (assert-true (not (string=? light dark))
@@ -141,7 +141,7 @@
     (test "every attribute of the vocabulary is a declaration"
       (let ((registry (make-face-registry)))
         (defface registry 'everything "Every attribute."
-                 #:class "navigisto-everything"
+                 #:class "anansi-everything"
                  #:light '((:foreground . "#010203")
                            (:background . "#040506")
                            (:weight . bold)
@@ -154,17 +154,17 @@
         (assert-equal
           #:expect
           (string-append
-           ".navigisto-everything { color: #010203; background-color: #040506; "
+           ".anansi-everything { color: #010203; background-color: #040506; "
            "font-weight: bold; font-style: italic; "
            "text-decoration-line: underline; padding: 2px 8px; "
            "border: 1px solid #070809; border-radius: 4px; }")
           #:got (faces-css registry 'light)
           #:name "each attribute becomes the CSS property a person would write")
         (defface registry 'plain "No underline."
-                 #:class "navigisto-plain"
+                 #:class "anansi-plain"
                  #:light '((:underline . #f)) #:dark '())
         (assert-false (string-contains (faces-css registry 'light)
-                                       ".navigisto-plain")
+                                       ".anansi-plain")
           #:name "a face whose only attribute is #f has no rule at all")
         (assert-equal #:expect 1
           #:got (length (string-split (faces-css registry 'light) #\newline))
@@ -194,7 +194,7 @@
         (assert-matches #:pattern (make-regexp "Dark: :foreground \"#eeeeee\" :slant italic")
           #:got text
           #:name "and so are the dark ones")
-        (assert-matches #:pattern (make-regexp "Class: navigisto-sample")
+        (assert-matches #:pattern (make-regexp "Class: anansi-sample")
           #:got text
           #:name "the class is named, so a person knows what it draws")))
 
@@ -220,14 +220,14 @@
          (lambda (class)
            (assert-true (not (null? (member class classes)))
              #:name (format #f "the default faces define ~a" class)))
-         '("navigisto-window" "navigisto-mode-line" "navigisto-mode"
-           "navigisto-url" "navigisto-title" "navigisto-load"
-           "navigisto-echo" "navigisto-message" "navigisto-error"
-           "navigisto-tab-strip" "navigisto-tab" "navigisto-tab-active"
-           "navigisto-tab-pinned" "navigisto-tab-unloaded"
-           "navigisto-tab-crashed" "navigisto-prompt-row"
-           "navigisto-prompt-title" "navigisto-prompt-input"
-           "navigisto-prompt-selected" "navigisto-prompt-preview"))
+         '("anansi-window" "anansi-mode-line" "anansi-mode"
+           "anansi-url" "anansi-title" "anansi-load"
+           "anansi-echo" "anansi-message" "anansi-error"
+           "anansi-tab-strip" "anansi-tab" "anansi-tab-active"
+           "anansi-tab-pinned" "anansi-tab-unloaded"
+           "anansi-tab-crashed" "anansi-prompt-row"
+           "anansi-prompt-title" "anansi-prompt-input"
+           "anansi-prompt-selected" "anansi-prompt-preview"))
         (assert-equal #:expect (length classes)
           #:got (length (delete-duplicates classes))
           #:name "no two faces claim the same class, so no rule is overwritten")
@@ -242,7 +242,7 @@
                             faces)
           #:name "and every one has both themes, so neither is a fallback")
         (assert-true (not (not (string-contains (faces-css registry 'light)
-                                                ".navigisto-url")))
+                                                ".anansi-url")))
           #:name "the light stylesheet is not empty")
         (assert-true (not (string=? (faces-css registry 'light)
                                     (faces-css registry 'dark)))

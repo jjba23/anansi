@@ -1,4 +1,4 @@
-// navigisto-platform-linux -- the shape of the `--doctor` report.
+// anansi-platform-linux -- the shape of the `--doctor` report.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -21,7 +21,7 @@
 
 use std::path::PathBuf;
 
-use navigisto_platform_linux::{
+use anansi_platform_linux::{
     Clipboard, DirKind, Doctor, LinuxClipboard, Notifications, PathError, Paths, Platform, Service,
     TIER, paths,
 };
@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 /// it measures.
 fn scratch(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "navigisto-platform-linux-report-{}-{name}",
+        "anansi-platform-linux-report-{}-{name}",
         std::process::id()
     ))
 }
@@ -130,8 +130,8 @@ fn the_report_serialises_with_the_tier_the_paths_and_every_reason() {
         .expect("the versions section is a list");
     assert!(
         versions.iter().any(|entry| {
-            entry["name"] == json!(navigisto_platform_linux::NAME)
-                && entry["version"] == json!(navigisto_platform_linux::version())
+            entry["name"] == json!(anansi_platform_linux::NAME)
+                && entry["version"] == json!(anansi_platform_linux::version())
         }),
         "the report must carry this crate's own version, got {versions:?}"
     );
@@ -166,8 +166,8 @@ fn the_reasons_in_the_report_are_the_ones_the_services_return() {
     let notifications = doctor
         .service(Service::Notifications)
         .expect("notifications are in the inventory");
-    let refusal = navigisto_platform_linux::LinuxNotifications::new()
-        .notify("navigisto", "a download finished")
+    let refusal = anansi_platform_linux::LinuxNotifications::new()
+        .notify("anansi", "a download finished")
         .expect_err("this build has no notification client");
     assert!(!notifications.available);
     assert_eq!(notifications.reason, Some(refusal.reason));
@@ -255,7 +255,7 @@ fn the_human_report_names_the_tier_the_directories_and_the_services() {
         );
     }
     assert!(
-        human.contains(navigisto_platform_linux::version()),
+        human.contains(anansi_platform_linux::version()),
         "the human form must print the version: {human}"
     );
     // The human half of the report is the half a user pastes into a bug report, so

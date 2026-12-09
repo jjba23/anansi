@@ -1,4 +1,4 @@
-// navigisto-platform-linux -- the services, and the degradation they assert.
+// anansi-platform-linux -- the services, and the degradation they assert.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -18,7 +18,7 @@
 //! parallel with each other.  The path rules, which are about a process's
 //! environment, live in `tests/paths.rs` with a `main` of their own.
 
-use navigisto_platform_linux::{
+use anansi_platform_linux::{
     Clipboard, LinuxClipboard, LinuxNotifications, Notifications, Service, ServiceError,
 };
 
@@ -63,7 +63,7 @@ fn the_clipboard_refuses_with_the_reason_its_service_declares() {
 #[test]
 fn notifications_refuse_with_the_reason_their_service_declares() {
     let refusal = LinuxNotifications::new()
-        .notify("navigisto", "a download finished")
+        .notify("anansi", "a download finished")
         .expect_err("this build has no notification client, so notifying must fail");
     assert_eq!(refusal, Service::Notifications.refusal());
     assert!(

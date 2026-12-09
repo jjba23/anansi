@@ -1,4 +1,4 @@
-# navigisto -- a keyboard-driven browser whose policy is Guile Scheme and whose
+# anansi -- a keyboard-driven browser whose policy is Guile Scheme and whose
 # rendering is a real engine
 #
 # SPDX-License-Identifier: MIT
@@ -13,7 +13,7 @@
 #
 # They are separate jobs because they need different machines: the gate must
 # run anywhere, while the conformance job needs the pinned CEF distribution
-# (NAVIGISTO_CEF, or the standard cache ADR-041 names) and a display.  A
+# (ANANSI_CEF, or the standard cache ADR-041 names) and a display.  A
 # conformance run that cannot find a distribution fails with the named reason
 # rather than passing quietly, so this job cannot go green without the engine.
 
@@ -41,12 +41,12 @@ jobs:
     with:
       # Named rather than read off the run: the daemon keeps one clone per
       # project, and a project it could not name is a clone it did not have.
-      project: navigisto
+      project: anansi
       branch-name: trunk
       # The bridge hands the daemon no GitHub token, so a private repository
       # names the SSH remote its daemon can read; the default HTTPS clone has
       # no credentials to offer.
-      clone-url: git@github.com:jjba23/navigisto.git
+      clone-url: git@github.com:jjba23/anansi.git
       tasks: maak-ci
       poll-limit: "450"
     secrets: inherit
@@ -56,11 +56,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
     with:
-      project: navigisto
+      project: anansi
       branch-name: trunk
       # The bridge hands the daemon no GitHub token, so the private repository
       # names the SSH remote its daemon can read.
-      clone-url: git@github.com:jjba23/navigisto.git
+      clone-url: git@github.com:jjba23/anansi.git
       # The daemon this runs on must name a CEF distribution, or keep the pinned
       # one in the standard cache, and must have a display or `xvfb-run';
       # otherwise the task fails with the named sentence, so this job cannot pass

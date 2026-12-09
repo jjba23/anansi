@@ -1,4 +1,4 @@
-;; navigisto -- the core's public surface, spec for `(navigisto api)'
+;; anansi -- the core's public surface, spec for `(anansi api)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -38,7 +38,7 @@
 
 (define-module (veritas unit api)
   #:use-module (veritas veritas)
-  #:use-module (navigisto api)
+  #:use-module (anansi api)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 rdelim)
   #:use-module (srfi srfi-1)
@@ -91,7 +91,7 @@ the set, not the walk."
 (define %expected-exports
   '(
     ;; M0-01: the version of the checkout.
-    navigisto-version
+    anansi-version
     ;; M0-07: what is being shown; M1-01 moved the engine view out of the buffer
     ;; and onto the window, because one buffer may be shown in several panes.
     make-buffer buffer? buffer-id buffer-url buffer-title buffer-load-state
@@ -182,20 +182,20 @@ the set, not the walk."
     session-hooks))
 
 (define (core-module)
-  "Return the module @code{(navigisto api)}, or @code{#f} when it does not load."
+  "Return the module @code{(anansi api)}, or @code{#f} when it does not load."
   (catch #t
-         (lambda () (resolve-module '(navigisto api)))
+         (lambda () (resolve-module '(anansi api)))
          (lambda (key . arguments) #f)))
 
 (define (published-names)
-  "Return the names @code{(navigisto api)} exports, or @code{#f} when it does not load."
+  "Return the names @code{(anansi api)} exports, or @code{#f} when it does not load."
   (let ((module (core-module)))
     (and module
       (module-public-interface module)
       (sorted-names module))))
 
 (define (published-version)
-  "Return what @code{(navigisto api)} publishes as @code{navigisto-version}.
+  "Return what @code{(anansi api)} publishes as @code{anansi-version}.
 
 The binding is taken at run time instead of from this file's import.  The core
 is a declarative module, so the compiler may inline the imported procedure and
@@ -205,8 +205,8 @@ answer is a wrong answer, so the value is looked up afresh."
   (let* ((module (core-module))
          (names (and module (published-names))))
     (and names
-      (memq 'navigisto-version names)
-      (module-ref module 'navigisto-version))))
+      (memq 'anansi-version names)
+      (module-ref module 'anansi-version))))
 
 (define (reported-version)
   "Return the version the published procedure answers, or @code{#f} if it cannot."
@@ -276,12 +276,12 @@ no such key."
       (let ((module (core-module))
             (names (published-names)))
         (assert-true (and module #t)
-          #:name "(navigisto api) resolves to a module")
-        (assert-true (and names (memq 'navigisto-version names) #t)
-          #:name "navigisto-version is exported")
+          #:name "(anansi api) resolves to a module")
+        (assert-true (and names (memq 'anansi-version names) #t)
+          #:name "anansi-version is exported")
         (assert-equal #:expect #t
-          #:got (procedure? navigisto-version)
-          #:name "navigisto-version is a procedure, not a string")))
+          #:got (procedure? anansi-version)
+          #:name "anansi-version is a procedure, not a string")))
     (test "the version has the shape of a release"
       (assert-matches #:pattern %release-regexp
         #:got (reported-version)

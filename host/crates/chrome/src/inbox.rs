@@ -1,4 +1,4 @@
-// navigisto-chrome -- the window's one pending state and one ending.
+// anansi-chrome -- the window's one pending state and one ending.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -46,10 +46,17 @@ use std::sync::{Mutex, PoisonError};
 use crate::window::WindowState;
 
 /// One thing the window program can be told, besides a state to draw.
+///
+/// The state is boxed because it is most of this enum: a window state carries the
+/// whole chrome the bar draws, and the two endings are a unit variant and a
+/// sentence.  The slot below stores the box, so a state that is offered and taken
+/// is allocated once and not copied -- the cost of one allocation per frame on a
+/// thread that has just parsed a JSON line, against an enum whose size would
+/// otherwise be the size of a window.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Message {
     /// A state to draw.
-    State(WindowState),
+    State(Box<WindowState>),
     /// The host is gone: the pipe ended.
     HostGone,
     /// A line that is not a state; the reason is the parse error.
@@ -59,7 +66,7 @@ pub(crate) enum Message {
 /// What is waiting for the window: at most one state and at most one ending.
 #[derive(Debug, Default)]
 struct Pending {
-    state: Option<WindowState>,
+    state: Option<Box<WindowState>>,
     end: Option<Message>,
 }
 
@@ -127,7 +134,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use navigisto_view::{FrameSerial, LoadState, Rect, Size, ViewId};
+    use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{Inbox, Message};
     use crate::page::PageFrame;
@@ -161,8 +168,8 @@ mod tests {
     #[test]
     fn a_newer_state_replaces_the_one_nobody_took() {
         let inbox = Inbox::new();
-        inbox.offer(Message::State(state(1)));
-        inbox.offer(Message::State(state(2)));
+        inbox.offer(Message::State(Box::new(state(1))));
+        inbox.offer(Message::State(Box::new(state(2))));
         assert_eq!(serial(inbox.take()), 2);
         assert!(inbox.take().is_none(), "the older state was not kept");
     }
@@ -171,7 +178,7 @@ mod tests {
     fn a_wedged_window_keeps_only_the_newest_state() {
         let inbox = Inbox::new();
         for serial in 1..=1_000 {
-            inbox.offer(Message::State(state(serial)));
+            inbox.offer(Message::State(Box::new(state(serial))));
         }
         assert_eq!(serial(inbox.take()), 1_000);
         assert!(
@@ -187,7 +194,7 @@ mod tests {
             let inbox = Arc::clone(&inbox);
             thread::spawn(move || {
                 for serial in 1..=1_000 {
-                    inbox.offer(Message::State(state(serial)));
+                    inbox.offer(Message::State(Box::new(state(serial))));
                 }
             })
         };
@@ -200,7 +207,7 @@ mod tests {
     #[test]
     fn the_end_follows_the_last_state() {
         let inbox = Inbox::new();
-        inbox.offer(Message::State(state(7)));
+        inbox.offer(Message::State(Box::new(state(7))));
         inbox.offer(Message::HostGone);
         assert_eq!(serial(inbox.take()), 7);
         assert_eq!(inbox.take(), Some(Message::HostGone));
@@ -210,7 +217,7 @@ mod tests {
     #[test]
     fn an_invalid_line_follows_the_last_state() {
         let inbox = Inbox::new();
-        inbox.offer(Message::State(state(7)));
+        inbox.offer(Message::State(Box::new(state(7))));
         inbox.offer(Message::Invalid("not a state".to_owned()));
         assert_eq!(serial(inbox.take()), 7);
         assert_eq!(
@@ -223,7 +230,7 @@ mod tests {
     fn a_state_after_the_end_is_dropped() {
         let inbox = Inbox::new();
         inbox.offer(Message::HostGone);
-        inbox.offer(Message::State(state(9)));
+        inbox.offer(Message::State(Box::new(state(9))));
         assert_eq!(inbox.take(), Some(Message::HostGone));
         assert!(inbox.take().is_none());
     }

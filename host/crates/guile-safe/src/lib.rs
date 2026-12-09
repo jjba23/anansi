@@ -1,13 +1,13 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! navigisto's one audited boundary to libguile (README.org, Section 16).
+//! anansi's one audited boundary to libguile (README.org, Section 16).
 //!
 //! # Why this crate exists
 //!
-//! navigisto's browser logic is Guile Scheme, and it runs in its own process,
+//! anansi's browser logic is Guile Scheme, and it runs in its own process,
 //! not in the host (README.org, Section 3.2).  So this crate is *not* the path a
 //! command takes: commands go over the socket that `protocol/` describes.  What
 //! lives here is the other direction -- configuration tooling that has to read a
@@ -42,7 +42,7 @@
 //!
 //! # The safety story, in one paragraph
 //!
-//! `unsafe` is allowed in this crate and nowhere else in navigisto's Guile
+//! `unsafe` is allowed in this crate and nowhere else in anansi's Guile
 //! direction.  It is confined to `src/sys.rs` -- the C signatures, the buffer the
 //! C library frees, and the two `extern "C"` trampolines Guile calls back into --
 //! plus the single `unsafe { sys::init() }` call in `runtime.rs`, which is where
@@ -79,9 +79,9 @@
 //! asserted in `tests/abi.rs`, which has its own `main` and one thread.
 //!
 //! ```no_run
-//! use navigisto_guile_safe::{Value, init};
+//! use anansi_guile_safe::{Value, init};
 //!
-//! # fn main() -> Result<(), navigisto_guile_safe::Error> {
+//! # fn main() -> Result<(), anansi_guile_safe::Error> {
 //! let guile = init()?;                       // once, on this thread
 //! let answer = guile.eval("(* 6 7)")?;       // a caught call, converted
 //! assert_eq!(answer, Value::Integer(42));
@@ -115,4 +115,4 @@ pub use value::Value;
 /// able to say which.  The value is written by `build.rs`, which is also where
 /// the lookup lives, so this constant cannot disagree with the library that was
 /// linked.
-pub const GUILE_VERSION: &str = env!("NAVIGISTO_GUILE_VERSION");
+pub const GUILE_VERSION: &str = env!("ANANSI_GUILE_VERSION");

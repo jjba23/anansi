@@ -53,8 +53,8 @@ intact.
 
 ## Decision
 
-**Option 3.** The window is `navigisto-window`, a binary in `navigisto-chrome` that
-the host starts beside itself when `NAVIGISTO_WINDOW=1`. The whole interface is a
+**Option 3.** The window is `anansi-window`, a binary in `anansi-chrome` that
+the host starts beside itself when `ANANSI_WINDOW=1`. The whole interface is a
 pipe:
 
 - the host writes one `WindowState` per line — the chrome's `ChromeState` and the
@@ -73,7 +73,7 @@ pipe:
 The state crosses as itself. It is the same `ChromeState` the native bar draws and
 the same `WindowState` the host composes, not a second message type, so the window
 cannot draw a mode line from one moment beside panes from another. `serde` and
-`serde_json` are now dependencies of `navigisto-chrome` for that one wire.
+`serde_json` are now dependencies of `anansi-chrome` for that one wire.
 
 What the window shows is the frame: the rectangle `view.show` stated for each view
 and the focus `view.focus` stated, with the chrome bar under it. Engine frames carry

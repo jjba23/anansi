@@ -62,8 +62,7 @@ fn fixture_lines(path: &Path) -> Vec<(usize, String)> {
 
 /// The schema, compiled once per test that needs it.
 fn validator() -> jsonschema::Validator {
-    jsonschema::validator_for(&navigisto_ipc::schema())
-        .expect("the embedded schema does not compile")
+    jsonschema::validator_for(&anansi_ipc::schema()).expect("the embedded schema does not compile")
 }
 
 #[test]
@@ -164,7 +163,7 @@ fn unknown_fields_are_ignored() {
     // The corpus proves that a peer sending a field this schema does not name is
     // still loadable.  The proof only holds while the schema does not name it.
     assert!(
-        !navigisto_ipc::SCHEMA_JSON.contains(UNKNOWN_FIELD),
+        !anansi_ipc::SCHEMA_JSON.contains(UNKNOWN_FIELD),
         "the schema now names {UNKNOWN_FIELD}, so the corpus no longer proves that an unknown field is ignored"
     );
 
@@ -313,7 +312,7 @@ fn every_invalid_line_is_rejected_for_its_documented_reason() {
     );
 
     for ((line_number, line), (what, reason)) in lines.iter().zip(expected) {
-        let error = match navigisto_ipc::decode_line(line) {
+        let error = match anansi_ipc::decode_line(line) {
             Ok(message) => panic!(
                 "{}:{line_number}: {what} was accepted as a {}: {line}",
                 file.display(),
@@ -324,13 +323,13 @@ fn every_invalid_line_is_rejected_for_its_documented_reason() {
         let sentence = error.to_string();
         match reason {
             Reason::NotJson => assert!(
-                matches!(error, navigisto_ipc::DecodeError::NotJson { .. }),
+                matches!(error, anansi_ipc::DecodeError::NotJson { .. }),
                 "{}:{line_number}: {what} should be rejected as not JSON, got {sentence}",
                 file.display()
             ),
             Reason::Malformed(needle) => {
                 assert!(
-                    matches!(error, navigisto_ipc::DecodeError::Malformed { .. }),
+                    matches!(error, anansi_ipc::DecodeError::Malformed { .. }),
                     "{}:{line_number}: {what} should be rejected as malformed, got {sentence}",
                     file.display()
                 );
@@ -343,7 +342,7 @@ fn every_invalid_line_is_rejected_for_its_documented_reason() {
             Reason::UnknownMethod(name) => {
                 assert_eq!(
                     error,
-                    navigisto_ipc::DecodeError::UnknownMethod {
+                    anansi_ipc::DecodeError::UnknownMethod {
                         name: name.to_owned()
                     },
                     "{}:{line_number}: {what} should be refused by name",

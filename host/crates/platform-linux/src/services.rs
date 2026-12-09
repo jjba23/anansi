@@ -1,4 +1,4 @@
-// navigisto-platform-linux -- the Linux implementation of the platform services.
+// anansi-platform-linux -- the Linux implementation of the platform services.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -69,7 +69,7 @@ pub enum Service {
     Clipboard,
     /// Desktop notifications: telling the user something happened.
     Notifications,
-    /// Handling `navigisto:` URLs from other programs.
+    /// Handling `anansi:` URLs from other programs.
     UrlScheme,
     /// Refusing to start a second copy of the browser.
     SingleInstance,
@@ -364,15 +364,15 @@ const NOTIFICATIONS_REASON: &str = concat!(
 
 /// Why the URL scheme is not registered.
 const URL_SCHEME_REASON: &str = concat!(
-    "the navigisto: URL scheme is not claimed: claiming one means shipping a .desktop ",
-    "entry with MimeType=x-scheme-handler/navigisto and telling the desktop about ",
+    "the anansi: URL scheme is not claimed: claiming one means shipping a .desktop ",
+    "entry with MimeType=x-scheme-handler/anansi and telling the desktop about ",
     "it, and this build has neither the entry nor the chrome the entry would start; ",
     "both belong to the URL-scheme task"
 );
 
 /// Why a second copy of the browser is not refused.
 const SINGLE_INSTANCE_REASON: &str = concat!(
-    "there is no single-instance lock, so a second navigisto starts a second ",
+    "there is no single-instance lock, so a second anansi starts a second ",
     "browser: the lock is a socket or a lock file taken before any window exists, ",
     "and it arrives with the single-instance task; a lock invented here would be ",
     "one that a crash leaves behind for the next run to trip over"

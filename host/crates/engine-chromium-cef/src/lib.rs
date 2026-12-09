@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- Chromium through CEF, behind the engine contract.
+// anansi-engine-chromium-cef -- Chromium through CEF, behind the engine contract.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -6,7 +6,7 @@
 //! The required engine (README.org, Section 1.1; task M0-06).
 //!
 //! This crate is the engine half of a view for Chromium: it implements
-//! [`navigisto_view::Engine`] by driving CEF and nothing else.  No browser policy,
+//! [`anansi_view::Engine`] by driving CEF and nothing else.  No browser policy,
 //! no keymap, no mode and no Lisp (invariants 2, 3, 4): a keystroke handed to
 //! [`ChromiumEngine::key`] goes to the page, and what comes back are the three
 //! `view.*` events of `protocol/schema.json`.
@@ -32,25 +32,25 @@
 //!
 //! *The profile is not CEF's default.*  A windowless browser writes a profile, and
 //! `$HOME/.config/cef_user_data` is neither this browser's data directory nor its
-//! to fill: the cache path comes from `NAVIGISTO_CACHE_DIR` (the host's data
+//! to fill: the cache path comes from `ANANSI_CACHE_DIR` (the host's data
 //! directory), and a run without one writes under the system temporary directory.
 
 #![deny(missing_docs)]
 
 /// Why this build cannot drive Chromium, in the words a user reads.
 pub const UNAVAILABLE_REASON: &str = "the Chromium adapter is not compiled into this build: CEF is a pinned runtime and the \
-     adapter needs `--features cef-runtime` plus NAVIGISTO_CEF naming the cache root the \
+     adapter needs `--features cef-runtime` plus ANANSI_CEF naming the cache root the \
      bindings find their distribution in (ADR-041)";
 
 /// The page the probe loads: a `data:` URL, so no network is needed.
 pub const EXAMPLE_URL: &str =
-    "data:text/html,<title>navigisto</title><h1 id=heading>navigisto</h1><input id=field>";
+    "data:text/html,<title>anansi</title><h1 id=heading>anansi</h1><input id=field>";
 
 /// What the probe evaluates.
 pub const EXAMPLE_SCRIPT: &str = "document.getElementById('heading').textContent";
 
 /// What [`EXAMPLE_SCRIPT`] answers on [`EXAMPLE_URL`].
-pub const EXAMPLE_ANSWER: &str = "navigisto";
+pub const EXAMPLE_ANSWER: &str = "anansi";
 
 /// The text the probe searches for, and the number of matches that page has.
 ///
@@ -58,7 +58,7 @@ pub const EXAMPLE_ANSWER: &str = "navigisto";
 /// count is still one: an engine's find searches the *rendered* text, and a document's
 /// title is not rendered, which is why a find's count is the engine's answer and not a
 /// count of characters in a string (M2-04).
-pub const EXAMPLE_FIND_QUERY: &str = "navigisto";
+pub const EXAMPLE_FIND_QUERY: &str = "anansi";
 
 /// How many matches [`EXAMPLE_FIND_QUERY`] has in [`EXAMPLE_URL`].
 pub const EXAMPLE_FIND_MATCHES: u32 = 1;

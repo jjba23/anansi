@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -6,7 +6,7 @@
 //! The complete audited libguile boundary.
 //!
 //! Every `unsafe` block in this crate -- and therefore every `unsafe` block in
-//! navigisto's Guile direction -- is in this file, with one exception: the
+//! anansi's Guile direction -- is in this file, with one exception: the
 //! `unsafe { sys::init() }` call in `runtime.rs`, which is the call whose
 //! precondition (once, on the owning thread) the `AtomicBool` right above it
 //! establishes.  That is the whole point of the crate: the other nine copies of
@@ -55,7 +55,7 @@
 //! are one call's frame, alive from the `scm_internal_catch` that installs them
 //! until it returns, holding values borrowed from a [`Root`](crate::Root) (or from
 //! a live stack local of the caller) for exactly that long.  The rule that
-//! nothing in navigisto stores a Guile value in a Rust struct (README.org,
+//! nothing in anansi stores a Guile value in a Rust struct (README.org,
 //! Section 16, rule 2) is about values that outlive the call that produced them,
 //! and the guard in `runtime.rs` is the only type that does that.
 

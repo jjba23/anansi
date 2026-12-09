@@ -1,4 +1,4 @@
-// navigisto-input -- the routing table of README.org, Section 5.4.
+// anansi-input -- the routing table of README.org, Section 5.4.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

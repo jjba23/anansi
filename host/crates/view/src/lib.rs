@@ -1,4 +1,4 @@
-// navigisto-view -- the display contract every engine view implements.
+// anansi-view -- the display contract every engine view implements.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -6,7 +6,7 @@
 //! The display contract: what a view backend is, and what it may be asked to do
 //! (README.org, Section 3.3; task M0-05).
 //!
-//! navigisto puts a real engine's page inside one host window (README.org, Section 1).
+//! anansi puts a real engine's page inside one host window (README.org, Section 1).
 //! There are two ways to do that -- the engine owns a child view in the window's widget
 //! stack (`native`), or the engine renders into a GPU texture the host composites
 //! (`texture`) -- and a third for machines with no display (`frame`).  The host must not
@@ -58,7 +58,7 @@
 //! # Example
 //!
 //! ```
-//! use navigisto_view::{BackendCapabilities, Capability, Damage, Support};
+//! use anansi_view::{BackendCapabilities, Capability, Damage, Support};
 //!
 //! // A backend answers every capability; a caller can see what is absent, by name.
 //! let capabilities = BackendCapabilities::declare(|capability| match capability {

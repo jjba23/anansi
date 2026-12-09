@@ -1,4 +1,4 @@
-// navigisto-input -- the compiled keymap snapshot, decoded and checked.
+// anansi-input -- the compiled keymap snapshot, decoded and checked.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

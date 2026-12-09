@@ -1,4 +1,4 @@
-// navigisto-view -- the contract's names are the protocol's names.
+// anansi-view -- the contract's names are the protocol's names.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -10,14 +10,14 @@
 //! message: a name that drifted by one character would be an unknown event name to the
 //! core, which the protocol answers with an error rather than skipping.  The schema is the
 //! truth and this crate is a mirror of four of its entries, so the mirror is checked --
-//! through `navigisto_ipc`, which embeds the schema and already mirrors its method and
+//! through `anansi_ipc`, which embeds the schema and already mirrors its method and
 //! event tables, so there is still one schema and two checks rather than two schemas.
 //!
 //! The dependency is a dev-dependency on purpose: a view backend must not carry the IPC
 //! crate's runtime to know what it calls an event, and these names are strings on the wire
 //! either way.
 
-use navigisto_view::{EVENT_NAMES, LoadState, TabDisposition, ViewEvent, ViewId};
+use anansi_view::{EVENT_NAMES, LoadState, TabDisposition, ViewEvent, ViewId};
 
 /// Every event this crate can produce, one of each, which is what makes the loop below a
 /// check of every name rather than of the ones a test remembered.
@@ -52,7 +52,7 @@ fn events() -> Vec<ViewEvent> {
 
 /// The strings in one of the schema's `enum` lists.
 fn schema_enum(pointer: &str) -> Vec<String> {
-    let schema = navigisto_ipc::schema();
+    let schema = anansi_ipc::schema();
     let mut value = &schema;
     for step in pointer.split('.') {
         value = &value[step];
@@ -72,8 +72,8 @@ fn the_event_name_constants_are_the_protocols_host_to_core_events() {
     // than an engine report.  This crate produces the `view.*` reports, so its
     // mirror is the `view.*` half of the host-to-core table, not all of it.
     let host_to_core: Vec<&str> =
-        navigisto_ipc::EventName::in_direction(navigisto_ipc::EventDirection::HostToCore)
-            .map(navigisto_ipc::EventName::as_str)
+        anansi_ipc::EventName::in_direction(anansi_ipc::EventDirection::HostToCore)
+            .map(anansi_ipc::EventName::as_str)
             .filter(|name| name.starts_with("view."))
             .collect();
     assert_eq!(

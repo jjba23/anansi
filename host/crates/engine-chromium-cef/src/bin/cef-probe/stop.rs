@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- the CEF stop proof (M1-04).
+// anansi-engine-chromium-cef -- the CEF stop proof (M1-04).
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -15,8 +15,8 @@ use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use navigisto_engine_chromium_cef::ChromiumEngine;
-use navigisto_view::{Engine, ViewEvent, ViewId};
+use anansi_engine_chromium_cef::ChromiumEngine;
+use anansi_view::{Engine, ViewEvent, ViewId};
 
 use super::{Report, drain_events, terminal_load, wait_for_load};
 
@@ -172,7 +172,7 @@ fn slow_page() -> Result<SlowPage, String> {
             }
             // A body larger than what is sent: CEF keeps the load open waiting.
             let _ = socket.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1048576\r\n\r\n<!doctype html><title>navigisto stop probe</title><p>",
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1048576\r\n\r\n<!doctype html><title>anansi stop probe</title><p>",
             );
             let _ = socket.flush();
             if requested.send(()).is_err() {

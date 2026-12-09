@@ -1,4 +1,4 @@
-;; navigisto -- tabs and the workspace, spec for `(navigisto tab)'
+;; anansi -- tabs and the workspace, spec for `(anansi tab)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -19,10 +19,10 @@
 
 (define-module (veritas unit tab)
   #:use-module (veritas veritas)
-  #:use-module (navigisto buffer)
-  #:use-module (navigisto window)
-  #:use-module (navigisto frame)
-  #:use-module (navigisto tab)
+  #:use-module (anansi buffer)
+  #:use-module (anansi window)
+  #:use-module (anansi frame)
+  #:use-module (anansi tab)
   #:use-module (ice-9 regex)
   #:use-module (srfi srfi-1)
   #:export (spec))

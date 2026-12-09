@@ -1,4 +1,4 @@
-# navigisto -- a keyboard-driven browser that lets a real engine render and
+# anansi -- a keyboard-driven browser that lets a real engine render and
 # keeps Lisp in charge.
 #
 # SPDX-License-Identifier: MIT
@@ -23,12 +23,12 @@ members = ["host/crates/*"]
 # experimenting, so its tags were reset and this is an experimental snapshot of the
 # walking skeleton -- not the 0.6.0 the release line below once planned for the end
 # of M0.  `maak release' (M8-05) is what will move it.
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
 authors = ["Josep Bigorra <jjbigorra@gmail.com>"]
-repository = "https://github.com/jjba23/navigisto"
+repository = "https://github.com/jjba23/anansi"
 description = "A keyboard-driven browser whose policy is Guile Scheme and whose rendering is a real engine"
 
 # A dependency is named here once, at the version every crate agrees on.  A

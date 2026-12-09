@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The drift gate: `protocol/schema.json` and the constants in `navigisto_ipc`
+//! The drift gate: `protocol/schema.json` and the constants in `anansi_ipc`
 //! must say exactly the same thing.
 //!
 //! The schema is what both processes are built against and what the fixtures are
@@ -84,7 +84,7 @@ fn closed_objects(value: &Value, path: &str, found: &mut Vec<String>) {
 
 #[test]
 fn the_embedded_schema_is_a_2020_12_json_schema() {
-    let schema = navigisto_ipc::schema();
+    let schema = anansi_ipc::schema();
 
     assert_eq!(
         schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
@@ -118,7 +118,7 @@ fn the_embedded_schema_is_a_2020_12_json_schema() {
 
 #[test]
 fn no_object_rejects_unknown_fields() {
-    let schema = navigisto_ipc::schema();
+    let schema = anansi_ipc::schema();
     let mut found = Vec::new();
     closed_objects(&schema, "#", &mut found);
     assert!(
@@ -133,38 +133,37 @@ fn the_schema_compiles_into_a_validator() {
     // failed to resolve and the validator were built with the reference missing,
     // so the schema is compiled once here, on its own, where a broken reference
     // is the only thing that can fail.
-    jsonschema::validator_for(&navigisto_ipc::schema())
-        .expect("the embedded schema does not compile");
+    jsonschema::validator_for(&anansi_ipc::schema()).expect("the embedded schema does not compile");
 }
 
 #[test]
 fn the_protocol_version_agrees() {
-    let schema = navigisto_ipc::schema();
+    let schema = anansi_ipc::schema();
     let declared = schema["$defs"]["protocolVersion"]["const"]
         .as_u64()
         .expect("$defs.protocolVersion.const must be the declared version as an integer");
 
     assert_eq!(
         declared,
-        u64::from(navigisto_ipc::PROTOCOL_VERSION),
-        "protocol/schema.json and navigisto_ipc::PROTOCOL_VERSION disagree"
+        u64::from(anansi_ipc::PROTOCOL_VERSION),
+        "protocol/schema.json and anansi_ipc::PROTOCOL_VERSION disagree"
     );
 }
 
 #[test]
 fn the_method_names_agree() {
-    let schema = navigisto_ipc::schema();
-    let expected = sorted(navigisto_ipc::METHODS);
+    let schema = anansi_ipc::schema();
+    let expected = sorted(anansi_ipc::METHODS);
 
     assert_eq!(
         table_names(&schema["$defs"]["methods"]),
         expected,
-        "the keys of $defs.methods are not navigisto_ipc::METHODS"
+        "the keys of $defs.methods are not anansi_ipc::METHODS"
     );
     assert_eq!(
         enum_names(&schema["$defs"]["methodName"]),
         expected,
-        "the enum of $defs.methodName is not navigisto_ipc::METHODS"
+        "the enum of $defs.methodName is not anansi_ipc::METHODS"
     );
 
     // Every method in the table has a params schema and a result schema, so that
@@ -204,18 +203,18 @@ fn the_method_names_agree() {
 
 #[test]
 fn the_event_names_agree() {
-    let schema = navigisto_ipc::schema();
-    let expected = sorted(navigisto_ipc::EVENTS);
+    let schema = anansi_ipc::schema();
+    let expected = sorted(anansi_ipc::EVENTS);
 
     assert_eq!(
         table_names(&schema["$defs"]["events"]),
         expected,
-        "the keys of $defs.events are not navigisto_ipc::EVENTS"
+        "the keys of $defs.events are not anansi_ipc::EVENTS"
     );
     assert_eq!(
         enum_names(&schema["$defs"]["eventName"]),
         expected,
-        "the enum of $defs.eventName is not navigisto_ipc::EVENTS"
+        "the enum of $defs.eventName is not anansi_ipc::EVENTS"
     );
 
     for event in &expected {
@@ -228,7 +227,7 @@ fn the_event_names_agree() {
             entry["coalescible"].is_boolean(),
             "$defs.events.{event} does not say whether it is coalescible"
         );
-        let name = navigisto_ipc::EventName::from_name(event)
+        let name = anansi_ipc::EventName::from_name(event)
             .unwrap_or_else(|| panic!("{event} is in EVENTS but the codec does not know it"));
         assert_eq!(
             entry["direction"].as_str(),
@@ -275,22 +274,22 @@ fn the_event_names_agree() {
 
 #[test]
 fn the_error_kinds_agree() {
-    let schema = navigisto_ipc::schema();
+    let schema = anansi_ipc::schema();
     assert_eq!(
         enum_names(&schema["$defs"]["errorKind"]),
-        sorted(navigisto_ipc::ERROR_KINDS),
-        "the enum of $defs.errorKind is not navigisto_ipc::ERROR_KINDS"
+        sorted(anansi_ipc::ERROR_KINDS),
+        "the enum of $defs.errorKind is not anansi_ipc::ERROR_KINDS"
     );
 }
 
 #[test]
 fn the_helpers_answer_for_the_declared_names() {
-    for method in navigisto_ipc::METHODS {
-        assert!(navigisto_ipc::is_method(method), "{method} is not known");
+    for method in anansi_ipc::METHODS {
+        assert!(anansi_ipc::is_method(method), "{method} is not known");
     }
-    for event in navigisto_ipc::EVENTS {
-        assert!(navigisto_ipc::is_event(event), "{event} is not known");
+    for event in anansi_ipc::EVENTS {
+        assert!(anansi_ipc::is_event(event), "{event} is not known");
     }
-    assert!(!navigisto_ipc::is_method("view.show"));
-    assert!(!navigisto_ipc::is_event("view.zoom-changed"));
+    assert!(!anansi_ipc::is_method("view.show"));
+    assert!(!anansi_ipc::is_event("view.zoom-changed"));
 }

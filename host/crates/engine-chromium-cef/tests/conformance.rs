@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- the conformance suite, against real Chromium.
+// anansi-engine-chromium-cef -- the conformance suite, against real Chromium.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -6,12 +6,12 @@
 //! *"The core suite runs with no engine and the Chromium suite runs in CI"* -- the
 //! second half of M1-06's *done when*.
 //!
-//! [`navigisto_conformance::run`] drives a [`Driver`], and this file is Chromium's:
+//! [`anansi_conformance::run`] drives a [`Driver`], and this file is Chromium's:
 //! the same checks the scripted double passes, driven against a real browser.  It is
 //! a `harness = false` binary because CEF must own the thread that called
 //! [`bootstrap`] and libtest runs tests on threads it spawns.  It lives here, in the
 //! adapter's crate, and not in the suite's, so the suite stays engine-neutral:
-//! `navigisto-conformance` depends on the engine contract and on nothing else, and an
+//! `anansi-conformance` depends on the engine contract and on nothing else, and an
 //! adapter adds a driver rather than a case.
 //!
 //! # Waiting
@@ -26,7 +26,7 @@
 //!
 //! # Skip, not pass
 //!
-//! Run directly without `NAVIGISTO_CEF`, this binary prints the named reason and
+//! Run directly without `ANANSI_CEF`, this binary prints the named reason and
 //! exits successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
 //! does not: it fails with a sentence naming the missing distribution, because the task
 //! is what CI runs, and a green job that never started a browser would prove nothing.  The binary links `libcef`, though, so a machine without the
@@ -35,20 +35,19 @@
 
 use std::time::{Duration, Instant};
 
-use navigisto_conformance::{Driver, Scenario, run};
-use navigisto_engine_chromium_cef::{ChromiumEngine, bootstrap};
-use navigisto_view::{
+use anansi_conformance::{Driver, Scenario, run};
+use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
+use anansi_view::{
     Engine, EngineCapabilities, EngineError, FindRequest, Frame, ImeEvent, KeyEvent, LoadState,
     PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent, device_size,
 };
 
 /// The page the suite loads: a `data:` URL, so a run needs no network, no server and
 /// no fixture file, and one whose title, URL and script answer are all known.
-const URL: &str =
-    "data:text/html,<title>navigisto conformance</title><h1 id=answer>conformance</h1>";
+const URL: &str = "data:text/html,<title>anansi conformance</title><h1 id=answer>conformance</h1>";
 
 /// The title [`URL`] gives its page.
-const TITLE: &str = "navigisto conformance";
+const TITLE: &str = "anansi conformance";
 
 /// The script the suite evaluates in that page.
 const SCRIPT: &str = "document.getElementById('answer').textContent";
@@ -58,11 +57,11 @@ const ANSWER: &str = "conformance";
 
 /// A URL this engine cannot load: RFC 2606 reserves `.invalid`, so no resolver can
 /// make it work, and the failure is the engine's own rather than the network's.
-const UNLOADABLE: &str = "https://navigisto.invalid/conformance";
+const UNLOADABLE: &str = "https://anansi.invalid/conformance";
 
 /// A script that throws on any page: it reaches a missing element's property, so the
 /// refusal is the page's own sentence and not a timeout.
-const UNANSWERABLE: &str = "document.getElementById('navigisto-conformance-missing').textContent";
+const UNANSWERABLE: &str = "document.getElementById('anansi-conformance-missing').textContent";
 
 /// The text the suite searches the page for, and the number of matches it must report.
 ///
@@ -76,7 +75,7 @@ const FIND_QUERY: &str = "conformance";
 const FIND_MATCHES: u32 = 1;
 
 /// A page whose own load finishes while a subframe in it fails.
-const FRAMED: &str = "data:text/html,<title>navigisto framed</title><h1>page</h1><iframe src='https://navigisto.invalid/frame'></iframe>";
+const FRAMED: &str = "data:text/html,<title>anansi framed</title><h1>page</h1><iframe src='https://anansi.invalid/frame'></iframe>";
 
 /// How long the harness waits for a load a check asked for.
 const LOAD_DEADLINE: Duration = Duration::from_secs(30);
@@ -106,7 +105,7 @@ impl ChromiumDriver {
 
 impl Driver for ChromiumDriver {
     fn name(&self) -> &'static str {
-        navigisto_engine_chromium_cef::NAME
+        anansi_engine_chromium_cef::NAME
     }
 
     fn engine(&self) -> Box<dyn Engine> {
@@ -740,9 +739,9 @@ fn crash_and_restart(driver: &ChromiumDriver) -> Result<(), String> {
 }
 
 fn main() {
-    if std::env::var_os("NAVIGISTO_CEF").is_none() {
+    if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
-            "skipped: NAVIGISTO_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the Chromium conformance run is not on this machine's menu)"
+            "skipped: ANANSI_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the Chromium conformance run is not on this machine's menu)"
         );
         return;
     }
@@ -766,7 +765,7 @@ fn main() {
     let report = run(&driver);
     println!("{}", report.summary());
     let mut unexpected = Vec::new();
-    if report.engine() != navigisto_engine_chromium_cef::NAME {
+    if report.engine() != anansi_engine_chromium_cef::NAME {
         unexpected.push(format!(
             "the report names the {:?} engine and this run drove Chromium",
             report.engine()

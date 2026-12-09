@@ -1,9 +1,9 @@
-// navigisto-ipc -- the contract the core and the host both read.
+// anansi-ipc -- the contract the core and the host both read.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The IPC contract of navigisto (README.org, Section 5.3).
+//! The IPC contract of anansi (README.org, Section 5.3).
 //!
 //! The Guile core and the Rust host are two processes that speak one language:
 //! UTF-8 newline-delimited JSON, one message per line.  That language is
@@ -59,7 +59,7 @@
 //! - *Restart policy.*  Serving one connection and returning is the whole
 //!   policy-relevant fact here; the launcher decides what happens next
 //!   (README.org, Section 6.5).
-//! - *The Guile side.*  `core/navigisto/ipc.scm` is the core's own reader and
+//! - *The Guile side.*  `core/anansi/ipc.scm` is the core's own reader and
 //!   writer of this same contract, and it is that task's file, not this one's.
 
 #![deny(missing_docs)]
@@ -85,7 +85,7 @@ pub use transport::{
 ///
 /// A handler receives its `params` as a [`Value`] and answers with one, so every
 /// caller needs the type in scope.  Re-exporting it means a caller can write
-/// `navigisto_ipc::Value` instead of reaching for `serde_json` just to name a
+/// `anansi_ipc::Value` instead of reaching for `serde_json` just to name a
 /// parameter it already receives -- and it is the same type, so a caller that
 /// does depend on `serde_json` is unaffected.
 pub use serde_json::Value;

@@ -1,4 +1,4 @@
-// navigisto-view-texture -- the composited backend's capability profile.
+// anansi-view-texture -- the composited backend's capability profile.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -10,8 +10,8 @@
 //! file asserts what *this* backend says on its own.  It is the file that would fail first
 //! if someone made the composited path claim an accessibility tree it cannot export.
 
-use navigisto_view::{Capability, RecordingSurface, ViewBackend};
-use navigisto_view_texture::{TextureBackend, capabilities, capability};
+use anansi_view::{Capability, RecordingSurface, ViewBackend};
+use anansi_view_texture::{TextureBackend, capabilities, capability};
 
 /// What a composited view claims, as README.org, Section 3.3 documents it.
 const DOCUMENTED: [(Capability, &str); 8] = [

@@ -1,4 +1,4 @@
-// navigisto-view -- the display contract every engine view implements.
+// anansi-view -- the display contract every engine view implements.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

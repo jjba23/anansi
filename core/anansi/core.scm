@@ -1,0 +1,1099 @@
+;; anansi -- a keyboard-driven browser whose policy is Guile Scheme
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The program the launcher starts: the core's own process (README.org, Section
+;; 3.2).
+;;
+;; `anansi-core' is a Guile 3 process that the launcher starts beside the host
+;; and restarts when it dies.  It finds the socket the launcher bound, proves who
+;; it is with the handshake token, and then *is the browser*: with
+;; =ANANSI_OPEN_URL= set it opens that URL through the real command registry,
+;; and it applies every =view.*= event the engine reports to the buffer those
+;; commands act on.
+;;
+;; That is the smallest end-to-end path the project has: =maak demo= starts this
+;; process beside a host driving the scripted double, and the transcript is the
+;; real protocol -- handshake, =view.create=, =view.command= =navigate=,
+;; =view.load-changed=, =view.title-changed=, the mode line -- with no browser
+;; installed and no display.  Nothing in the file knows which engine answered,
+;; which is invariant 2 as a property of the code: the core sees a view handle,
+;; the engine's reports, and the compiled keymap it hands the host, exactly as it
+;; will when M0-06 puts Chromium behind the same messages.
+;;
+;; What this module is not.  The records and the commands are their own modules:
+;; `(anansi buffer)', `(anansi window)', `(anansi command)' and
+;; `(anansi session)' arrived with M0-07, and this file builds one session
+;; after the handshake and holds nothing else.  It also routes the command event a
+;; key produced through the same registry the open-url path uses; the event loop of
+;; Section 4.3 is M0-09 and later, so there is still no timer driving commands.  A
+;; keymap is pushed at startup, commands run, and an event's hooks are run after
+;; the core applies it; the visit tree is the session's (M1-08) -- a command that renders
+;; chrome rows (`C-x h') leaves them in the session's echo, and this file writes
+;; them to the transcript, the smallest chrome a headless core has.  The one thing
+;; this file does own is the shape of a *failure*: the
+;; process reports it in a single sentence and exits non-zero, which is what the
+;; launcher's restart policy and `*Messages*' are built on (Section 6.5).
+;;
+;; Invocation.  The launcher runs the core through the Guile that carries the
+;; core's dependencies, and takes the exit status from `main':
+;;
+;;   guile -L /path/to/core -c '(exit ((@ (anansi core) main)))'
+;;
+;; `main' returns an exit code rather than calling `exit' itself, so that a test
+;; can run it in this process and look at what it said and what it returned.  A
+;; zero is a clean end: the host closed the socket, or asked the core to quit.  A
+;; non-zero is one sentence on stderr naming what failed -- an unset variable, a
+;; socket nobody is listening on, a token the host refused, or a deadline that
+;; passed -- and no attempt to paper over it.
+;;
+;; Two variables are the whole of the environment contract, and they are read
+;; here rather than in `(anansi ipc)' so that the transport stays a library
+;; that takes its socket as an argument:
+;;
+;;   ANANSI_IPC_SOCKET  the absolute path of the socket the host bound
+;;   ANANSI_IPC_TOKEN   the lowercase hex handshake token the host minted
+;;
+;; Nothing here runs on a frame or an input path, and nothing here names an OS,
+;; an absolute home directory or a platform service: the file is the same on
+;; every tier (invariant 12, "Portability is structural").
+
+(define-module (anansi core)
+  #:declarative? #t
+  #:use-module (anansi ipc)
+  ;; Only the constructor, not the whole module: what this program needs from a
+  ;; session is to build one.  `#:select' is also how a module says it wants
+  ;; nothing to do with the names it does not use -- `quit-session' is one of
+  ;; them here, because the transport's `ipc-close' is what ends this
+  ;; conversation.
+  #:use-module (anansi config)
+  #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
+  #:use-module ((anansi session)
+                #:select (make-session call-interactively session-dispatch session-buffer
+                                       session-buffer-for-view
+                                       session-view-tab-unloaded?
+                                       apply-buffer-zoom!
+                                       note-view-load! note-title! note-url!
+                                       note-new-tab-request! note-find-report!
+                                       show-start-page
+                                       show-error-page show-crash-page
+                                       session-echo session-publish-echo!
+                                       clear-session-echo!
+                                       ;; M3-05: the file the session reads its
+                                       ;; settings from, and the tick that decides
+                                       ;; a save has settled.  The loop watches and
+                                       ;; the session decides, as the idle policy
+                                       ;; does; both names are selected here so a
+                                       ;; missing one is a load error and not a
+                                       ;; `unbound-variable' the loop's catch hides.
+                                       session-config-file session-config-tick!
+                                       ;; M3-06: the stylesheet the window draws
+                                       ;; with.  `send-faces!' is the second write
+                                       ;; after the handshake, so the name is
+                                       ;; selected here for the same reason.
+                                       session-faces-message
+                                       session-prompt-input!
+                                       ;; The loop polls the prompt's asynchronous
+                                       ;; deliveries on its own clock (M2-01), so the
+                                       ;; tick and the open-prompt test that picks the
+                                       ;; interval are as necessary here as the input
+                                       ;; path is.  Both were missing from this list
+                                       ;; until M2-04: reaching one raised
+                                       ;; `unbound-variable`, and the loop's own catch
+                                       ;; swallowed it, so in a running browser a slow
+                                       ;; source's rows never arrived and a session
+                                       ;; with the idle policy off could not shorten
+                                       ;; its tick.  `(veritas unit core)' now resolves
+                                       ;; each name the loop calls, so a `#:select'
+                                       ;; list cannot drift again without a red gate.
+                                       session-prompt-tick!
+                                       session-prompt-buffer
+                                       session-idle-seconds session-idle-tick!
+                                       ;; M3-01: the keymap the host routes with is
+                                       ;; the session's composed map, not the bare
+                                       ;; scheme, so the program asks the session
+                                       ;; for the snapshot instead of compiling
+                                       ;; one here.
+                                       session-keymap-snapshot
+                                       session-dispatch-hooks!))
+  #:use-module ((anansi tab) #:select (tab-id tab-parent))
+  #:use-module ((anansi keys) #:select (key-schemes))
+  #:use-module ((anansi buffer)
+                #:select (buffer-id
+                          buffer-url
+                          buffer-title
+                          buffer-load-state
+                          buffer-engine
+                          buffer-page
+                          buffer-page-url
+                          buffer-retired-page
+                          set-buffer-load-state!))
+  #:export (main))
+
+;; The variable that names the socket the host bound.
+(define %socket-variable
+  "ANANSI_IPC_SOCKET")
+
+;; The variable that carries the handshake token.
+(define %token-variable
+  "ANANSI_IPC_TOKEN")
+
+;; The variable that names the URL this session opens once it is connected.
+;;
+;; It is the one thing a browser needs that the IPC variables do not carry, and the
+;; launcher passes whatever the user started the browser with.  Unset means a core
+;; that connects and waits: a window shows the SXML start page (M1-04), and a
+;; headless session with nobody to show it to simply stays on the connection.
+(define %open-url-variable
+  "ANANSI_OPEN_URL")
+
+;; The variable that sets the tab idle policy when the settings file is silent.
+;;
+;; It is whole seconds, or `off' to keep every tab live.  Unset keeps the key
+;; table's 1800-second default, because a browser that unloaded tabs without
+;; being asked would be a policy its user never chose.  The core parses it before
+;; connecting, so a typo is one sentence and no host is bothered.  This variable
+;; remains the override for a run whose file is silent, which is what the demo
+;; and the tests use.
+(define %idle-variable
+  "ANANSI_TAB_UNLOAD_IDLE")
+
+;; The table's default, asked rather than restated: this program and the
+;; inventory must not drift about what "unset" means.
+(define %default-idle-seconds
+  (key-spec-default (key-spec-ref 'tab-unload-idle)))
+
+;; The variable that names the key scheme when the settings file is silent.
+;;
+;; It is one of `key-schemes` -- `emacs`, `cua` or `vi` -- and unset means
+;; `emacs`, which is the grammar the manual's tables are written in.  A scheme is
+;; a *keymap*, not a mode: it is compiled once and pushed to the host as one
+;; snapshot, and nothing about routing a key comes back to the core (invariant
+;; 2).  The core parses the name before connecting, so a typo is one sentence and
+;; no host is bothered.  A settings file overrides this variable; it stays for a
+;; run without one.
+(define %keys-variable
+  "ANANSI_KEYS")
+
+;; The variable the launcher uses to name the configuration file it resolved.
+;;
+;; It is a path, and its absence means "no file": the session starts on the
+;; table's defaults.  The launcher, not the core, is what knows the platform's
+;; config directory (README.org, Section 4.4); a core that guessed would be a
+;; second answer to where a user's file lives.
+(define %config-variable
+  "ANANSI_CONFIG")
+
+;; The variable that turns a run into a diagnostic action instead of a session.
+;;
+;; `check` prints the findings and returns non-zero when there are any; `print`
+;; prints the effective settings; `dump` prints the starter file.  None of the
+;; three connects a socket, which is what makes them usable before a display
+;; exists.
+(define %config-action-variable
+  "ANANSI_CONFIG_ACTION")
+
+;; The scheme a session starts on when nothing names one.
+(define %default-key-scheme
+  (key-spec-default (key-spec-ref 'key-scheme)))
+
+;; Read the key scheme from the environment: a scheme this build has, or
+;; `'invalid` for a name it will not guess at.
+;;
+;; The name is compared as a symbol against `key-schemes`, so `emacs`, `cua` and
+;; `vi` are the only three words that mean anything here, and a refusal can list
+;; them.  Case matters: a shell that sets `EMACS` meant something else.
+(define (key-scheme-from-environment)
+  (let ((given (getenv %keys-variable)))
+    (if given
+      (let ((name (string->symbol given)))
+        (if (memq name (key-schemes)) name 'invalid))
+      %default-key-scheme)))
+
+;; The value a file gave NAME, or #f when the file was silent about it.
+;;
+;; The distinction between "the file said the default" and "the file said
+;; nothing" is what lets the environment remain the fallback: a default is not an
+;; instruction to ignore the run's own variable.
+(define (configured-value config name)
+  (assq name (config-explicit config)))
+
+;; The effective key scheme: the file's row when it has one, else the variable,
+;; else the table's default.
+(define (effective-key-scheme config)
+  (let ((entry (configured-value config 'key-scheme)))
+    (if entry (cdr entry) (key-scheme-from-environment))))
+
+;; The effective idle policy: #f for off, a whole number of seconds otherwise.
+(define (effective-idle-seconds config)
+  (let ((entry (configured-value config 'tab-unload-idle)))
+    (if entry
+      (let ((value (cdr entry))) (if (eq? value 'off) #f value))
+      (idle-seconds-from-environment))))
+
+;; The effective new-tab policy: the file's row when it has one, else the
+;; session's documented default.
+(define (effective-open-new-tab-policy config)
+  (let ((entry (configured-value config 'open-new-tab-policy)))
+    (if entry
+      (cdr entry)
+      (key-spec-default (key-spec-ref 'open-new-tab-policy)))))
+
+;; Read the idle policy from the environment.  `#f` is the disabled policy,
+;; `'invalid` is a word this parser will not guess at, and a non-negative integer
+;; is the interval in seconds.
+(define (idle-seconds-from-environment)
+  (let ((given (getenv %idle-variable)))
+    (cond
+      [(not given) %default-idle-seconds]
+      [(member given '("off" "no" "false")) #f]
+      [else
+        (let ((seconds (string->number given)))
+          (if (and (integer? seconds) (>= seconds 0))
+            seconds
+            'invalid))])))
+
+;; The variable that says the host has a window, and the value that says so.
+;;
+;; A window means a user is at the browser, and a browser waits for its user: with a
+;; window this session does not end when the page settles, because the end now comes
+;; from the window being closed (the host closes the socket, which is the clean end
+;; below).  The host reads the same variable and the same value -- `1' is the only yes
+;; (`anansi-host/src/serve.rs' has the other half) -- so the two processes cannot
+;; disagree about whether anybody is there.
+(define %window-variable
+  "ANANSI_WINDOW")
+
+;; The value of %window-variable that asks for a window.
+(define %window-requested
+  "1")
+
+;; How long the host has to answer hello, in milliseconds.  A host that cannot
+;; agree on a protocol version in five seconds is not going to agree later, and a
+;; core that waits forever behind a window that will never appear is worse than
+;; one that says so and lets the launcher retry.
+(define %handshake-timeout
+  5000)
+
+;; How often the event loop wakes to apply the tab idle policy.  A second is
+;; frequent enough for a policy measured in minutes and cheap enough that an idle
+;; browser's wakeup is noise.  An open prompt uses the shorter interval below,
+;; because a slow source has no other way to wake the core; with both off, the
+;; wait is unbounded.
+(define %idle-tick-milliseconds
+  1000)
+
+;; How often an open prompt's asynchronous deliveries are applied when nothing
+;; else wakes the loop.  A source writes from another thread, so the prompt has
+;; no wakeup of its own; ten polls a second is cheap and keeps a slow source's
+;; result visibly prompt rather than waiting for the next key or host event.
+(define %prompt-tick-milliseconds
+  100)
+
+;; How often the core looks at its configuration file (M3-05).  A save is noticed
+;; within half a second, which is less time than it takes to look back at the
+;; editor; a shorter interval would only make an idle browser wake more often, and
+;; the reload it triggers is measured against its own 100 ms budget, not this one.
+;; A session with no configuration file is not watched at all, so this interval
+;; costs nothing for a run on the table's defaults.
+(define %monitor-tick-milliseconds
+  500)
+
+;; The event the core sends once, after the handshake, to give the host the grammar
+;; it routes keys with.  Section 5.4 says the core pushes a compiled snapshot; the
+;; host never reads Scheme, and a key route does not wait for a request.
+(define %keymap-event
+  "keymap.changed")
+
+;; The event the host sends when a routed key names a command.  It is the other end
+;; of the same contract: the host decides *where* a key goes without asking the core,
+;; and the core decides what the command it names does.
+(define %command-event
+  "command")
+
+;; The event the host sends when a person types into the core's open prompt.
+;; It is its own event rather than a command: text is not a command name, and a
+;; dropped RET is a command that never ran, so both travel reliably.
+(define %prompt-input-event
+  "prompt.input")
+
+;; The event the host sends while and after it counts a page search (M2-04).  The
+;; count is the engine's answer and it arrives as an event rather than in the
+;; request's reply, because an engine counts a page it is still searching; the
+;; query is echoed so a report for text the person has typed past can be dropped.
+(define %find-changed-event
+  "view.find-changed")
+
+;; The event name that ends the process cleanly.
+;;
+;; It is a courtesy to a later host: v0's event table (README.org, Section 5.3)
+;; carries the view events, and a host asks the core to stop by closing the
+;; socket, which is also a clean end below.  An event named `quit' is honoured
+;; because the alternative -- ignoring something that plainly means "stop" -- is
+;; the silent no-op this project refuses (Section 3.6).
+(define %quit-event
+  "quit")
+
+;; Write one sentence to stderr and return the exit code that goes with it.
+;;
+;; One sentence, because the launcher prints it and a user reads it: the first
+;; line is the whole report, and every further line would be a stack trace in
+;; disguise.  The reason, when the transport has one, travels in parentheses
+;; inside that same sentence.
+(define (stop-with message)
+  (format (current-error-port) "anansi-core stopped: ~a.~%" message)
+  (force-output (current-error-port))
+  1)
+
+;; The sentence an `ipc-error' stands for, with its reason in parentheses when
+;; there is one to give.
+(define (failure-sentence error)
+  (let ((reason (ipc-error-reason error)))
+    (if reason
+      (format #f "~a (~a)" (ipc-error-message error) reason)
+      (ipc-error-message error))))
+
+;; The session this core runs while it is connected: the browser state a command
+;; acts on, built from the connection the process owns.
+;;
+;; The three procedures handed over are the whole of the session's host access --
+;; `(anansi session)' deliberately does not import the transport, because the
+;; transport imports the API for the version string and Guile will not compile a
+;; cycle -- and they are the real ones, not a stub: `ipc-request' mints the id,
+;; waits with its own bounded deadline and re-raises the host's own error kinds,
+;; `ipc-send' writes one event with no answer to wait for (which is what
+;; `view.show', `view.focus', `view.hide' and `tab.strip' are), and `ipc-close'
+;; is safe to call twice, which
+;; `quit-session' relies on.
+;;
+;; The engine is the one the host named in `hello-ack' when it named one, so the
+;; first buffer starts on the adapter that is really attached.  A host that said
+;; nothing leaves the default in place, which is what an older host and a core
+;; without an engine both expect.  `make-session' checks the name against the
+;; protocol's vocabulary, so a host cannot make the core record an engine the
+;; schema does not define.
+(define* (connection-session connection window?
+                             #:key (config #f) (config-file #f)
+                             (theme (key-spec-default (key-spec-ref 'theme)))
+                             (idle-seconds %default-idle-seconds)
+                             (key-scheme
+                              (key-spec-default (key-spec-ref 'key-scheme)))
+                             (open-new-tab-policy
+                              (key-spec-default
+                               (key-spec-ref 'open-new-tab-policy))))
+  (make-session
+   #:request (lambda (method params) (ipc-request connection method params))
+   ;; The strip and the prompt are chrome, and a session with no window has
+   ;; nothing to draw them in.  A headless run has no host consumer for
+   ;; `tab.strip', `prompt' or `prompt.close' (the launcher never asks for one),
+   ;; so those events stop here while every view event -- which a headless host
+   ;; still applies -- travels.
+   #:send (lambda (message)
+            (let ((event (assoc-ref message "event")))
+              (when (or window?
+                      (not (member event '("tab.strip" "prompt" "prompt.close"))))
+                (ipc-send connection message))))
+   #:close (lambda () (ipc-close connection))
+   #:engine (or (ipc-host-engine connection) "chromium")
+   ;; The configuration and the file `main' read it from travel with the session
+   ;; so `reload-config' and the monitor have one thing to read again and no path
+   ;; of their own (M3-05).
+   #:config config
+   #:config-file config-file
+   ;; The theme the chrome draws with (M3-06).  It travels from the config row
+   ;; through `main' to the session, which publishes it with the stylesheet.
+   #:theme theme
+   #:idle-seconds idle-seconds
+   #:key-scheme key-scheme
+   #:open-new-tab-policy open-new-tab-policy))
+
+;; ====== The transcript, and what an event does to a buffer ======
+
+;; Print one line of the demo's transcript, and make sure it has left.
+;;
+;; The transcript exists because `maak demo` is how a person sees the walking
+;; skeleton walk: every line is one message that crossed the socket, named the way
+;; the protocol names it.  It goes to stdout, which the launcher lets children
+;; inherit, so the host's own lines and these read as one record of one session.
+(define (trace format-string . arguments)
+  (apply format #t (string-append "anansi: " format-string "~%") arguments)
+  (force-output))
+
+;; The chrome rows a command left for the echo area, if any: sent to the window
+;; as `chrome.rows', written to the transcript, and then forgotten.
+;;
+;; The session owns the echo -- `visit-tree' is the first command that writes
+;; there (M1-08) -- and this is the one place the rows leave it.  A windowed
+;; session has the host's chrome, which draws the rows below the page (M3-06); a
+;; windowless run writes one `chrome' line per row instead.  The rows are cleared
+;; after the publication so an unrelated event cannot repeat them, which is what
+;; makes the echo a message and not a log.
+(define (print-echo session)
+  (for-each (lambda (row) (trace "chrome ~a" row))
+            (session-echo session))
+  (session-publish-echo! session)
+  (clear-session-echo! session))
+
+;; The mode line, as one line of text.
+;;
+;; M0-08 draws the real one in the chrome, from the same three facts -- the URL, the
+;; title and the load state -- and this is the same sentence without a font.  It is
+;; printed when the load settles rather than on every event, which is the repaint
+;; rule M0-08's test asserts: a mode line is drawn on a change of what it *shows*,
+;; not on every message.
+(define (print-mode-line session)
+  (let ((buffer (session-buffer session)))
+    (when buffer
+      (trace "mode-line ~a  [~a]  ~a  ~a  ~a"
+             (buffer-id buffer)
+             (buffer-title buffer)
+             (buffer-url buffer)
+             (buffer-load-state buffer)
+             (buffer-engine buffer)))))
+
+;; Run the command a `command' event names.  It returns `#f' because a command is
+;; not a load report: it never makes a windowless session look settled.
+;;
+;; The host only sends a name its compiled snapshot bound, and the snapshot is
+;; compiled from this core's registry, so a name here is normally in the registry.
+;; It can still be stale after a redefinition; that is a `command-error', reported
+;; as a trace line and a `#f' rather than a dead core, because a refused command is
+;; a command the user can run again and a core that exited is a browser that did not.
+;;
+;; The host's own refusal is the second kind of answer a command can get, and it
+;; is caught for the one command that rolls back before raising it:
+;; `switch-engine' (M1-05).  Its refusal leaves the buffer and every pane exactly
+;; as they were, so the core can report the named reason and keep serving.  Every
+;; other command's transport failure -- a closed socket, a timeout, a malformed
+;; line, a capability it did not prepare for -- propagates: a global catch would
+;; leave a half-applied command alive, and a core that went on after a host went
+;; away would be pretending it was there.
+(define (apply-command! session event)
+  (let ((command (assoc-ref event "command")))
+    (if (string? command)
+      (begin
+        (trace "command ~a" command)
+        (catch 'command-error
+               (lambda ()
+                 ;; A key runs a command the way `M-x' does: the command's own
+                 ;; interactive spec decides what it needs.  reload, stop and quit
+                 ;; need nothing; a command that needs a prompt refuses when this
+                 ;; core has none, and that refusal is caught below rather than
+                 ;; killing the core.  A host refusal that the command rolled back
+                 ;; reaches this point as the command's own `command-error'; a
+                 ;; transport failure after a switch committed is an `ipc-error'
+                 ;; and ends the session, as any dead host does.
+                 (call-interactively session (string->symbol command))
+                 (print-echo session)
+                 #f)
+               (lambda (key procedure message arguments data)
+                 (trace "command ~a was refused: ~a"
+                        command
+                        (apply format #f message arguments))
+                 #f)))
+      #f)))
+
+;; Apply one event to the session, and answer whether the load it is about settled.
+;;
+;; The `view.*' events are the protocol's view reports (README.org, Section 5.3) and
+;; each writes exactly what it is about: a URL change is the URL, a title change is
+;; the title, a load change is the load state -- and, because the event repeats it,
+;; the URL the load is for -- and a crash is the crash page.  Writing one thing keeps
+;; a coalesced event harmless: the host may drop an older title but never invents one.
+;;
+;; An event about a known view but no buffer, or an event this version does not know,
+;; is ignored rather than refused: the host may send something a newer milestone added,
+;; and a core that died on an unknown event would be a browser an upgrade could brick.
+(define (apply-event-body! session event)
+  (let ((name (assoc-ref event "event"))
+        (view (assoc-ref event "view"))
+        (buffer (and (assoc-ref event "view")
+                  (session-buffer-for-view session (assoc-ref event "view")))))
+    (cond
+      ;; A command is not about a buffer: `quit' must work before one is open, and
+      ;; `reload' names the buffer the session already shows.
+      [(equal? name %command-event) (apply-command! session event)]
+      [(equal? name %prompt-input-event)
+       (session-prompt-input! session
+                              (assoc-ref event "kind")
+                              (assoc-ref event "value"))
+       ;; A refused row reports in the echo area, the same place a refused
+       ;; command does; print it once and clear it, as the command path does.
+       (print-echo session)
+       #f]
+      ;; A suspended view has no engine and cannot report anything fresh.  Its
+      ;; host destroyed the surface, so every event naming it was queued before
+      ;; that; applying one would rewrite the page a later resume brings back.
+      [(and view (session-view-tab-unloaded? session view))
+       (trace "~a ~a (unloaded tab, report ignored)" name view)
+       #f]
+      ;; The engine's count for a page search (M2-04).  The session owns the whole
+      ;; decision -- which buffer the view shows, whether the report is for the
+      ;; query that buffer is searching, and whether it is final -- so this arm only
+      ;; hands the four fields over and says what crossed the socket.  It answers
+      ;; `#f`: a count is never a load report, so a windowless demo does not quit
+      ;; because a page was searched.
+      [(equal? name %find-changed-event)
+       (note-find-report! session
+                          view
+                          (assoc-ref event "query")
+                          (assoc-ref event "matches")
+                          (assoc-ref event "active")
+                          (assoc-ref event "final"))
+       (trace "view.find-changed ~a ~s ~a of ~a~a"
+              view
+              (assoc-ref event "query")
+              (assoc-ref event "active")
+              (assoc-ref event "matches")
+              (if (assoc-ref event "final") " (final)" ""))
+       #f]
+      [(not buffer) #f]
+      [(equal? name "view.url-changed")
+       (let ((url (assoc-ref event "url")))
+         ;; The protocol's URL is non-empty.  CEF used to report a blank one
+         ;; before it knew where it was going; dropping it here keeps an older
+         ;; engine from erasing a readable start page the core already has.
+         (cond
+           [(or (not (string? url)) (string=? url ""))
+            (trace "view.url-changed ~a (empty URL ignored)" view)]
+           ;; A recovery navigation leaves its internal document behind.  A URL
+           ;; report from that document is not the page the buffer is waiting for;
+           ;; accepting it would put the crash page's data URL in the mode line.
+           [(equal? url (buffer-retired-page buffer))
+            (trace "view.url-changed ~a ~a (retired internal document, ignored)"
+                   view
+                   url)]
+           ;; An internal page is the buffer's whole state.  The engine reports
+           ;; the document's data URL, and CEF reports `about:blank' before it;
+           ;; a late report from the page that failed, from the page the start
+           ;; page replaced, or from the renderer that crashed is equally not
+           ;; about what the buffer shows.  Only the
+           ;; internal page's own URL is its address; everything else is a
+           ;; document nobody is looking at, and it must not overwrite the
+           ;; readable `anansi:start' or the URL that failed.
+           [(buffer-page buffer)
+            (if (equal? url (buffer-page-url buffer))
+              (begin
+                ;; The internal document has committed, so this is the moment a
+                ;; zoom aimed at it can land.  A buffer keeps its factor across
+                ;; a failed load too.
+                (apply-buffer-zoom! session buffer view)
+                (trace "view.url-changed ~a ~a (internal page)" view url))
+              (trace "view.url-changed ~a ~a (not this internal page, ignored)"
+                     view
+                     url))]
+           ;; Every navigation starts at `about:blank` before the requested
+           ;; document.  It is not a place the buffer went, and writing it would
+           ;; flash in the mode line and give M1-08's visit tree a node nobody
+           ;; visited.  A buffer explicitly opened at about:blank still accepts it.
+           [(and (equal? url "about:blank")
+              (not (equal? (buffer-url buffer) "about:blank")))
+            (trace "view.url-changed ~a about:blank (blank, ignored)" view)]
+           [else
+             ;; The URL report is also when the engine has committed the new
+             ;; document, and therefore the first moment a zoom aimed at the
+             ;; document's site can land.  `navigate-buffer!' already sent the
+             ;; factor with the request; sending it again here is what makes it
+             ;; survive a navigation to another site.
+             (note-url! session buffer url)
+             (apply-buffer-zoom! session buffer view)
+             (trace "view.url-changed ~a ~a" view url)])
+         #f)]
+      [(equal? name "view.title-changed")
+       (let ((title (assoc-ref event "title")))
+         (if (memq (buffer-page buffer) '(error crash))
+           ;; The internal page's title is the one the core put there; a late title
+           ;; from the failed or dead page belongs to a document nobody is seeing.
+           (trace "view.title-changed ~a ~s (internal page, ignored)" view title)
+           (begin
+             (note-title! session buffer (or title ""))
+             (trace "view.title-changed ~a ~s" view title)))
+         #f)]
+      [(equal? name "view.load-changed")
+       (let* ((state (assoc-ref event "state"))
+              (url (assoc-ref event "url"))
+              (error (assoc-ref event "error"))
+              (page (buffer-page buffer))
+              (internal? (and page (equal? url (buffer-page-url buffer)))))
+         (cond
+           ;; A report from the internal document a recovery left behind is not
+           ;; the load the buffer is waiting for.  In particular, CEF reports the
+           ;; abort of the crash page's own load after `R'; treating that as the
+           ;; retried page's failure would replace a successful restart with the
+           ;; error page.
+           [(equal? url (buffer-retired-page buffer))
+            (trace
+             "view.load-changed ~a ~a ~a (retired internal document, ignored)"
+             view
+             state
+             url)
+            #f]
+           ;; A `stop' is a command, and the engine ends the cancelled load with
+           ;; `failed'.  That is not a page error: what the engine painted is
+           ;; still the page the user was reading, so the error page would be a
+           ;; lie about a load they chose to cancel.  The session's mark is
+           ;; one-shot, so a genuine failure after a stop is still an error.
+           [(note-view-load! session view state)
+            (set-buffer-load-state! buffer 'failed)
+            (trace "view.load-changed ~a ~a ~a (stopped by the user, no error page)"
+                   view
+                   state
+                   url)
+            #t]
+           [(or (not (string? url)) (string=? url ""))
+            (trace "view.load-changed ~a ~a (empty URL ignored)" view state)
+            #f]
+           ;; While an internal page is what the buffer shows, only its own
+           ;; document may settle it.  CEF reports `about:blank' at the start of
+           ;; a navigation and a failed page can finish draining after the error
+           ;; page replaced it; neither is this buffer's load.
+           [(and page (not internal?))
+            (trace "view.load-changed ~a ~a ~a (not this internal page, ignored)"
+                   view
+                   state
+                   url)
+            #f]
+           [internal?
+             ;; The engine is reporting the internal page's own load.  The start
+             ;; page settles like any page; the error page does not, because the
+             ;; buffer's honest state is the failure that produced it and its URL
+             ;; is the place that failed, not the document that explains it.
+             (begin
+               (unless (memq page '(error crash))
+                 (set-buffer-load-state! buffer (string->symbol state)))
+               (apply-buffer-zoom! session buffer view)
+               (trace "view.load-changed ~a ~a ~a (internal page)"
+                      (assoc-ref event "view")
+                      state
+                      url)
+               (and (eq? page 'start)
+                 (or (equal? state "finished") (equal? state "failed"))))]
+           ;; The blank a navigation passes through before its document commits
+           ;; is not this buffer's load; the real report follows it.
+           [(and (equal? url "about:blank")
+              (not (equal? (buffer-url buffer) "about:blank")))
+            (trace "view.load-changed ~a ~a about:blank (blank, ignored)" view state)
+            #f]
+           [else
+             (begin
+               (note-url! session buffer url)
+               (set-buffer-load-state! buffer (string->symbol state))
+               ;; A load that starts for an ordinary page is a second chance to
+               ;; put the factor on the new site, for engines that commit later
+               ;; than their URL report.
+               (when (equal? state "started")
+                 (apply-buffer-zoom! session buffer view))
+               (trace "view.load-changed ~a ~a ~a~a"
+                      view
+                      state
+                      url
+                      (if error (format #f " (~a)" error) ""))
+               ;; A failed load is the one event that changes what the pane shows:
+               ;; the error page is SXML the core builds, and the buffer keeps the
+               ;; URL that failed so `reload' can retry it.
+               (when (equal? state "failed")
+                 (show-error-page session view url error))
+               (or (equal? state "finished") (equal? state "failed")))]))]
+      ;; A renderer's death is not a load state: the page is gone, and the core's
+      ;; answer is the crash page built from the URL the buffer keeps.  The view
+      ;; handle stays valid, so `R' is a navigation on the same view rather than a
+      ;; new one; a second crash while the crash page is up is ignored there.
+      [(equal? name "view.crashed")
+       (let ((reason (assoc-ref event "reason")))
+         (show-crash-page session view reason)
+         (trace "view.crashed ~a ~s" view reason)
+         #f)]
+      ;; A page asked for a tab.  The core owns the tab tree, so the event is
+      ;; routed through the session's policy; a refusal (the window policy has
+      ;; no second window in v0) is reported and the page keeps running, rather
+      ;; than ending the session over a popup.  A live host that refuses the
+      ;; view.create or navigation behind the tab is the same kind of page-level
+      ;; failure: report it and keep the page that asked.  Only a closed socket
+      ;; ends the session, because that is the host going away, not a popup.
+      [(equal? name "view.new-tab-request")
+       (let ((url (assoc-ref event "url"))
+             (disposition (let ((value (assoc-ref event "disposition")))
+                            (and (string? value) (string->symbol value)))))
+         (catch 'ipc-error
+                (lambda ()
+                  (catch 'command-error
+                         (lambda ()
+                           (let ((tab (note-new-tab-request! session view url disposition)))
+                             ;; The tab and the parent are the core's own records: the
+                             ;; transcript says the request became a child, not only
+                             ;; that a view was created.  An invalid request has no
+                             ;; tab, and still gets the one-line report.
+                             (if tab
+                               (trace "view.new-tab-request ~a ~a ~a tab ~a parent ~a"
+                                      view url disposition
+                                      (tab-id tab) (tab-parent tab))
+                               (trace "view.new-tab-request ~a ~a ~a"
+                                      view url disposition))))
+                         (lambda (key procedure message arguments data)
+                           (trace "view.new-tab-request ~a was refused: ~a"
+                                  view
+                                  (apply format #f message arguments)))))
+                (lambda (key error)
+                  (if (eq? (ipc-error-kind error) 'closed)
+                    (throw key error)
+                    (trace "view.new-tab-request ~a failed: ~a"
+                           view
+                           (ipc-error-message error)))))
+         #f)]
+      [else #f])))
+
+;; Apply one event and then run the hooks named for it.  The core's own work comes
+;; first, so a handler sees the state the event produced; the session's dispatch
+;; isolates every handler, so a hook can never abort the operation or change what
+;; this procedure answers.  The reports -- a failed handler, an over-budget hook --
+;; are left in the echo area, which the loop prints after the event and
+;; `settle-title!' prints after its late title.
+(define (apply-event! session event)
+  (let ((settled (apply-event-body! session event)))
+    (session-dispatch-hooks! session event)
+    settled))
+
+;; Give the host the grammar it routes keys with.  The snapshot is the session's
+;; composed keymap -- the scheme it chose (`emacs` unless =ANANSI_KEYS= names
+;; another) with any mode the focused buffer has enabled laid over it (M3-01) --
+;; and the emacs scheme binds both `g' and `F5' to reload, so the window can
+;; dispatch the command without a per-key core request.  One snapshot, one
+;; grammar: the host replaces its router wholesale, so a prefix half-typed against
+;; another scheme has no meaning here.
+(define (send-keymap connection session)
+  (ipc-send connection
+            (cons (cons "event" %keymap-event)
+                  (session-keymap-snapshot session))))
+
+;; Send the keymap, treating a host that has already gone as the clean end `serve'
+;; would report a line later.  The write is the first thing after the handshake, so a
+;; host that hangs up immediately meets it rather than a request.
+(define (send-keymap! connection session)
+  (catch 'ipc-error
+         (lambda () (send-keymap connection session))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
+
+;; Give the host the stylesheet the chrome draws with.  It follows the keymap
+;; because both are what the window needs before it can draw anything: the
+;; grammar routes a key, and the faces say what the result looks like.  The
+;; message carries both themes, so a window that follows the system picks the
+;; dark sheet without asking the core again (M3-06).
+(define (send-faces connection session)
+  (ipc-send connection (session-faces-message session)))
+
+;; Send the faces, treating a host that has already gone as the clean end
+;; `send-keymap!' does: the write is the second thing after the handshake, and a
+;; host that hangs up immediately meets it rather than a request.
+(define (send-faces! connection session)
+  (catch 'ipc-error
+         (lambda () (send-faces connection session))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
+
+;; ====== Staying on the connection ======
+
+;; Stay on the connection until the host is done with the core, applying every event
+;; to the session as it arrives.
+;;
+;; "Done" has two shapes, and both are a clean end: the host sends the quit event, or
+;; the host closes the socket.  Neither is a failure -- a host that exits has ended the
+;; session -- so both return zero, and the launcher decides whether to start another.
+;;
+;; OPEN? says this session was given a URL to open, and WINDOW? says a user is at a
+;; window.  Together they change one thing: when the page settles (finished, or failed
+;; with a reason) and there is no window, the session *quits* instead of waiting.  It
+;; quits through the same `quit` command `M-x` runs -- so the last two messages of
+;; `maak demo` are the ones a user's own `C-x C-c` will send -- and that is the demo's
+;; shape and not a browser's: a browser waits for its user, and the user arrives with
+;; the window (M0-08's chrome, `maak window`).  With a window the settle prints the mode
+;; line and the loop waits for the next event; the user closes the window, the host
+;; closes the socket, and the `closed' branch below ends this process cleanly.  Saying so
+;; here keeps the shortcut out of the code that has no shortcut to make.
+(define (settle-title! connection session)
+  "Apply the title event an engine may report just after a load finishes.
+
+The mode line has three facts -- state, title and URL -- and CEF can report the
+finished state before the title.  A windowed session would apply the title on its
+next turn, but the windowless demo quits on the settle, so it reads one more event
+before printing.  A timeout is normal: a page without a title has none to report."
+  (catch 'ipc-error
+         (lambda ()
+           (let ((event (ipc-next-event connection #:timeout 100)))
+             (when event
+               (apply-event! session event)
+               ;; The title is applied after the loop's own print for the settle,
+               ;; so a hook that reported on it would otherwise write a row nobody
+               ;; draws before the demo quits.
+               (print-echo session))))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'timeout)
+             (throw key error)))))
+
+;; Milliseconds from the system's real-time clock, for the idle policy.  The same
+;; clock the transport uses for deadlines, read here because the session
+;; deliberately knows no clock: `session-idle-tick!' is handed a moment and decides
+;; policy against it.  Guile exposes no portable monotonic clock here, so a
+;; backwards adjustment of the wall clock can only delay an idle unload until the
+;; clock catches up; the policy treats the values as differences, never as dates.
+(define (now-milliseconds)
+  (inexact->exact (round (/ (* 1000 (get-internal-real-time))
+                            internal-time-units-per-second))))
+
+;; The wait before the next maintenance tick, or `#f` when the session has nothing
+;; to maintain.  A prompt asks for the short interval because a slow source has no
+;; other wakeup; the idle policy and the configuration monitor ask for theirs only
+;; while they are on, and the shortest wins, because one tick runs every policy
+;; that is due.
+(define (maintenance-milliseconds session)
+  (let loop ((wanted (list
+                      (and (session-prompt-buffer session)
+                        %prompt-tick-milliseconds)
+                      (and (session-idle-seconds session)
+                        %idle-tick-milliseconds)
+                      (and (session-config-file session)
+                        %monitor-tick-milliseconds)))
+             (answer #f))
+    (cond
+      [(null? wanted) answer]
+      [(car wanted) (loop (cdr wanted)
+                          (if answer (min answer (car wanted)) (car wanted)))]
+      [else (loop (cdr wanted) answer)])))
+
+;; The next event, or `#f` when a maintenance tick elapsed first.  The transport
+;; reports a timeout as an `ipc-error`; that is a normal wakeup here, and every
+;; other kind is re-raised so the caller's `closed` handling is unchanged.
+(define (next-event-or-idle connection session)
+  (catch 'ipc-error
+         (lambda ()
+           (ipc-next-event connection
+                           #:timeout (maintenance-milliseconds session)))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'timeout)
+             #f
+             (throw key error)))))
+
+;; Ask the session whether its configuration file changed, and let it reload what
+;; it changed to.  The core's whole part is the stamp: the session decides what a
+;; different stamp means, which is what makes the debounce testable without a
+;; clock or a sleeping test (M3-05, `session-config-tick!').  A reload leaves what
+;; it said in the echo area, so this prints the rows and clears them, exactly as a
+;; command's own report is printed.
+(define (run-config-monitor! session)
+  (let ((file (session-config-file session)))
+    (when (string? file)
+      (when (session-config-tick! session (config-file-stamp file))
+        (print-echo session)))
+    session))
+
+;; Apply the idle policy and report what it did.  A refusal is reported and the
+;; session keeps serving: an idle unload is background maintenance, and a host
+;; that refused one surface must not take the browser down.  A closed socket is
+;; the one failure that ends the session, exactly as it does for an event.
+(define (run-idle-policy! session)
+  (catch 'command-error
+         (lambda ()
+           (catch 'ipc-error
+                  (lambda ()
+                    (let ((unloaded (session-idle-tick! session (now-milliseconds))))
+                      (when (pair? unloaded)
+                        (trace "idle unloaded ~a tab(s)" (length unloaded)))))
+                  (lambda (key error)
+                    (if (eq? (ipc-error-kind error) 'closed)
+                      (throw key error)
+                      (trace "idle unload failed: ~a" (ipc-error-message error))))))
+         (lambda (key procedure message arguments data)
+           (trace "idle unload was refused: ~a"
+                  (apply format #f message arguments)))))
+
+(define (run-prompt-tick! session)
+  ;; A prompt's sources are caller code and a preview can throw; a broken one is
+  ;; reported and the session keeps serving, like a refused idle unload.  A
+  ;; transport failure is not a prompt failure, though: it still ends the loop.
+  (catch #t
+         (lambda () (session-prompt-tick! session))
+         (lambda (key . arguments)
+           (if (memq key '(command-error ipc-error))
+             (apply throw key arguments)
+             (trace "prompt tick failed: ~a"
+                    (if (pair? arguments) (car arguments) key))))))
+
+(define (serve connection session open? window?)
+  (catch 'ipc-error
+         (lambda ()
+           (let loop ()
+             (run-prompt-tick! session)
+             (let ((event (next-event-or-idle connection session)))
+               (cond
+                 [(not event)
+                  (run-idle-policy! session)
+                  (run-config-monitor! session)
+                  (loop)]
+                 [(equal? %quit-event (assoc-ref event "event")) 0]
+                 [else
+                   (let ((settled (apply-event! session event)))
+                     ;; A row an *event* wrote is drawn once and cleared, exactly
+                     ;; as a command's rows are: a find's final count is written by
+                     ;; `view.find-changed', and the command path is not the only
+                     ;; writer of the echo area any more.  The rows a command or a
+                     ;; prompt already printed were cleared by their own call, so
+                     ;; this prints nothing twice.
+                     (print-echo session)
+                     (when (and settled open? (not window?)
+                             (not (buffer-title (session-buffer session))))
+                       (settle-title! connection session))
+                     (when settled (print-mode-line session))
+                     (if (and open? (not window?) settled)
+                       (begin
+                         (trace "the page settled, so the demo quits")
+                         (session-dispatch session 'quit '())
+                         0)
+                       (loop)))]))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             0
+             (throw key error)))))
+
+(define (config-action)
+  "The diagnostic action this run was asked for, #f for a session, or 'invalid."
+  (let ((action (getenv %config-action-variable)))
+    (cond
+      [(not action) #f]
+      [(member action '("check" "print" "dump")) action]
+      [else 'invalid])))
+
+(define (main)
+  "Run the core and return the process's exit code.
+
+The socket path and the handshake token are read from @code{ANANSI_IPC_SOCKET}
+and @code{ANANSI_IPC_TOKEN}, which the launcher sets; the URL to open, when
+there is one, comes from @code{ANANSI_OPEN_URL}.  The core connects, completes
+the handshake, builds the session its commands act on, opens that URL through the
+real command registry -- @code{session-dispatch} on @code{open-url}, the same registry
+a key binding now names in a @code{command} event -- and then applies every
+@code{view.*} event to
+the buffer until the page settles or the host goes away.
+The configuration file is named by @code{ANANSI_CONFIG} and read before
+the connection; its key scheme, idle policy and new-tab policy build the
+session.  @code{ANANSI_CONFIG_ACTION} turns the run into =check=, =print=
+or =dump= instead, which reads the same file and exits without a socket.
+
+With no URL it is a core that waits on the connection.  If a window is open
+(@code{ANANSI_WINDOW=1}) it shows the start page first; a headless session with
+no URL has nobody to show it to and simply waits.  With a URL and no window it is
+the demo: the page settles, the mode line is printed, and the process ends with
+@code{0}, so that @code{maak demo} is a run and not a session to interrupt.  With a
+window it is a browser: the page settles, the mode line is printed, and the session
+waits for the user to close the window, which closes the socket and ends this
+process through the clean `closed' path.
+
+A failure returns a non-zero code and writes one sentence to
+@code{(current-error-port)} naming what failed:
+
+@itemize
+@item the launcher set neither variable, or only one of them;
+@item the socket refused the connection, which is a host that has not bound it
+or a path that is not there;
+@item the host closed the socket before answering @code{hello}, which is what an
+unexpected token looks like from this side;
+@item nothing answered within the handshake deadline.
+@end itemize
+
+The exit code is returned rather than passed to @code{exit} from here, so that a
+test can run the core inside its own process and read both what it said and what
+it returned; the launcher is what turns the number into a process status."
+  (let* ((action (config-action))
+         (config-file (getenv %config-variable))
+         (config (load-config-file config-file))
+         (socket-path (getenv %socket-variable))
+         (token (getenv %token-variable))
+         (open-url (let ((given (getenv %open-url-variable)))
+                     (and given (> (string-length given) 0) given)))
+         (window? (equal? %window-requested (getenv %window-variable)))
+         (idle-seconds (effective-idle-seconds config))
+         (keys (effective-key-scheme config))
+         (open-new-tab-policy (effective-open-new-tab-policy config)))
+    (cond
+      [(eq? action 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and the actions are check, print or dump"
+                %config-action-variable (getenv %config-action-variable)))]
+      [(equal? action "dump")
+       (display (config-default-text))
+       0]
+      [(equal? action "check")
+       (display (config-diagnostics-text config))
+       (if (config-ok? config) 0 1)]
+      [(equal? action "print")
+       (display (config-print-text config))
+       (newline)
+       (display (config-diagnostics-text config) (current-error-port))
+       (if (config-ok? config) 0 1)]
+      [else
+        (unless (config-ok? config)
+          (display (config-diagnostics-text config) (current-error-port)))
+        (cond
+          [(eq? idle-seconds 'invalid)
+           (stop-with
+            (format #f "~a is ~s, and the tab idle policy is a whole number of seconds or off"
+                    %idle-variable (getenv %idle-variable)))]
+          [(eq? keys 'invalid)
+           (stop-with
+            (format #f "~a is ~s, and the key schemes are ~s"
+                    %keys-variable
+                    (getenv %keys-variable)
+                    (key-schemes)))]
+          [(not socket-path)
+           (stop-with
+            (format #f "the launcher did not set ~a, so there is no socket to connect to"
+                    %socket-variable))]
+          [(not token)
+           (stop-with
+            (format #f "the launcher did not set ~a, so the handshake has no token"
+                    %token-variable))]
+          [else
+            (catch 'ipc-error
+                   (lambda ()
+                     (let ((connection (ipc-connect socket-path
+                                                    token
+                                                    #:timeout %handshake-timeout)))
+                       ;; Close on every real exit without `dynamic-wind': a suite
+                       ;; runs this program inside a fiber, and a fiber suspends by
+                       ;; unwinding to the scheduler.  A plain wind would run its
+                       ;; after-guard -- closing the socket -- on every suspension,
+                       ;; so a read would resume against a closed port.  `catch'
+                       ;; runs its handler only on an exit, and `ipc-close' is safe
+                       ;; twice, so the normal and the failing path share it.
+                       (catch #t
+                              (lambda ()
+                                (let ((code
+                                       (let ((session
+                                              (connection-session
+                                               connection window?
+                                               #:config config
+                                               #:config-file config-file
+                                               #:theme (config-value config 'theme)
+                                               #:idle-seconds idle-seconds
+                                               #:key-scheme keys
+                                               #:open-new-tab-policy
+                                               open-new-tab-policy)))
+                                         (send-keymap! connection session)
+                                         (send-faces! connection session)
+                                         (cond
+                                           [open-url
+                                             (trace "opening ~a" open-url)
+                                             (session-dispatch session 'open-url
+                                                               (list open-url))]
+                                           [window?
+                                             (trace "showing the start page")
+                                             (show-start-page session)])
+                                         (serve connection session (and open-url #t) window?))))
+                                  (ipc-close connection)
+                                  code))
+                              (lambda (key . arguments)
+                                (ipc-close connection)
+                                (apply throw key arguments)))))
+                   (lambda (key error) (stop-with (failure-sentence error))))])])))

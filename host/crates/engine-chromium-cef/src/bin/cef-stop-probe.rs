@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- the stop-only CEF probe (M1-04).
+// anansi-engine-chromium-cef -- the stop-only CEF probe (M1-04).
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -7,7 +7,7 @@
 //!
 //! `cef-probe --stop-only` is the code that stops a load in progress, but that
 //! binary links libcef, so a machine without a distribution cannot even reach
-//! its `NAVIGISTO_CEF` check.  This entry point is plain `std`: it checks the
+//! its `ANANSI_CEF` check.  This entry point is plain `std`: it checks the
 //! variable first, prints the named skip README.org Section 9 asks for, and only
 //! then starts its sibling probe.  `maak cef-stop` builds and runs this entry
 //! point; `maak cef` runs the full probe.
@@ -16,9 +16,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    let Some(cef) = std::env::var_os("NAVIGISTO_CEF") else {
+    let Some(cef) = std::env::var_os("ANANSI_CEF") else {
         println!(
-            "skipped: NAVIGISTO_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the CEF-runtime stop probe is not on this run's menu)"
+            "skipped: ANANSI_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the CEF-runtime stop probe is not on this run's menu)"
         );
         return;
     };
@@ -33,8 +33,8 @@ fn main() {
     command.arg("--stop-only");
     // Pass the gate explicitly: the child's own check is the same contract, and
     // this keeps the two processes from disagreeing about inheritance.
-    command.env("NAVIGISTO_CEF", &cef);
-    // CEF generally needs both names: NAVIGISTO_CEF is the gate, CEF_PATH is the
+    command.env("ANANSI_CEF", &cef);
+    // CEF generally needs both names: ANANSI_CEF is the gate, CEF_PATH is the
     // distribution root the adapter locates its resources under.
     if std::env::var_os("CEF_PATH").is_none() {
         command.env("CEF_PATH", cef);

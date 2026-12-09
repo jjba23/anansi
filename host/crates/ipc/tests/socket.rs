@@ -18,8 +18,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
 
-use navigisto_ipc::transport::{self, Listener};
-use navigisto_ipc::{
+use anansi_ipc::transport::{self, Listener};
+use anansi_ipc::{
     Client, ClientError, Connection, Deadline, Endpoint, ErrorBody, ErrorKind, EventName,
     HandshakeError, Message, Method, Outgoing, Peer, RecvError, ServeError, Served, Server,
 };
@@ -43,10 +43,9 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// path stays short on purpose: a Unix socket path has a small fixed limit and a
 /// deep temporary directory is the usual way a test discovers it.
 fn socket_path(label: &str) -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("navigisto-ipc-{}-{label}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("anansi-ipc-{}-{label}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("the temporary directory must be creatable");
-    directory.join("navigisto.sock")
+    directory.join("anansi.sock")
 }
 
 /// Remove a test's temporary directory, ignoring a failure to do so.
@@ -91,7 +90,7 @@ fn mode(path: &Path) -> u32 {
 
 #[test]
 fn the_endpoint_names_a_missing_variable_and_refuses_a_loose_one() {
-    use navigisto_ipc::EndpointError;
+    use anansi_ipc::EndpointError;
 
     // Both variables missing: the first one is named, so a launcher author has
     // something to fix.
@@ -109,7 +108,7 @@ fn the_endpoint_names_a_missing_variable_and_refuses_a_loose_one() {
     assert!(
         matches!(
             Endpoint::from_lookup(|variable| (variable == transport::SOCKET_VARIABLE)
-                .then(|| "/run/user/1000/navigisto.sock".to_owned())),
+                .then(|| "/run/user/1000/anansi.sock".to_owned())),
             Err(EndpointError::Missing {
                 variable: transport::TOKEN_VARIABLE
             })
@@ -119,35 +118,35 @@ fn the_endpoint_names_a_missing_variable_and_refuses_a_loose_one() {
 
     // Both present and well formed.
     let endpoint = Endpoint::from_lookup(|variable| match variable {
-        transport::SOCKET_VARIABLE => Some("/run/user/1000/navigisto.sock".to_owned()),
+        transport::SOCKET_VARIABLE => Some("/run/user/1000/anansi.sock".to_owned()),
         _ => Some("0123456789abcdef".repeat(4)),
     })
     .expect("a well-formed environment yields an endpoint");
-    assert_eq!(endpoint.path(), Path::new("/run/user/1000/navigisto.sock"));
+    assert_eq!(endpoint.path(), Path::new("/run/user/1000/anansi.sock"));
     assert_eq!(endpoint.token().len(), 64);
 
     // A relative path is refused: it would mean different files in the two
     // processes.
     assert!(matches!(
-        Endpoint::new("run/navigisto.sock", "0".repeat(64)),
+        Endpoint::new("run/anansi.sock", "0".repeat(64)),
         Err(EndpointError::NotAbsolute { .. })
     ));
 
     // A token that is short, or not lowercase hex, is refused.
     assert!(matches!(
-        Endpoint::new("/tmp/navigisto.sock", "0123"),
+        Endpoint::new("/tmp/anansi.sock", "0123"),
         Err(EndpointError::InvalidToken { .. })
     ));
     assert!(matches!(
-        Endpoint::new("/tmp/navigisto.sock", "A".repeat(64)),
+        Endpoint::new("/tmp/anansi.sock", "A".repeat(64)),
         Err(EndpointError::InvalidToken { .. })
     ));
 
     // A generated token is 64 lowercase hex characters, and two of them are not
     // the same token.
-    let first = Endpoint::with_generated_token("/tmp/navigisto.sock")
+    let first = Endpoint::with_generated_token("/tmp/anansi.sock")
         .expect("a generated token must be mintable");
-    let second = Endpoint::with_generated_token("/tmp/navigisto.sock")
+    let second = Endpoint::with_generated_token("/tmp/anansi.sock")
         .expect("a generated token must be mintable");
     assert_eq!(first.token().len(), 64);
     assert!(
@@ -185,7 +184,7 @@ async fn binding_replaces_a_stale_socket_but_never_someone_elses_file() {
     assert!(
         matches!(
             Listener::bind(&endpoint),
-            Err(navigisto_ipc::BindError::Occupied { .. })
+            Err(anansi_ipc::BindError::Occupied { .. })
         ),
         "a regular file at the socket path must be reported, not deleted"
     );
@@ -202,7 +201,7 @@ async fn the_handshake_tells_the_handler_who_connected() {
     // The peer is the *handshaking* client, not a default and not the server's
     // own name: the name and version below appear nowhere else in the crate, and
     // the handler echoes them back so the client can check what the host was told.
-    const PROBE_NAME: &str = "navigisto-core-probe";
+    const PROBE_NAME: &str = "anansi-core-probe";
     const PROBE_VERSION: &str = "0.2.1+peer-probe";
 
     let path = socket_path("peer-identity");
@@ -248,7 +247,7 @@ async fn the_handshake_tells_the_handler_who_connected() {
         json!(PROBE_VERSION),
         "the handler must be told the version the client handshook with, got {seen}"
     );
-    assert_eq!(seen["protocol"], json!(navigisto_ipc::PROTOCOL_VERSION));
+    assert_eq!(seen["protocol"], json!(anansi_ipc::PROTOCOL_VERSION));
     assert_eq!(
         seen["display"],
         json!(format!("{PROBE_NAME} {PROBE_VERSION}")),
@@ -271,7 +270,7 @@ async fn the_handshake_tells_the_handler_who_connected() {
 async fn an_accepted_connection_carries_the_peer_and_serves_itself() {
     // The path a host takes when it has something to do at the moment of the
     // handshake -- print who connected -- rather than at the first request.
-    const PROBE_NAME: &str = "navigisto-core-accepted";
+    const PROBE_NAME: &str = "anansi-core-accepted";
     const PROBE_VERSION: &str = "0.2.1+accepted";
 
     let path = socket_path("peer-accepted");
@@ -298,7 +297,7 @@ async fn an_accepted_connection_carries_the_peer_and_serves_itself() {
         .expect("the handshake must succeed");
     assert_eq!(accepted.peer.name, PROBE_NAME);
     assert_eq!(accepted.peer.version, PROBE_VERSION);
-    assert_eq!(accepted.peer.protocol, navigisto_ipc::PROTOCOL_VERSION);
+    assert_eq!(accepted.peer.protocol, anansi_ipc::PROTOCOL_VERSION);
     assert_eq!(
         accepted.peer.to_string(),
         format!("{PROBE_NAME} {PROBE_VERSION}")
@@ -448,7 +447,7 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
     );
     raw.send(&Message::Hello {
         protocol: 2,
-        name: "navigisto-core".to_owned(),
+        name: "anansi-core".to_owned(),
         version: "0.2.1".to_owned(),
         token: endpoint.token().to_owned(),
     })
@@ -598,10 +597,10 @@ async fn an_unknown_method_is_answered_in_the_schemas_error_shape() {
 
     // And the answer is a line the schema accepts, not merely a line this test
     // likes.
-    let validator = jsonschema::validator_for(&navigisto_ipc::schema())
+    let validator = jsonschema::validator_for(&anansi_ipc::schema())
         .expect("the embedded schema does not compile");
     let line: Value =
-        serde_json::from_str(&navigisto_ipc::encode(&answer)).expect("an encoded answer is JSON");
+        serde_json::from_str(&anansi_ipc::encode(&answer)).expect("an encoded answer is JSON");
     validator
         .validate(&line)
         .unwrap_or_else(|error| panic!("the schema rejects the error answer: {error}\n  {line}"));
@@ -793,7 +792,7 @@ async fn a_line_over_the_bound_closes_the_connection() {
     let mut raw = handshaken_client(&endpoint).await;
     // A line with no newline in it, longer than the bound: the receiver must stop
     // buffering rather than grow without limit.
-    let flood = "x".repeat(navigisto_ipc::MAX_LINE_BYTES + 1);
+    let flood = "x".repeat(anansi_ipc::MAX_LINE_BYTES + 1);
     raw.send_line(&flood)
         .await
         .expect("the flood must be writable");
@@ -833,7 +832,7 @@ async fn an_unframed_flood_is_refused_at_the_bound() {
     // than the bound, so writing it before reading would block the writer and
     // deadlock the test rather than the code under test.
     let writer = tokio::spawn(async move {
-        let flood = vec![b'x'; navigisto_ipc::MAX_LINE_BYTES + 1];
+        let flood = vec![b'x'; anansi_ipc::MAX_LINE_BYTES + 1];
         let _ = sent.write_all(&flood).await;
     });
     let error = connection.recv(Deadline::after(ANSWER)).await;
@@ -987,8 +986,8 @@ async fn handshaken_client(endpoint: &Endpoint) -> Connection {
     );
     connection
         .send(&Message::Hello {
-            protocol: navigisto_ipc::PROTOCOL_VERSION,
-            name: "navigisto-ipc-tests".to_owned(),
+            protocol: anansi_ipc::PROTOCOL_VERSION,
+            name: "anansi-ipc-tests".to_owned(),
             version: "0.2.1".to_owned(),
             token: endpoint.token().to_owned(),
         })
@@ -1002,7 +1001,7 @@ async fn handshaken_client(endpoint: &Endpoint) -> Connection {
         matches!(
             ack,
             Message::HelloAck {
-                protocol: navigisto_ipc::PROTOCOL_VERSION,
+                protocol: anansi_ipc::PROTOCOL_VERSION,
                 engine: _
             }
         ),
@@ -1036,7 +1035,7 @@ async fn an_answer_precedes_the_events_it_caused_and_the_events_are_schema_valid
     // was accepted must not be reading the load it caused (README.org, Section
     // 5.3).  A handler that queued its events before answering would still pass a
     // test that only looked at the set of messages.
-    use navigisto_ipc::server::Outgoing;
+    use anansi_ipc::server::Outgoing;
 
     let path = socket_path("events");
     let endpoint =
@@ -1104,11 +1103,11 @@ async fn an_answer_precedes_the_events_it_caused_and_the_events_are_schema_valid
         "the events arrive in the order the handler queued them"
     );
 
-    let validator = jsonschema::validator_for(&navigisto_ipc::schema())
+    let validator = jsonschema::validator_for(&anansi_ipc::schema())
         .expect("the embedded schema does not compile");
     for event in &events {
         let line: Value =
-            serde_json::from_str(&navigisto_ipc::encode(event)).expect("an encoded event is JSON");
+            serde_json::from_str(&anansi_ipc::encode(event)).expect("an encoded event is JSON");
         assert!(
             validator.is_valid(&line),
             "the schema must accept the event the host sent: {line}"

@@ -1,4 +1,4 @@
-;; navigisto -- the portability lint
+;; anansi -- the portability lint
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

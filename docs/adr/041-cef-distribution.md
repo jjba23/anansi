@@ -33,7 +33,7 @@ installed), so M9 is in the same position for a different reason.
    normal way a CEF dependency is packaged; it makes the first build require the
    network, which Section 9's "no network" test rule does not forbid but a hermetic
    CI does.
-3. **Require `NAVIGISTO_CEF` and refuse to build the adapter without it.** The
+3. **Require `ANANSI_CEF` and refuse to build the adapter without it.** The
    `--engines` report already does this honestly: it names the variable and says
    the adapter is missing. It makes the adapter optional in a developer's tree and
    mandatory in a release, which is exactly the split the tree wants, but it means
@@ -47,8 +47,8 @@ build-time download from an unpinned URL.**
 - A release build gets CEF from a checksum-pinned source named in the packaging
   recipes (M8-01), so "Chromium ships with us" is true of the artefact a user
   installs.
-- A source checkout builds the adapter only when `NAVIGISTO_CEF` names a
-  distribution; otherwise `navigisto-host --engines` reports chromium absent with
+- A source checkout builds the adapter only when `ANANSI_CEF` names a
+  distribution; otherwise `anansi-host --engines` reports chromium absent with
   that sentence (which is what it does today) and nothing else in the tree
   changes. This is Section 3.5's "a missing service is a runtime error with a
   reason, never emulated".
@@ -60,7 +60,7 @@ build-time download from an unpinned URL.**
 - **M0-06 and M0-11 cannot be completed in an environment without CEF.** That is
   a property of the environment, not of the design, and this record is the honest
   place to say so. What M0-06 needs before it can start is one of: a pinned CEF
-  URL and checksum added to the packaging recipes, or a `NAVIGISTO_CEF` pointing at
+  URL and checksum added to the packaging recipes, or a `ANANSI_CEF` pointing at
   a distribution on the machine. The adapter crate (`engine-chromium-cef`) and the
   shim (`host/cef/`) are unimplemented rather than half-implemented, because a
   stub that pretends to render is worse than a named absence.
@@ -125,13 +125,13 @@ keyboard and IME delivery to the page, video playback under OSR with this
 distribution's codecs, and the end-to-end path that turns the events above into
 `view.load-changed` / `view.title-changed` / `view.url-changed` messages. The
 `--engines` placeholder that reports chromium available from an existing
-`NAVIGISTO_CEF` directory (`host/crates/navigisto-host/tests/cli.rs`) stays as it
+`ANANSI_CEF` directory (`host/crates/anansi-host/tests/cli.rs`) stays as it
 is until the adapter it is standing in for exists, because changing it without the
 adapter would replace one guess with another.
 
 ## Update 2026-12-04 (second): the adapter exists, and what it cost to get right
 
-`host/crates/engine-chromium-cef` now implements `navigisto_view::Engine` against
+`host/crates/engine-chromium-cef` now implements `anansi_view::Engine` against
 CEF 158 behind a `cef-runtime` feature, and `maak cef` runs `cef-probe`, which
 attaches a windowless view to a real browser and checks what the contract promises:
 the load reports started and finished, the page's title and URL arrive as the
@@ -154,15 +154,15 @@ Four things had to be got right, and each looked like something else:
    message pump, so `drain_events` and `take_frame` each turn the loop: a host that
    polls for events is a host that keeps the browser alive.  Without it the browser
    process looked healthy while its network service was killed for never answering.
-4. *The profile is the browser's.*  `NAVIGISTO_CACHE_DIR` decides where the
+4. *The profile is the browser's.*  `ANANSI_CACHE_DIR` decides where the
    Chromium profile lives; CEF's default `$HOME/.config/cef_user_data` is neither
    this browser's data directory nor its to fill (Section 4.7).
 
 The host drives it now: `maak cef` starts the real launcher, host and core with
-`NAVIGISTO_ENGINE=chromium`, and the core prints the mode line from
+`ANANSI_ENGINE=chromium`, and the core prints the mode line from
 `view.load-changed`, `view.url-changed` and `view.title-changed` that a real page
 reported.  `--engines` also stopped believing a directory: a build compiled without
-the adapter says so even when `NAVIGISTO_CEF` names one (invariant 6).
+the adapter says so even when `ANANSI_CEF` names one (invariant 6).
 
 M0-06's four clauses now pass, on this machine and with the sandbox on: a real page
 loads (through the launcher, host, IPC and core), typed input reaches it
@@ -171,7 +171,7 @@ reaches `readyState` 4 and advances past 0.2 s), and the page's title arrives as
 `view.title-changed`, which the core renders in its mode line.  `cef-probe` also
 serves a page whose body it never finishes, stops that load and requires a
 terminal load event.  The stop-only entry point is `cef-stop-probe`, plain `std`
-around `cef-probe --stop-only`, so it checks `NAVIGISTO_CEF` before CEF's
+around `cef-probe --stop-only`, so it checks `ANANSI_CEF` before CEF's
 libraries load and an unset variable prints a named skip instead of failing in
 the loader.  `maak cef-stop` is that entry point with its build; `maak cef` runs
 the adapter probe and the pipeline, or prints the same named skip when the
@@ -198,7 +198,7 @@ clock does, and the protocol always permitted that shape.
 
 The open item above is closed.  `engine-chromium-cef/tests/conformance.rs` is the
 `harness = false` binary the thread reason asks for: it hands
-`navigisto-conformance` a `ChromiumDriver`, and `maak conformance-chromium` runs
+`anansi-conformance` a `ChromiumDriver`, and `maak conformance-chromium` runs
 it.  The suite crate stays engine-neutral -- an adapter adds a driver, not a case
 -- and the engine-free half already runs in `maak ci`.
 
@@ -213,23 +213,23 @@ this decision.
 ## Update 2026-12-09: the standard cache is a root, and `maak cef-fetch` fills it
 
 The decision above splits releases from a source checkout: a release gets CEF from
-a checksum-pinned source, and a checkout builds the adapter when `NAVIGISTO_CEF`
+a checksum-pinned source, and a checkout builds the adapter when `ANANSI_CEF`
 names a distribution.  In practice that second half was uneven: the tasks resolved
 the root in four slightly different ways, and only `conformance-chromium` and
-`bench-memory` accepted the standard cache (`~/.cache/navigisto/cef`) that the
+`bench-memory` accepted the standard cache (`~/.cache/anansi/cef`) that the
 manual, the CI notes and this record all name as the place a distribution is kept.
 `maak cef`, `maak cef-stop`, `maak browse` and `maak window` insisted on
-`NAVIGISTO_CEF`, so a machine with a perfectly good cache printed the named skip.
+`ANANSI_CEF`, so a machine with a perfectly good cache printed the named skip.
 
 Two changes, both in `maak.scm`:
 
 - **One answer to "where is the distribution".**  `cef-root` returns
-  `NAVIGISTO_CEF`, else `CEF_PATH`, else the standard cache *when it exists*, and
+  `ANANSI_CEF`, else `CEF_PATH`, else the standard cache *when it exists*, and
   every CEF task asks it.  A *named* root is still honoured when it does not exist
   yet, because naming an empty directory is how a fetch lands there; the standard
   cache is only accepted when it is really present, so an unset variable never
   turns a task into a surprise 340 MB download.  The two variables are not
-  redundant: `NAVIGISTO_CEF` is the tree's name for the root and travels to the
+  redundant: `ANANSI_CEF` is the tree's name for the root and travels to the
   probes that check it, while `CEF_PATH` is the one `cef-dll-sys` reads, which is
   what decides where a fetch goes.
 - **`maak cef-fetch`.**  The download was reachable only as a side effect of a
@@ -237,7 +237,7 @@ Two changes, both in `maak.scm`:
   distribution could be fetched at all.  The new task resolves the same root,
   creates it when neither variable names one, runs the smallest build that reaches
   the build script (`--features cef-runtime --lib -p
-  navigisto-engine-chromium-cef`), and fails with a sentence when the build comes
+  anansi-engine-chromium-cef`), and fails with a sentence when the build comes
   back without a `libcef.so` under the root.  It needs no display and no core; on
   a complete cache it downloads nothing.
 

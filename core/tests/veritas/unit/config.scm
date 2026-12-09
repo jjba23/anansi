@@ -1,4 +1,4 @@
-;; navigisto -- the configuration file, spec for `(navigisto config)'
+;; anansi -- the configuration file, spec for `(anansi config)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -19,7 +19,7 @@
 
 (define-module (veritas unit config)
   #:use-module (veritas veritas)
-  #:use-module (navigisto config)
+  #:use-module (anansi config)
   #:use-module (config key-specs)
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 regex)
@@ -44,7 +44,7 @@
   (set! %directories (+ %directories 1))
   (let* ((now (gettimeofday))
          (nanoseconds (+ (* (car now) 1000000) (cdr now)))
-         (directory (format #f "~a/navigisto-config-~a-~a-~a"
+         (directory (format #f "~a/anansi-config-~a-~a-~a"
                             (temporary-directory) (getpid) nanoseconds
                             %directories)))
     (mkdir directory)
@@ -127,10 +127,10 @@
          (let ((path (in-vicinity directory "config.scm")))
            (write-text path
                        (string-append
-                        "(navigisto! 'key-scheme 'vi\n"
+                        "(anansi! 'key-scheme 'vi\n"
                         "             'theme \"dark\"\n"
                         "             'tab-unload-idle 90)\n"
-                        "(navigisto! 'theme 'dark)\n"))
+                        "(anansi! 'theme 'dark)\n"))
            (let ((config (load-config-file path)))
              (assert-true (config-ok? config)
                #:name "a valid file has no findings")
@@ -152,7 +152,7 @@
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
            (write-text path
-                       "(navigisto! 'no-such-setting 1 'tab-unload-idle 45)\n")
+                       "(anansi! 'no-such-setting 1 'tab-unload-idle 45)\n")
            (let ((config (load-config-file path)))
              (assert-false (config-ok? config)
                #:name "the checker has something to report")
@@ -173,7 +173,7 @@
       (call-with-config-directory
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
-           (write-text path "(navigisto! 'key-scheme 'vim)\n")
+           (write-text path "(anansi! 'key-scheme 'vim)\n")
            (let ((config (load-config-file path)))
              (assert-equal #:expect '(invalid-value)
                #:got (finding-kinds config)
@@ -192,8 +192,8 @@
          (let ((first (in-vicinity directory "a.scm"))
                (second (in-vicinity directory "b.scm")))
            (write-text first
-                       "(navigisto! 'key-scheme 'vi)\n(navigisto-include \"b.scm\")\n")
-           (write-text second "(navigisto-include \"a.scm\")\n")
+                       "(anansi! 'key-scheme 'vi)\n(anansi-include \"b.scm\")\n")
+           (write-text second "(anansi-include \"a.scm\")\n")
            (let ((config (load-config-file first)))
              (assert-equal #:expect '(include-cycle)
                #:got (finding-kinds config)
@@ -216,8 +216,8 @@
        (lambda (directory)
          (let ((quoted (in-vicinity directory "quoted.scm"))
                (string (in-vicinity directory "string.scm")))
-           (write-text quoted "(navigisto! 'theme 'dark)\n")
-           (write-text string "(navigisto! 'theme \"dark\")\n")
+           (write-text quoted "(anansi! 'theme 'dark)\n")
+           (write-text string "(anansi! 'theme \"dark\")\n")
            (let ((left (load-config-file quoted))
                  (right (load-config-file string)))
              (assert-equal #:expect 'dark
@@ -239,12 +239,12 @@
                  (part (in-vicinity subdirectory "tabs.scm")))
              (write-text main
                          (string-append
-                          "(navigisto! 'key-scheme 'cua)\n"
-                          "(navigisto-include \"parts/tabs.scm\")\n"))
+                          "(anansi! 'key-scheme 'cua)\n"
+                          "(anansi-include \"parts/tabs.scm\")\n"))
              (write-text part
-                         "(navigisto! 'strip-width 34)\n(navigisto-include \"nested.scm\")\n")
+                         "(anansi! 'strip-width 34)\n(anansi-include \"nested.scm\")\n")
              (write-text (in-vicinity subdirectory "nested.scm")
-                         "(navigisto! 'tab-unload-idle 'off)\n")
+                         "(anansi! 'tab-unload-idle 'off)\n")
              (let ((config (load-config-file main)))
                (assert-true (config-ok? config)
                  #:name "relative includes resolve from the including file")
@@ -266,7 +266,7 @@
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
            (write-text path
-                       "(navigisto-include \"gone.scm\")\n(navigisto! 'theme 'light)\n")
+                       "(anansi-include \"gone.scm\")\n(anansi! 'theme 'light)\n")
            (let ((config (load-config-file path)))
              (assert-equal #:expect '(unreadable)
                #:got (finding-kinds config)
@@ -281,7 +281,7 @@
          (let ((path (in-vicinity directory "config.scm")))
            (write-text path
                        (string-append
-                        "(navigisto! #:key-scheme 'cua #:allow-other-keys\n"
+                        "(anansi! #:key-scheme 'cua #:allow-other-keys\n"
                         "             #:future-setting 1)\n"))
            (let ((config (load-config-file path)))
              (assert-equal #:expect 'cua
@@ -298,7 +298,7 @@
       (call-with-config-directory
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
-           (write-text path "(navigisto! 'strip-width 99)\n")
+           (write-text path "(anansi! 'strip-width 99)\n")
            (let ((config (load-config-file path)))
              (assert-equal #:expect '(invalid-value)
                #:got (finding-kinds config)
@@ -314,7 +314,7 @@
       (call-with-config-directory
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
-           (write-text path "(navigisto! 'theme 'dark\n")
+           (write-text path "(anansi! 'theme 'dark\n")
            (let ((config (load-config-file path)))
              (assert-equal #:expect '(failed-form)
                #:got (finding-kinds config)
@@ -330,9 +330,9 @@
        (lambda (directory)
          (let ((path (in-vicinity directory "config.scm")))
            (write-text path
-                       (string-append "(navigisto! 'key-scheme 'vi)\n"
+                       (string-append "(anansi! 'key-scheme 'vi)\n"
                                       "(car 1)\n"
-                                      "(navigisto! 'theme 'dark)\n"))
+                                      "(anansi! 'theme 'dark)\n"))
            (let ((config (load-config-file path)))
              (assert-equal #:expect '(failed-form)
                #:got (finding-kinds config)
@@ -359,11 +359,11 @@
            (assert-equal #:expect #f
              #:got (config-file-stamp path)
              #:name "a path that names no file has no stamp")
-           (write-text path "(navigisto! 'theme 'dark)\n")
+           (write-text path "(anansi! 'theme 'dark)\n")
            (let ((before (config-file-stamp path)))
              (assert-true (pair? before)
                #:name "a file has a stamp")
-             (write-text path "(navigisto! 'theme 'light)\n")
+             (write-text path "(anansi! 'theme 'light)\n")
              (assert-true (not (equal? before (config-file-stamp path)))
                #:name "a rewrite changes the stamp")
              (assert-true (equal? (config-file-stamp path)
@@ -377,13 +377,13 @@
            (assert-matches
              #:pattern
              (make-regexp
-              (string-append "\\(navigisto! '"
+              (string-append "\\(anansi! '"
                              (regexp-quote (symbol->string (key-spec-name spec)))
                              " "))
              #:got text
              #:name (format #f "the starter file names ~a" (key-spec-name spec))))
          key-specs)
-        (assert-matches #:pattern (make-regexp "navigisto-include")
+        (assert-matches #:pattern (make-regexp "anansi-include")
           #:got text
           #:name "the starter file teaches the include form")))))
 

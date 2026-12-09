@@ -1,10 +1,10 @@
-# navigisto-view-texture -- the composited display backend
+# anansi-view-texture -- the composited display backend
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-view-texture"
+name = "anansi-view-texture"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,16 +15,16 @@ description = "The composited display backend: the host owns the window and comp
 publish = false
 
 [lib]
-name = "navigisto_view_texture"
+name = "anansi_view_texture"
 path = "src/lib.rs"
 
 # The contract and nothing else; see `view-native`'s manifest for why a backend takes
 # no toolkit, no engine binding and no renderer.
 [dependencies]
-navigisto-view = { path = "../view" }
+anansi-view = { path = "../view" }
 
 # The mock, for this crate's own tests: a backend's capability profile and its frame
 # path are asserted against the scripted double rather than against a browser (README.org,
 # Section 9: "Engine tests assert semantics ..., not pixels").
 [dev-dependencies]
-navigisto-engine-mock = { path = "../engine-mock" }
+anansi-engine-mock = { path = "../engine-mock" }

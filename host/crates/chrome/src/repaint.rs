@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

@@ -1,4 +1,4 @@
-// navigisto-view-texture -- the composited backend's frame path, on its own.
+// anansi-view-texture -- the composited backend's frame path, on its own.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -14,9 +14,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use navigisto_engine_mock::{MockEngine, Page, Script};
-use navigisto_view::{Damage, Engine, RecordingSurface, Rect, Scale, Size, ViewBackend, ViewId};
-use navigisto_view_texture::TextureBackend;
+use anansi_engine_mock::{MockEngine, Page, Script};
+use anansi_view::{Damage, Engine, RecordingSurface, Rect, Scale, Size, ViewBackend, ViewId};
+use anansi_view_texture::TextureBackend;
 
 /// The scenario: one page that loads.
 fn scripted() -> Script {

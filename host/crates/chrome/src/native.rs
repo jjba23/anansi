@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -70,7 +70,7 @@
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use navigisto_view::Support;
+use anansi_view::Support;
 
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
@@ -86,71 +86,71 @@ pub const NAME: &str = "native";
 ///
 /// M0 has one window and one buffer, so a constant is honest; naming the current page
 /// here would be the chrome deciding what is current, which is the core's (invariant 4).
-const WINDOW_TITLE: &str = "navigisto";
+const WINDOW_TITLE: &str = "anansi";
 
 /// The CSS class a mode-line label carries for its role.
 ///
-/// The class is a *style hook*, not a colour: the theme decides what `navigisto-url`
+/// The class is a *style hook*, not a colour: the theme decides what `anansi-url`
 /// looks like, and this crate keeps no palette, so a stylesheet can restyle the chrome
 /// without a rebuild.
 const fn mode_class(role: SpanRole) -> &'static str {
     match role {
-        SpanRole::Mode => "navigisto-mode",
-        SpanRole::Url => "navigisto-url",
-        SpanRole::Title => "navigisto-title",
-        SpanRole::Load => "navigisto-load",
-        SpanRole::Echo => "navigisto-echo",
+        SpanRole::Mode => "anansi-mode",
+        SpanRole::Url => "anansi-url",
+        SpanRole::Title => "anansi-title",
+        SpanRole::Load => "anansi-load",
+        SpanRole::Echo => "anansi-echo",
     }
 }
 
 /// The CSS class the window itself carries, so the core's `default` face can
 /// paint the page's background behind every widget.
-const WINDOW: &str = "navigisto-window";
+const WINDOW: &str = "anansi-window";
 
 /// The CSS class the tab strip's box carries.
-const TAB_STRIP: &str = "navigisto-tab-strip";
+const TAB_STRIP: &str = "anansi-tab-strip";
 
 /// The CSS class every tab row carries.
-const TAB: &str = "navigisto-tab";
+const TAB: &str = "anansi-tab";
 
 /// The CSS class the active tab row carries.
-const TAB_ACTIVE: &str = "navigisto-tab-active";
+const TAB_ACTIVE: &str = "anansi-tab-active";
 
 /// The CSS class a pinned tab row carries.
-const TAB_PINNED: &str = "navigisto-tab-pinned";
+const TAB_PINNED: &str = "anansi-tab-pinned";
 
 /// The CSS class an unloaded tab row carries.
-const TAB_UNLOADED: &str = "navigisto-tab-unloaded";
+const TAB_UNLOADED: &str = "anansi-tab-unloaded";
 
 /// The CSS class a crashed tab row carries.
-const TAB_CRASHED: &str = "navigisto-tab-crashed";
+const TAB_CRASHED: &str = "anansi-tab-crashed";
 
 /// The CSS class every prompt row carries.
-const PROMPT_ROW: &str = "navigisto-prompt-row";
+const PROMPT_ROW: &str = "anansi-prompt-row";
 
 /// The CSS class the selected prompt row carries.
-const PROMPT_SELECTED: &str = "navigisto-prompt-selected";
+const PROMPT_SELECTED: &str = "anansi-prompt-selected";
 
 /// The CSS class an ordinary echoed message carries.
-const ECHO_MESSAGE: &str = "navigisto-message";
+const ECHO_MESSAGE: &str = "anansi-message";
 
 /// The CSS class an echoed error carries.
-const ECHO_ERROR: &str = "navigisto-error";
+const ECHO_ERROR: &str = "anansi-error";
 
 /// The CSS class the mode line's box carries.
-const MODE_LINE: &str = "navigisto-mode-line";
+const MODE_LINE: &str = "anansi-mode-line";
 
 /// The CSS class the echo area's label carries.
-const ECHO_AREA: &str = "navigisto-echo";
+const ECHO_AREA: &str = "anansi-echo";
 
 /// The CSS class the prompt's question carries.
-const PROMPT_TITLE: &str = "navigisto-prompt-title";
+const PROMPT_TITLE: &str = "anansi-prompt-title";
 
 /// The CSS class the prompt's typed input carries.
-const PROMPT_INPUT: &str = "navigisto-prompt-input";
+const PROMPT_INPUT: &str = "anansi-prompt-input";
 
 /// The CSS class the prompt's preview carries.
-const PROMPT_PREVIEW: &str = "navigisto-prompt-preview";
+const PROMPT_PREVIEW: &str = "anansi-prompt-preview";
 
 /// The text a tab row draws: indentation, pin, active marker, then the title.
 ///

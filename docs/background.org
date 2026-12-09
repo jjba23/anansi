@@ -1,11 +1,11 @@
-#+title: navigisto — Prior art, the FFI boundary, siblings, glossary
-#+subtitle: Sections 15-18 of the navigisto spec
+#+title: anansi — Prior art, the FFI boundary, siblings, glossary
+#+subtitle: Sections 15-18 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -37,7 +37,7 @@ embedding one engine in-process and inheriting its constraints.
 
 The =~/Hacking= projects (vindauga, hittir, loka, gagn, skyla, balkr, heill,
 gna, kveld, lambdock) each carry a 450-530 line libguile boundary, and the
-differences between those copies are exactly where the bugs live.  navigisto
+differences between those copies are exactly where the bugs live.  anansi
 extracts one crate, =guile-safe=, and inherits the rules:
 
 1. *Guile is global and thread-affine.*  Initialize once on the main thread,
@@ -88,7 +88,7 @@ as the only engine control plane.
 
 Both are Guile 3, MIT, and already answer questions we would otherwise answer
 twice: what a bookmark tree is and how it round-trips, and how to walk a site
-politely.  navigisto consumes their *modules*, never their command line.
+politely.  anansi consumes their *modules*, never their command line.
 
 | Module | What we take | Used by | Runs in |
 |--------+--------------+---------+---------|
@@ -102,13 +102,13 @@ politely.  navigisto consumes their *modules*, never their command line.
 | =(araneola html)= | =extract-links-from-sxml=, =page-links=, =noindex-content?= | the crawl frontier | job process |
 | =(araneola http)= | retry, exponential backoff, =Retry-After=, timeouts, size limit | the job's HTTP client | job process |
 | =(araneola sitemap)= | the streaming writer: temporary file, rename, index past 50k | sitemap export | job process |
-| =(araneola araneola)= | =araneola-crawl= | =navigisto crawl= | job process |
+| =(araneola araneola)= | =araneola-crawl= | =anansi crawl= | job process |
 
 Rules:
 
-1. *One wrapper per library.*  =navigisto/internal/lenkesamler.scm= and
-   =navigisto/internal/araneola.scm= are the only modules that import them;
-   the rest of the core talks in navigisto's own records.  Replacing,
+1. *One wrapper per library.*  =anansi/internal/lenkesamler.scm= and
+   =anansi/internal/araneola.scm= are the only modules that import them;
+   the rest of the core talks in anansi's own records.  Replacing,
    forking or dropping a library is one file.
 2. *Pinned, not vendored.*  Tags are pinned in =siblings/=, =manifest.scm=,
    =guix.scm= and the flake; =maak siblings= fails when they disagree, and the
@@ -118,11 +118,11 @@ Rules:
    because a crawl is a batch loop by design (ADR-037).
 4. *The bookmark file is theirs.*  We keep the =lenkesamler= shape
    byte-compatible: =(dir …)= and =(url …)= with =#:name=, =#:added= and
-   =#:tags=, and no navigisto-only keys.  Check results, visit counts and
+   =#:tags=, and no anansi-only keys.  Check results, visit counts and
    last-seen times are derived state in the index (Section 4.7) and can be
    rebuilt by re-running the check.  A test runs the real =lenkesamler= over
    our file.
-5. *The crawl's output is ours.*  =araneola= writes a sitemap; navigisto's
+5. *The crawl's output is ours.*  =araneola= writes a sitemap; anansi's
    outline tree is the richer form and the sitemap is one export of it.
 6. *No silent drift.*  A change we need goes upstream as a PR with a test; if
    it cannot land, the wrapper adapts and =siblings/README= records why.
@@ -185,4 +185,4 @@ overrides it).
 - *job*: a supervised background child (crawl, link check, import) with its
   own HTTP client, budget, progress events and cancellation.
 - *sibling library*: =lenkesamler= or =araneola=, consumed through a wrapper
-  in =navigisto/internal/*= and pinned by tag.
+  in =anansi/internal/*= and pinned by tag.

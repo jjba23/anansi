@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- Chromium through CEF, behind the engine contract.
+// anansi-engine-chromium-cef -- Chromium through CEF, behind the engine contract.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -11,9 +11,9 @@
 //! premultiplied BGRA, four bytes per pixel, rows packed at `width * 4` bytes, top to
 //! bottom.
 //!
-//! # Why this type lives here and not in `navigisto-view`
+//! # Why this type lives here and not in `anansi-view`
 //!
-//! A [`navigisto_view::Frame`] is a view, a serial and a size, and deliberately no
+//! A [`anansi_view::Frame`] is a view, a serial and a size, and deliberately no
 //! pixels (README.org, invariant 1: the engine renders, and a host that copied pixels
 //! through the contract would be a second renderer on a slower path).  A bitmap is the
 //! *engine's own output* in the engine's own format, so it belongs to the engine
@@ -23,7 +23,7 @@
 
 use std::fmt;
 
-use navigisto_view::Size;
+use anansi_view::Size;
 
 /// One frame's pixels: premultiplied BGRA, `width * 4` bytes per row, top to bottom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl std::error::Error for BitmapError {}
 /// buffer any machine has, and answering `usize::MAX` makes every real buffer shorter
 /// than it instead of making a small one look big enough.
 ///
-/// The window's half of the path multiplies the same way (`navigisto_chrome`'s
+/// The window's half of the path multiplies the same way (`anansi_chrome`'s
 /// `page::length_of`): the adapter does not depend on the chrome crate and the chrome
 /// crate must not learn CEF's layout, so the rule is written twice, named at both ends,
 /// and proved by a test on each side.
@@ -119,7 +119,7 @@ mod tests {
     //! The bitmap's one rule, without CEF: a buffer must be as long as the size it
     //! claims.  Everything else about it is its accessors, which cannot be wrong.
 
-    use navigisto_view::Size;
+    use anansi_view::Size;
 
     use super::{Bitmap, BitmapError, length_of};
 

@@ -1,4 +1,4 @@
-// navigisto-engine-mock -- the scripted engine test double.
+// anansi-engine-mock -- the scripted engine test double.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -22,7 +22,7 @@
 //! last two steps for a scripted failure.  The order is written down here because it is
 //! part of what a test asserts.
 
-use navigisto_view::LoadState;
+use anansi_view::LoadState;
 
 /// What the double does when it is asked to load a URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub enum LoadOutcome {
 /// one is easier to check than a `Vec` of tuples:
 ///
 /// ```
-/// use navigisto_engine_mock::{Page, Script};
+/// use anansi_engine_mock::{Page, Script};
 ///
 /// let script = Script::new()
 ///     .with_page(Page::new("https://example.org/", "Example Domain"))
@@ -150,7 +150,7 @@ impl Script {
     /// The same script, answering *any* URL with a page whose title is the URL.
     ///
     /// It is what makes the whole pipeline runnable before an engine adapter exists:
-    /// `navigisto --demo URL` starts the real launcher, the real host, the real core
+    /// `anansi --demo URL` starts the real launcher, the real host, the real core
     /// and this double, and the transcript is the protocol rather than a stub of it
     /// (`maak demo`).  It is still not a parser and still not a network: a page titled
     /// after its own URL is the least a double can say and still say something, and a

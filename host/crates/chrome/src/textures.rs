@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use gtk4::cairo::{Context, Filter, Format, ImageSurface};
 
-use navigisto_view::{FrameSerial, ViewId};
+use anansi_view::{FrameSerial, ViewId};
 
 use crate::page::{self, PageFrame};
 use crate::window::Pane;
@@ -232,8 +232,8 @@ mod tests {
     //! import is once per serial, and a resize between the state and the read leaves the
     //! pane drawing the picture it had.
 
+    use anansi_view::{FrameSerial, Rect, Size, ViewId};
     use gtk4::cairo::ImageSurface;
-    use navigisto_view::{FrameSerial, Rect, Size, ViewId};
 
     use super::{Textures, import};
     use crate::page::{PageFrame, PageSurface};

@@ -1,4 +1,4 @@
-;; navigisto -- the generic node tree, spec for `(navigisto tree)'
+;; anansi -- the generic node tree, spec for `(anansi tree)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,7 +17,7 @@
 
 (define-module (veritas unit tree)
   #:use-module (veritas veritas)
-  #:use-module (navigisto tree)
+  #:use-module (anansi tree)
   #:use-module (ice-9 regex)
   #:use-module (srfi srfi-1)
   #:export (spec))
@@ -38,7 +38,7 @@
 ;;   │   └── b
 ;;   └── c
 (define (sample-tree)
-  (let* ((tree (make-tree #:kind 'navigisto-test))
+  (let* ((tree (make-tree #:kind 'anansi-test))
          (root (tree-add! tree #f (list (cons 'name "root"))))
          (a (tree-add! tree (tree-node-id root) (list (cons 'name "a"))))
          (b (tree-add! tree (tree-node-id a) (list (cons 'name "b"))))
@@ -51,10 +51,10 @@
 (define tree-suite
   (suite "the generic node tree: ids, parents, order and the s-expression"
     (test "an empty tree has a kind, version 1, no nodes and its first id ready"
-      (let ((tree (make-tree #:kind 'navigisto-test)))
+      (let ((tree (make-tree #:kind 'anansi-test)))
         (assert-true (tree? tree)
           #:name "make-tree returns a tree")
-        (assert-equal #:expect 'navigisto-test
+        (assert-equal #:expect 'anansi-test
           #:got (tree-kind tree)
           #:name "the kind is the symbol the s-expression starts with")
         (assert-equal #:expect 1
@@ -112,7 +112,7 @@
           #:name "a grandchild is depth 2")))
 
     (test "a node's fields are an ordered alist and its own to change"
-      (let* ((tree (make-tree #:kind 'navigisto-test))
+      (let* ((tree (make-tree #:kind 'anansi-test))
              (node (tree-add! tree #f (list (cons 'url "https://example.org/")
                                             (cons 'tags '(lisp web))))))
         (assert-equal #:expect '(url tags)
@@ -134,7 +134,7 @@
             #:name "the alist is a copy, so a reader cannot change the node"))))
 
     (test "a field can be set in place, and the setter shares nothing"
-      (let* ((tree (make-tree #:kind 'navigisto-test))
+      (let* ((tree (make-tree #:kind 'anansi-test))
              (node (tree-add! tree #f (list (cons 'url "https://example.org/")
                                             (cons 'title #f)))))
         (tree-set-field! node 'title "Example")
@@ -159,7 +159,7 @@
           #:name "the node's own id is not a payload field")))
 
     (test "the tree shares no field pair or list with a caller"
-      (let* ((tree (make-tree #:kind 'navigisto-test))
+      (let* ((tree (make-tree #:kind 'anansi-test))
              (fields (list (cons 'url "https://example.org/")
                            (cons 'tags '(lisp web))))
              (node (tree-add! tree #f fields))
@@ -176,7 +176,7 @@
           #:name "changing the datum tree->sexp answered leaves the tree alone")))
 
     (test "a malformed tree is refused by name, not repaired"
-      (let ((tree (make-tree #:kind 'navigisto-test)))
+      (let ((tree (make-tree #:kind 'anansi-test)))
         (assert-matches #:pattern (make-regexp "parent 9 is not a node")
           #:got (refusal-message
                  (lambda () (tree-add! tree 9 (list (cons 'name "x")))))
@@ -196,7 +196,7 @@
           #:name "an improper pair is not a field value")
         (assert-matches #:pattern (make-regexp "kind is a symbol")
           #:got (refusal-message
-                 (lambda () (make-tree #:kind "navigisto-test")))
+                 (lambda () (make-tree #:kind "anansi-test")))
           #:name "a tree needs a symbol kind")
         (assert-matches #:pattern (make-regexp "holds no node 9")
           #:got (refusal-message (lambda () (tree-children tree 9)))
@@ -210,7 +210,7 @@
              (sexp (tree->sexp tree)))
         (assert-equal
           #:expect
-          '(navigisto-test
+          '(anansi-test
             (version 1)
             (node (id 1) (parent #f) (name "root"))
             (node (id 2) (parent 1) (name "a"))
@@ -218,7 +218,7 @@
             (node (id 4) (parent 1) (name "c")))
           #:got sexp
           #:name "the kind, the version and one node per line, in insertion order")
-        (assert-equal #:expect 'navigisto-test
+        (assert-equal #:expect 'anansi-test
           #:got (car sexp)
           #:name "the first element is the tree's kind")))
 
@@ -249,9 +249,9 @@
             #:name "the next id is one past the largest the file held"))))
 
     (test "an empty tree round-trips as itself"
-      (let* ((tree (make-tree #:kind 'navigisto-test))
+      (let* ((tree (make-tree #:kind 'anansi-test))
              (sexp (tree->sexp tree)))
-        (assert-equal #:expect '(navigisto-test (version 1))
+        (assert-equal #:expect '(anansi-test (version 1))
           #:got sexp
           #:name "the empty tree is a kind and a version, with no node clauses")
         (assert-equal #:expect 0
@@ -266,26 +266,26 @@
         (assert-matches #:pattern (make-regexp "proper list")
           #:got (refusal-message
                  (lambda ()
-                   (sexp->tree (cons 'navigisto-test
+                   (sexp->tree (cons 'anansi-test
                                      (cons (list 'version 1) 5)))))
           #:name "a datum that is not a proper list is refused, not crashed on")
         (assert-matches #:pattern (make-regexp "proper list")
           #:got (refusal-message
                  (lambda ()
-                   (sexp->tree '(navigisto-test (version 1)
-                                                (node (id 1) . 5)))))
+                   (sexp->tree '(anansi-test (version 1)
+                                             (node (id 1) . 5)))))
           #:name "a node entry that is not a proper list is refused too")
         (assert-matches #:pattern (make-regexp "version 1")
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    '(navigisto-test (version 2) (node (id 1) (parent #f))))))
+                    '(anansi-test (version 2) (node (id 1) (parent #f))))))
           #:name "a version this module does not read is refused")
         (assert-matches #:pattern (make-regexp "names the id 1 twice")
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test
+                    (list 'anansi-test
                           (list 'version 1)
                           valid-node
                           valid-node))))
@@ -294,7 +294,7 @@
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test
+                    (list 'anansi-test
                           (list 'version 1)
                           (list 'node (list 'id 1) (list 'parent 9))))))
           #:name "a parent that names no node in the file is refused")
@@ -302,21 +302,21 @@
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test (list 'version 1)
+                    (list 'anansi-test (list 'version 1)
                           (list 'node (list 'parent #f))))))
           #:name "a node without an id is refused")
         (assert-matches #:pattern (make-regexp "names no parent")
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test (list 'version 1)
+                    (list 'anansi-test (list 'version 1)
                           (list 'node (list 'id 1))))))
           #:name "a node that names no parent is refused, even for a root")
         (assert-matches #:pattern (make-regexp "cycle")
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test
+                    (list 'anansi-test
                           (list 'version 1)
                           (list 'node (list 'id 1) (list 'parent 2))
                           (list 'node (list 'id 2) (list 'parent 1))))))
@@ -325,14 +325,14 @@
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test (list 'version 1)
+                    (list 'anansi-test (list 'version 1)
                           (list 'node (list 'id 1 2) (list 'parent #f))))))
           #:name "a clause with two values is refused")
         (assert-matches #:pattern (make-regexp "starts with the symbol node")
           #:got (refusal-message
                  (lambda ()
                    (sexp->tree
-                    (list 'navigisto-test (list 'version 1)
+                    (list 'anansi-test (list 'version 1)
                           (list 'leaf (list 'id 1) (list 'parent #f))))))
           #:name "a node entry that is not one is refused")))
 
@@ -340,7 +340,7 @@
       ;; The 10k-node fixture and the identical-text assertion are M4-02's; this
       ;; is the v0 proof that the reader and the writer agree on a tree that is
       ;; big enough to have many branches and a shared id space.
-      (let ((tree (make-tree #:kind 'navigisto-test)))
+      (let ((tree (make-tree #:kind 'anansi-test)))
         (let loop ((index 0) (last #f))
           (unless (= index 1000)
             (let ((node (tree-add! tree

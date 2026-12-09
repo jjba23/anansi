@@ -1,21 +1,21 @@
-# navigisto-platform-linux -- the Linux implementation of the platform services
+# anansi-platform-linux -- the Linux implementation of the platform services
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-platform-linux"
+name = "anansi-platform-linux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "The Linux platform services of navigisto: paths, and an honest refusal for every service this build does not have"
+description = "The Linux platform services of anansi: paths, and an honest refusal for every service this build does not have"
 publish = false
 
 [lib]
-name = "navigisto_platform_linux"
+name = "anansi_platform_linux"
 path = "src/lib.rs"
 
 # Dependencies are the point of the list, so there is exactly one, and the

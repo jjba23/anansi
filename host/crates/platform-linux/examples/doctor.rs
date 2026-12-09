@@ -1,17 +1,17 @@
-// navigisto-platform-linux -- the `--doctor` report for this machine.
+// anansi-platform-linux -- the `--doctor` report for this machine.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Print the platform doctor report as JSON, the way `--doctor` will.
 //!
-//! This is the by-hand form of [`navigisto_platform_linux::Doctor`]: an example
+//! This is the by-hand form of [`anansi_platform_linux::Doctor`]: an example
 //! rather than a test, because the point is to read the report of *this* machine
 //! with *this* environment, including an override one has just set.  The CLI
 //! (M0-09) prints the same value; until it exists, this is how the report is seen.
 //!
 //! ```text
-//! NAVIGISTO_DATA_DIR=/tmp/navigisto-data cargo run -p navigisto-platform-linux \
+//! ANANSI_DATA_DIR=/tmp/anansi-data cargo run -p anansi-platform-linux \
 //!     --example doctor
 //! ```
 //!
@@ -21,7 +21,7 @@
 
 use std::process::ExitCode;
 
-use navigisto_platform_linux::Doctor;
+use anansi_platform_linux::Doctor;
 
 fn main() -> ExitCode {
     let doctor = Doctor::from_env();
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
             // means a field was added that JSON cannot carry.  Saying so is still
             // better than a panic, and much better than an empty report.
             eprintln!(
-                "navigisto-platform-linux: the doctor report could not be written as JSON: {error}"
+                "anansi-platform-linux: the doctor report could not be written as JSON: {error}"
             );
             ExitCode::FAILURE
         }

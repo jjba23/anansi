@@ -1,4 +1,4 @@
-;; navigisto -- the docs gate
+;; anansi -- the docs gate
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -22,13 +22,13 @@
 ;; 1. *The commands.*  `command-documentation-findings' is the gate itself -- the
 ;;    same procedure a mode author can run over their own registry -- so this
 ;;    script only prints what it says and decides the exit status.  The rules are
-;;    the ones `(navigisto command)' documents: a docstring that is one sentence
+;;    the ones `(anansi command)' documents: a docstring that is one sentence
 ;;    on one line beginning with a capital letter and ending with a full stop, and
 ;;    an interactive spec for every command that takes arguments, because `M-x'
 ;;    cannot ask for an argument a command never asks for.
 ;;
-;; 2. *The public surface.*  Every name `(navigisto api)' exports is a procedure a
-;;    user calls, and every one of them has to say what it does: `(navigisto api)'
+;; 2. *The public surface.*  Every name `(anansi api)' exports is a procedure a
+;;    user calls, and every one of them has to say what it does: `(anansi api)'
 ;;    is what a mode imports (invariant 10), so an undocumented export is a name a
 ;;    user meets in the manual with nothing under it.  The check is
 ;;    `procedure-documentation' over the module's own public interface, which is
@@ -42,8 +42,8 @@
 
 (use-modules (ice-9 format)
              (srfi srfi-1)
-             (navigisto command)
-             (navigisto session))
+             (anansi command)
+             (anansi session))
 
 ;; The procedure a session is built with when nothing may be asked of a host: a
 ;; request or a close that is reached is a bug in this script, and saying so is
@@ -68,7 +68,7 @@
       (let ((value (variable-ref variable)))
         (and (procedure? value)
           (not (procedure-documentation value))
-          (cons name "it is exported by (navigisto api) with no docstring"))))
+          (cons name "it is exported by (anansi api) with no docstring"))))
     (filter (lambda (finding) finding)
             (module-map undocumented interface))))
 
@@ -92,7 +92,7 @@
 
 ;; The exports of the stable surface, by the module the README calls invariant 10.
 (define (api-module)
-  (resolve-module '(navigisto api)))
+  (resolve-module '(anansi api)))
 
 (define %finding-summary
   (string-append

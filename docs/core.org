@@ -1,11 +1,11 @@
-#+title: navigisto — The core (Guile 3)
-#+subtitle: Section 4 of the navigisto spec
+#+title: anansi — The core (Guile 3)
+#+subtitle: Section 4 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -104,21 +104,21 @@ sketch:
 - *One key table is the inventory.*  A key-spec (Scheme name, type, default,
   clamp, documentation) is the single source of defaults, validation names,
   the starter config, completion choices and the manual.  Adding a key edits
-  one place.  =config/key-specs.scm= is that table; =core/navigisto/config.scm=
+  one place.  =config/key-specs.scm= is that table; =core/anansi/config.scm=
   validates a file against it and =--dump-default-config= renders the starter
   file from the same rows.  The environment variables that preceded the file
-  (=NAVIGISTO_KEYS=, =NAVIGISTO_TAB_UNLOAD_IDLE=) remain the fallback for a run with
+  (=ANANSI_KEYS=, =ANANSI_TAB_UNLOAD_IDLE=) remain the fallback for a run with
   no file, not a second inventory: an explicit row wins over them, and a bad
   value is refused with one sentence naming the variable.
 - *Scheme validates; the table owns defaults.*  The config module accepts the
   keys it knows, keeps unknown keys as diagnostics rather than errors,
   normalises ='dark= and ="dark"=, and returns what the file *said*.  The
   default is the row's =default= field, so each default has exactly one home;
-  the Rust decoder in =host/crates/navigisto-host/src/config_cli.rs= decodes the
+  the Rust decoder in =host/crates/anansi-host/src/config_cli.rs= decodes the
   launcher's flags and resolves the platform path, then starts the core -- it
   does not restate a setting or a default.
-- *=navigisto!= composes.*  Repeated calls overlay, last write wins.
-  =(navigisto-include "fragment.scm")= resolves relative to the including
+- *=anansi!= composes.*  Repeated calls overlay, last write wins.
+  =(anansi-include "fragment.scm")= resolves relative to the including
   file and refuses cycles; =#:allow-other-keys= keeps a newer file loadable.
   The file is evaluated in a fresh module with those two forms and ordinary
   Scheme, but no browser or session bindings, so a configuration mistake cannot
@@ -180,7 +180,7 @@ is an index of it.
 Rules that apply to all three:
 
 1. *The canonical form is an s-expression.*  A tree serialises as a versioned
-   adjacency list: a =navigisto-history= (or =navigisto-outline=) form holding
+   adjacency list: a =anansi-history= (or =anansi-outline=) form holding
    nodes with explicit ids and parents, written atomically (temporary file,
    then rename).  Bookmarks are the one exception, and deliberately so: their
    canonical form is the =lenkesamler= bookmarks module itself, a
@@ -214,7 +214,7 @@ Rules that apply to all three:
 #+begin_scheme
 ;; The canonical serialisation: an adjacency list, not nested s-expressions,
 ;; so it reads, diffs and loads into SQLite without a special parser.
-(navigisto-history
+(anansi-history
  (version 1)
  (node (id 12) (parent #f) (url "https://example.org/") (title "Example")
        (at 1769260323) (engine chromium) (visits 1))
@@ -293,7 +293,7 @@ per-tab lifecycle: =live=, =unloaded= or =crashed= travels in the strip row,
 =view.resume= for those handles and reloads their stored pages, and navigation
 derives the state from the page so leaving a crash page makes the tab live
 again.  The idle policy is core-owned: the event loop wakes every second and
-suspends hidden, unpinned, live tabs past =NAVIGISTO_TAB_UNLOAD_IDLE= seconds
+suspends hidden, unpinned, live tabs past =ANANSI_TAB_UNLOAD_IDLE= seconds
 (1800 by default, =off= disables), marking them unloaded in one strip snapshot.
 The first tick only sets each tab's baseline, so a freshly started session
 evicts nothing.  Not yet built from the design below: groups and group commands,
@@ -346,11 +346,11 @@ deleting the database loses no visit, bookmark or outline.
 - Guile's own =(system repl server)= on a Unix socket (named pipe or loopback
   on Windows) in the runtime directory, mode =0600=, peer-credential checked,
   opt-in via config.
-- =navigisto repl= connects; =C-x C-e= evaluates in the current buffer.
+- =anansi repl= connects; =C-x C-e= evaluates in the current buffer.
 - The REPL never touches the UI thread: calls that would change browser or
   chrome state marshal to the main loop and return unspecified.  A REPL that
   can freeze the window is not a feature.
-- Only =navigisto/api= is stable; =navigisto/internal/*= may change.
+- Only =anansi/api= is stable; =anansi/internal/*= may change.
 
 ** 4.9 The hackability contract
 
@@ -365,10 +365,10 @@ Hackability is a promise with tests, not "the source is available".
    =C-h m=.  A command without a docstring fails the docs gate, and so does a
    docstring a user cannot read in one line: the gate applies Emacs's checkdoc
    rules to the *live* registry -- first line capitalised, one complete
-   sentence, at most 79 columns -- and to every export of =navigisto/api=.
+   sentence, at most 79 columns -- and to every export of =anansi/api=.
 5. *Reload*: a save preserves buffers, windows, history, prompt and reading
    position, inside the 100 ms budget.
-6. *No private APIs*: user code imports =navigisto/api= only.
+6. *No private APIs*: user code imports =anansi/api= only.
 7. *No accidental slowness*: a mode declares the events it needs; the host
    forwards only those, and an over-budget hook is reported.
 8. *Same everywhere*: the same config, commands and modes on every tier, with

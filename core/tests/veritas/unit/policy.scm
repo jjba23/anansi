@@ -1,4 +1,4 @@
-;; navigisto -- the policy bundle, spec for `(navigisto policy)'
+;; anansi -- the policy bundle, spec for `(anansi policy)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,11 +17,11 @@
 
 (define-module (veritas unit policy)
   #:use-module (veritas veritas)
-  #:use-module (navigisto policy)
-  #:use-module (navigisto session)
-  #:use-module (navigisto mode)
-  #:use-module (navigisto prompt)
-  #:use-module (navigisto config)
+  #:use-module (anansi policy)
+  #:use-module (anansi session)
+  #:use-module (anansi mode)
+  #:use-module (anansi prompt)
+  #:use-module (anansi config)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   ;; `dynamic-wind*', for the script fixture's temp-file bracket.
@@ -48,8 +48,8 @@
 
 (define* (chrome-section #:key (theme "system"))
   (list (cons "theme" theme)
-        (cons "light" ".navigisto-url { color: #0b57d0; }\n")
-        (cons "dark" ".navigisto-url { color: #8ab4f8; }\n")))
+        (cons "light" ".anansi-url { color: #0b57d0; }\n")
+        (cons "dark" ".anansi-url { color: #8ab4f8; }\n")))
 
 ;; A bundle from the fixtures above, with every optional section filled by its
 ;; default so a test names only the section it is about.
@@ -151,7 +151,7 @@
         (assert-equal #:expect "system"
           #:got (assoc-ref (policy-chrome policy) "theme")
           #:name "the chrome carries the theme the config row chose")
-        (assert-matches #:pattern (make-regexp "navigisto-url")
+        (assert-matches #:pattern (make-regexp "anansi-url")
           #:got (assoc-ref (policy-chrome policy) "light")
           #:name "and the stylesheet the faces render to")
         (assert-equal #:expect 8
@@ -195,14 +195,14 @@
     ;; right one.  The script exits 1 on such a file (checked by hand for a typo
     ;; and for a missing path); the rule it reads is the one tested here.
     (test "a file the bundle program refuses has a finding"
-      (let ((good (format #f "~a/navigisto-policy-good-~a.scm"
+      (let ((good (format #f "~a/anansi-policy-good-~a.scm"
                           (temporary-directory) (getpid)))
-            (bad (format #f "~a/navigisto-policy-bad-~a.scm"
+            (bad (format #f "~a/anansi-policy-bad-~a.scm"
                          (temporary-directory) (getpid))))
         (call-with-output-file good
-                               (lambda (port) (display "(navigisto! 'theme 'dark)\n" port)))
+                               (lambda (port) (display "(anansi! 'theme 'dark)\n" port)))
         (call-with-output-file bad
-                               (lambda (port) (display "(navigisto! 'no-such-row 1)\n" port)))
+                               (lambda (port) (display "(anansi! 'no-such-row 1)\n" port)))
         (dynamic-wind*
          (lambda () #t)
          (lambda ()

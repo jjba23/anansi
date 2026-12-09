@@ -1,4 +1,4 @@
-// navigisto-input -- README.org, Section 5.4's routing table, as a table.
+// anansi-input -- README.org, Section 5.4's routing table, as a table.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use navigisto_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot};
+use anansi_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot};
 
 /// The emacs scheme's snapshot, in the shape the core compiles: two bindings behind
 /// `C-x`, one passthrough, and `ESC` as the leader.

@@ -1,10 +1,10 @@
-# navigisto-engine-mock -- the scripted engine test double
+# anansi-engine-mock -- the scripted engine test double
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-engine-mock"
+name = "anansi-engine-mock"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ description = "The in-process scripted engine double: it replays URL, title and 
 publish = false
 
 [lib]
-name = "navigisto_engine_mock"
+name = "anansi_engine_mock"
 path = "src/lib.rs"
 
 # The engine-side trait it implements, and nothing else.  No HTML parser, no renderer,
@@ -24,4 +24,4 @@ path = "src/lib.rs"
 # parser", and a dependency that could fetch, parse or draw would make that sentence
 # false the moment it was added.
 [dependencies]
-navigisto-view = { path = "../view" }
+anansi-view = { path = "../view" }

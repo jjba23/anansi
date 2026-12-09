@@ -1,4 +1,4 @@
-// navigisto-input -- the snapshot the core compiles, decoded and agreed with.
+// anansi-input -- the snapshot the core compiles, decoded and agreed with.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -27,7 +27,7 @@
 
 use std::path::PathBuf;
 
-use navigisto_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot, SnapshotError};
+use anansi_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot, SnapshotError};
 
 /// The fixture the core writes, as text.
 fn fixture() -> String {

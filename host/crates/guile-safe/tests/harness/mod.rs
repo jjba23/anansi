@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

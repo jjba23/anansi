@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -53,7 +53,7 @@ pub struct Module<'rt> {
 }
 
 impl<'rt> Module<'rt> {
-    /// Resolve `name`, e.g. `"navigisto config"`.  [`Runtime::module`] is the
+    /// Resolve `name`, e.g. `"anansi config"`.  [`Runtime::module`] is the
     /// way in.
     pub(crate) fn resolve(runtime: &'rt Runtime, name: &str) -> Result<Self, Error> {
         runtime.ensure_thread()?;

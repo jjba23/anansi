@@ -78,7 +78,7 @@ guarantees, because three plausible answers are wrong.
   a reliable message is disconnected. Nothing in the core's loop ever awaits a
   client, so a slow, wedged or hostile client is a stale client, never a slow
   browser.
-- **The editor is a remote control.** The page stays in navigisto's window and its
+- **The editor is a remote control.** The page stays in anansi's window and its
   keys stay with the window that has focus, so there is never a second owner of the
   keyboard. The client gets no pixels and no page text. It renders the browser's
   *state* — lists, trees, the mode line — which is precisely the part that is
@@ -125,5 +125,5 @@ guarantees, because three plausible answers are wrong.
 - Revisit for a new ADR — not a widening of this socket — if a client ever needs
   page text, argument collection, per-frame state, or more than one socket for
   itself. Until then the answer is the same sentence the manual will print: the
-  Emacs client is a remote control for a navigisto session, not a browser inside
+  Emacs client is a remote control for an anansi session, not a browser inside
   Emacs.

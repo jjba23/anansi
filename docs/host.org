@@ -1,11 +1,11 @@
-#+title: navigisto — The host (Rust) and the engine layer
-#+subtitle: Sections 5-6 of the navigisto spec
+#+title: anansi — The host (Rust) and the engine layer
+#+subtitle: Sections 5-6 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -29,7 +29,7 @@ documentation map in the README says which file holds which section.
 | =ipc= | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
 | =prompt-rank= | fuzzy scoring, debounce and top-N selection for prompt rows (hittir port) | own a prompt's sources, actions or previews |
 | =store= | the derived SQLite index: visit, bookmark, outline, download tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
-| =jobs= | spawning and supervising =navigisto crawl/check/import= children, progress, cancellation | fetch or render a page itself |
+| =jobs= | spawning and supervising =anansi crawl/check/import= children, progress, cancellation | fetch or render a page itself |
 | =guile-safe= | audited libguile boundary (config tooling, tests, future embedding) | store =Scm= in a Rust struct |
 
 ** 5.2 Concurrency
@@ -43,7 +43,7 @@ documentation map in the README says which file holds which section.
 - Every engine call has a timeout, a cancellation and a crash path.
 - Only the visible tab of a frame is attached; hidden tabs are hidden by the
   host, and an unloaded tab has no engine surface at all.  The idle policy
-  (1800 seconds by default, =NAVIGISTO_TAB_UNLOAD_IDLE=) and =tab-unload= send
+  (1800 seconds by default, =ANANSI_TAB_UNLOAD_IDLE=) and =tab-unload= send
   =view.suspend=, which destroys the backend attachment and drops the control
   handle; =view.resume= rebuilds it under the same view id.  A hidden live tab
   keeps its engine until one of those releases it, which is what makes a tab
@@ -67,7 +67,7 @@ documentation map in the README says which file holds which section.
   per line and a line bounded to 1 MiB.  One schema file,
   =protocol/schema.json= (JSON Schema 2020-12), is the single source of truth for
   every line that crosses the socket: its method table and event table are the
-  closed lists a message may name, and the =navigisto-ipc= crate mirrors them so
+  closed lists a message may name, and the =anansi-ipc= crate mirrors them so
   the host can be written against names it cannot misspell.  Both peers validate
   the *envelope* as they decode it; the per-method =params= tables are enforced
   by the conformance corpus and by the handler, because a shipping peer carries
@@ -134,7 +134,7 @@ documentation map in the README says which file holds which section.
   kept.
 
 #+begin_example
-core -> host   {"hello":{"protocol":1,"name":"navigisto-core","version":"0.4.0","token":"9f2a…"}}
+core -> host   {"hello":{"protocol":1,"name":"anansi-core","version":"0.5.0","token":"9f2a…"}}
 host -> core   {"hello-ack":{"protocol":1,"engine":"chromium"}}
 core -> host   {"id":41,"method":"view.create","params":{"buffer":"b7","engine":"chromium"}}
 host -> core   {"id":41,"ok":true,"value":{"view":"v7"}}
@@ -207,19 +207,19 @@ with the other orientation instead of a second method.  A scroll is not a find:
 the engine keeps its match state per view, so the count survives one.
 
 *The two processes find each other through the environment the launcher sets.*
-=NAVIGISTO_IPC_SOCKET= is the socket the host binds and the core connects to;
-=NAVIGISTO_IPC_TOKEN= is the token both compare.  The launcher itself reads
-=NAVIGISTO_RUNTIME_DIR= (else =$XDG_RUNTIME_DIR/navigisto=, else a per-run
-directory under the temp dir, created =0700=), =NAVIGISTO_GUILE= (the interpreter
-that runs the core, default =guile=), =NAVIGISTO_CORE_DIR= (its load path,
-default =core=) and =NAVIGISTO_HOST= (the host binary, default the one beside the
+=ANANSI_IPC_SOCKET= is the socket the host binds and the core connects to;
+=ANANSI_IPC_TOKEN= is the token both compare.  The launcher itself reads
+=ANANSI_RUNTIME_DIR= (else =$XDG_RUNTIME_DIR/anansi=, else a per-run
+directory under the temp dir, created =0700=), =ANANSI_GUILE= (the interpreter
+that runs the core, default =guile=), =ANANSI_CORE_DIR= (its load path,
+default =core=) and =ANANSI_HOST= (the host binary, default the one beside the
 launcher).  Three more variables are read by the children, and they are what
-makes a session *start somewhere*: =NAVIGISTO_OPEN_URL= (the URL the core opens
+makes a session *start somewhere*: =ANANSI_OPEN_URL= (the URL the core opens
 once it is connected; unset means a session with no page, which is what the
-launcher starts when it was given no argument), =NAVIGISTO_ENGINE= (the engine
+launcher starts when it was given no argument), =ANANSI_ENGINE= (the engine
 the host is asked for: =chromium= by default, and =mock= for the scripted
 double that makes the whole pipeline runnable with no browser installed) and
-=NAVIGISTO_CEF= (where a source checkout's pinned CEF distribution lives,
+=ANANSI_CEF= (where a source checkout's pinned CEF distribution lives,
 ADR-041).  In v0 it spawns both, waits for the socket to appear without
 consuming it, and on =SIGINT=/=SIGTERM= it stops both children, removes the socket
 and exits 0; if a child leaves on its own first, the other gets a second to go
@@ -227,7 +227,7 @@ and the launcher exits with that child's code.  The restart policy of
 Section 6.5 belongs to a later task, and until it exists a launcher that cannot
 start its children says which one failed and exits non-zero.
 
-The wire format is not only a document: =cargo test -p navigisto-ipc --test
+The wire format is not only a document: =cargo test -p anansi-ipc --test
 socat= drives a real =socat= process through a handshake, a =view.create=, an
 unknown method and a =quit=, and the gate prints the transcript it recorded.  A
 machine without =socat= skips exactly that test and says why.
@@ -354,7 +354,7 @@ count the host invented.
   browser per profile with request contexts for isolation.
 - *Packaging*: pinned CEF distribution, helper binaries and resources,
   codesign/notarize on macOS, sandbox on Linux.
-- *Discovery*: =$NAVIGISTO_CEF=, the bundled CEF, or the system WebView2
+- *Discovery*: =$ANANSI_CEF=, the bundled CEF, or the system WebView2
   runtime; =--engines= and =--doctor= report versions.
 - *Open risk*: CEF OSR accelerated paint on Linux.  Mitigation: ship the
   native child view first, measure both in M0, and pick per platform from

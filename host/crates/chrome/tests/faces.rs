@@ -1,4 +1,4 @@
-// navigisto-chrome -- the core's faces sheet in the state the window draws.
+// anansi-chrome -- the core's faces sheet in the state the window draws.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -15,8 +15,8 @@
 //! state whose sheet changed reaches the backend exactly once -- the repaint rule
 //! M0-08 turns on.
 
-use navigisto_chrome::{Chrome, ChromeState, Faces, HeadlessChrome, Theme};
-use navigisto_view::LoadState;
+use anansi_chrome::{Chrome, ChromeState, Faces, HeadlessChrome, Theme};
+use anansi_view::LoadState;
 use serde_json::json;
 
 /// A faces value as the host decodes it from `faces.changed`.
@@ -41,28 +41,22 @@ fn page() -> ChromeState {
 fn the_state_carries_the_sheet_the_backend_installs() {
     let state = page().with_faces(faces(
         "dark",
-        ".navigisto-url { color: #0b57d0; }",
-        ".navigisto-url { color: #8ab4f8; }",
+        ".anansi-url { color: #0b57d0; }",
+        ".anansi-url { color: #8ab4f8; }",
     ));
 
     assert_eq!(state.faces().theme(), Theme::Dark);
     assert!(!state.faces().is_empty());
-    assert_eq!(
-        state.faces().css(false),
-        ".navigisto-url { color: #0b57d0; }"
-    );
-    assert_eq!(
-        state.faces().css(true),
-        ".navigisto-url { color: #8ab4f8; }"
-    );
+    assert_eq!(state.faces().css(false), ".anansi-url { color: #0b57d0; }");
+    assert_eq!(state.faces().css(true), ".anansi-url { color: #8ab4f8; }");
 }
 
 #[test]
 fn a_system_theme_keeps_both_sheets_for_the_window_to_answer() {
     let state = page().with_faces(faces(
         "system",
-        ".navigisto-echo { color: black; }",
-        ".navigisto-echo { color: white; }",
+        ".anansi-echo { color: black; }",
+        ".anansi-echo { color: white; }",
     ));
 
     assert_eq!(state.faces().theme(), Theme::System);
@@ -142,8 +136,8 @@ fn a_changed_sheet_is_one_repaint_and_the_same_sheet_is_none() {
 
     let styled = base.clone().with_faces(faces(
         "light",
-        ".navigisto-url { color: #0b57d0; }",
-        ".navigisto-url { color: #8ab4f8; }",
+        ".anansi-url { color: #0b57d0; }",
+        ".anansi-url { color: #8ab4f8; }",
     ));
     assert!(
         chrome

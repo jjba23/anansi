@@ -1,4 +1,4 @@
-// navigisto-ipc -- the server side: one connection, one handler, one answer each.
+// anansi-ipc -- the server side: one connection, one handler, one answer each.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -537,7 +537,7 @@ impl std::error::Error for ServeError {
 fn refusal(error: &crate::codec::DecodeError) -> ErrorBody {
     let message = match error.kind() {
         ErrorKind::UnknownMethod => "the host does not know that method",
-        _ => "the host could not read the line as a navigisto message",
+        _ => "the host could not read the line as an anansi message",
     };
     ErrorBody::new(error.kind(), message).with_reason(error.to_string())
 }

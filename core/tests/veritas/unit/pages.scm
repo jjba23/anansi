@@ -1,5 +1,5 @@
-;; navigisto -- the pages the browser shows about itself, spec for
-;; `(navigisto pages)'
+;; anansi -- the pages the browser shows about itself, spec for
+;; `(anansi pages)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -12,12 +12,12 @@
 ;; page that forgets which address failed or hides the engine's reason.
 ;;
 ;; Nothing here needs a socket or an engine: these are values and strings, and a
-;; test that had to start Chromium to read a page navigisto itself writes would
+;; test that had to start Chromium to read a page anansi itself writes would
 ;; be testing the engine's HTML parser, not the page.
 
 (define-module (veritas unit pages)
   #:use-module (veritas veritas)
-  #:use-module (navigisto pages)
+  #:use-module (anansi pages)
   #:export (spec))
 
 ;; ====== Tools ======
@@ -30,7 +30,7 @@
 ;; ====== The suite ======
 
 (define pages-suite
-  (suite "the pages navigisto shows about itself are SXML values"
+  (suite "the pages anansi shows about itself are SXML values"
     (test "page->html writes an HTML document and escapes its text"
       (let ((html (page->html '(html (body (p "a < b & c"))))))
         (assert-true (contains? html "<!DOCTYPE html>")
@@ -72,9 +72,9 @@
         (assert-true (contains? (page->html page)
                                 "argument commands are marked")
           #:name "and says that argument commands are marked, not runnable")
-        (assert-true (contains? (page->html page) "<title>navigisto</title>")
+        (assert-true (contains? (page->html page) "<title>anansi</title>")
           #:name "and its title is the name the mode line shows")
-        (assert-equal #:expect "navigisto:start"
+        (assert-equal #:expect "anansi:start"
           #:got (start-page-address)
           #:name "start-page-address is that address")
         (assert-equal #:expect "data:text/html;charset=utf-8,"

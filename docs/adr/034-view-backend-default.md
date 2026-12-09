@@ -48,7 +48,7 @@ backends (`native` then `texture`):
 | forwarded key p50 / p95 / p99 | 0.00013 / 0.00016 / 0.00028 ms | 0.00013 / 0.00016 / 0.00033 ms |
 | forwarded wheel p50 / p95 / p99 | 0.00009 / 0.00010 / 0.0014 ms | 0.00009 / 0.00011 / 0.0014 ms |
 
-The seam is the same code in both (`navigisto_view::Attachments`), so the numbers
+The seam is the same code in both (`anansi_view::Attachments`), so the numbers
 are the same to the noise floor. **The contract costs nothing measurable; the
 choice is made by capability and platform, not by these times.**
 

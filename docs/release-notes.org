@@ -1,6 +1,100 @@
-#+title: navigisto release notes
+#+title: anansi release notes
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
+
+* v0.5.0 -- experimental M3 snapshot: the echo in the window, the fetch, the environment
+
+This is the snapshot tagged =v0.5.0=.  It is still not installable — no package
+carries the pinned CEF distribution, and the window needs GTK 4.18 to build — but
+the three things that stood between a checkout and a working window are gone: the
+core's echo now reaches the window, fetching the engine is a task with a name, and
+the environment the tree is built in says GTK out loud.  It builds on =v0.4.0=
+with M3's configuration file, reload, faces and policy bundle, the M2 prompt,
+ranking and find-in-page work, and the M1 tabs, window and navigation, and it is
+still a snapshot of a tree that moves: the milestones in
+[[file:milestones.org][the milestone list]] are the plan towards =1.0.0=.
+
+** The name: anansi
+
+The project, its crates, its binaries, its Guile modules and its environment
+variables are named anansi: =anansi-host=, =anansi-window=, =(anansi session)=,
+=ANANSI_CEF=, =~/.cache/anansi/cef=.  Anansi is the West African trickster spider
+god, the master weaver of stories and webs, and the name is the division of
+labour the tree already had: Chromium spins the silk, and the spider decides
+which strand to pull.
+
+Nothing keeps the old spelling: the protocol's peer name, the socket, the runtime
+directory, the configuration path and the CEF cache all answer to =anansi= now.
+A machine that already fetched the engine moves one directory (the old cache is
+=~/.cache/<the old name>=) or runs =maak cef-fetch= again; the tags before this
+one keep their old names, because history is not renamed.  =v0.5.0= is the first
+anansi.
+
+** The core's echo reaches the window (M3-06)
+
+- =list-faces=, =describe-face= and =describe-policy= left rows in the session
+  that only a windowless run printed.  They now travel as one =chrome.rows=
+  event: blank lines dropped, a row over the schema's bound shortened (one long
+  URL must not make a host refuse the event and close the session), the first
+  twenty rows published with a last-row count when a report is longer, and the
+  host draws them under the page with a wrapping GTK label.  The core's own
+  message outranks the host's "no engine" sentence, because a person who asked
+  for a list is owed the answer.
+- The faces path gained the host-side test the tab strip and the prompt already
+  had: =tests/m3_06.rs= applies a sheet, a system sheet, a replacement, and three
+  partial sheets the schema forbids — each refused by field, with the previous
+  sheet kept.  The install decision is a value (=Faces::to_install=) so the cache
+  rule is tested without a display; =NativeChrome::install_faces= only carries it
+  out.
+
+** Fetching CEF is a task, not a side effect (ADR-041)
+
+- =maak cef-fetch= fetches the pinned distribution into the cache root and starts
+  nothing: it runs the smallest build that reaches =cef-dll-sys='s build script,
+  then refuses if no =libcef.so= landed.  On a complete cache it downloads
+  nothing; on a cold one it needs the network, a few minutes and about 3.5 GB.
+- One answer to "where is the distribution": =cef-root= returns =ANANSI_CEF=,
+  then =CEF_PATH=, then the standard cache when it exists, and =maak cef=,
+  =cef-stop=, =browse=, =window=, =bench-memory= and =conformance-chromium= all
+  ask it.  Before this, four of those tasks insisted on a variable while the
+  manual, the CI notes and ADR-041 all named the standard cache.
+- =maak cef-fetch=, =maak cef= and the rest now print where the distribution is
+  and which =export= names it, so "where did my 3.5 GB go?" is answered before it
+  is asked.
+
+** The environment names GTK
+
+- The window and the chrome crate are =gtk4-rs= with its =v4_18= feature, so they
+  need GTK 4.18 or newer *with development files*: =pkg-config= has to find
+  =gtk4.pc=.  =maak demo= builds the window's binary too, so a machine without
+  the headers failed at the first command of the first task it ran; =maak demo=,
+  =browse= and =window= now refuse with a sentence that names the package, and
+  the README requirements table and the manual's troubleshooting list the names
+  per distribution.
+- =manifest.scm= carries =gtk= (the pinned channel has 4.22, and that is why the
+  pin matters), and the tree grows the two files its own docs already described:
+  =guix.scm= (the checkout as a package, for =guix shell -D -f guix.scm=) and
+  =flake.nix= (the same environment for Nix, with a pinned =nixpkgs=).  Neither
+  puts CEF in the shell: the engine is fetched into a cache root, not vendored.
+
+** The gate's own fixes
+
+- =sift= runs with a UTF-8 locale.  Without one, Guile decodes this tree's
+  non-ASCII Scheme — a CJK character literal in an error-page spec — as bytes and
+  sift offers a "fix" that replaces it with two question marks: a gate that
+  rewrites a test into nonsense and calls the tree unformatted.
+- Two files whose indentation had drifted (=core/anansi/command.scm= and
+  =core/tests/veritas/unit/hook.scm=) are formatted, which is what =maak ci= was
+  refusing.  Whitespace only.
+
+** What this snapshot is not
+
+- Not installable: =maak release= (M8-05) does not exist, so this tag was cut by
+  hand, and no package carries the browser yet.
+- The window is not proved on a machine without GTK 4.18, and the pinned Guix
+  channel is the only environment the tree claims for it.
+- Video, input and the stop proof are still the CEF probe's claims (ADR-041), not
+  a user-facing promise.
 
 * v0.4.0 -- experimental M3 snapshot: configuration, reload, faces, policy
 
@@ -18,7 +112,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Configuration file and key table (M3-04)
 
-- =core/navigisto/config.scm= reads one Scheme file of =navigisto!= rows over a
+- =core/anansi/config.scm= reads one Scheme file of =anansi!= rows over a
   table in =config/key-specs.scm=: =key-scheme=, =tab-unload-idle=,
   =open-new-tab-policy=, =strip-position=, =strip-width= and =theme=.  Each row
   has a type, a default, a closed vocabulary where it has one, and a
@@ -46,7 +140,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Faces and the theme (M3-06)
 
-- =core/navigisto/face.scm= holds faces as values: a name, a documentation
+- =core/anansi/face.scm= holds faces as values: a name, a documentation
   paragraph, a CSS class and one attribute alist per theme.  =defface= writes
   one into a registry the session owns, replaces a name in place, and refuses a
   typo in the attribute vocabulary by name.  The default set covers the window,
@@ -62,7 +156,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** The policy bundle (M3-06, core half)
 
-- =core/navigisto/policy.scm= compiles the session's keys, events, prompt,
+- =core/anansi/policy.scm= compiles the session's keys, events, prompt,
   intercept, chrome, content and capabilities into one versioned value.  Every
   section is wire-ready and refused by name when it is not: an alist with string
   keys, a vector, a string.  =policy-diff= answers which sections changed.
@@ -81,7 +175,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Prompt buffer (M2-01)
 
-- `(navigisto prompt)' is the core's prompt value: a title, the typed input, a
+- `(anansi prompt)' is the core's prompt value: a title, the typed input, a
   top-N limit, rows from named sources, a selected row, row-id marks and the
   selected row's preview.  A source answers synchronously or returns #f and
   delivers later from another thread.  A refresh never waits for the slow
@@ -104,7 +198,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   Attributes travel as metadata for a mode's own rendering policy; the native
   renderer draws title, detail, selected/marked state and preview, not arbitrary
   attribute keys.
-- The prompt API is re-exported from `(navigisto api)' so a mode can add a
+- The prompt API is re-exported from `(anansi api)' so a mode can add a
   source and read what the prompt shows.  Interactive invocation cannot collect
   command arguments yet: M-x marks those commands and refuses them by name,
   while the session's `#:prompt` capability remains for callers that supply one.
@@ -150,7 +244,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   `https://...`, `mailto:...` and `magnet:...` are opened as URLs; a sentence
   becomes a DuckDuckGo query with UTF-8 percent-encoding.  The decision is the
   scheme list and the host-shaped-token rule in
-  `navigisto/internal/lenkesamler.scm`, not a branch in the command.
+  `anansi/internal/lenkesamler.scm`, not a branch in the command.
 - `switch-buffer` lists every buffer any tab shows, activates the buffer's tab
   when it is elsewhere, and focuses the pane that already shows it without
   reloading the page.  `history-search` lists every visit in the session tree,
@@ -180,7 +274,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Find in page (M2-04)
 
-- A buffer's search is a value of `(navigisto find)' kept in its variables beside
+- A buffer's search is a value of `(anansi find)' kept in its variables beside
   `zoom': the query, the match-case and regular-expression options, and the
   engine's answer -- how many matches the page has and which one the engine is
   on.  `find-apply-report' is the only writer of a count, and a report for a
@@ -223,7 +317,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   and `session-prompt-buffer`, so since M2-01 the event loop raised
   `unbound-variable` on every prompt poll -- swallowed by the loop's own catch, so
   a slow source's rows never arrived in a running browser, and with
-  `NAVIGISTO_TAB_UNLOAD_IDLE=off` the same missing name ended the session.  Both
+  `ANANSI_TAB_UNLOAD_IDLE=off` the same missing name ended the session.  Both
   names are imported again, and a real-socket spec now runs a windowed session
   with the idle policy off and a prompt open and asserts that it ends cleanly with
   no swallowed poll.
@@ -235,12 +329,12 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Key schemes and engine modes: emacs, cua and vi (M3-03)
 
-- `(navigisto keys)` has three schemes, all built by the same `define-key`:
+- `(anansi keys)` has three schemes, all built by the same `define-key`:
   `emacs` (the default: `C-x` prefixes, `M-x`, `C-s` for the page search), `cua`
   (the common-user-access chords) and `vi` (a modal grammar: `i` enters insert,
   `ESC` leaves it).
   `key-schemes` lists them in that order and `key-scheme` builds any of the three.
-- The scheme is *selected*, not assumed: the core reads `NAVIGISTO_KEYS` before it
+- The scheme is *selected*, not assumed: the core reads `ANANSI_KEYS` before it
   connects and compiles the scheme it names, and an unknown name stops the core
   before it does, in one sentence that names the variable and lists the schemes.
   M3-04's settings file replaces the variable; nothing else about the snapshot
@@ -275,7 +369,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   that lists the three, `C-h k` over a vi key and over the `C-w` prefix, the
   normal and insert snapshots a session publishes, `escape` returning to normal,
   the Section 5.4 routing table including the leader and a vi-shaped map, and two
-  real-socket sessions -- one with `NAVIGISTO_KEYS=vi`, one with `cua` -- proving
+  real-socket sessions -- one with `ANANSI_KEYS=vi`, one with `cua` -- proving
   the core compiles and pushes the scheme it was told to use, and one proving an
   unknown name stops the core before it connects.
 - Known limit: `C-h k` reads the sequence as text in the prompt, not by
@@ -284,7 +378,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Modes: define-mode, priority, conflicts (M3-01)
 
-- `(navigisto mode)` makes a mode a value: a name, a docstring, an optional
+- `(anansi mode)` makes a mode a value: a name, a docstring, an optional
   keymap of the same `define-key` grammar the schemes use, a whole-number
   priority, the events it declares and the capabilities it may ask for, and
   optional `enable`/`disable` callbacks called with `(session buffer mode)`.
@@ -324,7 +418,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
 
 ** Hooks: define-hook, budgets, strict mode (M3-02)
 
-- `(navigisto hook)` makes a hook a value: the name of an event, a docstring,
+- `(anansi hook)` makes a hook a value: the name of an event, a docstring,
   handlers in the order they will run, a per-second budget in milliseconds and a
   strict flag.  The session owns the registry (`session-hooks`), so a mode
   defines its hook and adds its handlers once when its file loads and removes
@@ -381,9 +475,9 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   re-suspends the handles it had already resumed, and leaves the tab unloaded.
 - The idle policy is core-owned and on by default at 1800 seconds: every second
   the event loop unloads hidden, unpinned, live tabs whose last use is older
-  than =NAVIGISTO_TAB_UNLOAD_IDLE=, publishing one strip for the whole tick.  The
+  than =ANANSI_TAB_UNLOAD_IDLE=, publishing one strip for the whole tick.  The
   first tick only starts each tab's clock, so starting the browser evicts
-  nothing.  =NAVIGISTO_TAB_UNLOAD_IDLE=off= keeps every tab live until M3-04's
+  nothing.  =ANANSI_TAB_UNLOAD_IDLE=off= keeps every tab live until M3-04's
   settings file owns the setting.
 - The lifecycle follows the page: walking back from a crash page makes its tab
   live again, and resuming an unloaded crash page keeps it crashed until
@@ -401,7 +495,7 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   post-commit destroy or publication refusal is reported but does not undo the
   close or leak the remaining views.
 - Closing a parent or the last tab is refused until M2-08.  The 20-tab memory
-  benchmark ([[file:../host/crates/navigisto-host/examples/memory.rs][examples/memory.rs]], =maak bench-memory=) measured 3206.0 MiB
+  benchmark ([[file:../host/crates/anansi-host/examples/memory.rs][examples/memory.rs]], =maak bench-memory=) measured 3206.0 MiB
   in 28 processes with twenty real Chromium tabs and 978.7 MiB in 9 processes
   after suspending nineteen: 2227.3 MiB released (69.5%) on 2026-12-07.  Groups,
   collapse, vertical strips and the four strip layouts remain later work.
@@ -422,7 +516,7 @@ At this tag the core's gate is green: 390 Scheme tests and 1997 assertions,
 twice in a row, =maak docs= with 41 commands and 212 exports, and =sift format
 --check= on the changed files.  The reload's 100 ms budget test collects first,
 so a GC pause left by the tests before it cannot fail a reload that costs
-milliseconds; the reduced suite's heap is not the reload's cost.  =cargo test -p navigisto-ipc= passes 45 tests, including the
+milliseconds; the reduced suite's heap is not the reload's cost.  =cargo test -p anansi-ipc= passes 45 tests, including the
 =faces.changed= fixture line.  The GTK crates were not compiled on the machine
 that cut this tag (it has no GTK 4.18), so =maak build=, =maak demo=, the CEF
 runs, the windowed tests and the benches were not run here; the v0.2.1 notes

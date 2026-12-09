@@ -1,4 +1,4 @@
-// navigisto-view-native -- the child-view backend's capability profile.
+// anansi-view-native -- the child-view backend's capability profile.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -11,8 +11,8 @@
 //! with the capability's name in the message rather than as a surprising difference
 //! somewhere else.
 
-use navigisto_view::{Capability, RecordingSurface, ViewBackend};
-use navigisto_view_native::{NativeBackend, capabilities, capability};
+use anansi_view::{Capability, RecordingSurface, ViewBackend};
+use anansi_view_native::{NativeBackend, capabilities, capability};
 
 /// What a child view claims, as README.org, Section 3.3 documents it.
 const DOCUMENTED: [(Capability, &str); 8] = [

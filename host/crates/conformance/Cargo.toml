@@ -1,10 +1,10 @@
-# navigisto-conformance -- one scenario suite, every engine
+# anansi-conformance -- one scenario suite, every engine
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-conformance"
+name = "anansi-conformance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ description = "The engine conformance suite: navigate, evaluate, events, input a
 publish = false
 
 [lib]
-name = "navigisto_conformance"
+name = "anansi_conformance"
 path = "src/lib.rs"
 
 # The engine contract and nothing else: the suite must not know which engine it is
@@ -23,11 +23,11 @@ path = "src/lib.rs"
 # driver has to know (the URL it is asked to load, the title it expects) comes in
 # through `Driver`, so an adapter crate adds a test file rather than a case here.
 [dependencies]
-navigisto-view = { path = "../view" }
+anansi-view = { path = "../view" }
 
 # The double, for this crate's own run: it is the *only* engine the suite can drive
 # without a browser installed, and driving it is how the suite itself is proved to
-# be able to pass.  A real adapter is not a dependency: `NAVIGISTO_CEF` names a
+# be able to pass.  A real adapter is not a dependency: `ANANSI_CEF` names a
 # distribution and M0-06 builds the crate that uses it (ADR-041).
 [dev-dependencies]
-navigisto-engine-mock = { path = "../engine-mock" }
+anansi-engine-mock = { path = "../engine-mock" }

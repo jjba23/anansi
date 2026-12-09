@@ -1,0 +1,125 @@
+# anansi-host -- the platform side of anansi, and the launcher beside it
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description.workspace = true
+publish = false
+
+[lib]
+name = "anansi_host"
+path = "src/lib.rs"
+
+# Two programs, one crate: `anansi-host` is the peer the core is pointed at,
+# and `anansi` is the launcher that starts it beside the core (README.org,
+# Section 3.2).  They share the same manifest because the launcher's whole job
+# in v0 is to set up the host's environment and supervise the two children, and
+# a second crate for that would only separate two halves of one contract.
+#
+# `doc = false` on both binaries: a program's documentation is its library's, and
+# rustdoc on a binary that is four lines of `main` produces a page that repeats
+# the library's own docs under a second output name -- the collision cargo warns
+# about.
+[[bin]]
+name = "anansi-host"
+path = "src/main.rs"
+doc = false
+
+[[bin]]
+name = "anansi"
+path = "src/bin/anansi.rs"
+doc = false
+
+[[test]]
+# M1-09's real popup path: a CEF `on_before_popup` request crosses the real host
+# and the real core and becomes a second tab.  `harness = false` because the test
+# supervises a process tree and CEF owns the thread it runs on.  The target is
+# built without the feature so `maak ci` still compiles it, and its first check
+# prints a named skip until `maak conformance-chromium` enables `cef-runtime`;
+# a direct run with the feature but no `ANANSI_CEF` skips for that reason.
+name = "cef-popup"
+path = "tests/cef_popup.rs"
+harness = false
+
+[[test]]
+# The M-x path with a window: Alt+x in the real GTK window opens the core's
+# command palette, and typing a name and Return runs the chosen command in the
+# real core.  `harness = false` because the test starts a private Xvfb and
+# supervises the real launcher, host, core and window; it prints a named skip
+# when Xvfb, the X client library, XTest, a free display number, the window
+# program or a Guile that can load the core is missing.  See `tests/palette.rs`.
+name = "palette"
+path = "tests/palette.rs"
+harness = false
+
+[dev-dependencies]
+# The palette check drives the window with XTest, loading the X11 libraries at
+# run time the same way the chrome crate's windowed proof does: a build without
+# X11 still builds this test, and a machine without XTest gets a named skip.
+libloading = "0.9"
+
+[features]
+# ADR-042: CEF runs on the thread that initialised it, so a build that drives
+# Chromium needs its own runtime shape.  The feature forwards to the adapter's and
+# is off by default, which is what keeps `maak ci` offline and distribution-free.
+default = []
+cef-runtime = ["anansi-engine-chromium-cef/cef-runtime"]
+
+[dependencies]
+# The scripted double.  It is a *runtime* dependency since `maak demo`: the host is
+# the process that can drive an engine, and `ANANSI_ENGINE`'s `mock` value is
+# what makes the whole pipeline -- launcher, host, core, engine -- runnable before
+# an adapter exists (M0-06 brings Chromium, ADR-041).  It is never the default: a
+# host that opened a page nothing renders without being asked would be the silent
+# approximation this project refuses (README.org, Section 3.6).
+anansi-engine-mock = { path = "../engine-mock" }
+# The required engine (M0-06).  Without the `cef-runtime` feature this is the
+# adapter's `Unavailable` half, which answers every question with a reason, so the
+# host compiles the same way on a machine that has no CEF.
+anansi-engine-chromium-cef = { path = "../engine-chromium-cef" }
+# The window and its chrome (M0-08's crate, finally owned by a process): the
+# declarative state, the GTK backend, the repaint rule and the browser window.
+# The host is what decides which view is focused and what the mode line says, so
+# it is the host that builds the state; the crate draws it and nothing more.
+anansi-chrome = { path = "../chrome" }
+# The compiled keymap's routing table.  The core compiles the grammar and the host
+# applies it without Scheme on the key path (README.org, Sections 5.1 and 5.4).
+anansi-input = { path = "../input" }
+anansi-ipc = { path = "../ipc" }
+# The CLI's report is composed from these rather than restated: the platform
+# crate owns the directories and services, and the view backends answer for
+# their own capabilities.  `serde` is here only for the report's derives.
+anansi-platform-linux = { path = "../platform-linux" }
+# M2-02's fuzzy prompt ranking: the scorer, top-N selection and debouncer live
+# in their own crate so the host's request handler and the benchmark use the
+# same code the protocol method does.
+anansi-prompt-rank = { path = "../prompt-rank" }
+anansi-view = { path = "../view" }
+anansi-view-native = { path = "../view-native" }
+anansi-view-texture = { path = "../view-texture" }
+serde.workspace = true
+serde_json.workspace = true
+
+# The workspace names tokio's features once, in the root `Cargo.toml`, so that
+# two crates cannot disagree about what they speak.  The launcher needs exactly
+# two of them on top of the IPC client it shares with the host: `process`,
+# because it starts and supervises two child processes
+# (`std::process::Child::wait` blocks, and blocking the runtime that is also
+# watching for signals is a deadlock with a slower name), and `signal`, because
+# "SIGINT or SIGTERM means stop both children and exit 0" is a promise a launcher
+# cannot keep without one (README.org, Section 6.5).  Both are named by the
+# workspace dependency, so this crate picks no features of its own.
+tokio.workspace = true
+
+# The launcher's 32 random bytes come from `getrandom` through
+# `anansi_ipc::Endpoint::with_generated_token`, so this crate does not name
+# it: one mint, in the crate that already owns the token's shape and its
+# comparison, is one place to get right instead of two.

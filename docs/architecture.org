@@ -1,11 +1,11 @@
-#+title: navigisto — Architecture and invariants
-#+subtitle: Sections 2-3 of the navigisto spec
+#+title: anansi — Architecture and invariants
+#+subtitle: Sections 2-3 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -32,7 +32,7 @@ Violating one of these is a design bug, not a style issue.
 8. *Standards before invention.*  CEF/WebKit embedding APIs, SQLite, AT-SPI,
    XDG portals, WebDriver.  We invent only the browser policy layer.
 9. *Measured or it did not happen.*  Performance budgets are CI gates.
-10. *One public API.*  User code imports =navigisto/api=; internal modules
+10. *One public API.*  User code imports =anansi/api=; internal modules
     are named internal and may change between minors.
 11. *Policy is compiled, not interpreted per event.*  Scheme produces the
     policy bundle; the host executes the data.
@@ -65,14 +65,14 @@ Each plane can fail, restart or be replaced without taking the others down.
 ** 3.2 Processes
 
 #+begin_example
-navigisto                launcher: paths, env, engine probe, restart policy
-├── navigisto-core       Guile 3: buffers, windows, frames, modes, commands,
+anansi                launcher: paths, env, engine probe, restart policy
+├── anansi-core       Guile 3: buffers, windows, frames, modes, commands,
 │                        hooks, prompt, visit and bookmark trees, session,
 │                        config, REPL.  Restartable.  OS-neutral.
-├── navigisto-host       Rust: view backends, input router, compiled keymap,
+├── anansi-host       Rust: view backends, input router, compiled keymap,
 │   │                    engine supervisor, IPC server, derived SQLite index,
 │   │                    downloads, permissions, a11y export, the window's state;
-│   │                    starts navigisto-window when NAVIGISTO_WINDOW=1.
+│   │                    starts anansi-window when ANANSI_WINDOW=1.
 │   ├── platform-linux   paths, clipboard, IME, notifications, menus,
 │   │                    URL scheme, single instance, signing hooks
 │   ├── platform-macos   (M10)   ├── platform-windows  (M11)
@@ -80,7 +80,7 @@ navigisto                launcher: paths, env, engine probe, restart policy
 │   ├── view-texture     CEF OSR, Servo texture, WebView2 visual
 │   ├── view-frame       CDP screencast / screenshots (CI, SSH)
 │   ├── chrome-native    GTK 4 chrome (Linux default)
-│   ├── chrome-page      navigisto:ui chrome rendered by an engine
+│   ├── chrome-page      anansi:ui chrome rendered by an engine
 │   ├── input            pointer/key/wheel/IME routing, keymap snapshot
 │   ├── engine-chromium-cef  CEF adapter (required); starts CEF's browser,
 │   │                    renderer, GPU and utility processes
@@ -90,10 +90,10 @@ navigisto                launcher: paths, env, engine probe, restart policy
 │   ├── store            derived SQLite index: visits, bookmarks, outlines
 │   ├── jobs             spawns and supervises the job children below
 │   └── ipc              protocol types + codec
-├── jobs (on demand)     navigisto crawl | check-bookmarks | import-history:
+├── jobs (on demand)     anansi crawl | check-bookmarks | import-history:
 │                        supervised Guile children.  Own HTTP client, own user
 │                        agent, no cookies, no engine, cancellable by signal.
-└── clients (opt-in)     navigisto-emacs: Emacs Lisp over the core's client
+└── clients (opt-in)     anansi-emacs: Emacs Lisp over the core's client
                          socket; reads the browser and runs its commands, and
                          renders nothing (M13, ADR-049).
 #+end_example
@@ -181,7 +181,7 @@ A =ChromeBackend= draws it.
 | Backend | Where | Why |
 |---------+-------+-----|
 | =native= | GTK 4 in the window process (Linux, M1) | best IME/a11y, works with no engine loaded |
-| =page= | any engine: a =navigisto:ui= HTML page from Scheme/SXML | portable and hackable; the cross-platform path for macOS/Windows |
+| =page= | any engine: a =anansi:ui= HTML page from Scheme/SXML | portable and hackable; the cross-platform path for macOS/Windows |
 | =headless= | tests | deterministic, no display |
 
 The chrome page is a page, but it lives in a separate engine context and
@@ -193,7 +193,7 @@ main context to be iterated on the process's main thread, and the =gtk4= crate's
 =gtk_init= acquires that context and leaks the acquisition; CEF's Linux message
 pump runs on the thread CEF was initialised on (ADR-042) and is GLib-based too.
 One process cannot give both toolkits the same owner, so the host starts
-=navigisto-window= beside itself and writes it one =WindowState= per line: the
+=anansi-window= beside itself and writes it one =WindowState= per line: the
 same chrome state the bar draws, plus the frame's panes as rectangles.  The
 window writes =ready= once, =closed= when the user closes it, and one =input=
 line per page event it takes (ADR-045); a window that cannot open is a session

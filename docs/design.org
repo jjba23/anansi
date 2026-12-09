@@ -1,11 +1,11 @@
-#+title: navigisto — Design: what we are building
-#+subtitle: Section 1 of the navigisto spec
+#+title: anansi — Design: what we are building
+#+subtitle: Section 1 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -22,7 +22,7 @@ one sentence, and turned the milestones into task lists.
 
 * 1. What we are building
 
-navigisto is a keyboard-driven browser for people who want to *operate* the
+anansi is a keyboard-driven browser for people who want to *operate* the
 web.  A real engine renders the page: CSS, JavaScript, media and GPU
 compositing are the engine's job, not ours.  A Guile 3 core owns browser
 policy: buffers, windows, frames, modes, commands, hooks, prompts, history,
@@ -62,11 +62,11 @@ Hard constraints:
   supplies the bookmark tree, browser import/export and link checking;
   =araneola= (MIT) supplies URL canonicalisation, robots.txt, link extraction
   and the crawl.  Both are pinned by tag, reached only through
-  =navigisto/internal/*= wrappers, and never re-exported by =navigisto/api=.
+  =anansi/internal/*= wrappers, and never re-exported by =anansi/api=.
 
 ** 1.2 A session, concretely
 
-- You start =navigisto=.  A window appears in well under a second, before any
+- You start =anansi=.  A window appears in well under a second, before any
   engine has been asked for a page.
 - =C-x C-f= (or =o=, or a search string) opens a prompt at the bottom with
   fuzzy completion over history, bookmarks, buffers and engines; =RET= opens
@@ -109,7 +109,7 @@ the core opens its start URL through the command registry, the host attaches a
 view to a display backend, the scripted double reports the load, and the core
 applies the events and prints the mode line before quitting with the same
 =quit= command =C-x C-c= will run.  The engine is the scripted double
-(=NAVIGISTO_ENGINE=mock=) because the Chromium adapter is M0-06: what the demo
+(=ANANSI_ENGINE=mock=) because the Chromium adapter is M0-06: what the demo
 proves is the *pipeline* -- handshake, =view.create=, =view.command navigate=,
 =view.load-changed= / =view.title-changed= / =view.url-changed= -- with no
 browser installed and no display.  Beside it, =maak cef= runs the same pipeline with
@@ -137,7 +137,7 @@ above is what the milestones add to the same three messages.
 - A browser inside Emacs, and page text rendered in an editor buffer.
   xwidgets are not a supported embedding and never will be: the Emacs client
   (M13, ADR-049) is a remote control that reads the browser's state and runs its
-  commands, and the engine still renders in navigisto's window.
+  commands, and the engine still renders in anansi's window.
 - Crawling the web, building a search index, or ranking pages.  A crawl is a
   user-requested walk of one site, for an outline and a sitemap.
 - Scraping page content for display.  The engine renders; background jobs read

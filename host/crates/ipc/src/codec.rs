@@ -1,4 +1,4 @@
-// navigisto-ipc -- the wire codec: one message in, one line out.
+// anansi-ipc -- the wire codec: one message in, one line out.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

@@ -1,4 +1,4 @@
-// navigisto-platform-linux -- the Linux implementation of the platform services.
+// anansi-platform-linux -- the Linux implementation of the platform services.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -203,7 +203,7 @@ pub struct VersionReport {
     pub version: &'static str,
 }
 
-/// The `--doctor` report of a Linux navigisto build.
+/// The `--doctor` report of a Linux anansi build.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Doctor {
     /// The platform tier and name.

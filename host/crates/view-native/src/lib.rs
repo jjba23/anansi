@@ -1,4 +1,4 @@
-// navigisto-view-native -- the child-view display backend.
+// anansi-view-native -- the child-view display backend.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -62,7 +62,7 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
-use navigisto_view::{
+use anansi_view::{
     Attachments, BackendCapabilities, BackendError, Capability, Damage, Engine, EngineCapability,
     Frame, ImeEvent, KeyEvent, PointerEvent, Presented, Rect, Scale, ScrollEvent, Support, Surface,
     ViewBackend, ViewEvent, ViewId, WheelEvent,

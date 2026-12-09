@@ -1,4 +1,4 @@
-;; navigisto -- the keymaps and the compiled snapshot, spec for `(navigisto keys)'
+;; anansi -- the keymaps and the compiled snapshot, spec for `(anansi keys)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -20,7 +20,7 @@
 ;;
 ;; Third, *the two halves of the keymap cannot drift.*  The gate compares the JSON
 ;; this module compiles with `protocol/fixtures/keys-emacs.json`, the same file the
-;; host crate `navigisto-input` decodes in its own tests.  A change here that the
+;; host crate `anansi-input` decodes in its own tests.  A change here that the
 ;; host does not know about turns the suite red instead of shipping, which is what
 ;; "compiled snapshot" has to mean if the host is never to evaluate Scheme
 ;; (invariant 2).
@@ -36,8 +36,8 @@
 
 (define-module (veritas unit keys)
   #:use-module (veritas veritas)
-  #:use-module (navigisto keys)
-  #:use-module (navigisto command)
+  #:use-module (anansi keys)
+  #:use-module (anansi command)
   #:use-module (json)
   #:use-module (ice-9 rdelim)
   #:export (spec))

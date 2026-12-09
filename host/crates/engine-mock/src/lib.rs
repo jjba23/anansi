@@ -1,11 +1,11 @@
-// navigisto-engine-mock -- the scripted engine test double.
+// anansi-engine-mock -- the scripted engine test double.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The scripted engine: a test double, and only that (README.org, Section 9; task M0-05).
 //!
-//! navigisto's display contract ([`navigisto_view`]) has an engine half, and a display
+//! anansi's display contract ([`anansi_view`]) has an engine half, and a display
 //! backend is untestable without an engine.  This crate is that engine, in process, in
 //! memory, with no browser behind it: it implements [`Engine`] by replaying a [`Script`]
 //! (URL/title/load events keyed by URL, answers keyed by expression), it records every
@@ -63,7 +63,7 @@ mod script;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use navigisto_view::{
+use anansi_view::{
     Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, Frame, FrameSerial,
     ImeEvent, KeyEvent, LoadState, PointerEvent, Rect, Scale, ScrollEvent, Support, ViewEvent,
     ViewId, WheelEvent, device_size,
@@ -385,7 +385,7 @@ impl MockEngine {
         &self,
         view: ViewId,
         url: &str,
-        disposition: navigisto_view::TabDisposition,
+        disposition: anansi_view::TabDisposition,
     ) {
         self.emit(ViewEvent::NewTabRequest {
             view,

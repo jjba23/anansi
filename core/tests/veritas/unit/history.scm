@@ -1,4 +1,4 @@
-;; navigisto -- the visit tree, spec for `(navigisto history)'
+;; anansi -- the visit tree, spec for `(anansi history)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -19,8 +19,8 @@
 
 (define-module (veritas unit history)
   #:use-module (veritas veritas)
-  #:use-module (navigisto history)
-  #:use-module (navigisto tree)
+  #:use-module (anansi history)
+  #:use-module (anansi tree)
   #:use-module (ice-9 regex)
   #:export (spec))
 
@@ -243,7 +243,7 @@
              (history (car parts)))
         (assert-equal
           #:expect
-          '(navigisto-history
+          '(anansi-history
             (version 1)
             (node (id 1) (parent #f)
                   (url "https://a.example/") (title "A") (at 100)
@@ -288,7 +288,7 @@
     (test "sexp->history refuses a tree of another kind"
       (assert-matches #:pattern (make-regexp "not a visit tree")
         #:got (refusal-message
-               (lambda () (sexp->history '(navigisto-bookmark (version 1)))))
+               (lambda () (sexp->history '(anansi-bookmark (version 1)))))
         #:name "a bookmark file loaded as history is refused by name"))))
 
 (define (spec)

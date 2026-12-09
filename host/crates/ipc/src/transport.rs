@@ -1,4 +1,4 @@
-// navigisto-ipc -- the socket, the handshake and the line framing.
+// anansi-ipc -- the socket, the handshake and the line framing.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -12,9 +12,9 @@
 //!
 //! # The contract this file implements (README.org, Section 5.3)
 //!
-//! - `NAVIGISTO_IPC_SOCKET` is the absolute path of the socket.  The *host* binds
+//! - `ANANSI_IPC_SOCKET` is the absolute path of the socket.  The *host* binds
 //!   it, the *core* connects, and the file is mode 0600.
-//! - `NAVIGISTO_IPC_TOKEN` is 64 lowercase hex characters (32 random bytes),
+//! - `ANANSI_IPC_TOKEN` is 64 lowercase hex characters (32 random bytes),
 //!   compared byte for byte in the handshake.  A wrong token fails the handshake
 //!   and closes the connection; there is no error response for it, because there
 //!   is no id to answer and no peer to trust yet.
@@ -23,7 +23,7 @@
 //!
 //! A completed handshake yields an [`Accepted`]: the connection *and* the [`Peer`]
 //! that said hello.  The identity is part of the result because the host's own
-//! log line is about it (`core connected (navigisto-core 0.2.1)`), and a host that
+//! log line is about it (`core connected (anansi-core 0.2.1)`), and a host that
 //! had to frame the handshake itself to read it would be a second implementation
 //! of this module's job.
 //!
@@ -77,10 +77,10 @@ use crate::codec::{self, DecodeError, MAX_LINE_BYTES, Message};
 
 /// The environment variable that names the socket.  The host binds it, the core
 /// connects to it.
-pub const SOCKET_VARIABLE: &str = "NAVIGISTO_IPC_SOCKET";
+pub const SOCKET_VARIABLE: &str = "ANANSI_IPC_SOCKET";
 
 /// The environment variable that carries the launcher's handshake token.
-pub const TOKEN_VARIABLE: &str = "NAVIGISTO_IPC_TOKEN";
+pub const TOKEN_VARIABLE: &str = "ANANSI_IPC_TOKEN";
 
 /// How many random bytes the launcher's token is made of.
 ///
@@ -152,7 +152,7 @@ impl Endpoint {
     /// The endpoint the launcher published in the environment.
     ///
     /// Both variables are read, and a missing one is named rather than described:
-    /// "NAVIGISTO_IPC_TOKEN is not set" is a sentence a launcher author can act on,
+    /// "ANANSI_IPC_TOKEN is not set" is a sentence a launcher author can act on,
     /// where "the IPC environment is incomplete" is not.
     pub fn from_env() -> Result<Self, EndpointError> {
         Self::from_lookup(|variable| std::env::var(variable).ok())
@@ -272,8 +272,8 @@ impl std::error::Error for EndpointError {}
 /// Who the peer said it was in the handshake.
 ///
 /// The `hello` carries the sender's name and version for one reason: the host has
-/// to be able to *say* who connected -- `navigisto-host`'s second observation
-/// line is `core connected (navigisto-core 0.2.1)` -- and a host that re-read the
+/// to be able to *say* who connected -- `anansi-host`'s second observation
+/// line is `core connected (anansi-core 0.2.1)` -- and a host that re-read the
 /// hello itself would be a second handshake beside this one.  So the handshake
 /// hands the identity out with the connection instead of consuming it, and the
 /// server passes it to the handler by reference, which means a host that logs it

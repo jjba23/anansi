@@ -1,4 +1,4 @@
-;; navigisto -- the command registry, spec for `(navigisto command)'
+;; anansi -- the command registry, spec for `(anansi command)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -26,7 +26,7 @@
 
 (define-module (veritas unit command)
   #:use-module (veritas veritas)
-  #:use-module (navigisto command)
+  #:use-module (anansi command)
   #:export (spec))
 
 ;; The sentence of the `command-error' THUNK raised, or `#f' when it raised none.

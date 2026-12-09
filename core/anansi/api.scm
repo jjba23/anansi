@@ -1,0 +1,450 @@
+;; anansi -- a keyboard-driven browser whose policy is Guile Scheme
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The stable surface of the core.
+;;
+;; A user program -- a mode, a command, a key binding, a settings file -- imports
+;; `(anansi api)' and nothing else.  Every other module under `anansi' is
+;; internal: it may be renamed, split or dropped between two minor versions, and
+;; a mode that reached into one would break on a checkout whose suite passed.
+;; That promise is invariant 10 ("One public API") and item 6 of the hackability
+;; contract ("No private APIs"), and this module is what makes it testable: the
+;; spec asserts that the export list is exactly the list below, so an accidental
+;; addition fails the gate instead of widening the surface quietly.
+;;
+;; The surface grows one task at a time, and each growth is named here:
+;;
+;;   M0-01  the version of the checkout, as a procedure;
+;;   M0-07  the buffer and window records (constructors and accessors), the
+;;          command registry (`define-command', the lookup by name and the
+;;          enumeration `M-x' will read), and the session with its two commands,
+;;          `open-url' and `quit-session'.  This is what a user needs to open a
+;;          URL from Scheme and to quit: buffers and windows describe what is
+;;          being shown, commands are how everything user-visible is reached
+;;          (Section 4.9), and the session is the state those commands act on;
+;;   M1-02  the interactive spec and the `M-x' path: `command-interactive-spec'
+;;          (what a command asks a user for), `argument-kinds',
+;;          `argument-kind-prompt' and `argument-value-valid?' (the vocabulary a
+;;          mode author writes a spec in), `command-registry-completions' (prefix
+;;          completion over command names), `describe-command' (what `C-h f'
+;;          shows),
+;;          `command-documentation-findings' (the docs gate, so a mode author can
+;;          run over their own registry what `maak docs' runs over the core's),
+;;          and `call-interactively' (the `M-x' verb itself: a name in,
+;;          arguments asked for, the command run);
+;;   M1-03  the keyboard: the chord grammar (`parse-key-sequence',
+;;          `key-sequence->string'), keymaps and the two schemes
+;;          (`make-keymap', `keymap?', `keymap-name', `define-key',
+;;          `define-passthrough', `key-scheme', `key-schemes'), the read side a
+;;          report needs (`keymap-ref', `keymap-bindings', `keymap-prefixes',
+;;          `keymap-passthrough') and `describe-key', which is `C-h k'.
+;;          `keymap-snapshot' is deliberately *not* here: it is the value the host
+;;          executes (Section 7.3), not something user code has a use for, and a
+;;          user who could push one could route a key past the core's own
+;;          discipline;
+;;   M1-01  the layout: the frame record and the procedures around it
+;;          (`make-frame', `frame-record?', `frame-size', `frame-windows', `frame-focus',
+;;          `frame-focus-window!', `frame-other-window!', `frame-split-below!',
+;;          `frame-split-right!', `set-frame-size!', `frame-layout',
+;;          `frame-mode-line'), the pane's own view handle (`window-view',
+;;          `set-window-view!'), the session's frame (`session-frame'), the three
+;;          layout commands (`split-window-below', `split-window-right',
+;;          `other-window') and `resize-frame!', which is what the host's window
+;;          manager will become.  A mode that reads or arranges a layout needs all
+;;          of it: `C-x 2' is a decision about whose pane goes where, and a browser
+;;          whose layout could not be described from Scheme would be one a mode
+;;          could not change;
+;;   M1-04  the first navigation commands: `reload', which asks the engine to
+;;          load the focused view's page again, `stop', which cancels the load in
+;;          progress, and `zoom', which sets the focused page's zoom factor.  The
+;;          start buffer and the error page are values the core builds from SXML,
+;;          and `show-start-page' is what a browser calls before the first URL.
+;;   M1-05  `switch-engine', which recreates every pane's view on another engine
+;;          and keeps the buffer -- its URL, title, load state, page and
+;;          variables -- exactly where it was.  It is a command like the rest:
+;;          `M-x' lists it, its one argument is an engine kind, and its docstring
+;;          says what a refusal leaves alone.  The buffer's engine slot itself
+;;          stays unexported: commands change state, and a setter in the public
+;;          surface would be a second way to change it that no command wrote.
+;;          The visit-tree commands (back and forward) are M1-08's, because the
+;;          browser's history is a tree and not an engine list.
+;;   M1-07  the crash page and `restart': a buffer whose renderer ended keeps its
+;;          address and shows an SXML page that says so, and `restart' navigates
+;;          that address again when the user presses `R'.  The crash event is the
+;;          engine's report (`view.crashed'); the view handle is the pane's and
+;;          survives a renderer, so recovery is a navigation and not a new view;
+;;   M1-08  the visit tree, and the three commands that walk it: `back' moves the
+;;          buffer's cursor to the visit before this page, `forward' to the newest
+;;          visit from it, and `visit-tree' (which is `C-x h') renders the
+;;          branch as chrome rows.  `session-history' is the tree itself -- the
+;;          session's one tree, which every buffer holds a cursor into -- and
+;;          `history-node', `history-node-id', `history-node-url' and
+;;          `history-node-title' are how a mode reads a visit.  The canonical
+;;          s-expression (`history->sexp') stays internal until M4-02 writes it
+;;          to a file, so this task promises the shape a mode can read and not a
+;;          file format M4 has not settled.
+;;   M1-09  the tab forest: the `tab' and `workspace' records as read-only values,
+;;          the strip rows (`workspace-strip' and `strip-row-*') a mode draws,
+;;          the session's workspace and its `open-new-tab-policy', and the six tab
+;;          commands (`tab-new', `tab-close', `tab-next', `tab-previous',
+;;          `tab-move', `tab-pin').  The workspace's mutators stay internal: a
+;;          tab is created, closed, moved and pinned by a command, so a mode has
+;;          no second way to change the tree that no command wrote.
+;;   M1-10  the tab lifecycle a mode reads (`tab-lifecycle' and
+;;          `strip-row-lifecycle') and `tab-unload', which releases a tab's views
+;;          without closing it.  The lifecycle writer stays internal for the same
+;;          reason the other workspace mutators do: a crash, an unload and a
+;;          resume are events the session records, not settings a mode changes.
+;;   M2-01  the prompt buffer: the prompt and its rows (`make-prompt',
+;;          `make-prompt-row' and their readers), the input and selection a mode
+;;          or key command edits (`prompt-set-input!', `prompt-select!',
+;;          `prompt-next!', `prompt-previous!'), the named sources and their
+;;          refresh (`prompt-add-source!', `prompt-refresh!', `prompt-tick!'),
+;;          marks and the action runner (`prompt-toggle-mark!', `prompt-marks',
+;;          `prompt-marked?', `prompt-run!'), and `prompt-close!'.  A source may
+;;          answer now or from another thread; the prompt never waits for the
+;;          slow one.  M2-03's commands open a prompt from the registry and the
+;;          host routes its keys; `call-interactively' still reads arguments
+;;          through the session's prompt *capability*, which the native core
+;;          does not supply, so M-x argument commands remain API-only.
+;;   M2-04  the page search as a value a mode reads: `make-find-state' and its
+;;          readers (`find-state?', `find-query', `find-match-case?',
+;;          `find-regex?', `find-matches', `find-active', `find-open?'), and
+;;          `find-summary', the one sentence the echo area shows.  The commands
+;;          that run a search (`find-in-page', `find-next', `find-previous',
+;;          `find-toggle-case', `find-toggle-regex') are reached through the
+;;          registry like every other command, and the buffer's writer
+;;          (`set-buffer-find-state!') stays internal for the reason no buffer
+;;          setter is here: a mode reads a search and changes it by running the
+;;          command that owns it.
+;;   M3-01  modes: the mode value a file defines (`make-mode', `define-mode' and
+;;          their readers), the registry a session holds (`make-mode-registry',
+;;          `mode-registry?', `mode-registry-ref', `mode-registry-modes'), the
+;;          composition a buffer's keys come from (`compose-modes',
+;;          `composition?', `composition-keymap', `composition-conflicts',
+;;          `describe-modes'), the buffer slot that records what is enabled
+;;          (`buffer-modes'), and the session's half (`session-modes',
+;;          `session-keymap', `enable-mode', `disable-mode' and the
+;;          `describe-mode' command).  A mode is a value and a name is what a
+;;          buffer records, so the two writers -- `enable-mode' and
+;;          `disable-mode' -- are procedures a mode file calls, not setters; the
+;;          buffer's own list writer stays internal for the same reason every
+;;          buffer setter does.
+;;   M3-02  hooks: the hook value a mode defines (`define-hook' and its readers),
+;;          the registry a session holds (`session-hooks'), the lookup two modes
+;;          share an event's hook with (`hook-registry-ref'), and the two writers
+;;          (`add-hook-handler!', `remove-hook-handler!').  A handler is a
+;;          procedure called `(session event)', ordered by addition,
+;;          error-isolated, and measured against a per-second budget that strict
+;;          mode turns into a disable.  `dispatch-hook!' itself stays internal:
+;;          events run hooks, and a user who could dispatch one could run another
+;;          mode's handlers behind its back.
+;;   M3-03  engine modes and describing a key: the session's active mode
+;;          (`session-key-mode') and the three switches a scheme or a mode binds
+;;          (`insert-mode', `normal-mode', `passthrough-mode'), the `escape'
+;;          command the host sends when the leader arrives, and the `describe-key'
+;;          command behind `C-h k', which reads the sequence in the prompt buffer
+;;          M2-01 gave the session.  An insert or passthrough snapshot carries no
+;;          browser grammar, because
+;;          Section 5.4 gives those modes every key but the leader to the page.
+;;
+;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
+;; purpose.  Faces arrived with M3-06 and the policy bundle with the rest of it,
+;; but neither is on this surface: M3-08 owns the user-facing face vocabulary,
+;; and a bundle whose host decoder is still to come would promise a shape before
+;; the wire exists.  A mode reads them from `(anansi face)' and `(anansi
+;; policy)' today; the surface waits for the tasks that own them.  Modes arrived
+;; with M3-01, hooks with M3-02; the visit tree is here
+;; as of M1-08, the tab forest as of M1-09, and the prompt buffer as of M2-01, as
+;; values a mode may read and the commands it may run.
+;; `call-interactively' on a fresh session still refuses by name instead of
+;; pretending a question was asked, because connecting the prompt buffer to
+;; interactive invocation is M2-03's, not this module's.
+;;
+;; One deliberate omission, and one deliberate exception.  There are no *buffer*
+;; setters in the surface: the core owns browser state and writes it (invariant 4,
+;; "one writer per state"), so a user reads a buffer through these accessors and
+;; changes what the browser does by running a command -- or by defining one, which
+;; `define-command' is for.  The exception is `set-window-view!', which M1-01
+;; publishes because the view handle is the one piece of pane state that is the
+;; renderer's: a crash recovery (M1-07) hands a window a new handle without
+;; pretending it is a new window, and a window handle that could only be written
+;; inside the core could not be replaced by the command that owns the crash.
+;;
+;; And the quit command's procedure is called
+;; `quit-session' rather than `quit', because `(guile)' already binds `quit`: a
+;; module exporting a binding of that name makes every importer shadow the
+;; interpreter's own exit path, and a browser's public API must not break the
+;; Scheme that loads it.  The *command* is still named `quit` -- that is what
+;; `M-x' lists, and that is the name to dispatch on.
+;;
+;; Nothing in this module may ever be called from the frame or input path.
+;; Drawing a frame, routing a keystroke and scrolling belong to the host and the
+;; engine (invariant 2, "No Lisp in the frame loop"), and the portability rule
+;; follows from the same discipline: the file names no OS, no absolute path and
+;; no environment variable, so the same source runs on every tier.
+
+(define-module (anansi api)
+  #:declarative? #t
+  #:use-module (anansi buffer)
+  #:use-module (anansi window)
+  #:use-module (anansi frame)
+  #:use-module (anansi command)
+  #:use-module (anansi history)
+  #:use-module (anansi tab)
+  #:use-module (anansi prompt)
+  #:use-module (anansi find)
+  #:use-module (anansi mode)
+  #:use-module (anansi hook)
+  #:use-module (anansi session)
+  #:use-module (anansi keys)
+  #:export (anansi-version)
+  ;; The records, in the order the module commentary names them: what is being
+  ;; shown, how it is reached, and the state the reaching acts on.  A re-export
+  ;; rather than a wrapper, so that a docstring has exactly one home and cannot
+  ;; drift from the definition it describes.
+  #:re-export (make-buffer
+               buffer?
+               buffer-id
+               buffer-url
+               buffer-title
+               buffer-load-state
+               buffer-engine
+               buffer-variables
+               buffer-visit-cursor
+               buffer-page
+               buffer-page-url
+               make-window
+               window?
+               window-buffer
+               window-focus?
+               window-scroll
+               window-view
+               set-window-view!
+               make-frame
+               frame-record?
+               frame-size
+               frame-windows
+               frame-focus
+               frame-focus-window!
+               frame-other-window!
+               frame-split-below!
+               frame-split-right!
+               set-frame-size!
+               frame-layout
+               frame-mode-line
+               define-command
+               command?
+               command-name
+               command-arguments
+               command-documentation
+               command-interactive-spec
+               command-registry?
+               command-registry-ref
+               command-registry-commands
+               command-registry-completions
+               command-documentation-findings
+               describe-command
+               argument-kinds
+               argument-kind-prompt
+               argument-value-valid?
+               make-session
+               session?
+               session-buffer
+               session-window
+               session-frame
+               session-workspace
+               session-open-new-tab-policy
+               session-history
+               session-buffers
+               session-add-bookmark!
+               session-bookmarks
+               session-prompt-buffer
+               session-show-prompt!
+               session-submit-prompt!
+               session-prompt-input!
+               session-close-prompt!
+               session-prompt-tick!
+               history-node
+               history-node-id
+               history-node-url
+               history-node-title
+               session-command
+               session-dispatch
+               call-interactively
+               open-url
+               open-location
+               switch-buffer
+               history-search
+               bookmark-jump
+               execute-extended-command
+               reload
+               stop
+               restart
+               back
+               forward
+               visit-tree
+               tab-new
+               tab-close
+               tab-next
+               tab-previous
+               tab-move
+               tab-pin
+               tab-unload
+               tab?
+               tab-id
+               tab-parent
+               tab-frame
+               tab-buffer
+               tab-title
+               tab-load-state
+               tab-pinned?
+               tab-lifecycle
+               workspace?
+               workspace-tab
+               workspace-tab-count
+               workspace-tabs
+               workspace-active-tab
+               workspace-tab-depth
+               workspace-tab-of-buffer
+               workspace-strip
+               workspace-strip-revision
+               strip-row?
+               strip-row-tab-id
+               strip-row-title
+               strip-row-active?
+               strip-row-pinned?
+               strip-row-depth
+               strip-row-lifecycle
+               make-prompt
+               prompt?
+               prompt-title
+               prompt-input
+               prompt-set-input!
+               prompt-limit
+               prompt-selected-index
+               prompt-rows
+               prompt-selected-row
+               prompt-preview
+               prompt-add-source!
+               prompt-refresh!
+               prompt-tick!
+               prompt-next!
+               prompt-previous!
+               prompt-select!
+               prompt-toggle-mark!
+               prompt-marks
+               prompt-marked?
+               prompt-run!
+               prompt-close!
+               prompt-open?
+               make-prompt-row
+               prompt-row?
+               prompt-row-id
+               prompt-row-title
+               prompt-row-detail
+               prompt-row-attributes
+               prompt-row-action
+               prompt-row-preview
+               zoom
+               make-find-state
+               find-state?
+               find-query
+               find-match-case?
+               find-regex?
+               find-matches
+               find-active
+               find-open?
+               find-summary
+               switch-engine
+               show-start-page
+               quit-session
+               split-window-below
+               split-window-right
+               other-window
+               resize-frame!
+               parse-key-sequence
+               key-sequence->string
+               make-keymap
+               keymap?
+               keymap-name
+               define-key
+               define-passthrough
+               keymap-ref
+               keymap-bindings
+               keymap-prefixes
+               keymap-passthrough
+               key-schemes
+               key-scheme
+               describe-key
+               ;; M3-01: a mode is a value with keys, declarations and two
+               ;; callbacks; a registry is where a file defines it; composition
+               ;; is how a buffer's keys are decided; and the session owns the
+               ;; registry and the two writers that turn a name on and off.
+               make-mode
+               mode?
+               mode-name
+               mode-documentation
+               mode-keymap
+               mode-priority
+               mode-events
+               mode-capabilities
+               make-mode-registry
+               mode-registry?
+               define-mode
+               mode-registry-ref
+               mode-registry-modes
+               compose-modes
+               composition?
+               composition-keymap
+               composition-conflicts
+               describe-modes
+               buffer-modes
+               session-modes
+               session-hooks
+               define-hook
+               hook-registry-ref
+               hook-record?
+               hook-name
+               hook-documentation
+               hook-budget-ms
+               hook-strict?
+               hook-enabled?
+               hook-handlers
+               add-hook-handler!
+               remove-hook-handler!
+               session-keymap
+               ;; M3-03: the engine mode a session routes with.  The three
+               ;; switches are commands, not API: a scheme or a mode binds
+               ;; `insert-mode', `normal-mode' or `passthrough-mode'.
+               session-key-mode
+               enable-mode
+               disable-mode
+               describe-mode))
+
+;; The version of the checkout, written once for the core.
+;;
+;; The host reads its version from `Cargo.toml', in the `[workspace.package]'
+;; table.  The number is not derived at run time -- the core is read from source
+;; and must answer without a Rust toolchain nearby -- so it is stated here and a
+;; test compares the two.  A bump that moves one copy and not the other fails
+;; the suite instead of shipping two answers to "what am I?".
+
+(define %version
+  "0.5.0")
+
+(define (anansi-version)
+  "Return the version of this checkout as a string.
+
+The result is a semantic version, @code{\"MAJOR.MINOR.PATCH\"}, such as
+@code{\"0.5.0\"}.  It names the tree the running core was read from and it is
+the string the host reports, so a user filing a report and a developer reading
+the checkout are talking about one thing.
+
+@example
+(anansi-version)
+@result{} \"0.5.0\"
+@end example"
+  %version)

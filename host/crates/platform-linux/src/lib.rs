@@ -1,9 +1,9 @@
-// navigisto-platform-linux -- the Linux implementation of the platform services.
+// anansi-platform-linux -- the Linux implementation of the platform services.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The Linux platform services of navigisto (README.org, Sections 3.5 and 5.1;
+//! The Linux platform services of anansi (README.org, Sections 3.5 and 5.1;
 //! task M0-04).
 //!
 //! This crate is where the tree's OS-specific code is *allowed* to live.  The
@@ -88,7 +88,7 @@ pub use services::{
 ///
 /// It is the package name, spelled the way a log line and a JSON field would want
 /// it: lowercase, hyphenated, and the same token the workspace's member list uses.
-pub const NAME: &str = "navigisto-platform-linux";
+pub const NAME: &str = "anansi-platform-linux";
 
 /// The platform's name, as the platform tier table spells it (README.org,
 /// Section 3.5).

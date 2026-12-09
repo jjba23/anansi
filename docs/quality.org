@@ -1,11 +1,11 @@
-#+title: navigisto — Performance, security, testing
-#+subtitle: Sections 7-9 of the navigisto spec
+#+title: anansi — Performance, security, testing
+#+subtitle: Sections 7-9 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -78,7 +78,7 @@ on load, mode change and reload.
 
 The host never evaluates Scheme.  Only events with a handler in =events=
 cross into the core; everything else is handled in the host or the engine.
-=navigisto --dump-policy= prints the effective bundle, and a test asserts
+=anansi --dump-policy= prints the effective bundle, and a test asserts
 that a mode with no host artifacts still works (its commands run in the
 core).
 
@@ -181,7 +181,7 @@ Rules:
 | config language | real Guile eval, diagnostics, includes, round-trip | Guile test binary (harness = false) |
 | guile-safe | pointer ABI, caught exception, bounded walk, escaping | cargo tests |
 | trees | tree -> s-expression -> SQLite -> tree round trip; branches, dupes, unicode; index rebuild | Guile + Rust golden tests |
-| sibling libraries | =navigisto/internal/= wrappers against pinned =lenkesamler=/=araneola= tags | vendored upstream tests |
+| sibling libraries | =anansi/internal/= wrappers against pinned =lenkesamler=/=araneola= tags | vendored upstream tests |
 | jobs | crawl and link-check fixtures: robots, redirects, HEAD/405, rate limits, cancellation | local fixture site, no network |
 | engine conformance | navigate/reload/evaluate/events/input/find/download per engine | scripted scenarios |
 | platform conformance | paths, clipboard, IME, notifications, menus, URL scheme | per-OS suite |

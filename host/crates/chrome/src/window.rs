@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -41,7 +41,7 @@
 //!
 //! # The whole interface is a line of JSON
 //!
-//! The host starts `navigisto-window` (a binary beside it) with a pipe in each direction
+//! The host starts `anansi-window` (a binary beside it) with a pipe in each direction
 //! and writes one [`WindowState`] per line to its stdin.  The window writes three kinds
 //! of line back:
 //!
@@ -105,7 +105,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use serde::{Deserialize, Serialize};
 
-use navigisto_view::{FrameSerial, Rect, Size, ViewId};
+use anansi_view::{FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
 use crate::inbox::{Inbox, Message};
@@ -123,22 +123,22 @@ use crate::textures::{Textures, draw_page};
 /// A page title in the window's decoration would be the chrome deciding which page the
 /// window is *about*, and the mode line already says what the page reported -- in the
 /// core's words, not the window manager's.
-pub const WINDOW_TITLE: &str = "navigisto";
+pub const WINDOW_TITLE: &str = "anansi";
 
-/// The window program: a binary beside the host (`target/debug/navigisto-window`).
-const WINDOW_PROGRAM: &str = "navigisto-window";
+/// The window program: a binary beside the host (`target/debug/anansi-window`).
+const WINDOW_PROGRAM: &str = "anansi-window";
 
 /// The argument that names the directory the host's page surfaces live in.
 ///
 /// It travels as an argument and not in every state line: it is one fact for the whole
 /// session, and a path repeated at 30 frames a second would be the largest thing on the
-/// wire (ADR-044).  A window started without it -- `NAVIGISTO_WINDOW=1 maak demo`, whose
+/// wire (ADR-044).  A window started without it -- `ANANSI_WINDOW=1 maak demo`, whose
 /// engine paints nothing -- draws the frame and no page.
 const PAGE_ARGUMENT: &str = "--page";
 
 /// How large the page area is, in logical points.
 ///
-/// It is the frame's default size (`core/navigisto/frame.scm`: 1280 by 800), and it is a
+/// It is the frame's default size (`core/anansi/frame.scm`: 1280 by 800), and it is a
 /// constant because the window cannot yet tell the core it was resized: the host has no
 /// message for a window-manager resize (the core's `resize-frame!` is the other
 /// direction), so a window that let itself be resized would draw panes at coordinates the
@@ -444,7 +444,7 @@ impl ChromeWindow {
         })?;
         let (ready, outcome) = mpsc::sync_channel(1);
         let reader = std::thread::Builder::new()
-            .name("navigisto-window-reader".to_owned())
+            .name("anansi-window-reader".to_owned())
             .spawn(move || watch(output, ready, on_close, on_input));
         if let Err(error) = reader {
             let _ = child.kill();
@@ -631,9 +631,9 @@ fn watch(
             Ok(line) => match parse_line(&line) {
                 Some(WindowLine::Closed) => break,
                 Some(WindowLine::Input(input)) => on_input(input),
-                Some(WindowLine::Malformed(problem)) => eprintln!(
-                    "navigisto-host: dropped a page input line it could not read: {problem}"
-                ),
+                Some(WindowLine::Malformed(problem)) => {
+                    eprintln!("anansi-host: dropped a page input line it could not read: {problem}")
+                }
                 Some(WindowLine::Ready) | None => {}
             },
             Err(_) => break,
@@ -644,7 +644,7 @@ fn watch(
 
 /// The window program: draw the states the host sends, until the user closes it.
 ///
-/// It is the body of the `navigisto-window` binary and it must run on the process's main
+/// It is the body of the `anansi-window` binary and it must run on the process's main
 /// thread, because that is the thread GTK initialises on and the one it insists on.  It
 /// writes `ready` when the window is on screen, `closed` when the user closed it, and an
 /// `error …` line when it cannot start; anything the host should know is on that pipe, and
@@ -672,7 +672,7 @@ pub fn run_window_process() -> ExitCode {
     let inbox = Arc::new(Inbox::new());
     let reader_inbox = Arc::clone(&inbox);
     let reader = std::thread::Builder::new()
-        .name("navigisto-window-input".to_owned())
+        .name("anansi-window-input".to_owned())
         .spawn(move || {
             // The guard ends the window even if this thread stops without saying so: a
             // reader that panicked used to close the channel, and the window must not
@@ -696,7 +696,7 @@ pub fn run_window_process() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let mut last: Option<WindowState> = None;
+    let mut last: Option<Box<WindowState>> = None;
     {
         let failure = Rc::clone(&failure);
         let main_loop = main_loop.clone();
@@ -777,7 +777,7 @@ fn read_states<R: BufRead>(lines: R, inbox: &Inbox) {
         match line {
             Ok(line) if line.trim().is_empty() => {}
             Ok(line) => match serde_json::from_str::<WireState>(&line) {
-                Ok(state) => inbox.offer(Message::State(state.into_state())),
+                Ok(state) => inbox.offer(Message::State(Box::new(state.into_state()))),
                 Err(error) => {
                     inbox.offer(Message::Invalid(error.to_string()));
                     return;
@@ -879,7 +879,7 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use navigisto_view::{FrameSerial, LoadState, Rect, Size, ViewId};
+    use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{
         Pane, ReportGone, WindowLine, WindowState, WireState, page_directory, parse_line,
@@ -946,7 +946,7 @@ mod tests {
     #[test]
     fn a_reader_that_stops_without_an_ending_still_ends_the_window() {
         let inbox = std::sync::Arc::new(Inbox::new());
-        inbox.offer(Message::State(state_at(5)));
+        inbox.offer(Message::State(Box::new(state_at(5))));
         // The guard is what a reader thread holds for its whole life; dropping it is the
         // thread ending, by a panic or by a teardown, without having offered anything.
         drop(ReportGone(std::sync::Arc::clone(&inbox)));

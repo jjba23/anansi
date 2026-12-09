@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -253,10 +253,10 @@ mod tests {
                 found: "an exact integer",
             },
             Error::NoSuchModule {
-                name: "(navigisto config)".to_owned(),
+                name: "(anansi config)".to_owned(),
             },
             Error::NoPublicProcedure {
-                module: "(navigisto config)".to_owned(),
+                module: "(anansi config)".to_owned(),
                 name: "missing".to_owned(),
             },
             Error::NotUtf8,

@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -32,7 +32,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use navigisto_view::{
+use anansi_view::{
     KeyEvent, KeyState, Modifiers, Point, PointerAction, PointerButton, PointerEvent, ScrollEvent,
     ScrollPhase, ViewId, WheelEvent,
 };
@@ -412,7 +412,7 @@ mod tests {
     //! The wire: every event a window can send comes back as the event that was sent,
     //! and the line says what it is in words a person can read.
 
-    use navigisto_view::{
+    use anansi_view::{
         KeyEvent, Modifiers, Point, PointerButton, PointerEvent, ScrollPhase, ViewId, WheelEvent,
     };
 
@@ -458,7 +458,7 @@ mod tests {
         );
         let scroll = PageInput::new(
             view(),
-            PageEvent::Scroll(navigisto_view::ScrollEvent::new(
+            PageEvent::Scroll(anansi_view::ScrollEvent::new(
                 ScrollPhase::Ended,
                 -12.5,
                 40.25,

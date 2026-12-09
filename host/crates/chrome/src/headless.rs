@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -35,7 +35,7 @@
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::ChromeState;
-use navigisto_view::Support;
+use anansi_view::Support;
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
 pub const NAME: &str = "headless";

@@ -10,7 +10,7 @@
 
 ADR-043 put the frame on screen: `maak window` opens a GTK 4 window in a process of
 its own and draws the panes the core stated, the focused pane, and the chrome bar
-under them. The page area was empty, and honestly so — `navigisto_view::Frame` is a
+under them. The page area was empty, and honestly so — `anansi_view::Frame` is a
 size and a serial and no pixels (README.org's invariant 1), because it is the display
 contract every engine implements and the scripted double has no pixels to fill it
 with.
@@ -26,7 +26,7 @@ engine would have to answer it, and one of them cannot.
 
 ## Options
 
-1. **Pixels in `navigisto_view::Frame`.** The obvious shape, and the wrong one: it
+1. **Pixels in `anansi_view::Frame`.** The obvious shape, and the wrong one: it
    makes every engine implementation carry a buffer it may not have, it puts a
    multi-megabyte copy in a value the core and the wire talk about, and it dissolves
    invariant 1 to make one adapter's output fit. The display contract would then be
@@ -51,7 +51,7 @@ engine would have to answer it, and one of them cannot.
 
 **Option 3.** The pipeline, from the paint to the pixel on screen:
 
-- **The adapter owns the bitmap.** `navigisto-engine-chromium-cef::Bitmap` is a
+- **The adapter owns the bitmap.** `anansi-engine-chromium-cef::Bitmap` is a
   validated size and a byte vector in CEF's layout (premultiplied BGRA, four bytes per
   pixel, no padding). The render handler copies the view's paint and nothing else: CEF
   also paints popups, and a popup is a smaller surface that would shrink the page to a
@@ -80,7 +80,7 @@ engine would have to answer it, and one of them cannot.
   focus ring over it. A pane with no frame is the geometry it always was.
 - **The wire stays small.** Pixels never cross the state line: the line carries the
   serial and the size, and the file carries the picture. A window started without
-  `--page` draws geometry only, which is what keeps `NAVIGISTO_WINDOW=1 maak demo`
+  `--page` draws geometry only, which is what keeps `ANANSI_WINDOW=1 maak demo`
   honest — the scripted double has no pixels to show.
 
 Two facts about CEF's windowless rendering are part of this decision because the
@@ -128,7 +128,7 @@ find:
 
 ## Where the texture backend now lives, and where it does not
 
-ADR-034 and README.org Section 3.3 name `navigisto-view-texture` as the `texture`
+ADR-034 and README.org Section 3.3 name `anansi-view-texture` as the `texture`
 backend, and that crate is still a recording seam whose TODO says the real body is
 unwritten. This decision does not implement `TextureBackend`, and it does not make the
 window use it: ADR-043 put the display in another process, and a `ViewBackend` is an

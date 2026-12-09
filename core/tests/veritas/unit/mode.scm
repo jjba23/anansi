@@ -1,4 +1,4 @@
-;; navigisto -- modes, spec for `(navigisto mode)'
+;; anansi -- modes, spec for `(anansi mode)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -33,8 +33,8 @@
 
 (define-module (veritas unit mode)
   #:use-module (veritas veritas)
-  #:use-module (navigisto mode)
-  #:use-module (navigisto keys)
+  #:use-module (anansi mode)
+  #:use-module (anansi keys)
   #:use-module (srfi srfi-1)
   #:export (spec))
 

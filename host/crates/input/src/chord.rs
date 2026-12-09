@@ -1,4 +1,4 @@
-// navigisto-input -- one chord, in the spelling the snapshot uses.
+// anansi-input -- one chord, in the spelling the snapshot uses.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -8,7 +8,7 @@
 //! The snapshot the core compiles is a map keyed by strings, so the host has to
 //! spell a key the same way the core does or every lookup would miss.  This module
 //! is that spelling and only that: a modifier set and a key, canonicalised the way
-//! `core/navigisto/keys.scm` canonicalises them -- `C`, `M` and `S` in that order,
+//! `core/anansi/keys.scm` canonicalises them -- `C`, `M` and `S` in that order,
 //! then a single character as the toolkit reports it or a named key in upper case.
 //!
 //! It is a *second* implementation of one grammar, and that is deliberate rather
@@ -23,7 +23,7 @@ use std::fmt;
 /// A key that is not a character: the named keys a browser's grammar uses, and the
 /// function keys.
 ///
-/// The variants are the ones `core/navigisto/keys.scm` names, so
+/// The variants are the ones `core/anansi/keys.scm` names, so
 /// [`Key::name`] and the core's table are one vocabulary in two languages.  A
 /// character is not a variant because [`Key::Char`] is where every other key goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -228,7 +228,7 @@ impl Chord {
     ///
     /// Modifiers in the order `C`, `M`, `S` and then the key, so `control + meta + x`
     /// is `"C-M-x"` whatever order the caller set the flags in.  This is the same
-    /// rule `core/navigisto/keys.scm` applies, and the two are what make one spelling
+    /// rule `core/anansi/keys.scm` applies, and the two are what make one spelling
     /// possible across the language boundary.
     #[must_use]
     pub fn canonical(&self) -> String {

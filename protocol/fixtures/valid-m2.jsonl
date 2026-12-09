@@ -4,9 +4,9 @@
 {"event":"prompt.close"}
 {"id":51,"method":"prompt.rank","params":{"query":"code","limit":2,"rows":[{"id":"bookmark-1","title":"Codeberg","detail":"a forge"},{"id":"history-1","title":"Encode"}]}}
 {"id":51,"ok":true,"value":{"rows":[{"id":"bookmark-1","score":77},{"id":"history-1","score":64}]}}
-{"id":54,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"query":"navigisto","forward":true}}}
+{"id":54,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"query":"anansi","forward":true}}}
 {"id":54,"ok":true,"value":{}}
-{"event":"view.find-changed","view":"v7","query":"navigisto","matches":17,"active":3,"final":false}
-{"event":"view.find-changed","view":"v7","query":"navigisto","matches":17,"active":3,"final":true}
+{"event":"view.find-changed","view":"v7","query":"anansi","matches":17,"active":3,"final":false}
+{"event":"view.find-changed","view":"v7","query":"anansi","matches":17,"active":3,"final":true}
 {"id":55,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"query":"","forward":true,"matchCase":false,"regex":false}}}
 {"id":55,"ok":true,"value":{}}

@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -55,10 +55,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use navigisto_view::{FrameSerial, Size};
+use anansi_view::{FrameSerial, Size};
 
 /// The prefix of the directory one session's page surfaces live in.
-const PREFIX: &str = "navigisto-page";
+const PREFIX: &str = "anansi-page";
 
 /// How many names an open may try before it gives up.
 ///
@@ -444,7 +444,7 @@ mod tests {
     //! newer frame is not read as the one before it, and a session's directory goes away
     //! with it.
 
-    use navigisto_view::{FrameSerial, Size};
+    use anansi_view::{FrameSerial, Size};
 
     use super::{HEADER, PageFrame, PageSurface, encode_header, page_path, read, staging_path};
 
@@ -513,8 +513,7 @@ mod tests {
 
     #[test]
     fn a_surface_can_live_in_a_directory_the_session_names() {
-        let root =
-            std::env::temp_dir().join(format!("navigisto-pages-root-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("anansi-pages-root-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("the test can make the root it names");
         let pages = PageSurface::create_in(&root).expect("a root that exists is usable");
         assert!(

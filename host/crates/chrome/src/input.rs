@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -8,7 +8,7 @@
 //! The window translates, and the host routes.  GTK's event controllers report a motion,
 //! a click, a wheel or trackpad delta, a key press and the text a key commits, and this
 //! module turns each into one [`PageInput`] -- the view the event belongs to and the
-//! event in `navigisto_view`'s vocabulary -- which the host sends to the view's engine
+//! event in `anansi_view`'s vocabulary -- which the host sends to the view's engine
 //! or, when the core's compiled keymap claims it, back to the core as a command
 //! (ADR-045, ADR-048).  The window keeps no page grammar of its own: `C-x C-c` is the
 //! core's `quit` like every other bound chord.  Its one local sequence is the empty
@@ -37,7 +37,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use navigisto_view::{
+use anansi_view::{
     KeyEvent, KeyState, Modifiers, Point, PointerButton, PointerEvent, ScrollEvent, ViewId,
     WheelEvent,
 };
@@ -669,10 +669,10 @@ mod tests {
 
     use std::cell::Cell;
 
-    use gtk4::gdk;
-    use navigisto_view::{
+    use anansi_view::{
         Modifiers, Point, PointerButton, Rect, ScrollEvent, Size, ViewId, WheelEvent,
     };
+    use gtk4::gdk;
 
     use super::{
         Hover, held_index, key_pressed, key_target, page_key, page_modifiers, page_text, pane_at,

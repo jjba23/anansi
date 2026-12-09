@@ -1,4 +1,4 @@
-// navigisto-chrome -- the repaint tests: only on change, and the headless backend.
+// anansi-chrome -- the repaint tests: only on change, and the headless backend.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -16,11 +16,11 @@
 //! milestone asks for that evidence in the task's report; run with `--nocapture` to see
 //! it.
 
-use navigisto_chrome::{
+use anansi_chrome::{
     BoxedChrome, Chrome, ChromeBackend, ChromeCapabilities, ChromeCapability, ChromeError,
     ChromeState, EchoKind, HeadlessChrome, headless,
 };
-use navigisto_view::{LoadState, Support};
+use anansi_view::{LoadState, Support};
 
 /// The facts the sequence in this file starts from.
 const URL: &str = "https://example.org/";

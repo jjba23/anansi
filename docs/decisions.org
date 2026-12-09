@@ -1,11 +1,11 @@
-#+title: navigisto — Risks, open questions, decision log
-#+subtitle: Sections 12-14 of the navigisto spec
+#+title: anansi — Risks, open questions, decision log
+#+subtitle: Sections 12-14 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
 #+startup: overview
 
 #+begin_quote
-This is part of the navigisto spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
 "README.org, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
@@ -135,14 +135,14 @@ surface backend) and ADR-033 (Gecko) are retired, not revisited.
 | ADR-032 | Servo is the experimental open engine; never a release gate | accepted | M12 |
 | ADR-034 | Display backends are native and texture only, with frame for tests; the Linux default is `texture` (OSR), measured in =docs/adr/034-view-backend-default.md=, until a windowed CEF body beats it with numbers | accepted | if windowed CEF is built or M7-04 finds an IME gap |
 | ADR-035 | Visits, bookmarks and site outlines are trees; the canonical form is a versioned s-expression and SQLite is a rebuildable index of it | accepted | if 1M-node indexing needs a different store |
-| ADR-036 | =lenkesamler= and =araneola= are consumed as pinned Guile libraries behind =navigisto/internal/*= wrappers; the bookmark file keeps the =lenkesamler= shape byte-compatible | accepted | if a library stops being maintained; the wrapper is the seam |
+| ADR-036 | =lenkesamler= and =araneola= are consumed as pinned Guile libraries behind =anansi/internal/*= wrappers; the bookmark file keeps the =lenkesamler= shape byte-compatible | accepted | if a library stops being maintained; the wrapper is the seam |
 | ADR-037 | Background network work (crawl, link check) runs in supervised job processes with their own HTTP client and budgets, never through an engine, the profile or the core loop | accepted | if a job ever needs profile cookies (it must not) |
 | ADR-038 | Tabs are layout slots: a workspace holds a tab forest, a tab holds one frame, a frame holds windows, so a split lives inside a tab and a tab switch destroys no layout | accepted | if tabs and frames ever need separating |
 | ADR-039 | The tab forest is the tab tree: a tab opened from a tab is its child, groups are interior nodes, and new tabs land as children by default (=open-new-tab-policy=) | proposed | M1/M2 UX spike; revisit if a site's popup storms make it wrong |
 | ADR-040 | The tab strip has four layouts (horizontal, vertical-left, vertical-right, off) drawn from the same declarative chrome state; unloading (=view.suspend=) is the memory policy | accepted | M2 strip spike; M7 memory numbers |
-| ADR-041 | The CEF distribution is a checksum-pinned release artefact, fetched by packaging and named by =NAVIGISTO_CEF= in a source checkout; the adapter is not built without it and the sandbox is never disabled to make it work (=docs/adr/041-cef-distribution.md=) | proposed | M0-06 / M8-01, with ADR-009 and ADR-030 |
+| ADR-041 | The CEF distribution is a checksum-pinned release artefact, fetched by packaging and named by =ANANSI_CEF= in a source checkout; the adapter is not built without it and the sandbox is never disabled to make it work (=docs/adr/041-cef-distribution.md=) | proposed | M0-06 / M8-01, with ADR-009 and ADR-030 |
 | ADR-042 | The thread that initialises CEF is the host's main thread, and serve mode runs a current-thread runtime on it, so no engine call crosses a thread the adapter did not start on (=docs/adr/042-cef-thread-owns-the-main-loop.md=) | proposed | if a toolkit loop demands the main thread (M1/M8) |
-| ADR-043 | The window is a process of its own: GTK 4 in `navigisto-window`, fed the same `WindowState` the bar draws, because GTK and CEF each need the process main thread and its GLib context and one main thread cannot be both (`docs/adr/043-window-is-a-process.md`) | proposed | if a toolkit can share CEF's thread safely (M8 packaging) |
+| ADR-043 | The window is a process of its own: GTK 4 in `anansi-window`, fed the same `WindowState` the bar draws, because GTK and CEF each need the process main thread and its GLib context and one main thread cannot be both (`docs/adr/043-window-is-a-process.md`) | proposed | if a toolkit can share CEF's thread safely (M8 packaging) |
 | ADR-044 | The engine's pixels reach the window through a page surface: one `v<id>.bgra` file per view in the session's owner-only runtime directory, published by an atomic rename and imported by the window as a cairo surface, while `Frame` keeps no pixels and the wire carries only the serial and the size (`docs/adr/044-page-pixels-in-the-window.md`) | proposed | if a GPU/dma-buf import (ADR-034) or a single-process toolkit makes the file unnecessary |
 | ADR-045 | Page input crosses the window as `input` lines: the window names the view and the `PageInput` event, and the host forwards it to that view's engine on the frame clock, so pointer, wheel, keys and text never cross into Lisp (`docs/adr/045-page-input-crosses-the-window.md`) | proposed | if a native child view (ADR-034) makes input native, or an IME needs a second wire |
 | ADR-046 | The state pipe cannot block: one pending state and a writer thread, so a stalled window never freezes the session; and a page file names its frame in a 24-byte header, so a resize between the state and the read is a skipped frame, not another picture's rows (`docs/adr/046-the-state-pipe-never-waits.md`) | proposed | if a GPU import (ADR-034) makes either half unnecessary |

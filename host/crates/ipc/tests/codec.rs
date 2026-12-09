@@ -13,8 +13,8 @@
 
 use serde_json::{Value, json};
 
-use navigisto_ipc::codec::candidate_id;
-use navigisto_ipc::{
+use anansi_ipc::codec::candidate_id;
+use anansi_ipc::{
     DecodeError, ErrorBody, ErrorKind, EventDirection, EventName, MAX_LINE_BYTES, Message, Method,
     PROTOCOL_VERSION, decode_line, encode,
 };
@@ -30,8 +30,7 @@ enum Refusal {
 /// The schema, compiled once, so that an encoded line can be checked against the
 /// same contract the fixtures are checked against.
 fn validator() -> jsonschema::Validator {
-    jsonschema::validator_for(&navigisto_ipc::schema())
-        .expect("the embedded schema does not compile")
+    jsonschema::validator_for(&anansi_ipc::schema()).expect("the embedded schema does not compile")
 }
 
 #[test]
@@ -40,7 +39,7 @@ fn every_envelope_round_trips_and_is_schema_valid() {
     let cases = vec![
         Message::Hello {
             protocol: PROTOCOL_VERSION,
-            name: "navigisto-core".to_owned(),
+            name: "anansi-core".to_owned(),
             version: "0.2.1".to_owned(),
             token: "9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9".to_owned(),
         },
@@ -188,9 +187,9 @@ fn the_codec_names_are_the_crates_constants() {
     events.sort_unstable();
     kinds.sort_unstable();
 
-    let mut expected_methods = navigisto_ipc::METHODS.to_vec();
-    let mut expected_events = navigisto_ipc::EVENTS.to_vec();
-    let mut expected_kinds = navigisto_ipc::ERROR_KINDS.to_vec();
+    let mut expected_methods = anansi_ipc::METHODS.to_vec();
+    let mut expected_events = anansi_ipc::EVENTS.to_vec();
+    let mut expected_kinds = anansi_ipc::ERROR_KINDS.to_vec();
     expected_methods.sort_unstable();
     expected_events.sort_unstable();
     expected_kinds.sort_unstable();
@@ -378,12 +377,12 @@ fn malformed_lines_are_refused() {
             "an event whose name is not a string",
         ),
         (
-            r#"{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1"}}"#,
+            r#"{"hello":{"protocol":1,"name":"anansi-core","version":"0.2.1"}}"#,
             Refusal::Malformed,
             "a hello with no token",
         ),
         (
-            r#"{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"short"}}"#,
+            r#"{"hello":{"protocol":1,"name":"anansi-core","version":"0.2.1","token":"short"}}"#,
             Refusal::Malformed,
             "a token that is not 64 lowercase hex characters",
         ),
@@ -462,7 +461,7 @@ fn a_line_over_the_bound_is_too_large_and_the_bound_itself_is_not() {
 
 #[test]
 fn a_handshake_for_another_protocol_is_unsupported() {
-    let hello = r#"{"hello":{"protocol":2,"name":"navigisto-core","version":"0.2.1","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}"#;
+    let hello = r#"{"hello":{"protocol":2,"name":"anansi-core","version":"0.2.1","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}"#;
     assert_eq!(
         decode_line(hello).expect_err("protocol 2 must be refused"),
         DecodeError::UnsupportedVersion {

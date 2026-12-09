@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -22,8 +22,8 @@
 
 mod harness;
 
+use anansi_guile_safe::{Error, Value, init};
 use harness::{Cases, check, equal};
-use navigisto_guile_safe::{Error, Value, init};
 
 fn main() {
     let guile = match init() {
@@ -210,7 +210,7 @@ fn main() {
         check(
             "a module name",
             matches!(
-                guile.module("navigisto\0config"),
+                guile.module("anansi\0config"),
                 Err(Error::NoSuchModule { .. }) | Err(Error::Raised { .. })
             ),
         );
@@ -267,9 +267,9 @@ fn main() {
     );
 
     cases.case("a module that does not exist is an error", || {
-        match guile.module("navigisto no-such-module") {
+        match guile.module("anansi no-such-module") {
             Err(Error::NoSuchModule { name }) => {
-                equal("the name", "navigisto no-such-module".to_owned(), name);
+                equal("the name", "anansi no-such-module".to_owned(), name);
             }
             other => panic!("expected a missing-module error, got {other:?}"),
         }

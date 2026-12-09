@@ -1,4 +1,4 @@
-// navigisto-engine-chromium-cef -- the real-browser probe (M0-06).
+// anansi-engine-chromium-cef -- the real-browser probe (M0-06).
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -7,10 +7,10 @@
 //!
 //! It is a binary, not a `#[test]`: CEF must own the thread that initialised it,
 //! and libtest runs tests on worker threads.  `maak cef` runs it when
-//! `NAVIGISTO_CEF` names a distribution, and says so when it does not, which is
+//! `ANANSI_CEF` names a distribution, and says so when it does not, which is
 //! README.org Section 9's "skipped with a named reason".  A direct run of this
 //! binary still needs the distribution's shared libraries, so the skip-safe
-//! entry point is `cef-stop-probe`: plain `std`, it checks `NAVIGISTO_CEF` before
+//! entry point is `cef-stop-probe`: plain `std`, it checks `ANANSI_CEF` before
 //! loading CEF and then runs this binary with `--stop-only`.
 //!
 //! `--stop-only` keeps the load-already-in-progress proof separate from the
@@ -21,11 +21,11 @@ use std::time::{Duration, Instant};
 #[path = "cef-probe/stop.rs"]
 mod stop;
 
-use navigisto_engine_chromium_cef::{
+use anansi_engine_chromium_cef::{
     ChromiumEngine, EXAMPLE_ANSWER, EXAMPLE_FIND_MATCHES, EXAMPLE_FIND_QUERY, EXAMPLE_SCRIPT,
     EXAMPLE_URL, bootstrap,
 };
-use navigisto_view::{
+use anansi_view::{
     Engine, EngineCapability, FindRequest, ImeEvent, KeyEvent, LoadState, Point, PointerButton,
     PointerEvent, Rect, Scale, Size, ViewEvent, ViewId,
 };
@@ -34,9 +34,9 @@ fn main() {
     // The same gate `maak cef` applies, repeated here for a direct run.  It is
     // before bootstrap because a machine without a distribution has nothing to
     // initialise; the line is the named skip README.org, Section 9 asks for.
-    if std::env::var_os("NAVIGISTO_CEF").is_none() {
+    if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
-            "skipped: NAVIGISTO_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the CEF-runtime probe is not on this run's menu)"
+            "skipped: ANANSI_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the CEF-runtime probe is not on this run's menu)"
         );
         return;
     }
@@ -208,7 +208,9 @@ fn run(stop_only: bool) -> i32 {
         "the page's title came through",
         events
             .iter()
-            .any(|event| matches!(event, ViewEvent::TitleChanged { title, .. } if title == "navigisto"))
+            .any(
+                |event| matches!(event, ViewEvent::TitleChanged { title, .. } if title == "anansi"),
+            )
             .then_some(())
             .ok_or_else(|| format!("no title event in {events:?}")),
     );
@@ -406,7 +408,7 @@ fn run(stop_only: bool) -> i32 {
     // Video: the page's own decoder, driven through the same engine.
     match video_page() {
         None => println!(
-            "skipped: NAVIGISTO_VIDEO names no readable WebM, so playback is not on this run's menu (README.org, Section 9)"
+            "skipped: ANANSI_VIDEO names no readable WebM, so playback is not on this run's menu (README.org, Section 9)"
         ),
         Some(page) => {
             report.check(
@@ -607,19 +609,19 @@ fn has_load_state(events: &[ViewEvent], state: LoadState) -> Result<(), String> 
         .ok_or_else(|| format!("no {state} event in {events:?}"))
 }
 
-/// A page whose only content is a video, from the fixture `NAVIGISTO_VIDEO` names.
+/// A page whose only content is a video, from the fixture `ANANSI_VIDEO` names.
 ///
 /// The bytes are inlined as a `data:` URL so the run needs no server and no
 /// network, and the fixture is generated (`maak cef` uses `ffmpeg`) rather than
 /// committed: a binary in the tree is a binary nobody can read in a diff.
 fn video_page() -> Option<String> {
-    let path = std::env::var_os("NAVIGISTO_VIDEO")?;
+    let path = std::env::var_os("ANANSI_VIDEO")?;
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() {
         return None;
     }
     Some(format!(
-        "data:text/html,<title>navigisto video</title><video id=v width=160 height=120 autoplay src=\"data:video/webm;base64,{}\"</video>",
+        "data:text/html,<title>anansi video</title><video id=v width=160 height=120 autoplay src=\"data:video/webm;base64,{}\"</video>",
         base64(&bytes)
     ))
 }
@@ -670,7 +672,7 @@ fn wait_for_frame(
     view: ViewId,
     rect: Rect,
     scale: Scale,
-) -> Option<navigisto_view::Frame> {
+) -> Option<anansi_view::Frame> {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         engine.set_view_rect(view, rect, scale).ok()?;

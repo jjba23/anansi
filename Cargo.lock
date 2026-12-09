@@ -38,6 +38,122 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "anansi-chrome"
+version = "0.5.0"
+dependencies = [
+ "anansi-view",
+ "gtk4",
+ "libloading",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "anansi-conformance"
+version = "0.5.0"
+dependencies = [
+ "anansi-engine-mock",
+ "anansi-view",
+]
+
+[[package]]
+name = "anansi-engine-chromium-cef"
+version = "0.5.0"
+dependencies = [
+ "anansi-conformance",
+ "anansi-view",
+ "cef",
+]
+
+[[package]]
+name = "anansi-engine-mock"
+version = "0.5.0"
+dependencies = [
+ "anansi-view",
+]
+
+[[package]]
+name = "anansi-guile-safe"
+version = "0.5.0"
+dependencies = [
+ "pkg-config",
+]
+
+[[package]]
+name = "anansi-host"
+version = "0.5.0"
+dependencies = [
+ "anansi-chrome",
+ "anansi-engine-chromium-cef",
+ "anansi-engine-mock",
+ "anansi-input",
+ "anansi-ipc",
+ "anansi-platform-linux",
+ "anansi-prompt-rank",
+ "anansi-view",
+ "anansi-view-native",
+ "anansi-view-texture",
+ "libloading",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "anansi-input"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "anansi-ipc"
+version = "0.5.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "jsonschema",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "anansi-platform-linux"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "anansi-prompt-rank"
+version = "0.5.0"
+
+[[package]]
+name = "anansi-view"
+version = "0.5.0"
+dependencies = [
+ "anansi-ipc",
+]
+
+[[package]]
+name = "anansi-view-native"
+version = "0.5.0"
+dependencies = [
+ "anansi-engine-mock",
+ "anansi-view",
+ "anansi-view-texture",
+]
+
+[[package]]
+name = "anansi-view-texture"
+version = "0.5.0"
+dependencies = [
+ "anansi-engine-mock",
+ "anansi-view",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1222,122 +1338,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "navigisto-chrome"
-version = "0.4.0"
-dependencies = [
- "gtk4",
- "libloading",
- "navigisto-view",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "navigisto-conformance"
-version = "0.4.0"
-dependencies = [
- "navigisto-engine-mock",
- "navigisto-view",
-]
-
-[[package]]
-name = "navigisto-engine-chromium-cef"
-version = "0.4.0"
-dependencies = [
- "cef",
- "navigisto-conformance",
- "navigisto-view",
-]
-
-[[package]]
-name = "navigisto-engine-mock"
-version = "0.4.0"
-dependencies = [
- "navigisto-view",
-]
-
-[[package]]
-name = "navigisto-guile-safe"
-version = "0.4.0"
-dependencies = [
- "pkg-config",
-]
-
-[[package]]
-name = "navigisto-host"
-version = "0.4.0"
-dependencies = [
- "libloading",
- "navigisto-chrome",
- "navigisto-engine-chromium-cef",
- "navigisto-engine-mock",
- "navigisto-input",
- "navigisto-ipc",
- "navigisto-platform-linux",
- "navigisto-prompt-rank",
- "navigisto-view",
- "navigisto-view-native",
- "navigisto-view-texture",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "navigisto-input"
-version = "0.4.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "navigisto-ipc"
-version = "0.4.0"
-dependencies = [
- "getrandom 0.3.4",
- "jsonschema",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "navigisto-platform-linux"
-version = "0.4.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "navigisto-prompt-rank"
-version = "0.4.0"
-
-[[package]]
-name = "navigisto-view"
-version = "0.4.0"
-dependencies = [
- "navigisto-ipc",
-]
-
-[[package]]
-name = "navigisto-view-native"
-version = "0.4.0"
-dependencies = [
- "navigisto-engine-mock",
- "navigisto-view",
- "navigisto-view-texture",
-]
-
-[[package]]
-name = "navigisto-view-texture"
-version = "0.4.0"
-dependencies = [
- "navigisto-engine-mock",
- "navigisto-view",
 ]
 
 [[package]]

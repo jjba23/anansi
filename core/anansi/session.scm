@@ -1,0 +1,4759 @@
+;; anansi -- a keyboard-driven browser whose policy is Guile Scheme
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The session: the state one core owns while it is running, and the commands the
+;; core has to have (README.org, Section 4.2; tasks M0-07 and M1-01).
+;;
+;; A session is the current buffer, the frame of windows it is shown in, the
+;; command registry and the counter that mints buffer ids.  It exists as a module
+;; of its own -- and not inside `(anansi buffer)' -- because the commands need
+;; the connection *and* the browser state, and a buffer module that owned the
+;; transport would be a value type that cannot be tested without a socket.
+;; Buffers, windows, frames and commands therefore stay pure, and everything that
+;; has to *ask the host* is in one file a reader can find.
+;;
+;; *Why the transport is injected.*  `make-session' takes the things a command
+;; needs from the host -- a way to request, a way to close, a way to send an event
+;; and a way to ask a user -- as procedures, and `main' hands it `ipc-request',
+;; `ipc-close' and `ipc-send' over the connection it owns.  The reason is the
+;; module graph: `(anansi ipc)' imports `(anansi api)' for the version string
+;; in the handshake, so a session that imported the transport could not be imported
+;; by the API a user reads -- Guile will not compile a cycle.  Injecting the
+;; capabilities is not a test seam invented for a task; it is what keeps the stable
+;; surface loadable without a socket, and it happens to make the command path
+;; testable without one too.
+;;
+;; *`#:send` is the fourth capability, and it is what M1-01 needs.*  A
+;; request has an answer the core must not lose; a `view.show` or a `view.focus`
+;; has none -- it is the core telling the host where a view sits and whether the
+;; keyboard belongs to it, and the newest one wins (Section 5.3).  So the session
+;; takes a `#:send' procedure called with one association list message, exactly as
+;; `ipc-send' takes one, and a core built without it refuses a command that has to
+;; tell the host the layout or the focus *by name* -- the same way a core without a
+;; prompt refuses a command that has to ask a question.  The refusal names the
+;; event it could not send, because "this core cannot do that" is not an answer a
+;; reader can act on.
+;;
+;; *`#:prompt` is the third, and it is what M1-02 needed.*  A command whose
+;; arguments have to be *asked for* uses a `#:prompt` procedure exactly as it
+;; takes `#:request` and `#:close`, and `call-interactively` is the one procedure
+;; that uses it: it looks the command up by name, asks for one answer per entry
+;; of the command's interactive spec, checks each answer against its kind, and
+;; dispatches with the answers as arguments.  The native core does not supply
+;; that procedure yet, so `M-x` marks argument commands and refuses them by
+;; name; a key-bound argument command refuses with the same sentence.
+;;
+;; *`quit-session', not `quit'.*  The command is named `quit' -- that is what
+;; `M-x' lists and what a key binding stores -- but the procedure is called
+;; `quit-session', because `(guile)' already binds `quit' and a module that
+;; exports a binding of that name makes every importer shadow the interpreter's
+;; own exit path.  The name of the command is data; the name of the procedure is a
+;; fact about Guile.  The API publishes it under the same name for the same
+;; reason.
+;;
+;; *The visit tree is the session's (M1-08).*  One tree records every navigation
+;; of every buffer, because a branch is a browser-wide record and a buffer's place
+;; in it is a cursor, not a private list.  `open-url' and `show-start-page' append
+;; a visit under the buffer's cursor; `back' and `forward' move the cursor without
+;; appending; `visit-tree', which is `C-x h', renders the cursor's branch as chrome
+;; rows.  A reload, an engine switch and a crash recovery leave the cursor alone,
+;; because the visit is the same visit -- M1-07's recovery is a navigation to the
+;; address the buffer kept, not a new place.
+;;
+;; *The echo area the core owns is one more feature of the session.*  A command
+;; that has something to show writes rows of chrome text into `session-echo';
+;; `visit-tree' is the first, and the window draws them from `chrome.rows' (M3-06)
+;; while a windowless program prints and clears them.  The rest of the chrome tree
+;; -- mode lines, prompt rows and hints -- is the policy bundle's and the prompt's
+;; work, so the session carries the piece of it a command can reach; the tab
+;; strip is M1-09's and travels as `tab.strip'.
+;;
+;; *The page search is the session's (M2-04).*  A buffer's find is a value of
+;; `(anansi find)' kept in the buffer's variables, beside its zoom factor; the
+;; session is what turns a command or a keystroke into the protocol's
+;; `view.command' `find', and what takes the engine's `view.find-changed' report
+;; and writes the count the echo area shows.  The find commands open a prompt like
+;; M2-03's, but a find prompt is the session's own: it has no rows, so a typed
+;; character in it is the query rather than a filter, and
+;; `session-prompt-input!' recognises it by identity rather than by its title.
+;; The search itself -- what a query and its options are, and the one sentence
+;; they amount to -- is the find module's, because a value that needs no socket
+;; should not need a session to be tested.
+;;
+;; *Tabs are the workspace's, and each one owns a frame (M1-09).*  The session
+;; reads its current buffer and frame through the active tab instead of holding
+;; them in slots of its own, so a tab switch cannot leave the two disagreeing.  A
+;; switch hides the views of the tab being left and shows the new tab's, and the
+;; strip is published as one `tab.strip` event only when a rendered row changes.
+;;
+;; *What the session deliberately does not build.*  There is no event loop (M0-09+
+;; owns the loop over the socket, the REPL socket and timers).  The prompt *model*
+;; is M2-01's `(anansi prompt)'; the session owns the one open prompt and the
+;; bridge that publishes, ticks and closes it, while M1-02's `#:prompt'
+;; capability remains how `call-interactively' asks when a caller supplies one;
+;; the native core does not, so argument commands refuse by name, and M2-03's
+;; commands open the buffer directly.
+;; Nothing here is on a timer and
+;; nothing here reads input: a command runs when somebody calls it, and
+;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the seven tab
+;; commands and the three layout commands are the ones that produce the message
+;; sequences the milestones ask for.
+;;
+;; *The configuration is the session's, and so is its reload (M3-05).*  The
+;; session holds the value the reader answered, the file it came from and the
+;; *Messages* log; `reload-config' reads the file again and swaps the policy it
+;; names -- key scheme, idle policy, new-tab policy -- while the buffers, tabs,
+;; visit tree and open prompt stay.  A file that cannot be read whole changes
+;; nothing.  The monitor is a tick like the idle policy's: `session-config-tick!'
+;; is handed a stamp the caller read from the file and decides when a save has
+;; settled, so the debounce is testable without a clock or a sleeping test.
+;;
+;; Nothing here names an OS or an environment variable, nothing here resolves a
+;; path (the configuration file is a value its caller gave), and nothing here
+;; opens a socket or reads a file: the session is browser policy, and the
+;; transport and the reader are somebody else's (invariant 12).
+
+(define-module (anansi session)
+  #:declarative? #t
+  #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
+  #:use-module (anansi buffer)
+  #:use-module ((anansi engines) #:select (engine-name?))
+  #:use-module ((anansi failures)
+                #:select (ipc-error?
+                          ipc-error-kind
+                          ipc-error-message
+                          ipc-error-reason))
+  #:use-module (anansi window)
+  #:use-module (anansi frame)
+  #:use-module (anansi tab)
+  #:use-module (anansi prompt)
+  #:use-module (anansi find)
+  #:use-module (anansi mode)
+  #:use-module ((anansi hook)
+                #:select (make-hook-registry dispatch-hook!))
+  #:use-module ((anansi keys)
+                #:select (key-scheme key-schemes keymap-snapshot describe-key))
+  #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
+  #:use-module ((anansi config)
+                #:select (load-config-file
+                          config-fatal?
+                          config-value
+                          config-diagnostics-text))
+  #:use-module (anansi face)
+  #:use-module (anansi policy)
+  #:use-module (anansi command)
+  #:use-module ((anansi internal lenkesamler)
+                #:select (absolute-url? url-or-search))
+  #:use-module ((anansi pages)
+                #:select (start-page-address
+                          start-page-url
+                          error-page-url
+                          crash-page-url))
+  #:use-module ((anansi history)
+                #:select (make-history
+                          history-chrome
+                          history-children
+                          history-newest-child
+                          history-node-id
+                          history-node-title
+                          history-node-url
+                          history-parent
+                          history-roots
+                          history-retitle!
+                          history-visit!))
+  #:export (make-session
+            session?
+            session-buffer
+            session-window
+            session-frame
+            session-workspace
+            session-open-new-tab-policy
+            session-modes
+            session-hooks
+            session-dispatch-hooks!
+            session-keymap
+            session-keymap-snapshot
+            session-key-mode
+            session-publish-keymap!
+            enable-mode
+            disable-mode
+            describe-mode
+            session-prompt-buffer
+            session-find-prompt
+            session-show-prompt!
+            session-submit-prompt!
+            session-prompt-input!
+            session-close-prompt!
+            session-prompt-tick!
+            note-url!
+            session-history
+            session-buffers
+            session-add-bookmark!
+            session-bookmarks
+            session-echo
+            clear-session-echo!
+            session-echo-rows
+            session-echo-message
+            session-publish-echo!
+            session-config
+            session-config-file
+            session-messages
+            session-reload-config!
+            session-config-tick!
+            session-faces
+            session-theme
+            session-faces-message
+            session-publish-faces!
+            describe-face
+            list-faces
+            session-policy
+            describe-policy
+            session-buffer-for-view
+            session-view-tab-unloaded?
+            apply-buffer-zoom!
+            note-view-load!
+            note-title!
+            session-registry
+            session-command
+            session-dispatch
+            call-interactively
+            open-url
+            open-location
+            switch-buffer
+            history-search
+            bookmark-jump
+            execute-extended-command
+            reload
+            stop
+            restart
+            back
+            forward
+            visit-tree
+            tab-new
+            tab-close
+            tab-next
+            tab-previous
+            tab-move
+            tab-pin
+            tab-unload
+            session-default-idle-seconds
+            session-idle-seconds
+            session-idle-tick!
+            note-new-tab-request!
+            zoom
+            switch-engine
+            show-start-page
+            show-error-page
+            show-crash-page
+            quit-session
+            split-window-below
+            split-window-right
+            other-window
+            resize-frame!
+            buffer-find-state
+            set-buffer-find-state!
+            note-find-report!
+            find-in-page
+            find-next
+            find-previous
+            find-toggle-case
+            find-toggle-regex))
+
+;; The engine a session starts on when its caller names none.  It is the schema's
+;; required engine (`$defs.engine') and one constant on purpose: the core has no
+;; engine branch (Section 3.2).  A real host names the adapter it drives in
+;; `hello-ack' and `make-session' starts there instead; `switch-engine' changes
+;; the choice for a buffer, and a new buffer inherits it.
+(define %engine
+  "chromium")
+
+;; The protocol's method names, spelled once each.  They are the closed
+;; vocabulary of `protocol/schema.json' `$defs.methodName'; a typo here would be
+;; answered with `unknown-method' by a correct host, which is a slow way to find
+;; out that a string was misspelled.
+(define %view-create
+  "view.create")
+
+(define %view-command
+  "view.command")
+
+(define %view-destroy
+  "view.destroy")
+
+;; The events the core *sends* (Section 5.3).  They are here, next to the
+;; methods, for the same reason: one spelling each, in the closed vocabulary of
+;; `$defs.event`.  `view.show` replaces a view's rectangle and a second one is a
+;; resize; `view.focus` says which view the keyboard belongs to, and both the view
+;; gaining focus and the one losing it are told; `view.hide` takes a tab's views
+;; out of the window without destroying them; `tab.strip` publishes the horizontal
+;; strip when a rendered row differs from the last snapshot.
+(define %view-show
+  "view.show")
+
+(define %view-focus
+  "view.focus")
+
+;; The compiled keymap the host routes with (M3-01).  It is sent after the
+;; handshake and again whenever the focused buffer's composed map changes, so the
+;; host never asks the core what a key means (invariant 2).
+(define %keymap-changed
+  "keymap.changed")
+
+;; Taking a view out of the window without destroying it is how a tab switch
+;; keeps the hidden tab's page alive (M1-09).  `view.show` puts it back.
+(define %view-hide
+  "view.hide")
+
+;; Releasing a view's engine surface without losing its handle is how a tab is
+;; unloaded (M1-10).  The host keeps the view id, so the core's frame, panes and
+;; buffers can keep naming it, and `view.resume` rebuilds the surface under that
+;; same id when the tab comes back.  A manual unload and the automatic idle policy
+;; send the same pair; keeping the handle is what makes resume a navigation rather
+;; than a new view.
+(define %view-suspend
+  "view.suspend")
+
+(define %view-resume
+  "view.resume")
+
+;; The strip is chrome the host draws; the core sends it only when a rendered row
+;; changes, so a host that compares values can skip an unchanged redraw (M1-09).
+(define %tab-strip
+  "tab.strip")
+
+(define %quit
+  "quit")
+
+;; Raise a failure with one of the core's two keys: `session-error' for the
+;; session itself (a procedure that is not one, a host answer that is not a view
+;; handle) and `command-error' for everything about a command, which is the key
+;; `(anansi command)' raises for a definition.  A caller that switches on
+;; `command-error' catches both the command the registry refused to hold and the
+;; call the dispatcher or the command refused to make.
+(define (refuse kind procedure message . arguments)
+  (apply scm-error kind procedure message arguments (list #f)))
+
+(define (refuse-session procedure message . arguments)
+  (apply refuse 'session-error procedure message arguments))
+
+(define (refuse-command procedure message . arguments)
+  (apply refuse 'command-error procedure message arguments))
+
+;; ====== The record ======
+
+;; One session: the four capabilities it asks through and tells through, the
+;; registry it dispatches against, the workspace whose active tab owns the frame
+;; this session shows (never empty: a core with no layout has nowhere to put a
+;; page), the new-tab policy, and the number the next buffer id is minted from.
+;;
+;; The counter lives here because it is state, and state belongs to whoever owns
+;; the session. A `(anansi buffer)' that counted ids in a module-level variable
+;; would make every test's ids depend on the tests that ran before it.
+(define-record-type <session>
+  (%make-session request close prompt send registry workspace history bookmarks
+                 echo next-id stopping policy strip idle-seconds clock stamps
+                 recent prompt-buffer prompt-sent find-prompt
+                 ;; Modes (M3-01): the registry a buffer's names are looked up
+                 ;; in, the scheme the composed keymap starts from, and the
+                 ;; snapshot the host was last sent.  The last one is what makes
+                 ;; a publication happen only when the compiled map changes;
+                 ;; `#f` means nothing has been sent yet.
+                 modes key-scheme key-mode keymap-sent
+                 ;; The `(buffer-id . mode-name)` pairs whose enable or disable
+                 ;; callback is running right now (M3-01).  A callback that
+                 ;; reaches the same mode on the same buffer again would recurse
+                 ;; until the stack dies; the marker makes that a named refusal.
+                 mode-work
+                 ;; The hook registry (M3-02): the handlers an event runs after
+                 ;; the core has applied it.  It is the session's for the same
+                 ;; reason the mode registry is: a value a test builds, and no
+                 ;; global list outlives the session that owns it.
+                 hooks
+                 ;; The configuration this session runs (M3-05): the value the
+                 ;; reader answered, the file it came from (`#f` for a session on
+                 ;; the table's defaults), and the *Messages* log a reload writes
+                 ;; -- newest last, capped so a long session cannot grow it
+                 ;; without a limit.  The file is a value a caller gives; the
+                 ;; session never resolves a path of its own.
+                 config config-file messages
+                 ;; The monitor's memory (M3-05): the stamp the configuration is
+                 ;; running against, and the newer one seen on the previous tick.
+                 ;; `unseen` is the state before the first tick, which is what
+                 ;; makes that tick a baseline instead of a reload.
+                 config-seen config-pending
+                 ;; The faces the chrome draws with (M3-06): the registry a mode
+                 ;; may redefine, the theme the config row chose, and the message
+                 ;; the host was last sent, so a publication happens only when the
+                 ;; stylesheet really changed.
+                 faces theme faces-sent
+                 ;; The echo rows the host was last sent, so a command that says
+                 ;; the same thing twice does not redraw the window, and an empty
+                 ;; echo area is never sent as a clear.
+                 echo-sent)
+  %session?
+  (request %session-request)
+  (close %session-close)
+  (prompt %session-prompt)
+  (send %session-send)
+  (registry %session-registry)
+  ;; The tab forest (M1-09).  One workspace holds every tab, and the active tab
+  ;; owns the frame the session lays out; the current buffer is not a slot of the
+  ;; session but a reading of that frame, so the two cannot disagree.
+  (workspace %session-workspace)
+  ;; Where a `view.new-tab-request' lands: `child' (the default), `sibling' or
+  ;; `window'.  It is policy, not state: a command never changes it, and a reload
+  ;; of the configuration file is what does (M3-05).
+  (policy %session-open-new-tab-policy %set-session-open-new-tab-policy!)
+  ;; The strip rows the host was last sent, as the wire messages.  It is a copy
+  ;; for comparison, not a second model: the rows are always `workspace-strip',
+  ;; and `publish-strip!' sends only when the rendered rows differ.
+  (strip %session-strip-sent %set-session-strip-sent!)
+  ;; The visit tree every buffer of this session walks (M1-08).  One tree: a
+  ;; buffer's place in it is a cursor, and opening a page appends a child of the
+  ;; cursor, so a second buffer continues the same history rather than starting
+  ;; a private one.
+  (history %session-history)
+  ;; Bookmark records, newest first, as `(url . title)' pairs.  The tree and the
+  ;; on-disk store are M2-07's and M4's; M2-03's jump command reads this small
+  ;; list so its prompt has a real source today, and `session-add-bookmark!' is
+  ;; the writer those tasks will call instead of inventing a second shape.
+  (bookmarks %session-bookmarks %set-session-bookmarks!)
+  ;; The chrome's echo area: the rows the last command wrote for it, oldest
+  ;; first, and empty when nothing has been said.  A renderer takes them and
+  ;; clears them, so a message is shown once.
+  (echo %session-echo %set-session-echo!)
+  (next-id %session-next-id %set-session-next-id!)
+  ;; Views whose current load the user asked to stop.  The engine ends such a
+  ;; load with `failed' -- its word for a load that did not finish -- and that is
+  ;; not a failure the error page should explain.
+  (stopping %session-stopping %set-session-stopping!)
+  ;; The automatic unload policy (M1-10): how many seconds a hidden live tab may go
+  ;; unused before its views are suspended, or `#f' when the policy is off.  It is
+  ;; policy and not state, so the clock and the per-tab stamps below are the only
+  ;; mutable parts.
+  (idle-seconds %session-idle-seconds %set-session-idle-seconds!)
+  ;; The last moment the session's clock was read, in milliseconds, or `#f' before
+  ;; the first tick.  The first tick is a baseline: every tab starts with a stamp at
+  ;; that moment, so a session cannot unload its background tabs the instant a
+  ;; process starts merely because the clock's origin is far away.
+  (clock %session-clock %set-session-clock!)
+  ;; The last moment each tab was active, as `(id . milliseconds)` pairs.  It is
+  ;; session policy, not tab state: the tab's lifecycle says unloaded, while this
+  ;; says when the policy may make it so.  Kept as an alist because a workspace has
+  ;; tens of tabs and the list is read on a one-second tick, not a frame.
+  (stamps %session-idle-stamps %set-session-idle-stamps!)
+  ;; Tabs used since the previous tick, as ids.  A switch can happen between
+  ;; ticks, and this record has no clock to date it with; the next tick dates
+  ;; every entry at NOW.  That gives a tab left just before a tick a full interval
+  ;; from the moment the policy next ran, and makes back-and-forth switches safe.
+  (recent %session-recent-uses %set-session-recent-uses!)
+  (prompt-buffer %session-prompt-buffer %set-session-prompt-buffer!)
+  (prompt-sent %session-prompt-sent %set-session-prompt-sent!)
+  ;; The prompt the find commands opened, or `#f` (M2-04).  A find prompt is
+  ;; recognised by identity and not by its title, because a title is text a mode
+  ;; may reuse: this field is what lets `session-prompt-input!' tell a page
+  ;; search's keystrokes from a prompt that answers something else.  It is the
+  ;; record's last field because it is the newest, and a session that never
+  ;; searched answers `#f` -- there is no such prompt to edit.
+  (find-prompt %session-find-prompt %set-session-find-prompt!)
+  (modes %session-modes)
+  ;; The scheme the composed keymap starts from.  A reload that names another
+  ;; scheme replaces it (M3-05), which is why this one has a setter.
+  (key-scheme %session-key-scheme %set-session-key-scheme!)
+  ;; The engine mode whose grammar the host routes with (M3-03): `normal',
+  ;; `insert' or `passthrough'.  It is session-wide, because the keyboard is
+  ;; one, and it is what makes the vi scheme's `i' and the leader meaningful.
+  (key-mode %session-key-mode %set-session-key-mode!)
+  (keymap-sent %session-keymap-sent %set-session-keymap-sent!)
+  (mode-work %session-mode-work %set-session-mode-work!)
+  (hooks %session-hooks)
+  ;; The configuration and its *Messages* log (M3-05).
+  (config %session-config %set-session-config!)
+  (config-file %session-config-file %set-session-config-file!)
+  (messages %session-messages %set-session-messages!)
+  ;; The file monitor's two stamps (M3-05).  See the note on the record fields.
+  (config-seen %session-config-seen %set-session-config-seen!)
+  (config-pending %session-config-pending %set-session-config-pending!)
+  ;; The faces and the theme (M3-06).  The registry is the session's for the
+  ;; reason the mode and hook registries are: a value a test builds, and no
+  ;; global list outlives the session that owns it.
+  (faces %session-faces)
+  (theme %session-theme %set-session-theme!)
+  (faces-sent %session-faces-sent %set-session-faces-sent!)
+  (echo-sent %session-echo-sent %set-session-echo-sent!))
+
+;; What each capability of a session is called with, in the words of the refusal
+;; a caller that handed over something that is not a procedure reads.  A table
+;; rather than an `if' chain, because every capability a later task adds would
+;; otherwise have to guess where in the chain it belongs.
+(define %capability-shapes
+  '((request . "a method and its parameters")
+    (close . "nothing")
+    (prompt . "an argument name, an argument kind and the text to ask with")
+    (send . "one association list message")))
+
+(define (check-procedure procedure name value)
+  (unless (procedure? value)
+    (refuse-session procedure
+                    "the session's ~a is a procedure taking ~a, not ~s"
+                    name
+                    (cdr (assq name %capability-shapes))
+                    value))
+  value)
+
+;; ====== Building one ======
+
+(define (session-default-idle-seconds)
+  "Return the tab idle interval a session uses when its caller names none.
+
+The answer is the key table's `tab-unload-idle' default, a whole number so that
+`make-session' can validate it like any other interval.  It is a procedure rather
+than a second constant so that the command line and the session cannot drift
+apart: both ask this one place."
+  (key-spec-default (key-spec-ref 'tab-unload-idle)))
+
+(define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
+                       (engine %engine)
+                       (config #f) (config-file #f)
+                       (theme (key-spec-default (key-spec-ref 'theme)))
+                       (open-new-tab-policy
+                        (key-spec-default (key-spec-ref 'open-new-tab-policy)))
+                       (idle-seconds (session-default-idle-seconds))
+                       (key-scheme
+                        (key-spec-default (key-spec-ref 'key-scheme))))
+  "Return a session, with the commands of the core registered in it.
+
+@var{request} is the procedure the session asks the host through: it is called
+as @code{(@var{request} METHOD PARAMS)} and returns the value of the host's
+response, exactly as `ipc-request' does.  @var{close} takes no arguments and
+closes the connection, exactly as `ipc-close' does.  They are arguments rather
+than a connection so that this module does not depend on the transport, and so
+that a caller can hand it the real ones (`main' does) or a pair that answers
+from a script.
+
+@var{send} is the procedure the session *tells* the host through: it is called
+with one association list message -- @code{((\"event\" . \"view.show\") ...)} --
+exactly as `ipc-send' takes one, and it answers nothing.  It is what the layout
+and focus commands use, because their messages have no answer to lose.  @code{#f}
+-- the default -- means this core cannot tell the host where a view sits or which
+one has the keyboard, so `open-url', the two splits and `other-window' refuse by
+name, naming the event they could not send, instead of silently laying out panes
+the user cannot see.
+
+@var{prompt} is the procedure the session asks a *user* through: it is called as
+@code{(@var{prompt} NAME KIND TEXT)}, where @var{NAME} is the argument's name,
+@var{KIND} one of @code{argument-kinds} and @var{TEXT} the words a prompt shows
+(@code{\"URL\"}), and it returns the answer.  It is what `call-interactively'
+reads a command's arguments with, and it is a capability for the same reason
+@var{request} is: the prompt buffer of M2-01 is the real one, and a test hands
+over a procedure that answers from a list.  @code{#f} -- the default -- means
+this core has no prompt, so a command that asks for an argument cannot run
+here yet, and `call-interactively' says so by name instead of guessing.
+
+@var{engine} is the engine the session asks the host for: every view it creates
+names it (Section 5.3), and a buffer that is created later inherits the current
+buffer's engine, so a switch with `switch-engine' (M1-05) also decides what the
+next buffer starts on.  It defaults to @code{\"chromium\"}, the required engine;
+`main' passes the engine the host named in @code{hello-ack} instead, so a host
+driving the mock double gets a first buffer that records the mock.
+
+@var{config} and @var{config-file} are the configuration the session runs and the
+file it was read from (M3-05).  `main' reads the file before it connects and hands
+both over, so `reload-config' knows what to read again without resolving a path of
+its own; a caller that names neither gets a session on the key table's defaults
+that has nothing to reload and says so by name.
+
+@var{theme} is the theme the chrome draws with: @code{light}, @code{dark} or
+@code{system}.  It is the config row's value, and @code{system} is published as
+itself rather than guessed at -- the window is what knows which theme the system
+prefers.  The session's face registry starts with the chrome's default faces
+(`define-default-faces!'), and a mode may redefine any of them.
+
+The session starts with one tab, whose frame holds one focused window showing
+the start buffer -- the page M1-04 renders from SXML -- which is the pane the
+first URL opens in.  The buffer has a readable URL (@code{anansi:start}) and the data URL
+the engine will load, but the view is created when `show-start-page' is called:
+`make-session' holds the state, and the program with a connection is what tells
+the host about it.  It is filled with @code{open-url}, @code{reload},
+@code{stop}, @code{restart}, @code{back}, @code{forward}, @code{visit-tree},
+@code{zoom}, @code{switch-engine}, @code{quit}, the six tab commands and the
+three layout commands, and the next buffer id is at 2 because the start buffer is
+b1.  The tab forest, the strip and the new-tab policy are M1-09's: the workspace
+is reachable through `session-workspace' and the policy through
+`session-open-new-tab-policy'.
+
+@example
+(make-session #:request (lambda (method params) (ipc-request connection method params))
+              #:send (lambda (message) (ipc-send connection message))
+              #:close (lambda () (ipc-close connection))
+              #:prompt (lambda (name kind text) (read-a-URL-from-the-prompt text)))
+@end example"
+  (check-procedure 'make-session 'request request)
+  (check-procedure 'make-session 'close close)
+  (when prompt (check-procedure 'make-session 'prompt prompt))
+  (when send (check-procedure 'make-session 'send send))
+  (unless (engine-name? engine)
+    (refuse-session 'make-session
+                    "the session's engine is one of the protocol's engine names, not ~s"
+                    engine))
+  (unless (memq open-new-tab-policy '(child sibling window))
+    (refuse-session 'make-session
+                    "the session's open-new-tab-policy is child, sibling or window, not ~s"
+                    open-new-tab-policy))
+  (unless (or (not idle-seconds)
+            (and (integer? idle-seconds) (>= idle-seconds 0)))
+    (refuse-session 'make-session
+                    (string-append "the session's idle-seconds is a whole number of "
+                                   "seconds, or #f to keep every tab live, not ~s")
+                    idle-seconds))
+  (unless (memq key-scheme (key-schemes))
+    (refuse-session 'make-session
+                    "the session's key scheme is one of ~s, not ~s"
+                    (key-schemes)
+                    key-scheme))
+  (unless (memq theme '(light dark system))
+    (refuse-session 'make-session
+                    "the session's theme is light, dark or system, not ~s"
+                    theme))
+  (let* ((faces (define-default-faces! (make-face-registry)))
+         (buffer (make-buffer #:id (mint-buffer-id 1)
+                              #:url (start-page-address)
+                              #:engine engine))
+         (frame (make-frame #:window (make-window #:buffer buffer)))
+         (session (%make-session request close prompt send
+                                 (make-command-registry)
+                                 (make-workspace #:frame frame)
+                                 (make-history) '() '() 2 '() open-new-tab-policy '()
+                                 idle-seconds #f '() '() #f #f
+                                 ;; No find prompt: a session starts having
+                                 ;; searched for nothing.
+                                 #f
+                                 ;; Modes (M3-01): an empty registry, the
+                                 ;; scheme the keys compose with, and no
+                                 ;; snapshot sent yet.  The snapshot is taken
+                                 ;; once the session exists, so the cache holds
+                                 ;; exactly what `main' is about to send.
+                                 (make-mode-registry) key-scheme 'normal #f '()
+                                 (make-hook-registry)
+                                 config config-file '() 'unseen #f
+                                 faces theme #f '())))
+    (set-buffer-page! buffer 'start (start-page-url))
+    (register-built-in-commands! session)
+    ;; The host is handed the compiled keymap once, right after the handshake;
+    ;; the session records that value so a later focus or mode change only sends
+    ;; when the map really differs.  A session with no `#:send' still records the
+    ;; value; it is what the next `session-publish-keymap!' compares against.
+    (%set-session-keymap-sent! session (session-keymap-snapshot session))
+    ;; The faces are the second write after the handshake, for the same reason.
+    ;; Recording the value here is what makes the first `reload-config' after a
+    ;; start with an unchanged file send nothing, instead of a second copy of the
+    ;; sheet the handshake already carried.
+    (%set-session-faces-sent! session (session-faces-message session))
+    session))
+
+;; ====== Prompt commands (M2-03) ======
+
+;; A prompt whose source is ROWS, a procedure of the query that answers the
+;; rows for it.  Every command below uses this one path, so close, refresh and
+;; publish cannot drift between commands.
+(define* (show-command-prompt! session title source rows #:key (limit 10))
+  (let ((prompt (make-prompt #:title title #:limit limit)))
+    (prompt-add-source! prompt source
+                        (lambda (query deliver) (rows query)))
+    (prompt-refresh! prompt)
+    (session-show-prompt! session prompt)
+    prompt))
+
+(define (session-submit-prompt! session)
+  "Run the selected row of SESSION's open prompt, close it, and return the action's results.
+
+With a mark the prompt's own `prompt-run!' runs every marked row; with no mark it
+runs the selected one.  A session with no open prompt refuses by name.  The prompt
+is closed only after the action returns, so an action that navigates and then
+throws leaves the prompt open for the person to retry rather than swallowing the
+failure."
+  (let ((prompt (%session-prompt-buffer session)))
+    (unless prompt
+      (refuse-command 'session-submit-prompt!
+                      "there is no open prompt to submit"))
+    (let ((results (prompt-run! prompt)))
+      ;; Close the prompt this call captured.  An action may have opened a new
+      ;; one, and closing whatever is current would close that instead.
+      (when (eq? prompt (%session-prompt-buffer session))
+        (session-close-prompt! session))
+      results)))
+
+;; Apply one prompt edit the host routed.  KIND is "text" or "key"; a text value
+;; is appended to what the person has typed, and a key is one of RET, ESC, BS, UP
+;; and DOWN.  An edit that arrives after the prompt closed is ignored: it lost a
+;; race with the close, and reopening a prompt the user dismissed would be worse
+;; than dropping one keystroke.
+;;
+;; A find prompt (M2-04) is the one prompt whose edits mean something else: it has
+;; no rows, so text is the query itself and the session searches as it is typed.
+;; It is recognised by identity against `session-find-prompt' -- not by its title,
+;; which a mode may reuse -- and it is the first arm here, because every arm below
+;; is about a prompt with rows to submit and a find prompt has none.
+(define (session-prompt-input! session kind value)
+  "Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
+
+KIND is @code{text} to append VALUE to the prompt's input, or @code{key} with
+VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN}.
+@code{RET} runs the selected or marked rows and closes the prompt; @code{ESC}
+closes it; @code{BS} removes one character; the arrows move the selection.  A
+session with no open prompt ignores the edit rather than refusing a keystroke that
+raced a close.  The refreshed prompt is published, so the host draws the new rows
+and input from the same value the core will act on.
+
+The find prompt is the exception the session owns: it has no rows, so text and
+@code{BS} edit the page search and send it as it changes, @code{RET} keeps the
+search and closes, and @code{ESC} stops the search before closing.  Every other
+prompt is edited exactly as it was before M2-04."
+  (unless (and (string? kind) (string? value))
+    (refuse-command 'session-prompt-input!
+                    "a prompt edit is a string kind and a string value, not ~s and ~s"
+                    kind value))
+  (let ((prompt (%session-prompt-buffer session)))
+    (when prompt
+      (cond
+        [(eq? prompt (%session-find-prompt session))
+         (find-prompt-input! session prompt kind value)]
+        [(equal? kind "text")
+         (prompt-set-input! prompt (string-append (prompt-input prompt) value))
+         (publish-prompt! session)]
+        [(equal? kind "key")
+         (cond
+           [(equal? value "RET")
+            ;; A row's action is an extension point: a mode's row may refuse by
+            ;; name.  Keep the prompt open and put the refusal in the echo area,
+            ;; the way a refused command is reported, rather than ending the core.
+            (catch 'prompt-error
+                   (lambda ()
+                     (catch 'command-error
+                            (lambda () (session-submit-prompt! session))
+                            (lambda (key procedure message arguments data)
+                              (%set-session-echo!
+                               session
+                               (append (%session-echo session)
+                                       (list (apply format #f message arguments))))
+                              #f)))
+                   (lambda (key . arguments) #f))]
+           [(equal? value "ESC") (session-close-prompt! session)]
+           [(equal? value "BS")
+            (let ((input (prompt-input prompt)))
+              (unless (string-null? input)
+                (prompt-set-input! prompt
+                                   (substring input 0 (- (string-length input) 1)))
+                (publish-prompt! session)))]
+           [(equal? value "UP")
+            (prompt-previous! prompt)
+            (publish-prompt! session)]
+           [(equal? value "DOWN")
+            (prompt-next! prompt)
+            (publish-prompt! session)]
+           [else #f])]
+        [else #f])))
+  session)
+
+;; Every buffer any tab shows, in tab and window order, once each.  A session has
+;; no second buffer registry: the windows are where buffers live, and reading
+;; them is what keeps the prompt's list from disagreeing with the layout.
+(define (session-buffers session)
+  "Return every buffer a window of SESSION shows, once each, in tab and window order."
+  (delete-duplicates
+   (filter-map window-buffer (workspace-windows session))
+   eq?))
+
+;; The tab whose frame shows BUFFER, or #f.
+(define (tab-showing-buffer session buffer)
+  (find (lambda (tab)
+          (find (lambda (window) (eq? (window-buffer window) buffer))
+                (frame-windows (tab-frame tab))))
+        (workspace-tabs (%session-workspace session))))
+
+;; Make BUFFER the focused buffer without navigating it.  A buffer in another tab
+;; activates that tab first, because a buffer's page belongs to the frame it is
+;; laid out in; moving it into the current frame would silently steal a pane from
+;; the tab the person was reading.
+(define (switch-to-buffer session buffer)
+  (unless (buffer? buffer)
+    (refuse-command 'switch-buffer
+                    "switch-buffer needs a buffer, not ~s" buffer))
+  (let ((tab (tab-showing-buffer session buffer)))
+    (unless tab
+      (refuse-command 'switch-buffer
+                      "the buffer ~s is not in any window" (buffer-id buffer)))
+    (unless (eqv? (tab-id tab)
+                  (tab-id (workspace-active-tab (%session-workspace session))))
+      (activate-tab! session tab #:command 'switch-buffer))
+    (let* ((frame (session-frame session))
+           (window (find (lambda (candidate)
+                           (eq? (window-buffer candidate) buffer))
+                         (frame-windows frame))))
+      (unless window
+        (refuse-command 'switch-buffer
+                        "the buffer ~s has no window in its tab" (buffer-id buffer)))
+      (let ((old (frame-focus frame)))
+        (frame-focus-window! frame window)
+        (unless (eq? old window)
+          (when (window-view old)
+            (focus-window! session 'command-error 'switch-buffer old #f))
+          (when (window-view window)
+            (focus-window! session 'command-error 'switch-buffer window #t))))
+      buffer)))
+
+(define (buffer-choice-rows session)
+  (map (lambda (buffer)
+         (make-prompt-row
+          #:id (buffer-id buffer)
+          #:title (or (buffer-title buffer)
+                    (buffer-address buffer)
+                    "New buffer")
+          #:detail (or (buffer-address buffer) "")
+          #:preview (or (buffer-address buffer) "")
+          #:action (lambda (row) (switch-to-buffer session buffer))))
+       (session-buffers session)))
+
+;; A buffer's visits, depth first and oldest first.  `history-roots' gives each
+;; branch's first visit; walking `history-children' from there covers a tree that
+;; has branched, which a linear list of URLs would not.
+(define (history-nodes history)
+  (define (walk node)
+    (cons node
+          (append-map walk (history-children history (history-node-id node)))))
+  (append-map walk (history-roots history)))
+
+(define (history-choice-rows session)
+  (map (lambda (node)
+         (let ((url (history-node-url node)))
+           (make-prompt-row
+            #:id (format #f "visit-~a" (history-node-id node))
+            #:title (or (history-node-title node) url)
+            #:detail url
+            #:preview url
+            #:action (lambda (row)
+                       (if (equal? url (start-page-address))
+                         (show-start-page session)
+                         (open-url session url))))))
+       (history-nodes (session-history session))))
+
+;; Bookmark records are `(url . title)' pairs.  The command only jumps; adding,
+;; folders and the on-disk store belong to M2-07 and M4, and this is the writer
+;; those tasks call so the prompt source does not change under them.
+(define* (session-add-bookmark! session url #:key (title #f))
+  "Add URL to SESSION's bookmark list, with TITLE or URL as its label, and return SESSION.
+
+A later record with the same URL replaces the earlier one, so adding a page twice
+does not make two rows that jump to the same place."
+  (unless (and (string? url) (> (string-length url) 0))
+    (refuse-session 'session-add-bookmark!
+                    "a bookmark's URL is a non-empty string, not ~s" url))
+  (unless (or (not title) (string? title))
+    (refuse-session 'session-add-bookmark!
+                    "a bookmark's title is a string or #f, not ~s" title))
+  (%set-session-bookmarks!
+   session
+   (cons (cons url (or title url))
+         (remove (lambda (bookmark) (equal? (car bookmark) url))
+                 (%session-bookmarks session))))
+  session)
+
+(define (session-bookmarks session)
+  "Return SESSION's bookmark records, newest first, as `(url . title)' pairs."
+  (list-copy (%session-bookmarks session)))
+
+(define (bookmark-choice-rows session)
+  (map (lambda (bookmark)
+         (let ((url (car bookmark)))
+           (make-prompt-row
+            #:id (string-append "bookmark-" url)
+            #:title (cdr bookmark)
+            #:detail url
+            #:preview url
+            #:action (lambda (row) (open-url session url)))))
+       (%session-bookmarks session)))
+
+;; The four M2-03 commands.  Each opens the session's one prompt and each row's
+;; action is an ordinary command implementation; `session-submit-prompt!' is what
+;; runs the selected action when the host forwards Return.
+(define (open-location session)
+  "Open URL or search text in the focused window.
+
+This is the @code{open} command.  It opens a one-row prompt; typing a URL or a
+search filters that row, and choosing it opens @code{http}, @code{mailto},
+@code{magnet} and the other schemes in `url-schemes' as URLs while plain text
+becomes a DuckDuckGo search.  The scheme list, not a per-command branch, decides:
+`codeberg.org/x' is host-shaped, and `mailto:someone@example.org' and
+`magnet:?xt=...' name schemes this browser already knows."
+  (show-command-prompt!
+   session "Open URL or search" 'location
+   (lambda (query)
+     ;; Classify and preview the same text the action will open: the row's
+     ;; detail must not say "Search" for a URL the action would open as a URL.
+     (let ((text (string-trim-both query)))
+       (if (string-null? text)
+         '()
+         (list
+          (make-prompt-row
+           #:id "location"
+           #:title text
+           #:detail (if (absolute-url? text) "URL" "Search")
+           #:preview (url-or-search text)
+           #:action (lambda (row) (open-url session (url-or-search text))))))))))
+
+(define (switch-buffer session)
+  "Switch the focused window to a buffer the session already has.
+
+This is the @code{switch-buffer} command.  Its prompt lists every buffer any tab
+shows; choosing one activates that buffer's tab when needed and focuses the pane
+that already shows it, without navigating or reloading the page."
+  (show-command-prompt!
+   session "Switch buffer" 'buffer
+   (lambda (query) (buffer-choice-rows session))))
+
+(define (history-search session)
+  "Choose a visit from the session's history and open it again.
+
+This is the @code{history-search} command.  Its rows are every visit in the one
+session tree, depth first and oldest first, labelled with the title the engine
+reported and detailed with the URL.  Choosing a row runs @code{open-url}, so the
+jump is an ordinary navigation and becomes a new child of the current visit."
+  (show-command-prompt!
+   session "History" 'visit
+   (lambda (query) (history-choice-rows session))))
+
+(define (bookmark-jump session)
+  "Choose a bookmark and open it.
+
+This is the @code{bookmark-jump} command.  Its source is the session's small
+bookmark list; adding bookmarks, folders and the on-disk store are M2-07's and
+M4's, and this command does not invent a second place to keep them."
+  (show-command-prompt!
+   session "Bookmark" 'bookmark
+   (lambda (query) (bookmark-choice-rows session))))
+
+;; Every command M-x can reach, as prompt rows.  A command whose interactive spec
+;; asks for arguments is listed too, because hiding it would make M-x disagree
+;; with the registry and the manual; its row says so, and choosing it refuses by
+;; name until the native core supplies an argument prompt.
+(define (command-choice-rows session query)
+  (let ((registry (session-registry session)))
+    (sort
+     (map (lambda (command)
+            (let* ((name (command-name command))
+                   (interactive (command-interactive-spec command))
+                   (arguments? (pair? interactive))
+                   (summary (command-documentation-summary
+                             (command-documentation command))))
+              (make-prompt-row
+               #:id (string-append "command-" (symbol->string name))
+               #:title (symbol->string name)
+               #:detail (if arguments?
+                          (string-append summary
+                                         " (argument prompt not available yet)")
+                          summary)
+               #:preview (command-documentation command)
+               #:action (if arguments?
+                          (lambda (row)
+                            (refuse-command
+                             'execute-extended-command
+                             (string-append
+                              "the command ~s asks for ~s, and this core does "
+                              "not provide an argument prompt yet")
+                             name interactive))
+                          (lambda (row) (call-interactively session name))))))
+          (filter (lambda (command)
+                    (and (command-interactive-spec command)
+                      (string-contains
+                       (string-downcase (symbol->string (command-name command)))
+                       (string-downcase query))))
+                  (command-registry-completions registry "")))
+     (lambda (left right)
+       (string<? (prompt-row-title left) (prompt-row-title right))))))
+
+(define (execute-extended-command session)
+  "Read a command name and run the command the registry holds.
+
+This is the @code{M-x} command.  It opens a prompt listing every command with an
+interactive spec, in alphabetical order and with the first line of each
+docstring beside its name.  It shows the prompt's first ten matches, and typing
+filters by command name, so an exact name sorts ahead of its longer prefixes and
+a command past the first ten is one prefix away.  Choosing a row runs the same
+@code{call-interactively} a key or M-x runs.  A command that takes arguments is
+listed but marked as needing an argument prompt, and choosing it refuses by name
+instead of asking for input the native core cannot collect yet."
+  (show-command-prompt!
+   session "Execute command" 'command
+   (lambda (query) (command-choice-rows session query))
+   #:limit 10))
+
+;; The commands the core ships.  Each one is an ordinary command: a name, an
+;; argument spec, a docstring, an interactive spec and an implementation, and
+;; each is registered through the same
+;; `define-command' a mode will use, so neither the docs rule nor the
+;; interactive rule has an exception for the core's own commands.
+;;
+;; `open-url' asks for a URL, `zoom' asks for a factor, and `reload', `stop',
+;; `restart' and the three layout commands ask for nothing, which is exactly what
+;; their interactive specs say; they still carry `#:interactive '()` and not the
+;; default, because the difference is whether `M-x' can offer them at all
+;; (Section 4.9, item 4).  Commands whose specs take arguments are offered too,
+;; marked and refusing by name until an argument prompt exists.
+(define (register-built-in-commands! session)
+  (let ((registry (session-registry session)))
+    (define-command registry 'open-url '(url)
+                    "Open URL in the focused window, creating its buffer and view."
+                    open-url
+                    #:interactive '(url))
+    (define-command registry 'open '()
+                    "Open a URL or search text, choosing from a prompt."
+                    open-location
+                    #:interactive '())
+    (define-command registry 'switch-buffer '()
+                    "Switch the focused window to another buffer."
+                    switch-buffer
+                    #:interactive '())
+    (define-command registry 'history-search '()
+                    "Choose a visit from the session's history and open it."
+                    history-search
+                    #:interactive '())
+    (define-command registry 'bookmark-jump '()
+                    "Choose a bookmark and open it."
+                    bookmark-jump
+                    #:interactive '())
+    (define-command registry 'execute-extended-command '()
+                    "Read a command name and run it from the registry."
+                    execute-extended-command
+                    #:interactive '())
+    (define-command registry 'reload '()
+                    "Load the focused window's URL again, replacing the page it shows."
+                    reload
+                    #:interactive '())
+    ;; M3-05: the configuration is read again on demand, and its log is
+    ;; readable.  Both take no argument, so `M-x' can reach every one of them.
+    (define-command registry 'reload-config '()
+                    "Read the configuration file again and apply the settings it names."
+                    reload-config
+                    #:interactive '())
+    (define-command registry 'messages '()
+                    "Show the *Messages* log in the echo area."
+                    messages
+                    #:interactive '())
+    (define-command registry 'stop '()
+                    "Stop the load in the focused window, if it is loading."
+                    stop
+                    #:interactive '())
+    (define-command registry 'restart '()
+                    "Restart the focused page after its renderer crashed."
+                    restart
+                    #:interactive '())
+    (define-command registry 'back '()
+                    "Go back to the visit before the focused buffer's page."
+                    back
+                    #:interactive '())
+    (define-command registry 'forward '()
+                    "Go forward to the newest visit from the focused buffer's page."
+                    forward
+                    #:interactive '())
+    (define-command registry 'visit-tree '()
+                    "Render the focused buffer's visit tree as chrome rows."
+                    visit-tree
+                    #:interactive '())
+    (define-command registry 'describe-mode '()
+                    "Describe the modes enabled in the focused buffer."
+                    describe-mode
+                    #:interactive '())
+    (define-command registry 'describe-key '()
+                    "Describe what a key sequence does, reading the sequence in a prompt."
+                    describe-key-command
+                    #:interactive '())
+    ;; The faces (M3-06): what the chrome's text looks like, and what a person
+    ;; can read about it.  Both take no argument, so `M-x' can reach them.
+    (define-command registry 'describe-face '()
+                    "Describe a face: its documentation and both themes' attributes."
+                    describe-face
+                    #:interactive '())
+    (define-command registry 'list-faces '()
+                    "Show every face and its documentation in the echo area."
+                    list-faces
+                    #:interactive '())
+    (define-command registry 'describe-policy '()
+                    "Describe the policy bundle: keys, events, prompt, chrome and the rest."
+                    describe-policy
+                    #:interactive '())
+    (define-command registry 'tab-new '(url)
+                    "Open URL in a new tab, as a child of the active tab by policy."
+                    tab-new
+                    #:interactive '(url))
+    (define-command registry 'tab-close '()
+                    "Close the active tab, keeping a tab to show."
+                    tab-close
+                    #:interactive '())
+    (define-command registry 'tab-next '()
+                    "Make the next tab in strip order active."
+                    tab-next
+                    #:interactive '())
+    (define-command registry 'tab-previous '()
+                    "Make the previous tab in strip order active."
+                    tab-previous
+                    #:interactive '())
+    (define-command registry 'tab-move '(offset)
+                    "Move the active tab a whole number of places among its siblings."
+                    tab-move
+                    #:interactive '(number))
+    (define-command registry 'tab-pin '()
+                    "Pin or unpin the active tab."
+                    tab-pin
+                    #:interactive '())
+    (define-command registry 'tab-unload '()
+                    "Release the active tab's views, keeping its page and layout."
+                    tab-unload
+                    #:interactive '())
+    (define-command registry 'zoom '(factor)
+                    "Zoom the focused page, where 1.0 is the page's own size."
+                    zoom
+                    #:interactive '(number))
+    ;; The page search (M2-04).  None of the five asks for an argument: the query
+    ;; is typed into the prompt `find-in-page' opens, and the options are toggles,
+    ;; so `#:interactive '()` is the spec that says M-x can reach every one.
+    (define-command registry 'find-in-page '()
+                    "Search the focused page for text, reading the query in a prompt."
+                    find-in-page
+                    #:interactive '())
+    (define-command registry 'find-next '()
+                    "Move to the next match of the focused buffer's last search."
+                    find-next
+                    #:interactive '())
+    (define-command registry 'find-previous '()
+                    "Move to the previous match of the focused buffer's last search."
+                    find-previous
+                    #:interactive '())
+    (define-command registry 'find-toggle-case '()
+                    "Make the page search distinguish upper and lower case, or fold case again."
+                    find-toggle-case
+                    #:interactive '())
+    (define-command registry 'find-toggle-regex '()
+                    "Read the page search as a regular expression, or as literal text."
+                    find-toggle-regex
+                    #:interactive '())
+    (define-command registry 'switch-engine '(engine)
+                    "Recreate the focused buffer's views on another rendering engine."
+                    switch-engine
+                    #:interactive '(engine))
+    (define-command registry 'quit '()
+                    "Ask the host to shut down and close the connection."
+                    quit-session
+                    #:interactive '())
+    (define-command registry 'split-window-below '()
+                    "Split the focused pane, showing its buffer below it."
+                    split-window-below
+                    #:interactive '())
+    (define-command registry 'split-window-right '()
+                    "Split the focused pane, showing its buffer to its right."
+                    split-window-right
+                    #:interactive '())
+    (define-command registry 'other-window '()
+                    "Move focus to the next pane of this frame, wrapping."
+                    other-window
+                    #:interactive '())
+    ;; Engine modes (M3-03).  `insert-mode' lets the page type, `passthrough-mode'
+    ;; hands it every key but the leader, and `escape' is what the leader runs.
+    (define-command registry 'insert-mode '()
+                    "Let the focused page take the keyboard; ESC returns to normal mode."
+                    insert-mode
+                    #:interactive '())
+    (define-command registry 'normal-mode '()
+                    "Return the keyboard to the browser's normal grammar."
+                    normal-mode
+                    #:interactive '())
+    (define-command registry 'passthrough-mode '()
+                    "Hand the keyboard to the focused page except for the leader, ESC."
+                    passthrough-mode
+                    #:interactive '())
+    (define-command registry 'escape '()
+                    "Return to normal mode from insert or passthrough."
+                    escape
+                    #:interactive '())
+    session))
+
+(define (session? value)
+  "Return @code{#t} when @var{value} is a session.
+
+A session is what @code{make-session} returns and what every procedure in this
+module takes; nothing else in the core is one."
+  (%session? value))
+
+(define (session-frame session)
+  "Return the frame of @var{session}'s active tab.
+
+The session owns a tab forest (M1-09); the frame is the active tab's layout, and
+`session-frame' is how a caller reads it.  The frame is where the layout
+(`frame-layout'), the windows in reading order (`frame-windows') and one pane's
+mode line (`frame-mode-line') are read; switching tabs replaces which frame is
+active and nothing else, so a hidden tab keeps its split tree and its panes."
+  (tab-frame (workspace-active-tab (%session-workspace session))))
+
+(define (session-window session)
+  "Return the focused window of @var{session}'s active tab.
+
+A session always has a window: it starts with one frame holding one window showing
+the start buffer, and a split adds panes to that frame rather than replacing it.
+So the answer is never @code{#f} for a session `make-session' built, and this is
+the pane `open-url' points at and the pane a command applies to, because it is the
+focused one.
+
+@example
+(window-buffer (session-window session))
+@result{} #<buffer b1>
+@end example"
+  (frame-focus (session-frame session)))
+
+(define (session-buffer session)
+  "Return the buffer @var{session} is currently showing, or @code{#f}.
+
+A fresh session answers its start buffer, not @code{#f}: M1-04 gives the browser
+something to show before the first URL.  The buffer is the focused window's of
+the active tab, read through the layout rather than kept in a second slot: with
+tabs, the buffer a command applies to is whichever one the active tab is
+showing, and a copy could disagree with it the moment the user switched."
+  (let ((window (session-window session)))
+    (and window (window-buffer window))))
+
+(define (session-workspace session)
+  "Return the tab forest @var{session} owns, a workspace value.
+
+A workspace holds the tabs in strip order, the active tab, the next id and the
+strip's revision; `session-frame' is its active tab's frame.  A mode reads the
+forest with `workspace-tabs', `workspace-strip' and the tab accessors rather than
+reaching into this module's state, which is why the workspace itself is the value
+that leaves through here."
+  (%session-workspace session))
+
+(define (session-open-new-tab-policy session)
+  "Return where @var{session} puts a page that asks for a new tab.
+
+The value is `child' (the tab that asked is the parent, the default), `sibling'
+(the new tab joins the asking tab's siblings) or `window' (which v0 refuses: the
+session has one window, and opening a second is not a tab).  It applies to a
+`view.new-tab-request' from the engine and to the `tab-new' command; a settings
+file sets it at M3-04."
+  (%session-open-new-tab-policy session))
+
+(define (session-idle-seconds session)
+  "Return how long a hidden live tab may go unused before it is unloaded.
+
+The answer is a whole number of seconds, or @code{#f} when the automatic policy is
+off.  It is the interval `session-idle-tick!' measures against; the tick itself is
+the event loop's, because the core has no timer of its own outside the loop that
+waits on the host."
+  (%session-idle-seconds session))
+
+(define (session-history session)
+  "Return the visit tree @var{session} records its navigations in.
+
+The tree is the browser's history: each node is one navigation, its parent is the
+page it was opened from, and a buffer's cursor (@code{buffer-visit-cursor}) names
+the node that buffer is on.  One tree is shared by every buffer of the session, so
+a branch is the browser-wide record of where the user went, and opening a page
+appends a child of the buffer's cursor rather than replacing anything.
+
+The tree is in memory only until M4-02 writes its canonical s-expression and
+M4-03 indexes it; `history->sexp' is already the shape those tasks read."
+  (%session-history session))
+
+(define (session-echo session)
+  "Return the chrome echo rows @var{session} has to show, oldest first.
+
+The echo area is chrome state the core owns: a command with something to show
+writes rows here, and whoever draws the chrome takes them and clears them.  The
+empty list is the normal state -- nothing has been said -- and `visit-tree' is the
+first command that writes it (M1-08); the prompt, modes and faces join it in
+M2/M3.  A window draws these rows from `chrome.rows' (M3-06); a windowless session
+prints them."
+  (%session-echo session))
+
+(define (clear-session-echo! session)
+  "Clear @var{session}'s chrome echo rows and return the session.
+
+A renderer calls this once it has drawn them, so a message is shown once instead
+of on every repaint: the echo area holds a message, not a log."
+  (%set-session-echo! session '())
+  session)
+
+;; The event a window's echo area is drawn from (M3-06).  It carries the rows a
+;; command or an event left, and it is not sent when the echo is empty: the window
+;; keeps the last message until the next one, exactly as a terminal echo line does.
+(define %chrome-rows
+  "chrome.rows")
+
+;; The longest row the schema accepts.  A row that would break a peer's line is
+;; shortened here, where the row is still text a person can read, and not by the
+;; transport, which would have to drop the whole message.
+(define %echo-row-length 4000)
+
+;; ROW, shortened to the schema's row bound with an ellipsis when it was longer.
+(define (echo-row-shortened row)
+  (if (> (string-length row) %echo-row-length)
+    (string-append (substring row 0 (- %echo-row-length 3)) "...")
+    row))
+
+(define (session-echo-rows session)
+  "Return the rows @var{session}'s echo area sends, in wire order.
+
+The rows are the first `%echo-messages' the session holds, not the newest: a
+report such as `list-faces' is read from its beginning, and cutting the beginning
+would hide the face a person looked for.  Rows past the bound are not sent, and
+the last row says how many, so a window never shows a long report as if it were
+complete.  Empty rows are dropped -- a blank line in a docstring is layout in a
+buffer, not a row a window can draw -- and a row over the schema's bound is
+shortened rather than refused, because one long URL must not close a window."
+  (let* ((written (filter (lambda (row) (not (string=? row "")))
+                          (%session-echo session)))
+         (total (length written))
+         (kept (if (> total %echo-messages)
+                 (take written (1- %echo-messages))
+                 written))
+         (hidden (- total (length kept))))
+    (append
+     (map echo-row-shortened kept)
+     (if (> hidden 0)
+       (list (format #f
+                     "~a more rows not shown; a windowless session prints all of them"
+                     hidden))
+       '()))))
+
+(define (session-echo-message session)
+  "Return @var{session}'s echo area as the `chrome.rows' message.
+
+The rows are the ones `session-echo-rows' answers, and a vector because
+`(anansi ipc)' writes a vector as a JSON array.  The schema says a row is a
+non-empty string of at most 4000 characters; `session-echo-rows' is where both
+rules are met, so the message is always one a host can accept."
+  (list (cons "event" %chrome-rows)
+        (cons "rows" (list->vector (session-echo-rows session)))))
+
+(define (session-publish-echo! session)
+  "Publish @var{session}'s echo rows when they differ from the last ones sent.
+
+This is how `list-faces', `describe-face' and every other writer of the echo area
+reach the window: the rows are a value, so they are compared and sent only when
+they changed, and a session with no `#:send' keeps the value and sends nothing,
+exactly as the faces and the keymap do.  An empty echo area is not a message: the
+window keeps the last one until a newer one arrives.  The comparison is over the
+rows that are sent, not over the raw echo, so a blank line or a shortening does
+not redraw a window with the same visible text.  The caller clears the rows once
+they are drawn, which is what makes the echo a message and not a log."
+  (let ((rows (session-echo-rows session)))
+    (when (and (pair? rows) (not (equal? rows (%session-echo-sent session))))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-echo!
+                     %chrome-rows
+                     (session-echo-message session)))
+      (%set-session-echo-sent! session rows)))
+  session)
+
+;; ====== The configuration, its reload and its log (M3-05) ======
+
+;; How many rows the *Messages* log keeps.  A reload writes one row per finding
+;; and one for the file it read, so a couple of hundred rows is many sessions of
+;; configuration edits; a cap on the newest keeps a browser that runs for days
+;; from growing a log nobody asked to be unbounded.
+(define %maximum-messages 200)
+
+;; How many rows the `messages' command shows.  The echo area is a message and not
+;; a scrollback, so the newest rows are what it can honestly show.
+(define %echo-messages 20)
+
+(define (session-config session)
+  "Return the configuration @var{session} is running, or @code{#f}.
+
+It is the value `load-config-file' answered for the file the session started with
+(M3-05).  A successful `reload-config' replaces it; a failed one leaves it
+alone, which is what makes a mistaken edit a report rather than a session that
+stopped working.  A session a caller built without a configuration answers
+@code{#f}: it runs on the key table's defaults, and that is a different fact
+from a configuration whose values happen to be the defaults."
+  (%session-config session))
+
+(define (session-config-file session)
+  "Return the path of the file @var{session}'s configuration came from, or @code{#f}.
+
+The path is a value its caller gave (`main' reads it from the launcher's
+environment): the session does not resolve a platform directory or guess one.  It
+is what `reload-config' reads and what the file monitor watches."
+  (%session-config-file session))
+
+(define (append-messages! session rows)
+  "Append ROWS to @var{session}'s *Messages* log, keeping the newest ones."
+  (when (pair? rows)
+    (let ((all (append (%session-messages session) rows)))
+      (%set-session-messages!
+       session
+       (if (> (length all) %maximum-messages)
+         (list-tail all (- (length all) %maximum-messages))
+         all))))
+  session)
+
+(define (session-messages session)
+  "Return the rows of @var{session}'s *Messages* log, oldest first.
+
+The log is what a reload said: the file it read, and every finding that file or an
+earlier failed one produced.  It is the value the `messages' command shows and the
+one a window draws from `chrome.rows' (M3-06); the echo area itself holds only the
+newest of it, because an echo area is a message and not a log."
+  (%session-messages session))
+
+(define (session-reload-config! session)
+  "Read @var{session}'s configuration file again and apply what it says.
+
+This is the `reload-config' command (M3-05), and it is the whole of a reload: the
+same reader a start-up load uses -- a fresh module per file, the two configuration
+forms, no browser bindings -- reads the file again, and a file whose forms all
+read and evaluate replaces the key scheme, the idle policy and the new-tab policy
+in one step.  Everything else the session has stays: its buffers, its tabs, its
+visit tree, its scroll positions and the prompt that is open.  A file that cannot
+be read whole, or a form that raises, changes nothing at all -- the settings in
+force stay, because a half-applied file is one the user cannot predict from the
+text they saved -- and the finding names the line and the form that failed.
+
+Every attempt leaves what it said in the *Messages* log and in the echo area, and
+the host is sent a new compiled keymap only when the scheme really changed: the
+publication compares snapshots.  Answers @code{#t} when the file was applied.
+
+A session that started without a file has nothing to reload and says so rather
+than guessing a path: no file is a session on the table's defaults, and re-reading
+nothing would be a report about nothing."
+  (let ((file (%session-config-file session)))
+    (cond
+      [(not (string? file))
+       (let ((rows (list "there is no configuration file to reload")))
+         (append-messages! session rows)
+         (%set-session-echo! session (append (%session-echo session) rows))
+         #f)]
+      [else
+        (let* ((config (load-config-file file))
+               (diagnostics (text->rows (config-diagnostics-text config))))
+          (cond
+            [(config-fatal? config)
+             (let ((rows (append
+                          (list (format #f "reload failed, so the configuration stays: ~a"
+                                        file))
+                          diagnostics)))
+               (append-messages! session rows)
+               (%set-session-echo! session (append (%session-echo session) rows))
+               #f)]
+            [else
+              ;; The report names the bundle sections this reload changes.  Only
+              ;; two config rows are in the bundle -- the key scheme and the theme
+              ;; -- so the answer is the rows that differ, read before they are
+              ;; overwritten.  Diffing two compiled bundles would say the same and
+              ;; cost two compiles inside the reload's 100 ms budget.
+              (let* ((previous-scheme (%session-key-scheme session))
+                     (previous-theme (%session-theme session))
+                     (scheme (config-value config 'key-scheme))
+                     (idle (config-value config 'tab-unload-idle))
+                     (policy (config-value config 'open-new-tab-policy))
+                     (theme (config-value config 'theme)))
+                (%set-session-key-scheme! session scheme)
+                (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
+                (%set-session-open-new-tab-policy! session policy)
+                (%set-session-theme! session theme)
+                (%set-session-config! session config)
+                (%set-session-config-file! session file)
+                (session-publish-keymap! session)
+                ;; A theme row that changed is a new stylesheet for the window;
+                ;; one that did not sends nothing, because the message is
+                ;; compared before it is sent.
+                (session-publish-faces! session)
+                (let* ((changed (append (if (eq? previous-scheme scheme) '() '(keys))
+                                        (if (eq? previous-theme theme) '() '(chrome))))
+                       (report (if (null? changed)
+                                 '()
+                                 (list
+                                  (format #f "policy changed: ~a"
+                                          (string-join
+                                           (map symbol->string changed)
+                                           ", ")))))
+                       (rows (append (list (format #f "reloaded ~a" file))
+                                     report
+                                     diagnostics)))
+                  (append-messages! session rows)
+                  (%set-session-echo! session
+                                      (append (%session-echo session) rows)))
+                #t)]))])))
+
+(define (session-config-tick! session stamp)
+  "Reload @var{session}'s configuration when its file changed and settled.
+
+@var{stamp} is what the caller read from the file -- the pair its modification
+time and size make, or @code{#f} when there is no file.  The session knows no
+clock and does not read the file: the caller watches and the session decides,
+exactly as `session-idle-tick!' is handed a moment and decides the idle policy.
+
+The first tick is a baseline, so starting a session does not reload the file it
+just read.  A change is applied only when a second tick sees the same stamp: a
+file being written by an editor is read once, when the writer has finished, which
+is the debounce a monitor has to have.  A stamp that goes back to the one in force
+is a save that was undone, and nothing is sent for it.  Answers @code{#t} when it
+reloaded."
+  (let ((seen (%session-config-seen session)))
+    (cond
+      [(eq? seen 'unseen)
+       (%set-session-config-seen! session stamp)
+       #f]
+      [(equal? stamp seen)
+       (%set-session-config-pending! session #f)
+       #f]
+      [(equal? stamp (%session-config-pending session))
+       (%set-session-config-seen! session stamp)
+       (%set-session-config-pending! session #f)
+       (session-reload-config! session)]
+      [else
+        (%set-session-config-pending! session stamp)
+        #f])))
+
+(define (reload-config session)
+  "Read the configuration file again and apply the settings it now names.
+
+This is the `reload-config' command, so a person can reach it from `M-x' without
+waiting for the monitor: a file saved while the browser runs is picked up within
+the monitor's interval, and this command is how the same reload is asked for by
+hand.  A failed reload keeps the configuration in force and names the form; the
+answer is whether the file was applied."
+  (session-reload-config! session))
+
+(define (messages session)
+  "Show the *Messages* log in the echo area, newest last.
+
+This is the `messages' command.  The log holds what a reload said -- the file it
+read, the findings a file produced, and the refusal of a session that has no file
+-- and the echo area shows the newest of it, which a windowless session prints and
+a window draws from `chrome.rows' (M3-06)."
+  (let ((rows (session-messages session)))
+    (%set-session-echo! session (append (%session-echo session) (take-newest rows)))
+    rows))
+
+;; The newest ROWS the echo can show, in the order it reads them.
+(define (take-newest rows)
+  (let ((count (length rows)))
+    (if (> count %echo-messages)
+      (list-tail rows (- count %echo-messages))
+      rows)))
+
+;; ====== Faces and the theme (M3-06's first half) ======
+
+;; The event the core sends when the chrome's stylesheet changes: after the
+;; handshake, and again after a reload that changed the theme.  It carries both
+;; themes' stylesheets because `system' is the window's question to answer, not
+;; the core's (see `(anansi face)').
+(define %faces-changed
+  "faces.changed")
+
+(define (session-faces session)
+  "Return @var{session}'s face registry.
+
+The registry starts with the chrome's default faces (`define-default-faces!'),
+and a mode redefines one with `defface' when it wants another colour.  It is the
+session's for the reason the mode and hook registries are: a value a test builds,
+and no global list outlives the session that owns it."
+  (%session-faces session))
+
+(define (session-theme session)
+  "Return the theme @var{session}'s chrome draws with: `light', `dark' or `system'.
+
+It is the config row's value.  `system' is published as itself rather than
+resolved here: the core has no display, and the window is what knows which theme
+the system prefers."
+  (%session-theme session))
+
+(define (session-faces-message session)
+  "Return the `faces.changed' message @var{session}'s chrome is drawn from.
+
+One message carries the theme and both stylesheets, so a window that follows the
+system can pick the dark one without asking the core again, and a reload that
+changes only the theme is one message and not two."
+  (list (cons "event" %faces-changed)
+        (cons "theme" (symbol->string (%session-theme session)))
+        (cons "light" (faces-css (%session-faces session) 'light))
+        (cons "dark" (faces-css (%session-faces session) 'dark))))
+
+(define (session-publish-faces! session)
+  "Publish @var{session}'s stylesheet when it differs from the last one sent.
+
+This is how a face a mode redefined, or a theme the config row changed, reaches
+the window: the message is a value, so it is compared and sent only when it
+changed.  A session with no `#:send' keeps the value and sends nothing, exactly
+as the keymap and the strip do."
+  (let ((message (session-faces-message session)))
+    (unless (equal? message (%session-faces-sent session))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-faces!
+                     %faces-changed message))
+      (%set-session-faces-sent! session message)))
+  session)
+
+;; The prompt rows `describe-face' offers: one per face whose name contains the
+;; query, with the face's documentation as the detail and its whole description
+;; as the preview.  The action leaves the description in the echo area, which a
+;; windowless session prints and a window draws from `chrome.rows'.
+(define (face-choice-rows session query)
+  (filter-map
+   (lambda (face)
+     (let ((name (symbol->string (face-name face))))
+       (and (string-contains name query)
+         (make-prompt-row
+          #:id (string-append "face-" name)
+          #:title name
+          #:detail (face-documentation face)
+          #:preview (describe-face-text face)
+          #:action (lambda (row)
+                     (%set-session-echo!
+                      session
+                      (append (%session-echo session)
+                              (text->rows (describe-face-text face))))
+                     #t)))))
+   (face-registry-faces (%session-faces session))))
+
+(define (describe-face session)
+  "Read a face name and describe it in the echo area.
+
+This is the `describe-face' command, and it is the Emacs habit the faces are
+for: a person who wonders what `mode-line-url' is types its name, sees the
+documentation and both themes' attributes, and can then change it in a mode file
+without guessing.  The name is typed in the core's prompt buffer, and the
+preview follows the selection as it narrows."
+  (show-command-prompt! session
+                        "Describe face: type a name, then Return"
+                        'face
+                        (lambda (query) (face-choice-rows session query))))
+
+(define (list-faces session)
+  "Show every face and its documentation in the echo area.
+
+This is the `list-faces' command: one row per face, in the order the registry
+holds them, so a person can see the vocabulary the chrome draws with before
+redefining one.  The rows are left in the echo area and returned."
+  (let ((rows (text->rows (list-faces-text (%session-faces session)))))
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
+
+;; ====== The policy bundle (M3-06) ======
+
+;; The modes enabled on the focused buffer, in enable order.  The bundle's
+;; events and capabilities sections compile from them: the keyboard's modes are
+;; what the next key and the focused page may ask for, and the keymap snapshot
+;; already answers for the same buffer.
+(define (session-enabled-modes session)
+  (filter-map (lambda (name)
+                (mode-registry-ref (%session-modes session) name))
+              (buffer-modes (session-buffer session))))
+
+;; The open prompt as the policy bundle spells it: the question, the typed input
+;; and the selected row's index.  Rows are not in the bundle because they are the
+;; prompt event's work, not the host's routing contract.
+(define (session-prompt-descriptor prompt)
+  (list (cons "title" (prompt-title prompt))
+        (cons "input" (prompt-input prompt))
+        (cons "selected" (prompt-selected-index prompt))))
+
+(define (session-policy session)
+  "Return @var{session}'s policy bundle: the data the host could execute.
+
+It is Section 7.3's seven sections, compiled from the session the spec names:
+keys are the same snapshot `keymap.changed' carries, events are the protocol's
+host-to-core set plus the focused buffer's mode declarations, the prompt is the
+open prompt's descriptor (or @code{#f}), chrome is the theme and both
+stylesheets, and capabilities are the focused buffer's mode declarations.
+Intercept rules and content scripts are empty, because the core compiles neither
+yet -- M3-08's blocklist and user CSS are their first producers.
+
+The bundle is a value, so a reader pays one compile and no state changes; a
+reload names the sections its config rows changed without compiling it again.
+It is not yet on the wire: the host's decoder is the rest of M3-06, and until it
+lands a person reads the bundle through `scripts/policy-bundle.scm' and
+`describe-policy'."
+  (let ((modes (session-enabled-modes session))
+        (prompt (session-prompt-buffer session)))
+    (make-policy
+     #:keys (session-compiled-keymap session)
+     #:events (policy-forwarded-events modes)
+     #:prompt (and prompt (session-prompt-descriptor prompt))
+     #:chrome (list (cons "theme" (symbol->string (session-theme session)))
+                    (cons "light" (faces-css (%session-faces session) 'light))
+                    (cons "dark" (faces-css (%session-faces session) 'dark)))
+     #:capabilities (policy-declared-capabilities modes))))
+
+(define (describe-policy session)
+  "Show @var{session}'s policy bundle as one row per section, in the echo area.
+
+This is the `describe-policy' command: the readable half of `--dump-policy',
+with counts where a full section would be thousands of characters (the two
+stylesheets).  The rows are left in the echo area and returned, so a windowless
+session prints them."
+  (let ((rows (policy-report (session-policy session))))
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
+
+(define (session-registry session)
+  "Return the command registry @var{session} dispatches against.
+
+The registry is a value the session owns: `M-x' reads
+`command-registry-commands' and `command-registry-completions' from it,
+`describe-command' describes what it holds, and a mode will add to it with
+`define-command'.  It holds the core's own commands -- @code{open-url},
+@code{open}, @code{switch-buffer}, @code{history-search}, @code{bookmark-jump},
+@code{execute-extended-command}, @code{reload}, @code{stop}, @code{restart},
+@code{back}, @code{forward}, @code{visit-tree}, @code{zoom}, the five find
+commands, @code{switch-engine}, @code{quit}, the tab commands,
+@code{split-window-below}, @code{split-window-right} and @code{other-window} --
+and nothing else."
+  (%session-registry session))
+
+;; ====== Dispatching by name ======
+
+(define (session-command session name)
+  "Return the command @var{session} knows as @var{name}, or @code{#f}.
+
+The name is a symbol: @code{'open-url}, @code{'quit}.  A lookup that answers
+@code{#f} is not an error -- completion asks about names all the time -- so the
+refusal for an unknown name lives in `session-dispatch', which is the caller that
+promised to run something."
+  (command-registry-ref (session-registry session) name))
+
+(define (session-dispatch session name arguments)
+  "Run the command @var{session} knows as @var{name} with @var{arguments}.
+
+@var{name} is a symbol and @var{arguments} is the list the command's argument
+spec promises, so @code{(session-dispatch session 'open-url (list url))} is one
+argument and @code{(session-dispatch session 'quit '())} is none.  The
+implementation is applied to the session and then those arguments, and its value
+is returned.
+
+This is what a key binding calls, and the second half of what `M-x' does:
+`call-interactively' decides *what* the arguments are by asking, and this decides
+who runs.  An unknown name, or an argument count that is not the command's spec,
+raises `command-error' with a sentence naming the command -- a command that
+silently ignored its arguments would be a command whose test proves nothing.
+
+@example
+(session-dispatch session 'open-url (list \"https://example.org/\"))
+@end example"
+  (let ((command (session-command session name)))
+    (unless command
+      (refuse-command 'session-dispatch "there is no command named ~s" name))
+    (let ((spec (command-arguments command)))
+      (unless (= (length spec) (length arguments))
+        (refuse-command 'session-dispatch
+                        "the command ~s takes ~a argument~a and was given ~a"
+                        name
+                        (length spec)
+                        (if (= 1 (length spec)) "" "s")
+                        (length arguments))))
+    (apply (command-implementation command) session arguments)))
+
+;; ====== Dispatching the way M-x does ======
+
+;; Ask the user one question, through the capability the session was given, and
+;; check the answer against the kind of the question.  Two refusals, both by
+;; name: a core without a prompt *capability* cannot ask (a test passes one;
+;; M2-01's buffer is a value and M2-03 connects it here), and an answer that is
+;; not of the kind the command asked for is refused here rather than one frame
+;; deeper, where the sentence would be about a URL instead of about the question.
+(define (ask-argument session command kind name)
+  (let ((prompt (%session-prompt session)))
+    (unless prompt
+      (refuse-command
+       'call-interactively
+       (string-append "the command ~s asks for a ~a, and this core does not "
+                      "provide an argument prompt yet")
+       (command-name command)
+       (argument-kind-prompt kind)))
+    (let ((value (prompt name kind (argument-kind-prompt kind))))
+      (unless (argument-value-valid? kind value)
+        (refuse-command 'call-interactively
+                        "the ~a read for the command ~s is not one: ~s"
+                        (argument-kind-prompt kind)
+                        (command-name command)
+                        value))
+      value)))
+
+(define (call-interactively session name)
+  "Run the command @var{session} knows as @var{name}, reading its arguments.
+
+This is `M-x`: give it a name -- what completion answered, what a key binding
+stores -- and it asks for whatever the command's interactive spec says it needs,
+then dispatches with the answers.  @code{(call-interactively session 'open-url)}
+asks one question through the session's @code{#:prompt} capability, checks that
+the answer is a URL, and runs `open-url' with it, so the command that runs is the
+one `session-dispatch' runs and the messages on the wire are the same ones.
+
+Three refusals, each naming what M-x cannot do:
+
+- an unknown name, which is completion's bug rather than the user's -- a name
+  that never reached the registry cannot be described either;
+- a command with no interactive spec (@code{#f}), which was defined for the REPL
+  or for another command and is not reachable from `M-x' at all;
+- a core with no prompt, for a command that has an argument to ask for.
+
+A command with an empty interactive spec -- @code{quit} -- asks nothing and runs
+at once, which is why the empty spec and @code{#f} are different values and not
+both \"no spec\".
+
+@example
+(call-interactively session 'open-url)
+@result{} #<buffer b3>
+@end example"
+  (let ((command (session-command session name)))
+    (unless command
+      (refuse-command 'call-interactively "there is no command named ~s" name))
+    (let ((interactive (command-interactive-spec command))
+          (spec (command-arguments command)))
+      (unless interactive
+        (refuse-command
+         'call-interactively
+         (string-append "the command ~s is not interactive: it has no "
+                        "interactive spec, so M-x cannot run it")
+         name))
+      (let loop ((kinds interactive) (names spec) (answers '()))
+        (if (null? kinds)
+          (session-dispatch session name (reverse answers))
+          (loop (cdr kinds)
+                (cdr names)
+                (cons (ask-argument session command (car kinds) (car names))
+                      answers)))))))
+
+;; ====== Asking and telling ======
+
+;; Ask the host one question and return its answer's value: a request, with a
+;; reply the core must not lose.
+(define (ask session method params)
+  ((%session-request session) method params))
+
+;; The session's way of telling the host something, or a refusal naming the
+;; procedure that needed it and the event it could not send.
+;;
+;; A core built without `#:send` cannot show a layout or move focus, so it says
+;; so by name -- the same shape as the no-prompt refusal of M1-02 -- instead of
+;; laying out panes nobody will ever see.  The kind is the caller's: a command
+;; refuses with `command-error' and a session procedure with `session-error'.
+(define (require-send session kind procedure event)
+  (or (%session-send session)
+    (refuse kind procedure
+            (string-append "~a has to tell the host to place, hide or release "
+                           "views and send ~a, and this core has no way to send "
+                           "events: pass #:send to make-session")
+            procedure
+            event)))
+
+;; Send one core-to-host event, having first checked that this core has a way to.
+(define (send-event! session kind procedure event message)
+  ((require-send session kind procedure event) message))
+
+;; Publish the session's open prompt, if it has one and the snapshot differs from
+;; the last one sent.  The prompt model belongs to `(anansi prompt)'; this is
+;; the one place a session turns it into the event the chrome reads, so opening,
+;; ticking and closing cannot each invent their own wire shape.
+(define (publish-prompt! session)
+  (let ((buffer (%session-prompt-buffer session)))
+    (when buffer
+      (let ((message (prompt-event buffer)))
+        (unless (equal? message (%session-prompt-sent session))
+          (when (%session-send session)
+            (send-event! session 'command-error 'publish-prompt "prompt" message))
+          (%set-session-prompt-sent! session message)))))
+  session)
+
+;; ====== Modes and the composed keymap (M3-01) ======
+
+;; The mode values enabled on BUFFER, in the buffer's enable order.  A name the
+;; registry does not hold is dropped rather than invented: `define-mode' is the
+;; only writer of modes, so a missing one is a bug, and composition must not turn
+;; it into a guessed keymap.  A session with no buffer -- which cannot happen to a
+;; running browser, but can to a test that built its own value -- composes none.
+(define (buffer-mode-values session buffer)
+  (and buffer
+    (filter-map (lambda (name)
+                  (mode-registry-ref (%session-modes session) name))
+                (buffer-modes buffer))))
+
+(define (session-modes session)
+  "Return @var{session}'s mode registry.
+
+The registry is where a mode file defines its mode and where `enable-mode' looks
+one up (M3-01).  It is a value the session owns, like the command registry: a test
+builds a session and defines the modes it needs, and a running browser holds the
+modes its files defined.  A buffer records the names of the modes enabled on it
+(`buffer-modes'); this is where those names are given a meaning."
+  (%session-modes session))
+
+(define (session-hooks session)
+  "Return @var{session}'s hook registry.
+
+The registry is where a mode file defines the hooks it needs and where an event's
+name is looked up (M3-02).  It is a value the session owns, like the mode and
+command registries: a test builds a session and defines the hooks it needs, and a
+running browser holds the hooks its files defined."
+  (%session-hooks session))
+
+(define (session-dispatch-hooks! session event)
+  "Run the hooks named by @var{event} and return their reports.
+
+This is what the event loop calls after applying an event: the event's
+@code{event} field names the hook (a string from the host or a symbol a Scheme
+caller sends), and every handler of that hook runs in the order it was added.  A
+handler is user code and cannot abort the operation: `dispatch-hook!' isolates
+each one and answers the sentences to show, which are split into echo rows so a
+multi-line report is still one row per line.  An event nobody hooked answers
+@code{'()} and writes nothing, and so does an event whose hook was disabled by its
+budget."
+  (let* ((name (assoc-ref event "event"))
+         (hook (cond
+                 [(string? name) (string->symbol name)]
+                 [(symbol? name) name]
+                 [else #f]))
+         (reports (if hook
+                    (dispatch-hook! (%session-hooks session)
+                                    hook
+                                    session
+                                    event)
+                    '())))
+    (when (pair? reports)
+      (%set-session-echo! session
+                          (append (%session-echo session)
+                                  (append-map text->rows reports))))
+    reports))
+
+(define (session-keymap session)
+  "Return the normal-mode keymap @var{session}'s focused buffer routes keys with.
+
+It is the session's key scheme with the focused buffer's enabled modes composed
+over it, in priority order (M3-01).  With no modes enabled it is the scheme's own
+map, which is what a session starts with; with modes it is the map
+`session-keymap-snapshot' sends in normal mode and `describe-key' can read.  Modes
+are normal-mode grammar: an insert or passthrough page has no browser bindings."
+  (composition-keymap
+   (compose-modes (key-scheme (%session-key-scheme session))
+                  (or (buffer-mode-values session (session-buffer session)) '()))))
+
+(define (session-key-mode session)
+  "Return @var{session}'s engine mode: @code{normal}, @code{insert} or @code{passthrough}.
+
+It is the mode the host routes the engine's keys by (Section 5.4, M3-03).  A
+session starts in @code{normal}; `insert-mode' and `passthrough-mode' change it,
+and `escape' -- what the leader sends -- returns it to @code{normal}."
+  (%session-key-mode session))
+
+;; Switch the session's engine mode and publish the map the host routes with.
+;; The publication compares snapshots, so a mode command that changes nothing
+;; sends nothing; an editor that reaches the loop twice cannot duplicate a map.
+(define (set-key-mode! session key-mode)
+  (unless (eq? key-mode (%session-key-mode session))
+    (%set-session-key-mode! session key-mode)
+    (session-publish-keymap! session))
+  session)
+
+(define (insert-mode session)
+  "Let the focused page take the keyboard; `escape' returns to normal mode."
+  (set-key-mode! session 'insert))
+
+(define (normal-mode session)
+  "Return the keyboard to the browser's normal grammar."
+  (set-key-mode! session 'normal))
+
+(define (passthrough-mode session)
+  "Hand the keyboard to the focused page except for the leader, `escape'."
+  (set-key-mode! session 'passthrough))
+
+(define (escape session)
+  "Return to normal mode from insert or passthrough; already normal does nothing.
+
+This is what the host sends when the leader is pressed in an engine mode
+(Section 5.4, M3-03).  It is a command rather than a binding because the leader
+must reach the core in every mode, including the modes whose maps have no
+bindings at all."
+  (set-key-mode! session 'normal))
+
+;; The description of SEQUENCE in the session's normal-mode map, as C-h k prints
+;; it, without leaving it in the echo.  It is parsed by the same grammar the host
+;; and the keymaps use, and a typo is a named `command-error` rather than a
+;; `key-error' escaping the loop.
+(define (key-description session sequence)
+  (catch 'key-error
+         (lambda ()
+           (describe-key (session-registry session)
+                         (session-keymap session)
+                         sequence))
+         (lambda (key procedure message arguments data)
+           (refuse-command 'describe-key
+                           (apply format #f message arguments)))))
+
+;; The same description, or the refusal's sentence, as a preview the prompt can
+;; draw while the person is still typing.  A preview must never throw: the prompt
+;; refreshes on every keystroke, and a partial chord is a normal state, not a
+;; failed command.
+(define (key-description-preview session sequence)
+  (catch 'command-error
+         (lambda () (key-description session sequence))
+         (lambda (key procedure message arguments data)
+           (apply format #f message arguments))))
+
+;; One row for the sequence typed so far.  The row's preview is the answer, so a
+;; person sees what the chord runs before pressing Return.  With no input the one
+;; row is the instruction: a prompt with no row at all would swallow Return
+;; without saying why.
+(define (describe-key-choice-rows session query)
+  (let ((text (string-trim-both query)))
+    (if (string-null? text)
+      (list
+       (make-prompt-row
+        #:id "key-sequence-empty"
+        #:title "Type a key sequence"
+        #:detail "For example C-x C-f, then press Return"
+        #:preview "Type a key sequence such as C-x C-f, then press Return."
+        #:action (lambda (row)
+                   (refuse-command
+                    'describe-key
+                    "type a key sequence such as C-x C-f, then press Return"))))
+      (list
+       (make-prompt-row
+        #:id "key-sequence"
+        #:title text
+        #:detail "Describe this key sequence"
+        #:preview (key-description-preview session text)
+        #:action (lambda (row)
+                   (let ((description (key-description session text)))
+                     (%set-session-echo! session (text->rows description))
+                     (show-description-prompt! session text description)
+                     description)))))))
+
+;; The description as its own prompt as well as echo rows the window draws from
+;; `chrome.rows' (M3-06).  A result prompt stays until Return or ESC, so the answer
+;; does not vanish when the input prompt closes, and the echo area keeps it after
+;; the prompt goes.
+(define (show-description-prompt! session sequence description)
+  (show-command-prompt! session
+                        (format #f "Describe key: ~a" sequence)
+                        'description
+                        (lambda (query)
+                          (list
+                           (make-prompt-row
+                            #:id "key-description"
+                            #:title (car (text->rows description))
+                            #:detail "Press Return or ESC to close"
+                            #:preview description
+                            #:action (lambda (row) #t))))
+                        #:limit 1))
+
+(define (describe-key-command session)
+  "Read a key sequence and describe the command it runs.
+
+This is C-h k.  It uses the core's prompt buffer, not the synchronous M1-02
+`#:prompt' capability, because the native core never supplies that capability and
+a key-bound command that refused after the host had consumed its chord would be a
+command nobody could run.  The sequence is typed in the notation the keymaps use
+(`C-x C-f', not the chord itself), and the prompt says so; its row previews the
+description while it is typed.  Return opens the same description as a result
+prompt, so it is still on screen after the input prompt closes, and leaves the
+rows in the echo area for the chrome to draw (M3-06).  A sequence that is not in
+the key grammar refuses by name and leaves the prompt open, so a typo is corrected
+rather than swallowed."
+  (show-command-prompt! session
+                        "Describe key: type a sequence such as C-x C-f, then Return"
+                        'key
+                        (lambda (query) (describe-key-choice-rows session query))))
+
+(define (session-keymap-snapshot session)
+  "Return the compiled snapshot of @var{session}'s active grammar.
+
+It is the five-field value Section 5.4 makes the host's routing contract, built
+from the composed keymap of the focused buffer in normal mode, or the empty map of
+an insert or passthrough page, with the session's engine mode in `mode'.  `main'
+sends it once after the handshake, and `session-publish-keymap!' sends it again
+when a mode, the engine mode or the focus changes it."
+  (keymap-snapshot (session-keymap session) #:mode (%session-key-mode session)))
+
+;; The compiled snapshot the session last had, which is the one the host was
+;; sent or would have been sent with no host.  `make-session' seeds the cache
+;; from the first compile and every change publishes through it, so reading it is
+;; the current map without composing a second time -- which is what keeps a
+;; bundle read off the same snapshot the window routes with.
+(define (session-compiled-keymap session)
+  (or (%session-keymap-sent session) (session-keymap-snapshot session)))
+
+(define (session-publish-keymap! session)
+  "Publish @var{session}'s compiled keymap when it differs from the last one sent.
+
+This is how a mode's keys reach the host without the host asking the core
+anything: the snapshot is a value, so it is compared and sent only when the
+compiled map changes.  A session with no `#:send' keeps the value and sends
+nothing, exactly as the strip and the prompt do -- a caller with no host gets the
+state and no traffic.  A focus change between two buffers with the same modes, or
+enabling a mode that claims no keys, therefore sends nothing."
+  (let ((snapshot (session-keymap-snapshot session)))
+    (unless (equal? snapshot (%session-keymap-sent session))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-keymap!
+                     %keymap-changed
+                     (cons (cons "event" %keymap-changed) snapshot)))
+      (%set-session-keymap-sent! session snapshot)))
+  session)
+
+;; The mode named NAME, or a refusal that lists what the registry has.  A name
+;; arrives as a symbol from Scheme and as a string from a prompt or a file, so both
+;; are accepted by spelling; anything else is the caller's mistake and is refused
+;; before a registry lookup can answer #f for the wrong reason.
+(define (mode-named session procedure name)
+  (let ((symbol (cond
+                  [(symbol? name) name]
+                  [(string? name) (string->symbol name)]
+                  [else
+                    (refuse-command
+                     procedure
+                     "~s is not a mode name: a mode is named by a symbol"
+                     name)])))
+    (or (mode-registry-ref (%session-modes session) symbol)
+      (refuse-command
+       procedure
+       "there is no mode named ~s; this session has ~s"
+       symbol
+       (map mode-name (mode-registry-modes (%session-modes session)))))))
+
+;; True when NAME's callback is already running for BUFFER.  A mode's name lands
+;; on the buffer only after an enable (and leaves it only after a disable), so a
+;; callback that reaches its own mode would pass the already/not-yet check again
+;; and recurse; the markers this reads are pushed for the duration of a callback.
+(define (mode-work-marked? session buffer name)
+  (member (cons (buffer-id buffer) name) (%session-mode-work session)))
+
+;; Run a mode's CALLBACK with its name marked as in progress for BUFFER, and
+;; restore the marker list whatever the callback does: on failure the marker is
+;; removed and the error re-raised, and a nested enable has already restored its
+;; own.  The callback receives the mode itself, as the API documents.
+(define (call-mode-callback session buffer mode callback)
+  (let ((previous (%session-mode-work session)))
+    (%set-session-mode-work! session
+                             (cons (cons (buffer-id buffer) (mode-name mode))
+                                   previous))
+    (catch #t
+           (lambda () (callback session buffer mode))
+           (lambda (key . arguments)
+             (%set-session-mode-work! session previous)
+             (apply throw key arguments)))
+    (%set-session-mode-work! session previous)))
+
+(define* (enable-mode session name #:key (buffer (session-buffer session)))
+  "Enable the mode @var{name} on @var{buffer} and return the mode.
+
+This is the procedure a mode file calls, and the only writer of a buffer's mode
+list.  The mode is looked up in `session-modes'; a name the session does not have,
+a buffer that is not one, and a mode already enabled are refused by name, because
+silence would hide a typo in a file the user cannot debug.  The mode's enable
+callback runs *before* the buffer records the mode, so a callback that fails
+leaves this mode off the buffer -- though a companion the callback already
+enabled stays enabled.  A callback is user code and may enable a companion mode
+itself; the buffer's list is read again after it returns, so the companion stays
+and this mode is appended once.  A callback that reaches this mode again is
+refused by name rather than recursing.  When the buffer has the keyboard the
+composed keymap is published in the same step, which is how a mode's keys reach
+the host while the browser is running.
+
+@var{buffer} defaults to the focused buffer; naming another buffer is what a mode
+file uses to prepare a tab it is not showing.
+
+@example
+(enable-mode session 'blocklist)
+@end example"
+  (let ((mode (mode-named session 'enable-mode name)))
+    (unless (buffer? buffer)
+      (refuse-command 'enable-mode "enable-mode needs a buffer, not ~s" buffer))
+    (let ((enabled-name (mode-name mode)))
+      (when (memq enabled-name (buffer-modes buffer))
+        (refuse-command 'enable-mode
+                        "the mode ~s is already enabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (when (mode-work-marked? session buffer enabled-name)
+        (refuse-command 'enable-mode
+                        "the mode ~s is already being enabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (let ((callback (mode-enable mode)))
+        (when callback (call-mode-callback session buffer mode callback)))
+      ;; The callback is user code and may have enabled a companion mode.  Read
+      ;; the list again instead of writing one captured before it ran, and add
+      ;; this name only if the callback did not already do it.
+      (let ((current (buffer-modes buffer)))
+        (unless (memq enabled-name current)
+          (set-buffer-modes! buffer (append current (list enabled-name)))))
+      (session-publish-keymap! session)
+      mode)))
+
+(define* (disable-mode session name #:key (buffer (session-buffer session)))
+  "Disable the mode @var{name} on @var{buffer} and return the mode.
+
+This is the other half of `enable-mode', and the same refusals apply: an unknown
+name, a buffer that is not one and a mode that is not enabled are named instead of
+ignored.  The disable callback runs while the buffer still records the mode, so a
+callback that fails leaves the mode enabled rather than half removed; the buffer
+stops claiming it only after the callback has returned.  A callback may disable a
+companion mode, so the name is removed from the list the buffer has after the
+callback, not from a copy taken before it.  A callback that reaches this mode
+again is refused by name rather than recursing.  The composed keymap is published
+when the buffer has the keyboard."
+  (let ((mode (mode-named session 'disable-mode name)))
+    (unless (buffer? buffer)
+      (refuse-command 'disable-mode "disable-mode needs a buffer, not ~s" buffer))
+    (let ((enabled-name (mode-name mode)))
+      (unless (memq enabled-name (buffer-modes buffer))
+        (refuse-command 'disable-mode
+                        "the mode ~s is not enabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (when (mode-work-marked? session buffer enabled-name)
+        (refuse-command 'disable-mode
+                        "the mode ~s is already being disabled on ~s"
+                        enabled-name
+                        (buffer-id buffer)))
+      (let ((callback (mode-disable mode)))
+        (when callback (call-mode-callback session buffer mode callback)))
+      ;; As with enable, the callback may have changed other modes; remove this
+      ;; name from the list the buffer has now, not from a stale copy.
+      (let ((current (buffer-modes buffer)))
+        (when (memq enabled-name current)
+          (set-buffer-modes! buffer (delq enabled-name current))))
+      (session-publish-keymap! session)
+      mode)))
+
+;; Split TEXT into the rows the echo area holds: one per line, with the empty
+;; trailing line a closing newline would make dropped.  The echo is a list of rows
+;; and a description is one row per line, so the two shapes meet here once.
+(define (text->rows text)
+  (let loop ((start 0) (rows '()))
+    (let ((end (string-index text #\newline start)))
+      (cond
+        [end (loop (+ end 1) (cons (substring text start end) rows))]
+        [(< start (string-length text))
+         (reverse (cons (substring text start (string-length text)) rows))]
+        [else (reverse rows)]))))
+
+(define (describe-mode session)
+  "Describe the modes enabled in the focused buffer, as the text it printed.
+
+This is the @code{describe-mode} command, and it is where a mode's documentation,
+its declared events and capabilities, the keys it claims and the conflicts
+composition resolved become something a person reads.  The text is left in the
+session's echo area -- one row per line -- and returned, so a caller can read what
+it said; the program prints and clears the echo after the command, as it does for
+`visit-tree'."
+  (let* ((buffer (session-buffer session))
+         (modes (or (buffer-mode-values session buffer) '()))
+         (text (describe-modes (key-scheme (%session-key-scheme session)) modes)))
+    (%set-session-echo! session (append (%session-echo session) (text->rows text)))
+    text))
+
+(define (session-prompt-buffer session)
+  "Return the prompt this session has open, or #f when none is."
+  (%session-prompt-buffer session))
+
+(define (session-find-prompt session)
+  "Return the page search's prompt @var{session} has open, or @code{#f}.
+
+It is the prompt `find-in-page' opened, kept apart from the session's general
+prompt field so that `session-prompt-input!' can tell a search from a list of
+rows: a find prompt has no rows, and a character typed into it is the query rather
+than a filter.  The field is @code{#f} when no find is open, and it is cleared
+whenever the prompt it names is closed -- accepted, cancelled, or replaced by
+another prompt -- so it never names a prompt a keystroke may not edit."
+  (%session-find-prompt session))
+
+(define (session-show-prompt! session buffer)
+  "Show BUFFER as the session's prompt and publish its snapshot.
+
+BUFFER is an open prompt from `(anansi prompt)'; the session keeps at most
+one, so showing another closes the one it replaces.  A closed prompt is refused
+before the old one is touched.  A session with no `#:send' keeps the value and
+sends nothing, which is what a headless test needs."
+  (unless (prompt? buffer)
+    (refuse-session 'session-show-prompt!
+                    "a session's prompt is a prompt value, not ~s"
+                    buffer))
+  (unless (prompt-open? buffer)
+    (refuse-session 'session-show-prompt!
+                    "a session cannot show a closed prompt: ~s"
+                    buffer))
+  (let ((replaced (%session-prompt-buffer session)))
+    (when (and replaced (not (eq? replaced buffer)))
+      (prompt-close! replaced)
+      ;; A replaced find prompt is no longer open, so the session must stop
+      ;; calling it the find prompt: `session-prompt-input!' compares against this
+      ;; field, and a stale value would send the next keystroke of the prompt that
+      ;; replaced it to the page search.
+      (when (eq? replaced (%session-find-prompt session))
+        (%set-session-find-prompt! session #f))))
+  (%set-session-prompt-buffer! session buffer)
+  (%set-session-prompt-sent! session #f)
+  (publish-prompt! session))
+
+(define (session-prompt-tick! session)
+  "Apply the prompt's asynchronous deliveries and publish any change.
+
+It answers the session, so an event loop can call it once a frame or once a
+tick; a session with no open prompt is a no-op."
+  (let ((buffer (%session-prompt-buffer session)))
+    (when (and buffer (prompt-tick! buffer))
+      (publish-prompt! session)))
+  session)
+
+(define (session-close-prompt! session)
+  "Close the session's prompt, publish `prompt.close', and answer the session.
+
+Closing an already-closed session is a no-op.  The prompt value is closed before
+the event is sent, so a source delivery that arrives afterwards cannot reopen
+it."
+  (let ((buffer (%session-prompt-buffer session)))
+    (when buffer
+      (prompt-close! buffer)
+      (when (%session-send session)
+        (send-event! session 'command-error 'close-prompt "prompt.close"
+                     (prompt-close-event)))
+      (%set-session-prompt-buffer! session #f)
+      (%set-session-prompt-sent! session #f)
+      ;; The find prompt's own field points at a prompt that is now closed: a find
+      ;; nobody is looking at must not keep a claim on the next keystroke.
+      (when (eq? buffer (%session-find-prompt session))
+        (%set-session-find-prompt! session #f))))
+  session)
+
+;; The rectangle WINDOW occupies in the session's frame, as the list
+;; `frame-layout' answered with, without the window in front of it.
+;;
+;; The frame answers where every pane goes and this is the lookup of one of those
+;; answers: the session sends one `view.show' per window it is asked about, and
+;; the frame is the only thing that knows the numbers.
+(define (window-rect session window)
+  (let ((entry (find (lambda (leaf) (eq? (car leaf) window))
+                     (frame-layout (session-frame session)))))
+    (unless entry
+      (refuse-session 'window-rect
+                      "~s is not a window of this session's frame"
+                      window))
+    (cdr entry)))
+
+;; Tell the host where WINDOW's view sits, as the protocol's `view.show`: the
+;; view handle and its rectangle as a JSON array of four whole pixels.  A second
+;; one for the same view is a resize, which is exactly what it is after a split or
+;; a `resize-frame!'.
+(define (show-window! session kind procedure window)
+  (send-event! session kind procedure %view-show
+               (list (cons "event" %view-show)
+                     (cons "view" (window-view window))
+                     (cons "rect" (list->vector (window-rect session window))))))
+
+;; Tell the host whether WINDOW's view has the keyboard.  A pane with no view has
+;; nothing to focus: the host has never heard of it, and inventing a handle here
+;; would be a message about a view nobody created.
+(define (focus-window! session kind procedure window focused)
+  (unless (window-view window)
+    (refuse kind procedure
+            "the window ~s has no view, so there is nothing to focus on the host"
+            window))
+  (send-event! session kind procedure %view-focus
+               (list (cons "event" %view-focus)
+                     (cons "view" (window-view window))
+                     (cons "focused" focused)))
+  ;; The focused buffer's modes decide which map the host routes with (M3-01),
+  ;; so a pane that gains the keyboard is where the compiled map may change
+  ;; without a mode changing.  The publication compares snapshots, so a focus
+  ;; move between two buffers with the same modes sends nothing.
+  (when focused (session-publish-keymap! session)))
+
+;; ====== The buffer and its view ======
+
+;; Mint the next buffer id and remember the buffer as the current one.
+;;
+;; The pane is already there -- the session starts with one -- so a new buffer no
+;; longer brings a window with it: `open-url' points the focused pane at this
+;; buffer, and a buffer nobody shows has no mode line and no view until that
+;; happens.
+(define (new-buffer! session)
+  ;; A buffer starts on the engine the current buffer uses: the session's engine
+  ;; is a policy the last switch set, not a constant, and a new page should not
+  ;; silently send a person back to the default adapter.
+  (let* ((current (session-buffer session))
+         (engine (if current (buffer-engine current) %engine))
+         (buffer (make-buffer #:id (mint-buffer-id (%session-next-id session))
+                              #:engine engine)))
+    (%set-session-next-id! session (+ 1 (%session-next-id session)))
+    buffer))
+
+;; The view handle of WINDOW, asking the host for one when it has none.
+;;
+;; The handle belongs to the pane and not to the buffer (M1-01): a second window
+;; on the same buffer asks for a second view, because one view cannot be drawn in
+;; two rectangles.  A window that already has a handle reuses it -- the same page
+;; in the same pane keeps the view it was given -- and a view the host lost in an
+;; engine crash is replaced when the window is told to forget it (Section 6.5).
+;; Ask the host for one view of BUFFER on ENGINE, and return its handle.
+;;
+;; It does not put the handle in a window: `ensure-window-view!' owns the pane
+;; and `switch-engine' has to create every pane's replacement *before* any of
+;; them is shown, so that a host which refuses the engine leaves every pane on the
+;; view it already had.  The answer is checked here because a handle that is not a
+;; string is the host's mistake in the one place every caller would otherwise
+;; repeat the check.
+(define (create-view! session procedure buffer engine)
+  (let* ((value (ask session
+                     %view-create
+                     (list (cons "buffer" (buffer-id buffer))
+                           (cons "engine" engine))))
+         (view (and (list? value) (assoc-ref value "view"))))
+    (unless (and (string? view) (> (string-length view) 0))
+      (refuse-session procedure
+                      "view.create answered ~s, which is not a view handle"
+                      value))
+    view))
+
+(define (ensure-window-view! session procedure window buffer)
+  (or (window-view window)
+    (let ((view (create-view! session procedure buffer (buffer-engine buffer))))
+      (set-window-view! window view)
+      view)))
+
+;; ====== The start page, the error page and the crash page (M1-04, M1-07) ======
+
+;; The address a view should be sent to show BUFFER: the data URL when the buffer
+;; is on an internal page, and its ordinary URL otherwise.  A split or a second
+;; pane needs this because it navigates a new view to what the buffer is showing,
+;; and `anansi:start' is a name for people, not a document an engine can load.
+(define (buffer-address buffer)
+  (or (buffer-page-url buffer) (buffer-url buffer)))
+
+;; The arguments of a navigate command.  The engine is given URL; when BUFFER is
+;; on an internal page, the host is also given the readable address to put in
+;; its chrome, so a person reads `anansi:start' or the URL that failed rather
+;; than a percent-encoded document.  A normal navigation has one address and
+;; needs no second field.
+(define (navigate-arguments buffer url)
+  (if (buffer-page buffer)
+    (append (list (cons "url" url) (cons "display" (buffer-url buffer)))
+            (if (memq (buffer-page buffer) '(error crash))
+              (list (cons "displayState" "failed"))
+              '()))
+    (list (cons "url" url))))
+
+;; The buffer a view is showing, or #f when the view is not in any window.
+;;
+;; The event loop uses this rather than the focused buffer: a title or load event
+;; names a view, and with more than one pane the focused pane is not necessarily
+;; the one the engine is reporting about.
+(define (session-buffer-for-view session view)
+  (let ((window (window-for-view session view)))
+    (and window (window-buffer window))))
+
+(define (session-view-tab-unloaded? session view)
+  "Answer whether VIEW belongs to a tab whose engine surfaces were released.
+
+A suspended view cannot produce a fresh report: the host destroyed its engine, so
+any event naming it was queued before the suspend.  The event loop asks this
+before it writes a URL, title or load state, so a late report cannot silently
+change the page a later resume would bring back."
+  (let ((window (window-for-view session view)))
+    (and window
+      (let ((tab (tab-for-window session window)))
+        (and tab (eq? (tab-lifecycle tab) 'unloaded))))))
+
+;; Every view showing BUFFER, in frame order.  A page belongs to its buffer, so
+;; an operation that changes the page -- zoom, showing an error page, retrying
+;; one -- applies to all of them instead of only the pane that happened to have
+;; the keyboard.
+(define (views-showing session buffer)
+  (filter-map window-view
+              (filter (lambda (window)
+                        (eq? (window-buffer window) buffer))
+                      (workspace-windows session))))
+
+;; Every window of every tab, in tab order and frame order.  An engine event can
+;; name a view of a tab nobody is looking at -- a background tab loads too -- and
+;; the core still has to find the pane and the buffer it belongs to.  A command
+;; that acts on the active layout uses `frame-windows' of `session-frame' instead.
+(define (workspace-windows session)
+  (append-map (lambda (tab) (frame-windows (tab-frame tab)))
+              (workspace-tabs (%session-workspace session))))
+
+;; Navigate one VIEW of BUFFER to URL.  All three navigation sites -- an ordinary
+;; open, the error page replacing a failed document, and a split telling its new
+;; pane what it shows -- go through here, so the request's shape and the zoom
+;; that follows it are the same in each.
+;;
+;; The buffer's zoom is sent after the navigate and again when the engine reports
+;; the new document (the core's `view.url-changed' path).  An engine keeps zoom
+;; per site, so a page on another host would otherwise open at 100% while the
+;; buffer still records the person's factor; the report-time application is the
+;; one that lands after the new site is current.
+(define (navigate-view! session buffer view url)
+  ;; A new navigation supersedes a stop: the mark belongs to the load it was
+  ;; asked for, and a failure of this new document must not be swallowed.
+  (clear-view-stopping! session view)
+  (ask session
+       %view-command
+       (list (cons "view" view)
+             (cons "command" "navigate")
+             (cons "arguments" (navigate-arguments buffer url))))
+  (apply-buffer-zoom! session buffer view))
+
+;; Navigate every pane of BUFFER to URL and record that a load was asked for.
+;; The URL belongs to the buffer, not to the pane that had focus, so a split must
+;; not keep showing the old page while the mode line names the new one.  The
+;; caller has already created or placed the view it is acting from.
+(define (navigate-buffer! session buffer url)
+  (for-each (lambda (pane-view)
+              (navigate-view! session buffer pane-view url))
+            (views-showing session buffer))
+  ;; A new navigation supersedes the internal document a recovery left behind;
+  ;; `recover-buffer!' records its retired page again after asking for this one.
+  (set-buffer-retired-page! buffer #f)
+  (set-buffer-load-state! buffer 'started))
+
+;; ====== Recording a visit (M1-08) ======
+
+;; Append a visit for BUFFER's navigation to URL to the session's tree, and point
+;; the buffer's cursor at it.  The parent is the cursor the buffer had, which is
+;; what makes A -> B -> back -> C leave B and C as siblings: the cursor was A
+;; when C was opened.  It is called after the engine has been asked for the page,
+;; so a navigation the host refused leaves no node behind; the title is the
+;; buffer's at that point, which is `#f' for a page whose title has not arrived.
+(define (note-title! session buffer title)
+  "Record the @var{title} the engine reported for @var{buffer} and return it.
+
+A page reports its title after the navigation that recorded the visit, and it is
+the same visit, so this is what lets `C-x h' label a row with the name the person
+saw instead of its address.  An internal page's title is the core's own
+explanation -- page could not be loaded, renderer crashed -- and is not what the
+visit is called; the visit keeps the title of the document the engine was asked
+to load.  A buffer that has not navigated has no visit to rename, and one whose
+page is internal keeps its title to itself.  Either way the tab showing the
+buffer has a new row, so the strip's revision moves (M1-09)."
+  (set-buffer-title! buffer title)
+  (unless (buffer-page buffer)
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (when cursor
+        (history-retitle! (session-history session) cursor title))))
+  (touch-buffer-tab! session buffer)
+  buffer)
+
+(define (note-visit! session buffer url)
+  (let* ((parent (buffer-visit-cursor buffer))
+         (node (history-visit! (session-history session)
+                               parent
+                               url
+                               #:title (buffer-title buffer)
+                               #:engine (buffer-engine buffer))))
+    (set-buffer-visit-cursor! buffer (history-node-id node))
+    node))
+
+(define (reload-buffer! session buffer)
+  "Ask every pane of @var{buffer} to reload the page it already shows."
+  (for-each
+   (lambda (pane-view)
+     (ask session
+          %view-command
+          (list (cons "view" pane-view)
+                (cons "command" "reload")
+                (cons "arguments" '()))))
+   (views-showing session buffer))
+  (set-buffer-retired-page! buffer #f)
+  (set-buffer-load-state! buffer 'started))
+
+(define (window-for-view session view)
+  "Return the window of @var{session} whose view is @var{view}, or @code{#f}.
+
+An event names a view and the core has to find the pane that holds it before it
+can change the buffer the pane shows.  The search covers every tab, not only the
+active one: a background tab's engine loads and reports its title and URL, and a
+view the core cannot find is a page nobody can finish opening.  A view that no
+window holds is a view this session already forgot -- the host can report a load
+that lost the race with a destroy -- and @code{#f} is the honest answer."
+  (find (lambda (window) (equal? (window-view window) view))
+        (workspace-windows session)))
+
+;; Run a page's navigation, and if the host refuses it, publish the state that is
+;; already written before re-raising.  A command may set the page marker and title
+;; before it can navigate (the crash page must be marked even when the host refuses
+;; the document), so the lifecycle and strip cannot wait for a navigation that
+;; never happened.  On success the caller publishes once itself.
+(define (navigate-page-views! session buffer thunk)
+  (catch #t
+         thunk
+         (lambda (key . arguments)
+           (refresh-buffer-tab-lifecycle! session buffer)
+           (touch-buffer-tab! session buffer)
+           (apply throw key arguments))))
+
+(define (show-start-page session)
+  "Show the start page in the focused window and return its buffer.
+
+This is what a browser does before the first URL: the session already holds the
+start buffer and its SXML document, and this procedure asks the host for the
+pane's view, places and focuses it, and sends @code{view.command} @code{navigate}
+with the data URL `start-page-url' built.  The buffer's readable URL stays
+@code{anansi:start}, so the mode line and the visit tree name a place a
+person recognises.
+
+A core with no @code{#:send} refuses before it creates a view, the same way
+`open-url' does: a view nobody can place is a request that bought nothing."
+  (require-send session 'command-error 'show-start-page %view-show)
+  (let* ((window (session-window session))
+         (buffer (or (session-buffer session) (new-buffer! session)))
+         ;; A fresh session already holds the start page's document; reuse it
+         ;; instead of encoding the same SXML a second time.
+         (page-url (or (and (eq? (buffer-page buffer) 'start)
+                         (buffer-page-url buffer))
+                     (start-page-url))))
+    (set-window-buffer! window buffer)
+    (set-buffer-url! buffer (start-page-address))
+    (set-buffer-title! buffer #f)
+    (set-buffer-page! buffer 'start page-url)
+    (ensure-window-view! session 'show-start-page window buffer)
+    (show-window! session 'command-error 'show-start-page window)
+    (focus-window! session
+                   'command-error
+                   'show-start-page
+                   window
+                   (window-focus? window))
+    (navigate-page-views!
+     session buffer
+     (lambda () (navigate-buffer! session buffer page-url)))
+    (note-visit! session buffer (buffer-url buffer))
+    (refresh-buffer-tab-lifecycle! session buffer)
+    (touch-buffer-tab! session buffer)
+    buffer))
+
+(define (show-error-page session view url reason)
+  "Show the error page for @var{url} in every pane showing @var{view}'s buffer.
+
+The event loop calls this after a @code{view.load-changed} event says a load
+failed.  The buffer keeps the URL that failed -- that is the place the user asked
+for and the place `reload' retries -- while the engine is sent the SXML error
+page's data URL, and the page marker records that this pane is showing an
+internal page.  The buffer's title becomes the page's title at once, so the mode
+line printed on the same event says what happened rather than the old page's
+name, and every pane of that buffer is navigated so a split cannot keep showing
+the page that failed.
+
+@code{#f} is answered when there is no buffer for the view, when the tab has
+been unloaded (its engine surfaces were deliberately released, so a late report
+is about a document nobody can be showing), when the buffer is already showing
+the error page, or when it is showing the crash page: a second failure page would
+replace the first one's
+reason with a failure to display it, and a late load failure after a crash is a
+report about the dead document, not a new page.  A load event about the error
+page itself must not start that loop."
+  (let* ((window (window-for-view session view))
+         (buffer (and window (window-buffer window)))
+         (tab (and window (tab-for-window session window))))
+    (and buffer tab
+      (not (eq? (tab-lifecycle tab) 'unloaded))
+      ;; A crash page is the explanation of a dead renderer and stays until
+      ;; restart; a failed load after it is a report about that dead document,
+      ;; not a new page.  An error page is equally sticky against a second one.
+      (not (memq (buffer-page buffer) '(error crash)))
+      (string? url)
+      (> (string-length url) 0)
+      (let ((page-url (error-page-url url reason)))
+        (set-buffer-page! buffer 'error page-url)
+        (set-buffer-title! buffer "Page could not be loaded")
+        ;; The error document may be loading, but the thing the buffer stands for
+        ;; is the address that failed.  A mode line that said `started' would
+        ;; claim a retry nobody asked for, and the window would have no honest
+        ;; state to show until the explanation itself finished.
+        (set-buffer-load-state! buffer 'failed)
+        (navigate-page-views!
+         session buffer
+         (lambda ()
+           (for-each (lambda (pane-view)
+                       (navigate-view! session buffer pane-view page-url))
+                     (views-showing session buffer))))
+        (refresh-buffer-tab-lifecycle! session buffer)
+        (touch-buffer-tab! session buffer)
+        buffer))))
+
+;; Show the crash page in every pane of the buffer that VIEW belongs to.
+;;
+;; This is the answer to a @code{view.crashed} event: the renderer is gone, but
+;; the buffer is not.  It keeps its address -- the place the person was reading --
+;; and the crash page explains what happened and names @code{R}, which navigates
+;; that same address again.  A second crash while the crash page is already up is
+;; ignored, so a crash page whose own renderer dies cannot make the core navigate
+;; to itself forever.
+(define (show-crash-page session view reason)
+  "Show the crash page for the buffer showing @var{view} after its renderer ended.
+
+The event loop calls this after a @code{view.crashed} event.  The buffer keeps
+the URL it was on, so @code{restart} can navigate back to it, and every pane
+showing the buffer is sent the crash page's data URL: a split whose second view
+is still alive must not keep showing a page the first one lost.  The page's title
+becomes the buffer's at once, so the mode line says what happened rather than the
+dead page's name, and the load state stays @code{failed} -- the page never
+finished, and the explanation is not a new navigation.
+
+@code{#f} is answered when there is no buffer for the view, when the tab has
+been unloaded (a suspended view cannot report a renderer that no longer exists),
+when the buffer has no address to name, or when it is already showing the crash
+page."
+  (let* ((window (window-for-view session view))
+         (buffer (and window (window-buffer window)))
+         (tab (and window (tab-for-window session window))))
+    (and buffer tab
+      (not (eq? (tab-lifecycle tab) 'unloaded))
+      (not (eq? (buffer-page buffer) 'crash))
+      (let ((url (buffer-url buffer)))
+        (and (string? url)
+          (> (string-length url) 0)
+          (let ((page-url (crash-page-url url reason)))
+            (set-buffer-page! buffer 'crash page-url)
+            (set-buffer-title! buffer "Renderer crashed")
+            (set-buffer-load-state! buffer 'failed)
+            (navigate-page-views!
+             session buffer
+             (lambda ()
+               (for-each (lambda (pane-view)
+                           (navigate-view! session buffer pane-view page-url))
+                         (views-showing session buffer))))
+            (refresh-buffer-tab-lifecycle! session buffer)
+            (touch-buffer-tab! session buffer)
+            buffer))))))
+
+;; ====== Opening a URL ======
+
+(define (open-url session url)
+  "Open URL in the focused window, creating its buffer and view.
+
+This is the @code{open-url} command.  It takes one argument, the URL, and it is
+what M0-07's exit criteria name: a Scheme command that opens a URL on a real
+engine.  The URL is sent verbatim -- canonicalisation is araneola's job
+(Section 4.5), and a core that rewrote URLs would be an authority the engine
+already is.
+
+What it sends, in this order, is the message sequence the milestones ask for.
+First @code{view.create}, with the buffer's id and the engine's name, once per
+*window*: its answer is the view handle, which is stored in the pane before
+anything else is said to that view.  Then @code{view.show}, with that handle and
+the rectangle the pane occupies in the frame -- a view the host has created but
+been told nothing about is a view nobody can see.  Then @code{view.focus}, so the
+host knows this pane is the one the keyboard belongs to.  Then
+@code{view.command} with the command @code{navigate} and the argument
+@code{\"url\"} -- a command's own arguments travel under @code{arguments} so that
+each one is validated against its own schema (Section 5.3).  A window that
+already has a view reuses it: the same page in the same pane keeps the view it
+was given.
+
+The buffer is created if the session has none, and the focused window is pointed
+at it: that is the one pane a command applies to, and a second window on the same
+page is what a split is for.  The load state becomes @code{started}: the core has
+asked for a load, and what the engine makes of it arrives as a
+@code{view.load-changed} event that M0-08 applies.  Nothing is drawn here -- the
+mode line is chrome, and `(anansi frame)' composes its text.
+
+The buffer is returned.  A failure to talk to the host propagates as the
+transport's `ipc-error', and the buffer keeps the URL, title, page and visit
+cursor it had: a refused navigation is not a page the user reached, so the mode
+line and the tree still agree.  A core with no
+@code{#:send} refuses before it creates anything, because a view it cannot place
+is a request that bought nothing."
+  (unless (and (string? url) (> (string-length url) 0))
+    (refuse-command 'open-url "open-url needs a URL to open, not ~s" url))
+  (require-send session 'command-error 'open-url %view-show)
+  (let ((buffer (or (session-buffer session) (new-buffer! session)))
+        (window (session-window session)))
+    (set-window-buffer! window buffer)
+    (ensure-window-view! session 'open-url window buffer)
+    (show-window! session 'command-error 'open-url window)
+    (focus-window! session
+                   'command-error
+                   'open-url
+                   window
+                   (window-focus? window))
+    ;; The new address is committed only after the engine has accepted the
+    ;; navigation.  A host that refuses it leaves the buffer on the page it was
+    ;; on -- URL, page marker and visit cursor still agreeing -- instead of a
+    ;; mode line naming a page the visit tree has never heard of.  The page
+    ;; marker is cleared for the request, because a navigation away from an
+    ;; internal page is an ordinary one.
+    (let ((page (buffer-page buffer))
+          (page-url (buffer-page-url buffer)))
+      (set-buffer-page! buffer #f #f)
+      (catch #t
+             (lambda () (navigate-buffer! session buffer url))
+             (lambda (key . arguments)
+               (set-buffer-page! buffer page page-url)
+               (apply throw key arguments))))
+    (set-buffer-url! buffer url)
+    (set-buffer-title! buffer #f)
+    (note-visit! session buffer url)
+    ;; A URL opened in the active tab may replace a crash page, so the tab's
+    ;; lifecycle is derived from the pages its panes now show.
+    (let ((tab (workspace-active-tab (%session-workspace session))))
+      (refresh-tab-lifecycle! session tab))
+    (touch-buffer-tab! session buffer)
+    buffer))
+
+;; ====== Reloading the page (M1-04) ======
+
+(define (reload session)
+  "Reload the page in the focused window, asking the engine for it again.
+
+This is the @code{reload} command.  It sends @code{view.command} @code{reload}
+for the focused window's view; the engine reloads the page it is already showing,
+so the page keeps its history, form state and scroll position as the engine
+defines them, and the core does not navigate to the URL it happens to hold.  The
+buffer's URL is still checked because a window with no page has nothing to
+reload, and the browser's history remains its visit tree (M1-08), not the
+engine's back/forward list.
+
+A buffer showing the error page is one exception: its engine view holds the
+error document, so reloading it would show the same failure again.  The command
+navigates to the URL that failed instead, which is what `g' after an error should
+mean, and the visit tree keeps the visit the failure belongs to: a retry of the
+place the user is standing is not a new place.  A crash page is the other: its
+document is the core's explanation, and `g' recovers the page the buffer kept,
+exactly as `R' does, rather than reloading the crash document.  A session whose
+buffer has no URL says so by name instead of asking the engine to reload
+@code{#f}, and a window whose view is gone
+says so rather than creating one without placing it.  The buffer is returned, as
+@code{open-url} returns it."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'reload
+       (string-append "the command reload has nothing to reload: the focused "
+                      "window is not showing a page")))
+    (let ((url (buffer-url buffer)))
+      (unless (and (string? url) (> (string-length url) 0))
+        (refuse-command
+         'reload
+         "the command reload has nothing to reload: the buffer ~s has no URL"
+         (buffer-id buffer)))
+      (let ((view (window-view window)))
+        (unless view
+          (refuse-command
+           'reload
+           (string-append "the command reload has nothing to reload: the focused "
+                          "window has no view")))
+        ;; An error page is not the page the user asked for: reloading the data
+        ;; URL would show the same failure again, so `g' retries the URL that
+        ;; failed by navigating to it.  A crash page is the same kind of
+        ;; internal document, and `restart' is the recovery `R' advertises, so
+        ;; `g' takes the same path instead of reloading the crash document and
+        ;; leaving a load the core deliberately ignores.  Every other page,
+        ;; including the start page, is reloaded by the engine as it stands.
+        (cond
+          [(eq? (buffer-page buffer) 'crash) (recover-buffer! session buffer)]
+          [(eq? (buffer-page buffer) 'error)
+           (retry-internal-page! session buffer #f url)]
+          [else (reload-buffer! session buffer)])
+        buffer))))
+
+;; ====== Restarting after a crash (M1-07) ======
+
+(define (restart session)
+  "Restart the page in the focused window after its renderer crashed.
+
+This is the @code{R} command.  A crash leaves the buffer and its address in place
+and shows the crash page, so restarting is a navigation back to the address the
+buffer already holds -- not a new visit, and not the engine's own reload of a dead
+renderer.  When that address is the start page's @code{anansi:start}, the
+address is a name for people and not a document, so the command loads the start
+document from `start-page-url' and records the buffer as being on the start page
+again.  The page marker is otherwise cleared before the navigation, because the
+document the view is about to load is the ordinary page again, and the load state
+becomes @code{started} as it does for every navigation.
+
+A buffer that is not showing the crash page refuses by name: `reload' is the
+command for a page that is there, and a restart that silently reloaded a healthy
+page would hide which report the user was answering.  A window whose view is
+gone also refuses rather than minting a view the crash check did not test, and
+the buffer is returned as @code{open-url} and @code{reload} return theirs."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'restart
+       (string-append "the command restart has nothing to restart: the focused "
+                      "window is not showing a page")))
+    (unless (eq? (buffer-page buffer) 'crash)
+      (refuse-command
+       'restart
+       (string-append "the command restart has nothing to restart: the buffer ~s "
+                      "has not crashed; reload (g) is for a page that is there")
+       (buffer-id buffer)))
+    (let ((url (buffer-url buffer)))
+      (unless (and (string? url) (> (string-length url) 0))
+        (refuse-command
+         'restart
+         "the command restart has nothing to restart: the buffer ~s has no address"
+         (buffer-id buffer)))
+      (unless (window-view window)
+        (refuse-command
+         'restart
+         (string-append "the command restart has nothing to restart: the focused "
+                        "window has no view")))
+      (recover-buffer! session buffer))))
+
+;; Load the page BUFFER was on before an internal document -- the crash page or
+;; the error page -- was put in front of it.  The readable address is still the
+;; place the person asked for; the start page is the one whose address is not a
+;; document an engine can load, and its document is built again instead.  The
+;; buffer's id, variables and visit cursor are not touched, because recovery is
+;; the same visit and not a new one.  The internal document's URL is kept as the
+;; buffer's retired page: a load or URL report from it after this navigation
+;; belongs to a document nobody is seeing, and must not undo the recovery.
+;;
+;; The page marker and title are part of the retry's transaction.  Clearing them
+;; before a navigation the host then refuses would leave the buffer claiming an
+;; ordinary page while the crash page is still on screen and `restart' refuses to
+;; run; the snapshot is restored on refusal, and panes the failed loop already
+;; reached are navigated back to the internal document, best effort.  A failure
+;; after the navigation succeeds (publishing the strip, say) is not undone: the
+;; page is committed and the caller sees the transport failure.
+(define (retry-internal-page! session buffer page page-url)
+  (let ((previous-page (buffer-page buffer))
+        (previous-page-url (buffer-page-url buffer))
+        (previous-title (buffer-title buffer))
+        (previous-retired (buffer-retired-page buffer))
+        (previous-load-state (buffer-load-state buffer))
+        (retired (buffer-page-url buffer)))
+    (catch #t
+           (lambda ()
+             (if page
+               (set-buffer-page! buffer page page-url)
+               (set-buffer-page! buffer #f #f))
+             (set-buffer-title! buffer #f)
+             (navigate-buffer! session buffer page-url)
+             (set-buffer-retired-page! buffer retired))
+           (lambda (key . arguments)
+             (set-buffer-page! buffer previous-page previous-page-url)
+             (set-buffer-title! buffer previous-title)
+             (set-buffer-retired-page! buffer previous-retired)
+             (set-buffer-load-state! buffer previous-load-state)
+             (when previous-page-url
+               (for-each
+                (lambda (view)
+                  (catch #t
+                         (lambda ()
+                           (navigate-view! session buffer view previous-page-url))
+                         (lambda ignored #f)))
+                (views-showing session buffer)))
+             (apply throw key arguments)))
+    ;; The retry leaves the internal page; the tab's lifecycle follows the pages
+    ;; its panes show.  The row's title fell back to the address and the load
+    ;; state moved too, so the strip must redraw even though the URL did not
+    ;; change.
+    (refresh-buffer-tab-lifecycle! session buffer)
+    (touch-buffer-tab! session buffer)
+    buffer))
+
+;; Load the page the crash page was covering.
+(define (recover-buffer! session buffer)
+  (let* ((url (buffer-url buffer))
+         (start? (equal? url (start-page-address)))
+         (page-url (if start? (start-page-url) url)))
+    (retry-internal-page! session buffer (and start? 'start) page-url)))
+
+;; ====== Walking the visit tree (M1-08) ======
+
+;; Navigate every pane of BUFFER to the visit NODE and make it the buffer's
+;; cursor.  A cursor move is not a navigation: no node is appended, because the
+;; visit is already in the tree -- that is what makes back and forward free of
+;; new history.  The node's title, when it has one, is the page's; otherwise the
+;; engine reports the real one.
+(define (navigate-to-visit! session buffer node command)
+  (let* ((url (history-node-url node))
+         (start? (equal? url (start-page-address)))
+         (page-url (if start? (start-page-url) url))
+         (previous-url (buffer-url buffer))
+         (previous-title (buffer-title buffer))
+         (previous-page (buffer-page buffer))
+         (previous-page-url (buffer-page-url buffer))
+         (previous-cursor (buffer-visit-cursor buffer)))
+    (unless (and (string? url) (> (string-length url) 0))
+      (refuse-command command
+                      "the visit ~s has no URL to navigate to"
+                      (history-node-id node)))
+    (set-buffer-url! buffer url)
+    (set-buffer-title! buffer (history-node-title node))
+    ;; @code{anansi:start} is a name, not a document: walking back to the
+    ;; start page loads its document and keeps the marker, or the engine is
+    ;; handed an address it cannot resolve and the page the person sees is not
+    ;; the visit the cursor names.
+    (if start?
+      (set-buffer-page! buffer 'start page-url)
+      (set-buffer-page! buffer #f #f))
+    (catch #t
+           (lambda () (navigate-buffer! session buffer page-url))
+           (lambda (key . arguments)
+             (set-buffer-url! buffer previous-url)
+             (set-buffer-title! buffer previous-title)
+             (set-buffer-page! buffer previous-page previous-page-url)
+             (set-buffer-visit-cursor! buffer previous-cursor)
+             (apply throw key arguments)))
+    (set-buffer-visit-cursor! buffer (history-node-id node))
+    ;; Walking to an ordinary visit leaves a crash page behind.  The page marker
+    ;; is the source of truth for the lifecycle, not the tab's previous state.
+    (refresh-buffer-tab-lifecycle! session buffer)
+    (touch-buffer-tab! session buffer)))
+
+(define (back session)
+  "Go back to the visit before the focused buffer's page.
+
+This is the @code{back} command.  The browser's history is the session's visit
+tree and a buffer's place in it is a cursor, so going back is a move to the
+parent visit -- not the engine's own back list, which belongs to the engine
+(Section 4.5).  Every pane showing the buffer is navigated to the parent's URL
+and the buffer's cursor moves with it; no visit is recorded, because the page was
+already visited.
+
+A buffer that has not navigated yet, a cursor at the root of its branch, and a
+focused window with no view each refuse by name: there is nothing for the command
+to go back to, and a silent no-op would leave the user unsure whether the key
+arrived.  The buffer is returned, as `open-url' and `reload' return theirs."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'back
+       (string-append "the command back has nothing to go back to: the focused "
+                      "window is not showing a page")))
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (unless cursor
+        (refuse-command
+         'back
+         (string-append "the command back has nothing to go back to: the buffer "
+                        "~s has not visited anything")
+         (buffer-id buffer)))
+      (let ((parent (history-parent (session-history session) cursor)))
+        (unless parent
+          (refuse-command
+           'back
+           (string-append "the command back has nothing to go back to: the buffer "
+                          "~s is at the start of its history")
+           (buffer-id buffer)))
+        (unless (window-view window)
+          (refuse-command
+           'back
+           (string-append "the command back has nothing to navigate: the focused "
+                          "window has no view")))
+        (navigate-to-visit! session buffer parent 'back)
+        buffer))))
+
+(define (forward session)
+  "Go forward to the newest visit from the focused buffer's page.
+
+This is the @code{forward} command, and it is the other half of `back'.  The
+cursor moves to the newest child of the visit the buffer is on -- the last
+navigation taken from that page -- because the tree keeps branches, not a second
+linear stack, and the newest branch is the one the user made most recently.  Every
+pane showing the buffer is navigated and no visit is recorded, exactly as `back'
+does.
+
+A buffer that has not navigated, a visit with no children, and a focused window
+with no view refuse by name.  The buffer is returned."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'forward
+       (string-append "the command forward has nothing to go forward to: the "
+                      "focused window is not showing a page")))
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (unless cursor
+        (refuse-command
+         'forward
+         (string-append "the command forward has nothing to go forward to: the "
+                        "buffer ~s has not visited anything")
+         (buffer-id buffer)))
+      (let ((child (history-newest-child (session-history session) cursor)))
+        (unless child
+          (refuse-command
+           'forward
+           (string-append "the command forward has nothing to go forward to: the "
+                          "buffer ~s has no newer visit")
+           (buffer-id buffer)))
+        (unless (window-view window)
+          (refuse-command
+           'forward
+           (string-append "the command forward has nothing to navigate: the "
+                          "focused window has no view")))
+        (navigate-to-visit! session buffer child 'forward)
+        buffer))))
+
+(define (visit-tree session)
+  "Render the focused buffer's visit tree as chrome rows.
+
+This is the @code{C-x h} command.  The rows are `history-chrome''s: the path back
+to the root, then the branch point's subtree with the buffer's visit marked, one
+visit per row and a title or URL per visit.  They are left in the session's echo
+area and returned, so a caller can read what it rendered; the program prints and
+clears the echo after the command, and the host's chrome tree that draws arbitrary
+rows is the policy bundle's (M3-06).
+
+A buffer that has not navigated has no visit to draw and refuses by name."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'visit-tree
+       (string-append "the command visit-tree has nothing to draw: the focused "
+                      "window is not showing a page")))
+    (let ((cursor (buffer-visit-cursor buffer)))
+      (unless cursor
+        (refuse-command
+         'visit-tree
+         (string-append "the command visit-tree has nothing to draw: the buffer "
+                        "~s has not visited anything")
+         (buffer-id buffer)))
+      (let ((rows (history-chrome (session-history session) cursor)))
+        (%set-session-echo! session rows)
+        rows))))
+
+;; ====== Stopping a load (M1-04) ======
+
+;; Remember that VIEW's current load is being stopped, or forget that it was.
+(define (mark-view-stopping! session view)
+  (unless (member view (%session-stopping session))
+    (%set-session-stopping! session (cons view (%session-stopping session)))))
+
+(define (clear-view-stopping! session view)
+  ;; `delete', not `delq': the view handle arrives as a fresh JSON string on
+  ;; every event, and two equal strings are not necessarily the same object.
+  (%set-session-stopping! session (delete view (%session-stopping session))))
+
+(define (note-view-load! session view state)
+  "Record @var{view}'s load event and say whether it is a stop's own end.
+
+The engine ends a cancelled load with `failed', which is also the word for a
+page that could not be loaded.  A failed load the user stopped is not a failure
+to explain -- the page on screen is still the page they were reading -- so the
+caller must not show the error page for it.  The answer is @code{#t} for exactly
+that event: it consumes the mark the `stop' command left.  Every other event
+clears the mark, because it is about a load the user did not stop, and a later
+genuine failure must still be reported."
+  (let ((marked? (and (member view (%session-stopping session)) #t)))
+    (clear-view-stopping! session view)
+    (and marked? (equal? state "failed"))))
+
+(define (stop session)
+  "Stop the load in the focused window, if one is running.
+
+This is the @code{stop} command.  It sends @code{view.command} @code{stop} for
+every pane showing the buffer; the engine cancels the load it is already running
+and ends it with a terminal @code{failed}, which is its word for a load that did
+not finish.  That failure is the end of a request the user made, not a page
+error: the core keeps what the engine painted, records that the load ended, and
+does not show the error page.  The command sends no URL and keeps the buffer's
+URL and title, and the browser's history remains the visit tree (M1-08), not the
+engine's own back/forward list.
+
+Stopping a view that is not loading is not an error -- there is simply nothing to
+cancel -- but a window with no buffer or no view says so by name, because there is
+no engine view to address the command to.  The buffer is returned, as
+@code{open-url} and @code{reload} return theirs."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'stop
+       (string-append "the command stop has nothing to stop: the focused "
+                      "window is not showing a page")))
+    (let ((view (window-view window)))
+      (unless view
+        (refuse-command
+         'stop
+         (string-append "the command stop has nothing to stop: the focused "
+                        "window has no view")))
+      (let ((views (views-showing session buffer)))
+        ;; Mark before asking: the engine's `failed' event is the answer to the
+        ;; stop, and it must find the mark already there.  A request that fails
+        ;; leaves no mark behind, so a later real failure is not swallowed.
+        (for-each (lambda (pane-view) (mark-view-stopping! session pane-view)) views)
+        (catch #t
+               (lambda ()
+                 (for-each
+                  (lambda (pane-view)
+                    (ask session
+                         %view-command
+                         (list (cons "view" pane-view)
+                               (cons "command" "stop")
+                               (cons "arguments" '()))))
+                  views))
+               (lambda (key . arguments)
+                 (for-each (lambda (pane-view) (clear-view-stopping! session pane-view))
+                           views)
+                 (apply throw key arguments))))
+      buffer)))
+
+;; ====== Zooming the page (M1-04) ======
+
+;; The range a zoom factor may take: a quarter size through five times.  The
+;; bounds are the core's policy -- an engine could accept any positive double --
+;; and they are named here so the refusal and the documentation cannot disagree.
+(define %zoom-min
+  0.25)
+
+(define %zoom-max
+  5.0)
+
+(define %zoom-variable
+  'zoom)
+
+(define (buffer-zoom buffer)
+  "Return @var{buffer}'s zoom factor, as a positive real number.
+
+The factor lives in the buffer's variables under @code{zoom}, because zoom is a
+property of the page rather than of the pane: two windows showing one buffer show
+it at the same size, and opening another URL in the same buffer keeps the
+person's choice.  A buffer that has never been zoomed answers @code{1.0}."
+  (let ((entry (assq %zoom-variable (buffer-variables buffer))))
+    (if entry (cdr entry) 1.0)))
+
+(define (apply-buffer-zoom! session buffer view)
+  "Tell @var{view} the zoom @var{buffer} records, when it is not the default.
+
+A view that was just created or navigated starts at the engine's own 100%, so a
+buffer whose zoom is 1.5 must say so again; at 1.0 there is nothing to send, and
+the command is skipped to keep the normal path free of a request that changes
+nothing."
+  (let ((factor (buffer-zoom buffer)))
+    (unless (= factor 1.0)
+      (ask session
+           %view-command
+           (list (cons "view" view)
+                 (cons "command" "zoom")
+                 (cons "arguments" (list (cons "factor" factor))))))
+    (values)))
+
+(define (set-buffer-zoom! buffer factor)
+  "Set @var{buffer}'s zoom factor to @var{factor} and return @var{buffer}.
+
+The whole variable list is replaced, as `set-buffer-variables!' requires: one
+writer per state, and nothing has to know whether the old list was shared."
+  (set-buffer-variables!
+   buffer
+   (cons (cons %zoom-variable factor)
+         (filter (lambda (entry) (not (eq? (car entry) %zoom-variable)))
+                 (buffer-variables buffer))))
+  buffer)
+
+;; The factor a command was given, as a number the engine can take.  A prompt
+;; returns a string; a caller from Scheme or a test may hand over a number.  The
+;; range is checked here rather than in the engine, because 25%-500% is this
+;; browser's policy and an engine that accepted 10000% would be obeying a
+;; request nobody meant.
+(define (check-zoom-factor value)
+  (let ((number (cond
+                  [(number? value) value]
+                  [(string? value) (string->number value)]
+                  [else #f])))
+    (unless (and number (real? number) (finite? number))
+      (refuse-command 'zoom
+                      "the command zoom needs a number for its factor, not ~s"
+                      value))
+    (let ((factor (exact->inexact number)))
+      (unless (and (>= factor %zoom-min) (<= factor %zoom-max))
+        (refuse-command 'zoom
+                        "the command zoom takes a factor from ~a to ~a, not ~a"
+                        %zoom-min
+                        %zoom-max
+                        factor))
+      factor)))
+
+(define (zoom session factor)
+  "Zoom the focused window's buffer to @var{factor}, and return its buffer.
+
+This is the @code{zoom} command.  @var{factor} is a positive number -- @code{1.0}
+is the page's own size, @code{1.5} is 150%, @code{0.5} is half -- and the core
+accepts 0.25 through 5.0.  A prompt answers with a string, so a numeric string is
+accepted too; the command checks the range and refuses a factor outside it by
+name rather than clamping a request nobody made.
+
+The command sends @code{view.command} @code{zoom} with the factor as its
+@code{factor} argument to every pane showing the buffer, then records the factor
+in the buffer's variables; a split made later applies it to the new pane too.  It
+does not touch the load state or the URL: zoom is how the page is drawn, not what
+the page is.  A window with no page says so before it sends anything, and a view
+the host has not created says so too, because there is no engine view to zoom."
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'zoom
+       (string-append "the command zoom has nothing to zoom: the focused window "
+                      "is not showing a page")))
+    (let ((view (window-view window)))
+      (unless view
+        (refuse-command
+         'zoom
+         (string-append "the command zoom has nothing to zoom: the focused window "
+                        "has no view")))
+      (let ((checked (check-zoom-factor factor))
+            (views (views-showing session buffer)))
+        ;; A buffer can be shown in more than one pane after a split.  Zoom is the
+        ;; page's scale, so every pane showing it is told; otherwise the same
+        ;; buffer would have two sizes depending on which pane the key was pressed.
+        (for-each (lambda (pane-view)
+                    (ask session
+                         %view-command
+                         (list (cons "view" pane-view)
+                               (cons "command" "zoom")
+                               (cons "arguments" (list (cons "factor" checked))))))
+                  views)
+        (set-buffer-zoom! buffer checked)
+        buffer))))
+
+;; ====== Searching the page (M2-04) ======
+
+;; The buffer-variable a buffer's find lives under, beside `zoom'.  It is a
+;; variable and not a slot on the buffer record because a search is a property of
+;; the page and its value belongs to `(anansi find)': the buffer carries it, as
+;; it carries its zoom factor, and the module above decides what it means.
+(define %find-variable
+  'find)
+
+(define (buffer-find-state buffer)
+  "Return @var{buffer}'s page search, as a `(anansi find)' state.
+
+The search lives in the buffer's variables under @code{find}, because it is a
+property of the page and not of the pane: two windows showing one buffer show the
+same matches, and a person who narrows the search in one pane narrows it in both.
+A buffer nobody has searched answers a fresh state -- an empty query, no options
+and no count -- so a caller never has to test for @code{#f} before asking a
+question about the search."
+  (let ((entry (assq %find-variable (buffer-variables buffer))))
+    (if entry (cdr entry) (make-find-state))))
+
+(define (set-buffer-find-state! buffer state)
+  "Set @var{buffer}'s page search to @var{state} and return @var{buffer}.
+
+The whole variable list is replaced, as `set-buffer-zoom!' does: one writer per
+state, and nothing has to know whether the old list was shared.  This is the only
+writer of a buffer's search, which is why `find-apply-report' can promise to be the
+one procedure that writes a match count -- it answers the state, and this stores
+it."
+  (unless (find-state? state)
+    (refuse-session 'set-buffer-find-state!
+                    "a buffer's find state is what make-find-state answers, not ~s"
+                    state))
+  (set-buffer-variables!
+   buffer
+   (cons (cons %find-variable state)
+         (filter (lambda (entry) (not (eq? (car entry) %find-variable)))
+                 (buffer-variables buffer))))
+  buffer)
+
+;; The arguments of one `find', as the protocol spells them: the query the person
+;; typed, the orientation, and the two options.  One place builds them, so the
+;; search a command sends, the one a keystroke sends and the stop a cancel sends
+;; cannot disagree about a field's name.
+(define (find-arguments state forward)
+  (list (cons "query" (find-query state))
+        (cons "forward" forward)
+        (cons "matchCase" (find-match-case? state))
+        (cons "regex" (find-regex? state))))
+
+;; Send one find to VIEW, in the buffer's own terms.
+;;
+;; A host that refuses the search is the one failure a find can meet: no engine's
+;; native find takes a regular expression, so a host without a content script
+;; answers `capability-missing', and a page that forbids injection may answer
+;; anything.  That refusal is raised as the command's own `command-error' naming
+;; the host's sentence, so the caller that ran the command can report it and keep
+;; serving.  A *closed* socket is not a refusal, it is the host going away: that
+;; one is re-raised, because a core that carried on would be pretending a host was
+;; there.
+(define (find-send! session procedure view state forward)
+  (catch 'ipc-error
+         (lambda ()
+           (ask session
+                %view-command
+                (list (cons "view" view)
+                      (cons "command" "find")
+                      (cons "arguments" (find-arguments state forward)))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (refuse-command procedure
+                             "the command find could not search the page: ~a"
+                             (ipc-error-message error))))))
+
+(define (find-search! session buffer forward)
+  "Search @var{buffer}'s page for the query it stores, forward or backward.
+
+Every view showing the buffer is told, because a buffer can be in two panes and the
+engine keeps one match state per view: a search in one pane and not the other would
+leave a match highlighted in a window whose count disagrees.
+
+A buffer with no open search refuses by name: a next or previous with nothing to
+move to is not a command that could do what its name says.  A host that refuses the
+request is re-raised as a `command-error' naming the host's sentence, so a
+capability the host does not have is a reported refusal rather than a dead core; a
+closed socket is re-raised unchanged, because that ends the session as it always
+does."
+  (let ((state (buffer-find-state buffer)))
+    (unless (find-open? state)
+      (refuse-command
+       'find-search!
+       (string-append "there is no page search to move to in the buffer ~s: "
+                      "search for text first")
+       (buffer-id buffer)))
+    (for-each (lambda (view) (find-send! session 'find-search! view state forward))
+              (views-showing session buffer))
+    buffer))
+
+(define (find-cancel! session buffer)
+  "Stop @var{buffer}'s page search in every view showing it, and return the buffer.
+
+The stop is the protocol's empty query: the engine clears whatever it had selected
+and reports zero matches, which is how a cancelled search is told apart from one
+that found nothing.  The stored state is the buffer's query replaced by the empty
+one, with the counts cleared, so a next or previous after a cancel refuses by name
+instead of searching for text nobody is looking at.  The options are kept, so
+searching again after a cancel searches the way the person last set it."
+  (let ((stopped (find-with-query (buffer-find-state buffer) "")))
+    (for-each (lambda (view) (find-send! session 'find-cancel! view stopped #t))
+              (views-showing session buffer))
+    (set-buffer-find-state! buffer stopped)))
+
+(define (note-find-report! session view query matches active final?)
+  "Record one `view.find-changed' report for the buffer @var{view} shows.
+
+This is the whole of what an event does to a search.  The report names a view, and
+the buffer for it is what a search belongs to (`session-buffer-for-view'); a report
+for a view no window shows is ignored, because there is no buffer whose count it
+could be.
+
+Three things are ignored rather than raised, because a report is an event and an
+event that arrives late or malformed is not a bug a person can act on: a report
+whose query, counts or active ordinal are not of their kinds (a peer's mistake,
+and nothing here writes a transcript to argue with); a report for a query the
+buffer is not searching (`find-apply-report' answers @code{#f}, which is what the
+echoed query is for); and a report that names a buffer no window shows.
+
+What is *not* ignored is the count: it is stored, and when @var{final?} is true the
+`find-summary' sentence goes into the session's echo, so the person reads the
+engine's answer once instead of once per partial count.  The answer is the buffer
+the report was applied to, or @code{#f} when it was ignored."
+  (let ((buffer (session-buffer-for-view session view)))
+    (and buffer
+      (let ((reported (and (string? query)
+                        (integer? matches)
+                        (>= matches 0)
+                        (integer? active)
+                        (>= active 0)
+                        (find-apply-report (buffer-find-state buffer)
+                                           query
+                                           matches
+                                           active))))
+        (and reported
+          (set-buffer-find-state! buffer reported)
+          (when final?
+            (%set-session-echo!
+             session
+             (append (%session-echo session) (list (find-summary reported)))))
+          buffer)))))
+
+;; The buffer the find commands act on: the focused window's.  A find is a page
+;; operation, so it needs a page; the refusal has the shape `zoom' uses, because
+;; the two commands fail for the same reason and a person who ran either should
+;; read the same kind of sentence.
+(define (find-buffer session procedure)
+  (let* ((window (session-window session))
+         (buffer (and window (window-buffer window))))
+    (unless buffer
+      (refuse-command
+       procedure
+       (string-append "the command ~a has nothing to search: the focused window "
+                      "is not showing a page")
+       procedure))
+    buffer))
+
+(define (find-in-page session)
+  "Search the focused page for text, reading the query in a prompt.
+
+This is the @code{find-in-page} command.  Running it again continues the search a
+buffer already has instead of starting from the text: the stored query is sent
+forward first, the way an incremental search moves to its next match, and the
+prompt then opens with that query in it so the person can narrow or extend it
+rather than retype it.
+
+The prompt is titled @code{Find in page} and is kept as the session's find prompt,
+which is what makes `session-prompt-input!' search as the person types.  Accepting
+it with @code{RET} keeps the search; @code{ESC} stops it.  A window with no page
+says so before it sends anything, and so does a window with no view: a search is
+addressed to an engine view, and there is nothing to search without one."
+  (let* ((buffer (find-buffer session 'find-in-page))
+         (window (session-window session)))
+    (unless (and window (window-view window))
+      (refuse-command
+       'find-in-page
+       (string-append "the command find-in-page has nothing to search: the "
+                      "focused window has no view")))
+    (let ((state (buffer-find-state buffer)))
+      ;; A second run of the command is "next", the way a repeated isearch key is:
+      ;; the same query again moves the engine's match state instead of restarting
+      ;; it.
+      (unless (string-null? (find-query state))
+        (find-search! session buffer #t))
+      (let ((prompt (make-prompt #:title "Find in page")))
+        (prompt-set-input! prompt (find-query state))
+        (session-show-prompt! session prompt)
+        (%set-session-find-prompt! session prompt)
+        prompt))))
+
+(define (find-next session)
+  "Move to the next match of the focused buffer's last search.
+
+This is the @code{find-next} command.  It re-sends the query the buffer stored --
+forward, with the buffer's own match options -- so the engine moves the match state
+it keeps for the page rather than starting a new search.  A buffer with no open
+search refuses by name, because next-of-nothing is not something a command could
+do."
+  (find-search! session (find-buffer session 'find-next) #t))
+
+(define (find-previous session)
+  "Move to the previous match of the focused buffer's last search.
+
+This is the @code{find-previous} command.  It is `find-next' with the orientation
+the other way round: the same query, the same options, and the engine walking its
+match state backwards.  A buffer with no open search refuses by name, for the same
+reason `find-next' does."
+  (find-search! session (find-buffer session 'find-previous) #f))
+
+;; Flip one option of the focused buffer's search, re-send the query when there is
+;; one -- the old count described the old search -- and say what changed.
+;; Both toggle commands share this body so that the two options cannot drift about
+;; what flipping one means.
+;;
+;; What a toggle says out loud depends on what it can be sure of.  With a query,
+;; the search is re-sent and the engine's report is the next thing the person
+;; reads: its sentence carries the count *and* the options that counted it, so a
+;; summary printed here would be a number nobody has sent -- "no match" for a page
+;; nobody has counted.  With no query there is no report coming and no count to
+;; state, so the echo names the options instead, and the next search uses them.
+(define (toggle-find-option session procedure flip)
+  (let* ((buffer (find-buffer session procedure))
+         (state (flip (buffer-find-state buffer))))
+    (set-buffer-find-state! buffer state)
+    (if (find-open? state)
+      (find-search! session buffer #t)
+      (note-find-options! session state))
+    buffer))
+
+;; The sentence a toggle leaves in the echo area when no search is running: the two
+;; options, in their fixed order, so a person can read what the next search will do
+;; without a count to go with it.
+(define (note-find-options! session state)
+  (%set-session-echo!
+   session
+   (append (%session-echo session)
+           (list (format #f "find: ~a, ~a"
+                         (if (find-match-case? state)
+                           "case-sensitive"
+                           "case-insensitive")
+                         (if (find-regex? state)
+                           "regular expressions"
+                           "literal text"))))))
+
+(define (find-toggle-case session)
+  "Make the page search distinguish upper and lower case, or fold case again.
+
+This is the @code{find-toggle-case} command.  The option is the buffer's, so it
+outlives the prompt: a person who searched case-sensitively and then opens the find
+prompt again finds the same choice waiting.  Flipping it resets the count and
+re-sends the stored query -- the old number described the old search -- and leaves
+`find-summary' in the echo area, so the new option and the new state of the search
+are both said out loud."
+  (toggle-find-option session
+                      'find-toggle-case
+                      (lambda (state)
+                        (find-with-match-case state (not (find-match-case? state))))))
+
+(define (find-toggle-regex session)
+  "Read the page search as a regular expression, or as literal text.
+
+This is the @code{find-toggle-regex} command.  The same text read as an expression
+matches different things than it does as literal text, so the count is reset and
+the stored query is sent again with the flag, and `find-summary' is left in the
+echo area as `find-toggle-case' does.  The core does not interpret the expression:
+it is the host that searches with a content script when the flag is true, and a
+host without one refuses by name rather than matching nothing."
+  (toggle-find-option session
+                      'find-toggle-regex
+                      (lambda (state)
+                        (find-with-regex state (not (find-regex? state))))))
+
+;; ====== The find prompt's keystrokes (M2-04) ======
+
+;; The find prompt is the session's own prompt, and its edits are the search.  It
+;; has no rows, so there is nothing to filter and nothing to submit: a character is
+;; the query, `BS' is the query one character shorter, `RET' keeps the search and
+;; `ESC' stops it.  `session-prompt-input!' routes here by identity -- the prompt
+;; this session recorded as its find prompt -- so no title is compared and a mode
+;; that opened a prompt called "Find in page" is still a prompt with rows.
+
+;; Replace the find prompt's query with QUERY and search for it.
+;;
+;; The prompt is updated and published first, so what the person sees is what the
+;; search is about; then the buffer's state is replaced (counts cleared, because a
+;; new query has no count yet) and the search is sent.  A host that refuses the
+;; search leaves the prompt open and puts the sentence in the echo area, the way a
+;; refused row is reported: the person can keep typing, and the core keeps serving.
+;; An empty QUERY is the protocol's stop rather than a search for nothing, so it
+;; goes through `find-cancel!' -- which is also what makes a `BS' back to nothing
+;; clear the engine's highlights.
+(define (find-prompt-query! session prompt query)
+  (prompt-set-input! prompt query)
+  (publish-prompt! session)
+  (let ((buffer (session-buffer session)))
+    (when buffer
+      (set-buffer-find-state! buffer
+                              (find-with-query (buffer-find-state buffer) query))
+      (catch 'command-error
+             (lambda ()
+               (if (string-null? query)
+                 (find-cancel! session buffer)
+                 (find-search! session buffer #t)))
+             (lambda (key procedure message arguments data)
+               (%set-session-echo!
+                session
+                (append (%session-echo session)
+                        (list (apply format #f message arguments))))
+               #f))))
+  session)
+
+;; One keystroke in the find prompt.  The buffer the prompt searched is the
+;; session's focused buffer: `find-in-page' opens the prompt for the page the
+;; person is looking at, and opening another prompt -- `switch-buffer', `M-x' --
+;; closes this one, so a find prompt is only ever open on the buffer it was made
+;; for.
+(define (find-prompt-input! session prompt kind value)
+  ;; KIND and VALUE are the protocol's prompt edit, already checked by the caller.
+  (cond
+    [(equal? kind "text")
+     (find-prompt-query! session prompt (string-append (prompt-input prompt) value))]
+    [(and (equal? kind "key") (equal? value "BS"))
+     (let ((input (prompt-input prompt)))
+       (if (string-null? input)
+         session
+         (find-prompt-query! session prompt
+                             (substring input 0 (- (string-length input) 1)))))]
+    [(and (equal? kind "key") (equal? value "RET"))
+     ;; Accepting is keeping: the count is the engine's and there is no row to run,
+     ;; so closing the prompt is the whole of what Return means here.
+     (session-close-prompt! session)]
+    [(and (equal? kind "key") (equal? value "ESC"))
+     ;; Cancelling is a command, not a close: the engine has to be told to stop and
+     ;; the buffer has to forget the query, or a later next would search for text
+     ;; the person just dismissed.  A refused stop is reported in the echo area and
+     ;; the prompt closes anyway, because the person asked for it to go.
+     (let ((buffer (session-buffer session)))
+       (when buffer
+         (catch 'command-error
+                (lambda () (find-cancel! session buffer))
+                (lambda (key procedure message arguments data)
+                  (%set-session-echo!
+                   session
+                   (append (%session-echo session)
+                           (list (apply format #f message arguments))))
+                  #f))))
+     (session-close-prompt! session)]
+    [else #f]))
+
+;; ====== Switching engines (M1-05) ======
+
+;; Every window showing BUFFER, in frame order.  A window is the pane: it holds
+;; the old view (which may be `#f' in a session a test built) and receives the new
+;; one in the same place, and the old view is destroyed only after the replacement
+;; has been shown.
+(define (panes-showing session buffer)
+  (filter (lambda (window) (eq? (window-buffer window) buffer))
+          (frame-windows (session-frame session))))
+
+;; Destroy the views a failed switch created.  Some may have been shown while the
+;; switch was being prepared; the caller has already restored the old views, and
+;; destroying these is what removes the new ones.  Each destroy is best-effort
+;; because the failure being handled may be the host having gone away, and the
+;; original failure is the one the caller must see.
+(define (destroy-views-quietly! session views)
+  (for-each (lambda (view)
+              (catch #t
+                     (lambda ()
+                       (ask session %view-destroy (list (cons "view" view))))
+                     (lambda ignored #f)))
+            views)
+  (values))
+
+(define (switch-engine session engine)
+  "Recreate the focused buffer's views on @var{engine}, and return its buffer.
+
+This is the @code{switch-engine} command (M1-05).  The buffer is the same buffer
+-- same id, URL, title, load state, page and variables -- and only two things
+change: its engine slot, and the view handle in every pane that shows it.  Modes
+and history are the two other things the milestone asks to keep; they live in the
+buffer's variables and in its cursor into the visit tree, so this command writes
+neither.
+
+A view belongs to a pane, so every pane showing the buffer gets a new view from
+the new engine.  The whole switch is prepared before it is committed: every new
+view is created, placed, focused and navigated to `buffer-address' (with the
+buffer's zoom, through `navigate-view!') while the panes still hold their old
+views and the buffer still names the old engine.  Only after all of that has
+succeeded do the pane handles and the buffer's engine change; then the old views
+are destroyed.  A host that refuses any part of the preparation -- a
+\"capability-missing\" answer, or a malformed handle -- leaves every pane showing
+exactly the view it had, and the buffer still naming the engine it was using;
+the new views are destroyed and the refusal is raised as a `command-error'
+carrying the host's sentence and reason, because it is a refusal of *this
+command* and not a dead host.  A transport failure that is not a refusal rolls
+the same state back and propagates as the transport's `ipc-error', because a
+host that stopped answering ends the session.
+
+Switching to the engine the buffer already uses is a no-op and sends nothing:
+recreating identical views would flicker the page to say nothing changed.
+
+A core with no @code{#:send} refuses before it creates a view, because it could
+not place or focus the new ones.  A failure after the commit -- destroying an
+old view, say -- is not undone: the switch has happened, so it propagates as
+the transport failure it is and ends the session."
+  (unless (argument-value-valid? 'engine engine)
+    (refuse-command
+     'switch-engine
+     "the command switch-engine needs one of the protocol's engine names, not ~s"
+     engine))
+  (require-send session 'command-error 'switch-engine %view-show)
+  (let* ((window (session-window session))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       'switch-engine
+       (string-append "the command switch-engine has nothing to switch: the "
+                      "focused window is not showing a buffer")))
+    (if (equal? engine (buffer-engine buffer))
+      buffer
+      (let ((created '())
+            (swapped '())
+            (switched? #f))
+        (catch #t
+               (lambda ()
+                 ;; Prepare every replacement first.  Nothing observable by the
+                 ;; user has changed yet: the panes still hold the old views and
+                 ;; the buffer still names the old engine.
+                 (for-each
+                  (lambda (pane)
+                    (let ((view (create-view! session 'switch-engine buffer engine)))
+                      (set! created (cons (cons pane view) created))))
+                  (panes-showing session buffer))
+                 (set! swapped
+                       (map (lambda (pair)
+                              (list (car pair)
+                                    (cdr pair)
+                                    (window-view (car pair))))
+                            (reverse created)))
+                 ;; The new handles go into the panes only so the show and focus
+                 ;; messages name them; the buffer's engine is still the old one,
+                 ;; so a failure here can be undone completely.
+                 (for-each (lambda (entry)
+                             (set-window-view! (car entry) (cadr entry)))
+                           swapped)
+                 (for-each
+                  (lambda (entry)
+                    (let* ((pane (car entry))
+                           (view (cadr entry)))
+                      (show-window! session 'command-error 'switch-engine pane)
+                      (focus-window! session
+                                     'command-error
+                                     'switch-engine
+                                     pane
+                                     (window-focus? pane))
+                      (when (buffer-address buffer)
+                        (navigate-view! session buffer view (buffer-address buffer)))))
+                  swapped)
+                 ;; Every new view is ready; now the switch is committed.
+                 (set-buffer-engine! buffer engine)
+                 (set! switched? #t)
+                 ;; The old views go only after every replacement has been shown
+                 ;; and navigated, so no pane ever has a moment with no page.
+                 (for-each
+                  (lambda (entry)
+                    (let ((old (caddr entry)))
+                      (when old
+                        (ask session %view-destroy (list (cons "view" old))))))
+                  swapped))
+               (lambda (key . arguments)
+                 (let ((failure (and (eq? key 'ipc-error) (car arguments))))
+                   (unless switched?
+                     ;; Put every pane and the host back on the old views, then
+                     ;; destroy the new ones.  Each restore is best-effort so the
+                     ;; original failure is the one the caller sees.
+                     (for-each
+                      (lambda (entry)
+                        (let ((pane (car entry))
+                              (old (caddr entry)))
+                          (set-window-view! pane old)
+                          (when old
+                            (catch #t
+                                   (lambda ()
+                                     (show-window! session 'command-error 'switch-engine pane)
+                                     (focus-window! session
+                                                    'command-error
+                                                    'switch-engine
+                                                    pane
+                                                    (window-focus? pane)))
+                                   (lambda ignored #f)))))
+                      swapped)
+                     (destroy-views-quietly! session (map cdr created)))
+                   (if (and (not switched?)
+                         failure
+                         (eq? (ipc-error-kind failure) 'capability-missing))
+                     (let ((reason (ipc-error-reason failure)))
+                       (refuse-command
+                        'switch-engine
+                        "the host refused the switch: ~a~a"
+                        (ipc-error-message failure)
+                        (if reason (format #f " (~a)" reason) "")))
+                     (apply throw key arguments)))))
+        ;; An internal page is not a load the user asked for again: the error
+        ;; page stays failed and the start page stays settled.  An ordinary URL
+        ;; is loading in the new engine, which is exactly what `open-url'
+        ;; records.
+        (when (and (buffer-address buffer) (not (buffer-page buffer)))
+          (set-buffer-load-state! buffer 'started))
+        buffer))))
+
+;; ====== Tabs (M1-09) ======
+
+;; One strip row as the host's event carries it: the same fields `strip-row' has,
+;; with strings as keys, because the wire is JSON.
+(define (strip-row-message row)
+  (list (cons "id" (strip-row-tab-id row))
+        (cons "title" (strip-row-title row))
+        (cons "active" (strip-row-active? row))
+        (cons "pinned" (strip-row-pinned? row))
+        (cons "depth" (strip-row-depth row))
+        (cons "lifecycle" (symbol->string (strip-row-lifecycle row)))))
+
+;; Send the strip when a row differs from the last snapshot sent, and answer the
+;; session.  This is what makes "the strip redraws only on a state change" true
+;; on the wire and not only in the workspace: a read of `workspace-strip' never
+;; reaches the host, re-activating the active tab changes no revision, and a
+;; title or URL report that leaves the rendered rows alone sends nothing.  A core
+;; without `#:send` keeps the value for its own tests and sends nothing.
+(define (publish-strip! session)
+  (let* ((workspace (%session-workspace session))
+         (revision (workspace-strip-revision workspace))
+         ;; A vector is a JSON array to `(json)'; a list of alists would be
+         ;; read as one object.
+         (rows (list->vector
+                (map strip-row-message (workspace-strip workspace)))))
+    ;; The comparison is on what the strip draws, not on the revision alone.  A
+    ;; page may report the title it already had, or a URL under a title that is
+    ;; still the row's text, and those move the revision without changing a row.
+    ;; Sending them would redraw the strip for a report nobody can see; the newer
+    ;; revision travels with the next row that does change.
+    (when (and (%session-send session)
+            (not (equal? rows (%session-strip-sent session))))
+      (send-event! session 'command-error 'publish-strip %tab-strip
+                   (list (cons "event" %tab-strip)
+                         (cons "revision" revision)
+                         (cons "tabs" rows)))
+      (%set-session-strip-sent! session rows)))
+  session)
+
+;; Record that BUFFER's tab row may look different: its title, its address or its
+;; load state is what the strip draws, and those live on the buffer.  A buffer no
+;; tab shows has no row to redraw and changes nothing.
+(define (touch-buffer-tab! session buffer)
+  (let ((tab (workspace-tab-of-buffer (%session-workspace session) buffer)))
+    (when tab
+      (workspace-touch! (%session-workspace session))
+      (publish-strip! session))))
+
+;; Record the URL the engine committed for BUFFER.  This is the same write the
+;; core applied before tabs, plus the strip touch: a row's fallback title is the
+;; address, so a URL change is a row change even before the title arrives.
+(define (note-url! session buffer url)
+  (set-buffer-url! buffer url)
+  (touch-buffer-tab! session buffer)
+  buffer)
+
+;; Run a tab mutation as a command.  The tab module refuses a close, a move or a
+;; pin with `tab-error', because it has no opinion about who is asking; a command
+;; reports the same sentence as `command-error', which is the key `M-x' and the
+;; keymap know how to show.  The arguments are passed through untouched, so the
+;; message still names the values the tab module refused.
+(define (tab-command thunk)
+  (catch 'tab-error
+         thunk
+         (lambda (key procedure message arguments data)
+           (apply refuse-command procedure message arguments))))
+
+;; The tab whose frame holds WINDOW, or #f when the window belongs to no tab.
+(define (tab-for-window session window)
+  (find (lambda (tab) (memq window (frame-windows (tab-frame tab))))
+        (workspace-tabs (%session-workspace session))))
+
+;; The tab that owns VIEW, found through the window the view is drawn in.  An
+;; engine's new-tab request names a view, and the tab it came from is the parent
+;; the `child' policy means.
+(define (tab-for-view session view)
+  (let ((window (window-for-view session view)))
+    (and window (tab-for-window session window))))
+
+;; Set TAB's lifecycle without publishing.  The caller either touches the buffer
+;; row or publishes once after its own mutation, so a crash that also changes the
+;; title sends one strip snapshot rather than two.
+(define (set-tab-lifecycle! session tab lifecycle)
+  (workspace-set-lifecycle! (%session-workspace session)
+                            (tab-id tab)
+                            lifecycle)
+  tab)
+
+;; The lifecycle a tab's pages imply, without considering unload: a tab with a
+;; crash page in any pane is crashed, and every other tab with views is live.
+;; Unloading is a separate transition because its views are gone on purpose and
+;; no buffer page can say so.
+(define (tab-page-lifecycle tab)
+  (if (find (lambda (window)
+              (let ((buffer (window-buffer window)))
+                (and buffer (eq? (buffer-page buffer) 'crash))))
+            (frame-windows (tab-frame tab)))
+    'crashed
+    'live))
+
+;; Bring a tab's lifecycle back in line with the pages it shows.  Navigation can
+;; leave a crash page (back, forward, an ordinary URL) or arrive at one, so the
+;; state is derived after the navigation rather than assumed by each caller.
+(define (refresh-tab-lifecycle! session tab)
+  (set-tab-lifecycle! session tab (tab-page-lifecycle tab))
+  tab)
+
+;; The same refresh for the tab showing BUFFER, or #f when no tab shows it.
+(define (refresh-buffer-tab-lifecycle! session buffer)
+  (let ((tab (workspace-tab-of-buffer (%session-workspace session) buffer)))
+    (when tab (refresh-tab-lifecycle! session tab))
+    tab))
+
+;; Every view of TAB, including panes that have not been given one yet (skipped).
+(define (views-of-tab tab)
+  (filter-map window-view (frame-windows (tab-frame tab))))
+
+;; Remember that TAB was used.  The session deliberately reads no clock outside
+;; the event loop, so this records the id and the next tick dates it: a tab
+;; activated and left between two ticks is still stamped at the tick that sees it,
+;; not at the stale clock the switch happened beside.  Before the first tick there
+;; is no stamp; the first tick establishes the baseline for every tab, which is
+;; what keeps a session from unloading every background tab at startup.
+(define (note-tab-used! session tab)
+  (let ((id (tab-id tab)))
+    (%set-session-recent-uses!
+     session
+     (cons id (delv id (%session-recent-uses session)))))
+  tab)
+
+;; Drop a closed tab's idle stamp.  The workspace owns the tab forest and this
+;; record owns the clock, so the close path is where the two meet: without this,
+;; every tab ever closed would leave a pair that the idle tick keeps scanning.
+(define (forget-tab-idle! session tab)
+  (let ((id (tab-id tab)))
+    (%set-session-idle-stamps!
+     session
+     (filter (lambda (stamp) (not (eqv? (car stamp) id)))
+             (%session-idle-stamps session)))
+    (%set-session-recent-uses! session (delv id (%session-recent-uses session))))
+  tab)
+
+;; Send EVENT for each VIEW, continuing after a refusal so one broken handle
+;; cannot leave the rest of a split live.  The first failure is returned as a
+;; `(key . arguments)' pair for the caller to re-raise once it has finished, which
+;; is the same post-commit cleanup rule `release-views-after-commit!' follows.
+(define (notify-views! session procedure event views)
+  (let ((failure #f))
+    (for-each
+     (lambda (view)
+       (catch #t
+              (lambda ()
+                (send-event! session 'command-error procedure event
+                             (list (cons "event" event)
+                                   (cons "view" view))))
+              (lambda (key . arguments)
+                (unless failure
+                  (set! failure (cons key arguments))))))
+     views)
+    failure))
+
+;; Release every VIEW's engine surface after an unload has committed, then
+;; publish the strip.  The handles stay in the panes: the core's frame and buffers
+;; still name them, and the host rebuilds them under the same ids on resume.  A
+;; suspend refusal is not rolled back -- the unload already happened -- and the
+;; remaining views are still released before the first failure is re-raised.
+(define (suspend-views-after-commit! session views)
+  (let ((failure (notify-views! session 'tab-unload %view-suspend views)))
+    (catch #t
+           (lambda () (publish-strip! session))
+           (lambda (key . arguments)
+             (unless failure
+               (set! failure (cons key arguments)))))
+    (when failure
+      (apply throw (car failure) (cdr failure)))
+    (values)))
+
+;; Rebuild one suspended VIEW under the handle it already has.  A resume is an
+;; event because it changes the host's surface and has no answer; the navigation
+;; that puts the page back is the separate `view.command' the caller sends once
+;; every pane is resumed.
+(define (resume-view! session view)
+  (send-event! session 'command-error 'tab-switch %view-resume
+               (list (cons "event" %view-resume)
+                     (cons "view" view))))
+
+;; The automatic unload policy (M1-10).  NOW is milliseconds from a non-decreasing
+;; clock; the caller supplies it, so the policy cannot read a clock of its own and
+;; a test can decide every moment.  A non-decreasing clock is the contract, not a
+;; promise about the operating system's wall clock, and the event loop is the one
+;; place that asks the operating system.  The first tick
+;; records NOW for every tab and unloads nothing.  Later ticks suspend the views of
+;; every live, unpinned, non-active tab whose last use is at least IDLE-SECONDS
+;; old.  A crashed tab is left alone: its crash page is a state the user can
+;; recover from, and unloading it would trade that state for a bare strip row.
+;;
+;; All eligible tabs are unloaded in one tick and the strip is published once, so
+;; the policy is one redraw no matter how many tabs crossed the threshold together.
+;; A host refusal is reported after every tab was attempted and the strip was
+;; published; the session's own state has already committed, as it has for a manual
+;; unload.  The answer is the tabs this tick unloaded, in strip order.
+(define (session-idle-tick! session now)
+  "Apply @var{session}'s idle unload policy at @var{now} and return the unloaded tabs.
+
+@var{now} is milliseconds from any non-decreasing origin.  The first tick is a
+baseline and unloads nothing.  A tab is eligible when it is not active, not
+pinned, live, still has views, and has not been used for
+@code{(session-idle-seconds session)} seconds.  The active tab is stamped as used
+on every tick, and a tab left since the previous tick is stamped then, so a page
+read for an hour before a switch still gets a full interval after it.  A disabled
+policy answers @code{'()} and reads nothing."
+  (unless (and (integer? now) (>= now 0))
+    (refuse-session 'session-idle-tick!
+                    "the idle clock is a whole number of milliseconds, not ~s"
+                    now))
+  (let ((idle-seconds (%session-idle-seconds session)))
+    (if idle-seconds
+      (let ((previous (%session-clock session)))
+        (%set-session-clock! session now)
+        (if previous
+          (let* ((workspace (%session-workspace session))
+                 (active (workspace-active-tab workspace))
+                 (stamps (%session-idle-stamps session))
+                 (threshold (* 1000 idle-seconds))
+                 ;; A tab with no stamp is one this session started tracking late;
+                 ;; start its clock now rather than treating a missing stamp as
+                 ;; infinite idleness.
+                 (missing (filter (lambda (tab)
+                                    (not (assoc-ref stamps (tab-id tab))))
+                                  (workspace-tabs workspace))))
+            (when (pair? missing)
+              (set! stamps
+                    (append (map (lambda (tab) (cons (tab-id tab) now)) missing)
+                            stamps))
+              (%set-session-idle-stamps! session stamps))
+            ;; The active tab is in use for the whole interval it stays active,
+            ;; and every tab a command touched since the previous tick was used
+            ;; then.  Both are dated NOW here, the one place the clock is read.
+            (let ((active-id (tab-id active)))
+              (for-each
+               (lambda (id)
+                 (when (workspace-tab workspace id)
+                   (set! stamps
+                         (cons (cons id now)
+                               (filter (lambda (stamp)
+                                         (not (eqv? (car stamp) id)))
+                                       stamps)))))
+               (cons active-id (%session-recent-uses session)))
+              (%set-session-recent-uses! session '())
+              (%set-session-idle-stamps! session stamps))
+            (let ((eligible
+                   (filter
+                    (lambda (tab)
+                      (and (not (eqv? (tab-id tab) (tab-id active)))
+                        (not (tab-pinned? tab))
+                        (eq? (tab-lifecycle tab) 'live)
+                        (pair? (views-of-tab tab))
+                        (let ((stamp (assoc-ref stamps (tab-id tab))))
+                          (and stamp (>= (- now stamp) threshold)))))
+                    (workspace-tabs workspace))))
+              (when (pair? eligible)
+                (let ((views (append-map views-of-tab eligible)))
+                  (for-each (lambda (tab)
+                              (set-tab-lifecycle! session tab 'unloaded))
+                            eligible)
+                  (let ((failure (notify-views! session 'tab-unload
+                                                %view-suspend views)))
+                    (catch #t
+                           (lambda () (publish-strip! session))
+                           (lambda (key . arguments)
+                             (unless failure
+                               (set! failure (cons key arguments)))))
+                    (when failure
+                      (apply throw (car failure) (cdr failure))))))
+              eligible))
+          (begin
+            (%set-session-idle-stamps!
+             session
+             (map (lambda (tab) (cons (tab-id tab) now))
+                  (workspace-tabs (%session-workspace session))))
+            (%set-session-recent-uses! session '())
+            '())))
+      '())))
+
+;; Tell the host that every view of TAB is no longer in the window.  The views
+;; and their engines stay alive; a later `view.show' brings them back.
+(define (hide-tab! session tab)
+  (for-each (lambda (view)
+              (send-event! session 'command-error 'tab-switch %view-hide
+                           (list (cons "event" %view-hide)
+                                 (cons "view" view))))
+            (views-of-tab tab)))
+
+;; Tell the host where every pane of TAB sits and who has the keyboard in it.
+;; The tab must be the active one by the time this runs: `window-rect' reads the
+;; layout of `session-frame', which is the active tab's frame.
+(define (show-tab! session tab)
+  (let ((windows (frame-windows (tab-frame tab))))
+    (for-each (lambda (window)
+                (when (window-view window)
+                  (show-window! session 'command-error 'tab-switch window)))
+              windows)
+    (for-each (lambda (window)
+                (when (window-view window)
+                  (focus-window! session
+                                 'command-error
+                                 'tab-switch
+                                 window
+                                 (window-focus? window))))
+              windows))
+  tab)
+
+;; Rebuild every view of an unloaded TAB and put its page back in the host.
+;;
+;; The tab keeps its frame, split tree, windows, buffers, URLs, visits and
+;; variables while it is unloaded; its view handles stay too, because `tab-unload`
+;; suspends the surface rather than forgetting the id.  This is the other half:
+;; `view.resume` for each pane, a show and a focus for each, and a navigation back
+;; to the document the buffer was on -- the page's data URL for an internal page,
+;; its readable URL otherwise.  The buffer's title is deliberately kept until the
+;; engine reports one, because activation is the same visit and not a new one.
+;;
+;; A pane with no handle -- a session restored from an older shape, or one whose
+;; failed resume left a pane empty -- mints a fresh view, and only those fresh
+;; views are destroyed if the resume fails.  The handles already resumed are
+;; suspended again in the failure handler: they are the tab's own handles, and a
+;; later activation resumes them idempotently.  The buffer load and retired state are
+;; saved once per buffer and restored on any failure before the lifecycle commits,
+;; so a failed activation cannot leave a tab that is still unloaded claiming a load
+;; it no longer runs.  The caller's rollback then puts the old tab back on screen.
+(define (resume-tab! session tab)
+  "Rebuild @var{tab}'s views, place them, navigate their buffers and set its state."
+  (let ((created '())
+        (saved-buffers '())
+        (committed? #f))
+    (catch #t
+           (lambda ()
+             ;; A split can show the same buffer twice, but its load and retired
+             ;; page are one state; save it once before any pane navigates.
+             (for-each
+              (lambda (window)
+                (let ((buffer (window-buffer window)))
+                  (when (and buffer
+                          (not (memq buffer (map car saved-buffers))))
+                    (set! saved-buffers
+                          (cons (list buffer
+                                      (buffer-retired-page buffer)
+                                      (buffer-load-state buffer))
+                                saved-buffers)))))
+              (frame-windows (tab-frame tab)))
+             ;; Resume in frame order, so a transcript reads in pane order.  A
+             ;; pane with a handle resumes it; a pane without one asks the host for
+             ;; a new view, which is the only case a handle is minted.
+             (for-each
+              (lambda (window)
+                (let ((buffer (window-buffer window)))
+                  (when buffer
+                    (if (window-view window)
+                      (resume-view! session (window-view window))
+                      (let ((view (create-view! session 'tab-switch buffer
+                                                (buffer-engine buffer))))
+                        (set-window-view! window view)
+                        (set! created (cons view created)))))))
+              (frame-windows (tab-frame tab)))
+             (for-each
+              (lambda (window)
+                (let* ((view (window-view window))
+                       (buffer (window-buffer window))
+                       (address (and buffer (buffer-address buffer))))
+                  (when buffer
+                    (show-window! session 'command-error 'tab-switch window)
+                    (focus-window! session 'command-error 'tab-switch window
+                                   (window-focus? window))
+                    (when address
+                      (set-buffer-retired-page! buffer #f)
+                      (navigate-view! session buffer view address)
+                      (if (memq (buffer-page buffer) '(error crash))
+                        (set-buffer-load-state! buffer 'failed)
+                        (set-buffer-load-state! buffer 'started))))))
+              (frame-windows (tab-frame tab)))
+             ;; The restored buffers may still be on a crash page; a resumed
+             ;; unloaded tab is not live just because its views exist again.
+             (refresh-tab-lifecycle! session tab)
+             (set! committed? #t))
+           (lambda (key . arguments)
+             (unless committed?
+               ;; Only the views this call minted are this call's to destroy.  The
+               ;; tab's own handles were not replaced, and destroying them would
+               ;; turn a failed resume into a lost tab.
+               (destroy-views-quietly! session created)
+               ;; The handles that were resumed before the refusal are still
+               ;; suspended views' handles: release their surfaces again, or a
+               ;; failed activation would leave an unloaded tab holding every
+               ;; engine it had.  Suspending one that never got resumed is the
+               ;; host's no-op, so the whole set is safe to name.
+               (notify-views!
+                session 'tab-switch %view-suspend
+                (append-map
+                 (lambda (window)
+                   (let ((view (window-view window)))
+                     (if (and view (not (memq view created)))
+                       (list view)
+                       '())))
+                 (frame-windows (tab-frame tab))))
+               ;; Navigation writes the buffer's load state and retired page as
+               ;; it goes.  A failure on a later pane must not leave a tab that
+               ;; is still unloaded claiming a load it no longer runs.
+               (for-each (lambda (entry)
+                           (set-buffer-retired-page! (car entry) (cadr entry))
+                           (set-buffer-load-state! (car entry) (caddr entry)))
+                         saved-buffers))
+             (apply throw key arguments)))
+    tab))
+
+;; Make TAB the active tab and tell the host, or answer it unchanged when it is
+;; already active.  A switch destroys nothing: the tab being left keeps its
+;; frame, panes, views, buffers and scroll anchors, and the host is told to hide
+;; its views and to show the new tab's.  The new tab's frame takes the size the
+;; frame just left had, so a window resized while this tab was hidden does not
+;; show stale rectangles.  An unloaded tab is resumed before it is shown: its
+;; stored page comes back on new views, which is what makes `tab-unload' a memory
+;; policy rather than a close.
+(define* (activate-tab! session tab #:key (command 'tab-switch) (publish? #t))
+  (let* ((workspace (%session-workspace session))
+         (old (workspace-active-tab workspace)))
+    (unless (eqv? (tab-id old) (tab-id tab))
+      (require-send session 'command-error command %view-hide)
+      ;; Commit the state, then tell the host.  A host that refuses a show can be
+      ;; rolled back to the tab that was active and visible; the other order --
+      ;; hide the old tab, then commit -- would leave a refused switch with the
+      ;; old tab still active but nothing painted, which is the one state worse
+      ;; than a failed command.
+      (let ((size (frame-size (tab-frame old))))
+        (set-frame-size! (tab-frame tab) (car size) (cdr size)))
+      (workspace-activate! workspace (tab-id tab))
+      ;; Leaving a tab is a use of it: otherwise a page read for an hour before
+      ;; a switch would carry its last activation stamp and be evicted on the
+      ;; first tick after the user looked away.
+      (note-tab-used! session old)
+      (note-tab-used! session tab)
+      (catch #t
+             (lambda ()
+               (hide-tab! session old)
+               (when (window-view (frame-focus (tab-frame old)))
+                 (focus-window! session 'command-error command
+                                (frame-focus (tab-frame old)) #f))
+               (if (eq? (tab-lifecycle tab) 'unloaded)
+                 (resume-tab! session tab)
+                 (show-tab! session tab))
+               ;; Publication belongs inside the rollback: a host that takes the
+               ;; switch but refuses the strip must not leave the old page
+               ;; hidden.  With `publish? #f` the caller publishes once its own
+               ;; mutation is done (open-new-tab! and tab-close do).
+               (when publish? (publish-strip! session)))
+             (lambda (key . arguments)
+               ;; Best effort: put the tab that was showing back on screen.  If
+               ;; the host refuses this too it has stopped speaking, and the
+               ;; original refusal is the one the caller has to see.
+               (catch #t
+                      (lambda ()
+                        (hide-tab! session tab)
+                        (workspace-activate! workspace (tab-id old))
+                        (show-tab! session old))
+                      (lambda (ignored . ignored-arguments) #f))
+               (apply throw key arguments))))
+    tab))
+
+;; Where the policy puts a tab opened FROM.  `window' is a policy the docs
+;; describe and v0 cannot honour -- the session has one window and a second one
+;; is not a tab -- so it refuses by name instead of pretending a tab is a window.
+(define (tab-parent-for-policy session from policy command)
+  (let ((workspace (%session-workspace session)))
+    (case policy
+      [(child) from]
+      [(sibling) (and from
+                   (let ((parent-id (tab-parent from)))
+                     (and parent-id (workspace-tab workspace parent-id))))]
+      [(window) (refuse-command
+                 command
+                 (string-append "open-new-tab-policy is window, and this core has "
+                                "one window: a second window is not a tab"))]
+      [else (refuse-command command
+                            "~s is not a value of open-new-tab-policy"
+                            policy)])))
+
+;; Open URL in a new tab whose parent is chosen by the session's policy, and
+;; return the tab.  FROM is the tab the request came from (the active tab for
+;; the command, the tab owning the view for an engine request), or #f when there
+;; is no parent.  FOREGROUND? decides whether the new tab becomes active; a
+;; background tab still gets its view and its navigation, so it loads while the
+;; person keeps reading.
+;;
+;; The view is created before the tab is added, and the tab is added before the
+;; navigation is sent: a host that refuses `view.create` leaves the workspace
+;; with no new tab, and a navigation that is refused removes the tab and destroys
+;; its view rather than leaving an empty slot nobody asked for.
+(define* (open-new-tab! session from url #:key (foreground? #t) (command 'tab-new))
+  (unless (and (string? url) (> (string-length url) 0))
+    (refuse-command command "~a needs a URL to open, not ~s" command url))
+  ;; Resolve the policy before the capability and before minting anything: a
+  ;; refused `window' (or an unknown policy) is the command's own rule and must
+  ;; win over "this core cannot talk to the host", and it must not consume a
+  ;; buffer id (or a frame).
+  (let ((parent (tab-parent-for-policy session from
+                                       (%session-open-new-tab-policy session)
+                                       command)))
+    (require-send session 'command-error command %view-show)
+    (let* ((workspace (%session-workspace session))
+           (buffer (new-buffer! session))
+           (frame (make-frame #:window (make-window #:buffer buffer)))
+           (window (frame-focus frame))
+           (size (frame-size (session-frame session)))
+           (view (create-view! session command buffer (buffer-engine buffer))))
+      (set-frame-size! frame (car size) (cdr size))
+      (set-window-view! window view)
+      (let ((tab (workspace-add! workspace
+                                 (and parent (tab-id parent))
+                                 frame)))
+        (catch #t
+               (lambda ()
+                 ;; The host attaches a new view hidden (M1-09): a tab that is not
+                 ;; active yet, or will stay in the background, must not paint over
+                 ;; the page the person is reading.  The switch below is what shows
+                 ;; it, and a background tab is shown only when it is activated.
+                 (set-buffer-page! buffer #f #f)
+                 (navigate-buffer! session buffer url)
+                 (set-buffer-url! buffer url)
+                 (set-buffer-title! buffer #f)
+                 (note-visit! session buffer url)
+                 (workspace-touch! workspace)
+                 ;; A background tab has not been activated, but it is new and
+                 ;; the user asked for it; its idle clock starts now either way.
+                 (note-tab-used! session tab)
+                 (if foreground?
+                   (activate-tab! session tab #:command command)
+                   (publish-strip! session))
+                 tab)
+               (lambda (key . arguments)
+                 ;; The tab is not on screen and has no page: activation rolled
+                 ;; itself back (including a refused strip), so the old tab is
+                 ;; visible again.  Take the new tab out, let the host forget its
+                 ;; view, then re-raise so the caller can say what was refused.
+                 (catch #t
+                        (lambda ()
+                          (ask session %view-destroy
+                               (list (cons "view" view))))
+                        (lambda (ignored . ignored-arguments) #f))
+                 (workspace-close! workspace (tab-id tab))
+                 (forget-tab-idle! session tab)
+                 (catch #t
+                        (lambda () (publish-strip! session))
+                        (lambda (ignored . ignored-arguments) #f))
+                 (apply throw key arguments)))))))
+
+(define (tab-new session url)
+  "Open URL in a new tab, as a child of the active tab by policy.
+
+This is the @code{tab-new} command (Section 4.6).  The session's
+@code{open-new-tab-policy} decides the parent: @code{child} (the default) makes
+the new tab a child of the active one, @code{sibling} puts it beside it, and
+@code{window} is refused because v0 has one window.  The new tab becomes active
+and the tab it left keeps its split tree, its views and their scroll anchors,
+which is what a tab switch must never destroy.  The tab is returned."
+  (open-new-tab! session (workspace-active-tab (%session-workspace session)) url))
+
+;; Destroy the views of a tab whose close or unload has already committed, then
+;; publish the strip.  Cleanup is not rolled back: every view is destroyed even
+;; when one destroy is refused, and the strip is published after the host has been
+;; told to forget them.  The first refusal is re-raised after the rest is done, so
+;; a partial host failure is reported without leaving views open or the strip
+;; stale.
+(define (release-views-after-commit! session views)
+  (let ((cleanup-failure #f))
+    (for-each (lambda (view)
+                (catch #t
+                       (lambda ()
+                         (ask session %view-destroy
+                              (list (cons "view" view))))
+                       (lambda (key . arguments)
+                         (unless cleanup-failure
+                           (set! cleanup-failure
+                                 (cons key arguments))))))
+              views)
+    (catch #t
+           (lambda () (publish-strip! session))
+           (lambda (key . arguments)
+             (unless cleanup-failure
+               (set! cleanup-failure (cons key arguments)))))
+    (when cleanup-failure
+      (apply throw (car cleanup-failure) (cdr cleanup-failure)))
+    (values)))
+
+(define (tab-close session)
+  "Close the active tab and return the tab that becomes active.
+
+A tab with children is refused until M2-08's subtree close and reopen stack
+exist, and the last tab is refused because a workspace with no layout has nowhere
+to put a page.  The survivor is moved into the window *before* the closing tab's
+views are destroyed: a host that refuses the survivor's `view.show` leaves the
+closing tab active and entirely intact, and the activation rolls itself back.  A
+close the host accepts destroys the old views after the survivor is on screen,
+then publishes the new strip.  If the host refuses a destroy or the publication,
+the command reports that failure but does not undo the close or leave the other
+views open; the host keeps the previous strip until the next publication.
+Closing is a command, and a prefix argument (the subtree form) is M2-08's."
+  (let* ((workspace (%session-workspace session))
+         (tab (workspace-active-tab workspace))
+         (views (views-of-tab tab))
+         ;; The check and the survivor rule run first, before any host event or
+         ;; capability: a refused close must leave every view where it was and
+         ;; report the tab rule, not a transport one.
+         (survivor (tab-command
+                    (lambda ()
+                      (workspace-close-survivor workspace (tab-id tab)))))
+         (switched? (vector #f))
+         (closed? (vector #f)))
+    (require-send session 'command-error 'tab-close %view-destroy)
+    (catch #t
+           (lambda ()
+             ;; Show the survivor while the closing tab is still in the
+             ;; workspace: if this fails, activation restores the old tab and no
+             ;; view has been destroyed.  The strip waits for the close itself.
+             (activate-tab! session survivor
+                            #:command 'tab-close
+                            #:publish? #f)
+             (vector-set! switched? 0 #t)
+             (let ((result (tab-command
+                            (lambda ()
+                              (workspace-close! workspace (tab-id tab))))))
+               (vector-set! closed? 0 #t)
+               ;; The close is committed: cleanup cannot be rolled back.
+               (forget-tab-idle! session tab)
+               (release-views-after-commit! session views)
+               result))
+           (lambda (key . arguments)
+             ;; Activation failure already restored the old tab.  A failure
+             ;; after the switch but before the close (the workspace mutation
+             ;; itself) has to put the old tab back too, because nothing was
+             ;; destroyed yet.
+             (when (and (vector-ref switched? 0)
+                     (not (vector-ref closed? 0)))
+               (catch #t
+                      (lambda ()
+                        (activate-tab! session tab
+                                       #:command 'tab-close
+                                       #:publish? #f)
+                        ;; The switch back is a row change like any other, but
+                        ;; the original failure is the one to report: a second
+                        ;; refusal here must not hide it.
+                        (catch #t
+                               (lambda () (publish-strip! session))
+                               (lambda (ignored . ignored-arguments) #f)))
+                      (lambda (ignored . ignored-arguments) #f)))
+             (apply throw key arguments)))))
+
+(define (tab-next session)
+  "Make the next tab in strip order active and return it.
+
+Strip order is `workspace-tabs': a root, its children, then the next root, with
+a pinned root first.  The last tab wraps to the first.  A workspace with one tab
+answers that tab and sends nothing; the switch itself keeps every hidden tab's
+layout and view alive."
+  (activate-tab! session (workspace-next (%session-workspace session))
+                 #:command 'tab-next))
+
+(define (tab-previous session)
+  "Make the previous tab in strip order active and return it, wrapping."
+  (activate-tab! session (workspace-previous (%session-workspace session))
+                 #:command 'tab-previous))
+
+(define (tab-move session offset)
+  "Move the active tab OFFSET places among its siblings and return it.
+
+This is @code{tab-move} (M1-09's v0 of it): the argument is a whole number,
+negative for earlier and positive for later, and the move stops at either end.
+A tab's children move with it, so a branch stays a branch; re-parenting and the
+prompt-driven move are M2-08's.  Moving a pinned root does not unpin it."
+  (unless (integer? offset)
+    (refuse-command 'tab-move "tab-move needs a whole number of places, not ~s" offset))
+  (let ((tab (tab-command
+              (lambda ()
+                (workspace-move! (%session-workspace session)
+                                 (tab-id (workspace-active-tab
+                                          (%session-workspace session)))
+                                 offset)))))
+    (publish-strip! session)
+    tab))
+
+(define (tab-pin session)
+  "Pin or unpin the active tab and return it.
+
+A pinned root stays at the front of the strip, outside groups (Section 4.6); its
+frame, view and children do not move.  A child cannot be pinned in v0, because
+being outside groups has no meaning until groups exist (M2-10) and reparenting it
+would rewrite where the page came from."
+  (let ((tab (tab-command
+              (lambda ()
+                (workspace-pin! (%session-workspace session)
+                                (tab-id (workspace-active-tab
+                                         (%session-workspace session))))))))
+    (publish-strip! session)
+    tab))
+
+(define (tab-unload session)
+  "Unload the active tab, releasing its engine views and returning the tab.
+
+This is the @code{tab-unload} command (M1-10).  The tab is not closed: its frame,
+split tree, windows, buffers, URLs, visit cursors and variables stay in the
+workspace, and its views stay named by the panes.  What goes is each view's
+engine surface: the core sends @code{view.suspend}, the host destroys the engine
+browser and backend attachment but keeps the handle, and the tab is marked
+@code{unloaded}.  The survivor rule is the close rule without close's parent
+refusal: the tab before it in strip order becomes active, and the next tab takes
+over when the unloaded tab was first.  Activation then sends @code{view.resume}
+for each existing handle and navigates it to @code{buffer-address}, so an unloaded
+ordinary page comes back at the same URL under the same view and an internal page
+comes back as the same crash, error or start document.  Each window keeps its
+scroll anchor in the core; the rebuilt engine starts at its default until the
+protocol has a scroll command, and the kept anchor is what a later restore can
+use.
+
+A pinned tab is refused by name: the idle policy must never evict one, and a
+manual command that did would make the pin a promise it cannot keep.  The last
+tab is refused too, because there is no tab to switch to and a workspace with no
+live layout has nowhere to put the window.  Unloading an already unloaded tab is
+a no-op and sends nothing.
+
+Once the switch commits, a suspend or publication refusal is reported but does
+not undo the unload: the tab is already marked unloaded, and a later activation
+resumes every handle idempotently.  The remaining views are still suspended even
+when one refusal is reported, which is the same post-commit cleanup rule as
+@code{tab-close}."
+  (let* ((workspace (%session-workspace session))
+         (tab (workspace-active-tab workspace))
+         (count (workspace-tab-count workspace)))
+    (when (= count 1)
+      (refuse-command
+       'tab-unload
+       (string-append "the workspace has one tab, and there is no tab to "
+                      "switch to while it is unloaded")))
+    (when (tab-pinned? tab)
+      (refuse-command
+       'tab-unload
+       (string-append "the active tab ~s is pinned; the unload policy never "
+                      "evicts a pinned tab")
+       (tab-id tab)))
+    (if (eq? (tab-lifecycle tab) 'unloaded)
+      tab
+      (let ((survivor (workspace-unload-survivor workspace (tab-id tab)))
+            (views (views-of-tab tab)))
+        (require-send session 'command-error 'tab-unload %view-suspend)
+        ;; Show the survivor while the old tab still has its surfaces.  A refused
+        ;; switch rolls itself back and leaves the unload uncommitted.
+        (activate-tab! session survivor
+                       #:command 'tab-unload
+                       #:publish? #f)
+        ;; From here the unload is committed.  The handles stay where they are:
+        ;; activation resumes them, and a host that refused one suspend can still
+        ;; rebuild it when the tab comes back.
+        (set-tab-lifecycle! session tab 'unloaded)
+        (suspend-views-after-commit! session views)
+        tab))))
+
+(define (note-new-tab-request! session view url disposition)
+  "Open a tab the engine asked for through VIEW, and return it or @code{#f}.
+
+This is the `view.new-tab-request' event's half: the page in VIEW asked for a
+tab (a `target=_blank` link, a popup or a script's `window.open`).  The tab that
+owns the view is the parent under `child`; `sibling` joins that tab's siblings;
+`window` is refused because v0 has one window.  @var{disposition} is the
+protocol's `foreground` or `background`: only a foreground request becomes the
+active tab.  An unknown view, an empty URL and an unknown disposition answer
+@code{#f} rather than inventing a tab, and a policy refusal is raised for the
+event loop to report."
+  (let ((tab (tab-for-view session view)))
+    (and tab
+      (string? url)
+      (> (string-length url) 0)
+      (memq disposition '(foreground background))
+      (open-new-tab! session tab url
+                     #:foreground? (eq? disposition 'foreground)
+                     #:command 'tab-new))))
+
+;; ====== Splitting a frame (M1-01) ======
+
+;; The two split commands differ in one word, so they share one body: check that
+;; this core can say where views go, that the focused pane has something to show,
+;; split it, give the new pane a view of the same buffer, and then tell the host
+;; about *both* panes -- their new rectangles and who has the keyboard.
+;;
+;; The order is the point, and a test asserts it.  The capability is asked for
+;; first, so a core that cannot show a split says that rather than talking about
+;; buffers.  The `view.create' for the new pane comes before the frame is split,
+;; so a host that refuses it leaves the frame exactly as it was; it also comes
+;; before any rectangle, because a rectangle names a view.  Both `view.show'
+;; events come before both
+;; `view.focus' events, because the host places the panes it has and then decides
+;; which one the keyboard is in.  A pane that shows a buffer *shows the page the
+;; buffer is on*, so a new view of a buffer that already has a URL is navigated to
+;; it: a view that was created and placed but never told the URL would be an empty
+;; rectangle pretending to be a split.  And focus stays on the original pane:
+;; `C-x 2' is "look at this page twice", not "move me to the new one".
+(define (split-window! session command split!)
+  (require-send session 'command-error command %view-show)
+  (let* ((frame (session-frame session))
+         (window (frame-focus frame))
+         (buffer (window-buffer window)))
+    (unless buffer
+      (refuse-command
+       command
+       (string-append "the command ~s has nothing to split yet: the focused "
+                      "window is not showing a buffer")
+       command))
+    ;; Create the view before the split: `split!' mutates the frame, and a host
+    ;; refusal from `view.create' must not leave a second pane with no page in it.
+    (let ((view (create-view! session command buffer (buffer-engine buffer))))
+      (let ((new (split! frame)))
+        (set-window-view! new view)
+        (for-each (lambda (leaf) (show-window! session 'command-error command leaf))
+                  (frame-windows frame))
+        (when (buffer-address buffer)
+          ;; `navigate-view!' also sends the buffer's zoom, so the new pane draws
+          ;; the page at the size the other panes use.
+          (navigate-view! session buffer (window-view new) (buffer-address buffer))
+          ;; The error page is the buffer's whole state, and its document loading in
+          ;; the new pane does not make the failed address a retry.  Every other page
+          ;; is loading in the new view.
+          (unless (eq? (buffer-page buffer) 'error)
+            (set-buffer-load-state! buffer 'started)))
+        (for-each (lambda (leaf)
+                    (focus-window! session
+                                   'command-error
+                                   command
+                                   leaf
+                                   (eq? leaf window)))
+                  (frame-windows frame))
+        new))))
+
+(define (split-window-below session)
+  "Split the focused pane, showing its buffer below it.
+
+This is `C-x 2' (Section 4.2, M1-01).  The focused window keeps its place at the
+top and stays focused; the new pane below it shows the same buffer, and the two
+`view.show' events are what makes both engines resize.  The new window is
+returned."
+  (split-window! session 'split-window-below frame-split-below!))
+
+(define (split-window-right session)
+  "Split the focused pane, showing its buffer to its right.
+
+This is `C-x 3`, the horizontal twin of `split-window-below': the focused window
+keeps the left half and stays focused, and the new pane shows the same buffer
+beside it.  The new window is returned."
+  (split-window! session 'split-window-right frame-split-right!))
+
+;; ====== Moving between the panes (M1-01) ======
+
+(define (other-window session)
+  "Move focus to the next pane of this frame, wrapping.
+
+This is `C-x o' (Section 5.4, M1-01).  Focus is core state, so the core moves it
+first and then tells the host twice: @code{view.focus} with @code{#f} for the
+pane that lost the keyboard and @code{view.focus} with @code{#t} for the one that
+gained it.  Both are told on purpose -- a host that hears only about the gaining
+view would have to infer which one gave focus up (Section 5.3).
+
+The order is `frame-windows' order -- the pane below, or to the right -- and the
+last wraps to the first.  A frame with one pane has nowhere to move, so nothing is
+sent and that window is returned."
+  (require-send session 'command-error 'other-window %view-focus)
+  (let* ((frame (session-frame session))
+         (old (frame-focus frame))
+         (new (frame-other-window! frame)))
+    (unless (eq? old new)
+      (focus-window! session 'command-error 'other-window old #f)
+      (focus-window! session 'command-error 'other-window new #t))
+    new))
+
+;; ====== Resizing the frame (M1-01) ======
+
+(define (resize-frame! session width height)
+  "Make @var{session}'s frame @var{width} by @var{height} pixels and tell the host.
+
+The size is core state -- the core laid the frame out, so the core is what knows
+the new rectangles -- and every window that has a view is told with one
+`view.show'.  That is the message that reaches both engines when the window the
+user dragged belongs to two panes: a second `view.show' for a view *is* a resize
+(Section 5.3), so there is nothing else to send.
+
+This is a procedure and not a command: the size arrives from the host's window
+manager, not from a keystroke, and the event loop that will carry it is M0-09's.
+The frame is returned, so a caller can read the new layout at once."
+  (require-send session 'session-error 'resize-frame! %view-show)
+  (let ((frame (session-frame session)))
+    (set-frame-size! frame width height)
+    (for-each (lambda (window)
+                (when (window-view window)
+                  (show-window! session 'session-error 'resize-frame! window)))
+              (frame-windows frame))
+    frame))
+
+(define (quit-session session)
+  "Ask the host to shut down and close the connection.
+
+This is the @code{quit} command, and the second half of M0-07's exit criteria: a
+Scheme command that quits.  The order is the point.  The core *asks* first, with
+the protocol's @code{quit} request, so the host tears down the window and the
+engines it supervises in its own order and answers before it goes (Section 3.2);
+only then does the core close the socket.
+
+The connection is closed even when the request fails, because a core that says
+\"quit\" has nothing left to say on that socket, and the transport's close is
+safe to call more than once.  The failure is then re-raised, so a quit nobody
+heard is not reported as a clean exit.
+
+Calling it a second time raises the transport's `closed': the session has one
+connection and it has gone."
+  (catch 'ipc-error
+         (lambda () (ask session %quit '()))
+         (lambda (key error)
+           ((%session-close session))
+           (throw key error)))
+  ((%session-close session))
+  (values))

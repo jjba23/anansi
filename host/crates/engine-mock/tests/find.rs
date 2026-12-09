@@ -1,4 +1,4 @@
-// navigisto-engine-mock -- the scripted double's own tests, for a find.
+// anansi-engine-mock -- the scripted double's own tests, for a find.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,10 +17,8 @@
 //! between two searches leaves that state exactly where it was (a find is a property of
 //! the page, and a scroll is not a new page).
 
-use navigisto_engine_mock::{
-    MockEngine, Page, Received, Script, capabilities, capability, without,
-};
-use navigisto_view::{
+use anansi_engine_mock::{MockEngine, Page, Received, Script, capabilities, capability, without};
+use anansi_view::{
     Engine, EngineCapability, EngineError, FindRequest, Rect, Scale, ScrollEvent, Size, Support,
     ViewEvent, ViewId,
 };

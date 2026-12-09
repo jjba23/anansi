@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -24,8 +24,8 @@
 
 mod harness;
 
+use anansi_guile_safe::{Error, Value, init};
 use harness::{Cases, check, equal};
-use navigisto_guile_safe::{Error, Value, init};
 
 fn main() {
     let guile = match init() {

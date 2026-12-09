@@ -1,4 +1,4 @@
-// navigisto-conformance -- the suite, run against the scripted double.
+// anansi-conformance -- the suite, run against the scripted double.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -9,7 +9,7 @@
 //! the right subject for a conformance suite: it has no browser, no display, no
 //! network, no clock and no thread (README.org, Section 9), so a green run here is a
 //! claim about the *contract* and nothing else.  Every other engine's test file is the
-//! same three lines -- build a [`Driver`], call [`navigisto_conformance::run`], print
+//! same three lines -- build a [`Driver`], call [`anansi_conformance::run`], print
 //! the report -- which is what makes the Chromium half of M1-06 a driver and not a
 //! second suite.
 //!
@@ -18,9 +18,9 @@
 //! the check it belongs to.  A suite that can only pass is a suite that proves
 //! nothing.
 
-use navigisto_conformance::{Driver, Report, Scenario, run};
-use navigisto_engine_mock::{MockEngine, Page, Script};
-use navigisto_view::{Engine, EngineCapabilities, EngineCapability};
+use anansi_conformance::{Driver, Report, Scenario, run};
+use anansi_engine_mock::{MockEngine, Page, Script};
+use anansi_view::{Engine, EngineCapabilities, EngineCapability};
 
 /// The URL the double is scripted to know.
 const URL: &str = "https://example.org/";
@@ -78,7 +78,7 @@ impl MockDriver {
     /// suite must notice that too, and notice it in the find's own check.
     fn with_wrong_find() -> Self {
         let mut driver = Self::new();
-        driver.scenario.find = Some(navigisto_conformance::Find {
+        driver.scenario.find = Some(anansi_conformance::Find {
             query: FIND.to_owned(),
             matches: MATCHES + 1,
         });
@@ -88,7 +88,7 @@ impl MockDriver {
 
 impl Driver for MockDriver {
     fn name(&self) -> &'static str {
-        navigisto_engine_mock::NAME
+        anansi_engine_mock::NAME
     }
 
     fn engine(&self) -> Box<dyn Engine> {
@@ -98,7 +98,7 @@ impl Driver for MockDriver {
     }
 
     fn capabilities(&self) -> EngineCapabilities {
-        navigisto_engine_mock::capabilities()
+        anansi_engine_mock::capabilities()
     }
 
     fn scenario(&self) -> Scenario {
@@ -114,7 +114,7 @@ impl Driver for MockDriver {
     fn without(&self, capability: EngineCapability) -> Option<Box<dyn Engine>> {
         Some(Box::new(MockEngine::with_capabilities(
             self.engine.script(),
-            navigisto_engine_mock::without(capability),
+            anansi_engine_mock::without(capability),
         )))
     }
 
@@ -144,7 +144,7 @@ fn assert_green(report: &Report) {
         "the scripted double can supply every variation, so a skipped check here is a gap in the suite:\n{}",
         report.summary()
     );
-    assert_eq!(report.engine(), navigisto_engine_mock::NAME);
+    assert_eq!(report.engine(), anansi_engine_mock::NAME);
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn the_suite_depends_on_the_contract_and_not_on_an_engine() {
         );
     }
     assert!(
-        dependencies.contains("navigisto-view"),
+        dependencies.contains("anansi-view"),
         "the suite depends on the engine contract and on nothing else:\n{dependencies}"
     );
     let dev = section(&text, "dev-dependencies");

@@ -1,4 +1,4 @@
-#+title: navigisto — hacking
+#+title: anansi — hacking
 #+subtitle: the gate, the conventions, and your first patch
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:3 num:nil
@@ -14,14 +14,21 @@ beside this file; install and run instructions are in
 * Set up once
 
 #+begin_src shell
-git clone https://github.com/jjba23/navigisto
-cd navigisto
+git clone https://github.com/jjba23/anansi
+cd anansi
 guix time-machine --channels=channels.scm -- shell -m manifest.scm
 maak ci
 #+end_src
 
 =maak ci= on a clean checkout must be green.  If it is not, stop and report it —
 a red gate on a fresh clone is a bug in the gate, not in you.
+
+One requirement is easy to miss on a fresh machine: the gate builds the whole
+workspace, which includes the GTK chrome crate, so GTK 4.18's development files
+have to be installed even if you never open a window — =pkg-config --modversion
+gtk4= has to answer 4.18 or higher (package names are in the manual's
+troubleshooting, "The system library gtk4 … was not found").  =maak demo= needs
+none of it, and no display is needed to *build* the window.
 
 For the real engine, also:
 
@@ -31,7 +38,7 @@ maak cef
 #+end_src
 
 =maak cef-fetch= starts no browser, so it is the cheapest way to find out that the
-cache is fine; the CEF tasks read =NAVIGISTO_CEF=, then =CEF_PATH=, then the
+cache is fine; the CEF tasks read =ANANSI_CEF=, then =CEF_PATH=, then the
 standard cache it fills, so nothing has to be exported.
 
 * The gate, step by step
@@ -60,7 +67,7 @@ of its binary still skips).  Its crash check is the M1-07 end-to-end test: after
 the scenario checks it loads a page, kills the renderer processes that are left
 under the test's own =/proc= subtree, waits for =view.crashed= and reloads the
 same view; on a platform without that kill it prints a named skip.  The same
-job also runs =host/crates/navigisto-host/tests/cef_popup.rs=: a real page clicks
+job also runs =host/crates/anansi-host/tests/cef_popup.rs=: a real page clicks
 a =target=_blank= link, CEF's =on_before_popup= request crosses the host and the
 core, and the core's default =child= policy creates and activates the second tab.
 It is a separate process tree, not a conformance scenario, because the host and
@@ -77,7 +84,7 @@ named display cannot be initialised, so a headless runner still checks it; when
 neither a display nor =xvfb-run= exists it prints a named skip.
 
 The =M-x= palette has a display-backed check with the whole process tree in
-=host/crates/navigisto-host/tests/palette.rs=.  It starts a private =Xvfb= and
+=host/crates/anansi-host/tests/palette.rs=.  It starts a private =Xvfb= and
 the real launcher, host, core and window with the scripted double, then types
 with XTest: =Alt+x= must reach the core as =command execute-extended-command=
 and reach the host as =prompt "Execute command" with 10 rows=, and the pixels of
@@ -98,7 +105,7 @@ one of those lines.
   author is looking.
 - **A docstring a user can read in one line.**  First line capitalised, one
   complete sentence, at most 79 columns — Emacs's checkdoc rules, applied to the
-  live registry and to every export of =navigisto/api=.
+  live registry and to every export of =anansi/api=.
 - **No OS conditionals outside =platform/=, =view/= and engine adapters.**  The
   lint reads *conditionals*, not OS APIs, and fails the gate.  If you need an OS
   fact somewhere else, it belongs behind a trait in one of those crates.
@@ -141,7 +148,7 @@ a fixture to =protocol/fixtures/= in the same commit.
 
 * Add an engine adapter
 
-1. A crate under =host/crates/= implementing =navigisto_view::Engine=; nothing
+1. A crate under =host/crates/= implementing =anansi_view::Engine=; nothing
    above the view layer may know which engine it is.
 2. A capability table that answers =yes=, =negotiated= or =no= *with a reason*
    for every capability.  A capability you have not probed is not a yes.

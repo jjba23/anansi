@@ -1,4 +1,4 @@
-// navigisto-view-native -- the M0-05 harness: both backends through one trait object.
+// anansi-view-native -- the M0-05 harness: both backends through one trait object.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -34,14 +34,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use navigisto_engine_mock::{Input, MockEngine, Page, Received, Script, without};
-use navigisto_view::{
+use anansi_engine_mock::{Input, MockEngine, Page, Received, Script, without};
+use anansi_view::{
     BackendError, Capability, Damage, Engine, EngineCapability, Frame, FrameSerial, ImeEvent,
     KeyEvent, LoadState, Point, PointerButton, PointerEvent, RecordingSurface, Rect, Scale,
     ScrollEvent, Size, ViewBackend, ViewEvent, ViewId, WheelEvent,
 };
-use navigisto_view_native::NativeBackend;
-use navigisto_view_texture::TextureBackend;
+use anansi_view_native::NativeBackend;
+use anansi_view_texture::TextureBackend;
 
 /// The view every test drives.
 fn view() -> ViewId {

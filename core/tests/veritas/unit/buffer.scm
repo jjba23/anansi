@@ -1,4 +1,4 @@
-;; navigisto -- the core's buffer record, spec for `(navigisto buffer)'
+;; anansi -- the core's buffer record, spec for `(anansi buffer)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -20,7 +20,7 @@
 ;; own (Section 4.6), so a buffer is content and nothing else.  The properties at
 ;; the end say so in the only way a record can: the export list has no
 ;; `buffer-view' and no `set-buffer-view!' any more, and the spec of
-;; `(navigisto window)' is where the handle is proved.
+;; `(anansi window)' is where the handle is proved.
 ;;
 ;; M1-08 filled the visit cursor: it is the id of the visit in the session's
 ;; tree the buffer is on, or #f before the first navigation.  The writer is
@@ -30,7 +30,7 @@
 
 (define-module (veritas unit buffer)
   #:use-module (veritas veritas)
-  #:use-module (navigisto buffer)
+  #:use-module (anansi buffer)
   #:export (spec))
 
 ;; ====== Tools ======
@@ -58,7 +58,7 @@
 ;; internals too, which is why the interface is what gets mapped.
 (define (exported-names)
   (sort (module-map (lambda (name variable) name)
-                    (module-public-interface (resolve-module '(navigisto buffer))))
+                    (module-public-interface (resolve-module '(anansi buffer))))
         (lambda (left right)
           (string<? (symbol->string left) (symbol->string right)))))
 
@@ -251,7 +251,7 @@
         #:name "M1-01 removed the accessor: one buffer may have several views")
       (assert-equal #:expect #f
         #:got (memq 'set-buffer-view! (exported-names))
-        #:name "and the writer went with it, to `(navigisto window)'"))
+        #:name "and the writer went with it, to `(anansi window)'"))
     (test "the visit cursor is a visit id, and the writer refuses anything else"
       (let ((buffer (make-buffer #:id "b1" #:url "https://example.org/")))
         (assert-equal #:expect #f

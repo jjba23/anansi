@@ -1,4 +1,4 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -34,21 +34,18 @@ fn main() {
         .probe("guile-3.0")
     {
         Ok(library) => {
-            // Hand the version to the crate so `navigisto_guile_safe::GUILE_VERSION`
+            // Hand the version to the crate so `anansi_guile_safe::GUILE_VERSION`
             // can report which interpreter this build was compiled against: the
             // ABI is pinned to that copy, and a bug report that does not name it
             // cannot be checked.  This is a compile-time constant, not a warning,
             // because a successful build has nothing to complain about.
-            println!(
-                "cargo:rustc-env=NAVIGISTO_GUILE_VERSION={}",
-                library.version
-            );
+            println!("cargo:rustc-env=ANANSI_GUILE_VERSION={}", library.version);
         }
         Err(error) => panic!(
             "\n\
-             navigisto-guile-safe cannot find the Guile 3 development files.\n\
+             anansi-guile-safe cannot find the Guile 3 development files.\n\
              \n\
-             This crate is navigisto's audited boundary to libguile, so it needs the Guile 3\n\
+             This crate is anansi's audited boundary to libguile, so it needs the Guile 3\n\
              headers and its shared library, found through pkg-config as `guile-3.0`.\n\
              \n\
              pkg-config answered: {error}\n\

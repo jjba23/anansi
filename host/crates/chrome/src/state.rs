@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -38,7 +38,7 @@
 //! the title and the engine's load state.  It is the one place that decides the mode
 //! line's spans, so a test can assert them and a later task (M1-01, which adds splits
 //! and a per-window mode line) changes one function instead of every caller.  The load
-//! state is [`navigisto_view::LoadState`], the engine layer's own type: it already has
+//! state is [`anansi_view::LoadState`], the engine layer's own type: it already has
 //! exactly the three states the protocol spells `started`, `finished` and `failed`, so a
 //! mirror here would be a second name for the same three words and a place for them to
 //! drift.
@@ -46,7 +46,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use navigisto_view::LoadState;
+use anansi_view::LoadState;
 use serde::{Deserialize, Serialize};
 
 /// What a [`Span`] is for, which is what a backend styles it by.
@@ -66,7 +66,7 @@ pub enum SpanRole {
     Url,
     /// The page title the engine reported.
     Title,
-    /// The engine's load state, as `navigisto_view::LoadState` spells it: `started`,
+    /// The engine's load state, as `anansi_view::LoadState` spells it: `started`,
     /// `finished` or `failed`.
     Load,
     /// Text in the echo area.
@@ -207,7 +207,7 @@ impl ModeLine {
 /// Whether the echo area is showing nothing, a message, or an error.
 ///
 /// It is a separate value from the text for the reason the capability sets of
-/// `navigisto-view` are separate from their reasons: the text says *what* and the kind
+/// `anansi-view` are separate from their reasons: the text says *what* and the kind
 /// says *how to read it*, and a renderer that had to infer "is this red?" from a prefix
 /// character would be parsing its own state.
 #[derive(

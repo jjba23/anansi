@@ -1,4 +1,4 @@
-// navigisto-chrome -- the native backend, in a process of its own.
+// anansi-chrome -- the native backend, in a process of its own.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -19,14 +19,14 @@
 //! environment is drawing itself -- a window needs a display and an event loop -- and the
 //! milestone's evidence for drawing is the repaint counter in `tests/repaint.rs`.
 //!
-//! Run it with `cargo test -p navigisto-chrome --test native --locked -- --nocapture` (or
+//! Run it with `cargo test -p anansi-chrome --test native --locked -- --nocapture` (or
 //! `cargo run`-style through the harness) to read the sentences it prints.
 
-use navigisto_chrome::{
+use anansi_chrome::{
     ChromeBackend, ChromeCapabilities, ChromeCapability, ChromeError, ChromeState, NativeChrome,
     Prompt, PromptRow, native,
 };
-use navigisto_view::{LoadState, Support};
+use anansi_view::{LoadState, Support};
 
 /// The failure the run reports, in one sentence, or `None` when every claim held.
 fn check() -> Option<String> {
@@ -134,7 +134,7 @@ fn check() -> Option<String> {
 
 // The harness is off, so the binary owns its process and its exit status.
 fn main() {
-    println!("== navigisto-chrome: the native backend, where GTK may have no display ==");
+    println!("== anansi-chrome: the native backend, where GTK may have no display ==");
     match check() {
         None => println!("native backend: ok"),
         Some(failure) => {

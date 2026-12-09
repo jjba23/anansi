@@ -8,12 +8,12 @@
 ## Context
 
 `host/crates/engine-chromium-cef` now drives a real browser and passes
-`maak cef`, but the host does not call it: `NAVIGISTO_ENGINE=chromium` still
+`maak cef`, but the host does not call it: `ANANSI_ENGINE=chromium` still
 answers `capability-missing`. The blocker is not the adapter but the thread.
 
 CEF must be initialised on, pumped on, and called from **one thread**: its message
 loop is not thread-safe, and `browser_host_*` calls made from another thread are
-undefined behaviour. `navigisto-host` is `#[tokio::main]` today, which builds a
+undefined behaviour. `anansi-host` is `#[tokio::main]` today, which builds a
 *multi-threaded* runtime: a request handler may run on any worker thread, and with
 the current-thread scheduler removed there is no thread the adapter can rely on.
 README.org Section 5.2 says engine control runs on per-engine async tasks and that
@@ -56,7 +56,7 @@ Consequences that are part of the decision, not accidents of it:
   `DEADLINE`. This is the same bargain a GTK main loop makes, and it is why the
   frame path is not on it: the backend presents what `take_frame` returned and
   never calls into CEF itself.
-- **`null` and `mock` are unaffected.** With `NAVIGISTO_ENGINE=mock` or unset, the
+- **`null` and `mock` are unaffected.** With `ANANSI_ENGINE=mock` or unset, the
   runtime stays multi-threaded, because the scripted double has no thread
   affinity and the existing tests rely on the scheduler they already use.
 - **The frame path stays free of Scheme.** Nothing here lets a view backend reach

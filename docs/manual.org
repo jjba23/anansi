@@ -1,4 +1,4 @@
-#+title: navigisto — manual
+#+title: anansi — manual
 #+subtitle: install it, run it, configure it, and read what it prints
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:3 num:nil
@@ -12,17 +12,17 @@ code disagree, the manual is wrong — and that is a bug worth reporting.
 
 * What you are running
 
-navigisto is a launcher, a Rust host, a Guile core, and -- when a window is open --
+anansi is a launcher, a Rust host, a Guile core, and -- when a window is open --
 a small process for the window:
 
-- =navigisto= — the launcher.  It resolves directories, probes the engine, starts
+- =anansi= — the launcher.  It resolves directories, probes the engine, starts
   the two children, and stops them together;
-- =navigisto-host= — Rust: the engine views, input routing, the IPC server, the
+- =anansi-host= — Rust: the engine views, input routing, the IPC server, the
   derived index, and the window's state;
-- =navigisto-core= — Guile 3: buffers, windows, modes, commands, hooks, prompt,
+- =anansi-core= — Guile 3: buffers, windows, modes, commands, hooks, prompt,
   history, bookmarks, sessions, and a REPL;
-- =navigisto-window= — GTK 4: the browser window, started by the host when
-  =NAVIGISTO_WINDOW=1=, fed one line of state at a time, and closed with the
+- =anansi-window= — GTK 4: the browser window, started by the host when
+  =ANANSI_WINDOW=1=, fed one line of state at a time, and closed with the
   session (ADR-043).
 
 Today the skeleton walks: a page really loads in Chromium, the core prints a mode
@@ -34,8 +34,8 @@ mode line on screen.
 ** With Guix (recommended: it is the gate's own environment)
 
 #+begin_src shell
-git clone https://github.com/jjba23/navigisto
-cd navigisto
+git clone https://github.com/jjba23/anansi
+cd anansi
 guix time-machine --channels=channels.scm -- shell -m manifest.scm
 #+end_src
 
@@ -54,7 +54,7 @@ first, because the first =guile= on =PATH= is not always the one with
 guile -c '(use-modules (json))' && echo "this guile is fine"
 #+end_src
 
-If it is not, name the one that is: =export NAVIGISTO_GUILE=/path/to/guile=.
+If it is not, name the one that is: =export ANANSI_GUILE=/path/to/guile=.
 
 ** Chromium (only if you want the real engine)
 
@@ -62,16 +62,16 @@ If it is not, name the one that is: =export NAVIGISTO_GUILE=/path/to/guile=.
 maak cef-fetch
 #+end_src
 
-That fills the standard cache, =~/.cache/navigisto/cef=, and starts no browser:
+That fills the standard cache, =~/.cache/anansi/cef=, and starts no browser:
 the =cef= crates' build script fetches the pinned distribution, verifies its
 digest, unpacks it, and copies the runtime files beside the build's binaries.  The
 first fetch needs the network and a few minutes, and about 3.5 GB of disk; every
 later build reads the cache and needs neither.  Every CEF task finds the
-distribution in =NAVIGISTO_CEF=, then =CEF_PATH=, then that standard cache, so the
+distribution in =ANANSI_CEF=, then =CEF_PATH=, then that standard cache, so the
 variable is only needed to keep it elsewhere:
 
 #+begin_src shell
-export NAVIGISTO_CEF=$HOME/cef      # any directory you own
+export ANANSI_CEF=$HOME/cef      # any directory you own
 #+end_src
 
 The policy behind this — checksum pins, no vendoring, no sandbox escape hatch — is
@@ -84,7 +84,7 @@ The policy behind this — checksum pins, no vendoring, no sandbox escape hatch 
 | =maak demo= | the whole pipeline with the scripted engine double | no | no |
 | =maak cef-fetch= | fetches the pinned distribution into the cache root | no: it is how you get one | no |
 | =maak cef= | the adapter's probe, then the pipeline with real Chromium | yes | yes (or =xvfb-run=) |
-| =maak browse= | visits =NAVIGISTO_URL= (default Hacker News) in real Chromium | yes | yes (or =xvfb-run=) |
+| =maak browse= | visits =ANANSI_URL= (default Hacker News) in real Chromium | yes | yes (or =xvfb-run=) |
 | =maak window= | the same visit, with the browser window, until you close it | yes | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
@@ -113,7 +113,7 @@ the same command =C-x C-c= will run.
 
 #+begin_src shell
 maak cef-fetch
-NAVIGISTO_CEF=$HOME/cef maak cef-fetch     # somewhere else
+ANANSI_CEF=$HOME/cef maak cef-fetch     # somewhere else
 #+end_src
 
 The fetch is the =cef= crates' own build script, and this task only names the root
@@ -176,7 +176,7 @@ because CEF initialises an ozone platform even for an off-screen view.
 
 #+begin_src shell
 maak browse
-NAVIGISTO_URL=https://en.wikipedia.org/wiki/Guile_(programming_language) maak browse
+ANANSI_URL=https://en.wikipedia.org/wiki/Guile_(programming_language) maak browse
 #+end_src
 
 The visit ends when the page settles: =maak browse= opens no window, and what you
@@ -186,7 +186,7 @@ watch is the engine, the IPC and the core doing their jobs.
 
 #+begin_src shell
 maak window
-NAVIGISTO_URL=https://example.org maak window
+ANANSI_URL=https://example.org maak window
 #+end_src
 
 The same page, in a window: the frame the core laid out -- the pane it placed and
@@ -197,6 +197,15 @@ you see names the keys rather than showing an empty pane.  Close the window or
 type =C-x C-c= in it, and the session
 ends the way every session ends: the host closes the socket, the core stops
 through its =closed= path, and the launcher stops the other processes.
+
+This is the one task whose *build* needs something the others do not: GTK 4.18 or
+newer, with its development files, because the window and the chrome crate are
+=gtk4-rs= with the =v4_18= feature.  A runtime library is not enough — =pkg-config=
+has to find =gtk4.pc=, and 4.16 is too old.  Nothing about that needs a display:
+the crate compiles off-screen, and a machine can run =maak demo= for ever without
+it.  =maak ci= and =maak build= compile the whole workspace, so they need the
+headers too; the message when they are missing, and the package names per
+distribution, are in the troubleshooting section below.
 
 The page area draws the page.  Chromium paints off-screen in the host, the host
 puts each frame in a page surface -- one =v<id>.bgra= file per view, a header
@@ -295,7 +304,7 @@ explanation.  Opening another address is still =C-x C-f=, which opens the
 =open= prompt: type a URL or a sentence, the one row follows the input, and
 =RET= opens it.  The start page and the error page are
 documents in
-=(navigisto pages)=, encoded as data URLs before they reach the engine, so neither
+=(anansi pages)=, encoded as data URLs before they reach the engine, so neither
 needs a file, a local server or a private scheme.
 
 A renderer that ends abnormally is a crash, not a failed load.  The host reports
@@ -305,7 +314,7 @@ reason and says that =R= restarts the page.  =R= is =restart=: it navigates ever
 view showing the buffer back to the address it already holds, so a split keeps
 both panes on the page and the restart is the same visit rather than a new one;
 the buffer's id, variables and visit cursor are untouched.  When the buffer was
-on the start page, whose =navigisto:start= is a name and not a document, =R=
+on the start page, whose =anansi:start= is a name and not a document, =R=
 loads the start document again.  Every pane showing the buffer gets the crash
 page, because the page belongs to the buffer and not to the pane that happened to
 die.  A late title, URL or load report from the dead document cannot replace the
@@ -332,19 +341,19 @@ it without asking the core anything (invariant 2).  Three schemes ship:
 
 | Scheme | What it is | Selected with |
 |--------+------------+---------------|
-| =emacs= | the default: =C-x= prefixes, =M-x=, =C-s= for the page search | =(navigisto! 'key-scheme 'emacs)=, =NAVIGISTO_KEYS=emacs= or unset |
-| =cua= | the chords a common-user-access application already taught | =(navigisto! 'key-scheme 'cua)= or =NAVIGISTO_KEYS=cua= |
-| =vi= | a modal grammar: single letters, =i= for insert, =:= for commands | =(navigisto! 'key-scheme 'vi)= or =NAVIGISTO_KEYS=vi= |
+| =emacs= | the default: =C-x= prefixes, =M-x=, =C-s= for the page search | =(anansi! 'key-scheme 'emacs)=, =ANANSI_KEYS=emacs= or unset |
+| =cua= | the chords a common-user-access application already taught | =(anansi! 'key-scheme 'cua)= or =ANANSI_KEYS=cua= |
+| =vi= | a modal grammar: single letters, =i= for insert, =:= for commands | =(anansi! 'key-scheme 'vi)= or =ANANSI_KEYS=vi= |
 
 #+begin_src scheme
-;; ~/.config/navigisto/config.scm
-(navigisto! 'key-scheme 'cua)
+;; ~/.config/anansi/config.scm
+(anansi! 'key-scheme 'cua)
 #+end_src
 
 =emacs= is the default because the tables in this manual are written in it, and
 because a scheme is a promise: a person who never sets anything should get the
 keys the documentation describes.  An explicit row in =config.scm= chooses the
-scheme; =NAVIGISTO_KEYS= is the fallback for a run with no file.  A name this build
+scheme; =ANANSI_KEYS= is the fallback for a run with no file.  A name this build
 does not have is reported by =--check-config= (or stops the core at start-up when
 it came from the environment), with one sentence that lists the three.
 
@@ -632,7 +641,7 @@ gets one according to =open-new-tab-policy=: =child=, the default, makes the
 asking tab the parent; =sibling= puts the new tab at the asking tab's level; and
 =window= is refused by name, because v0 has one window and a second window is
 not a tab; the refusal is reported in the core's transcript and the page that
-asked keeps running.  The setting is =(navigisto! 'open-new-tab-policy 'child)=;
+asked keeps running.  The setting is =(anansi! 'open-new-tab-policy 'child)=;
 =child= is the table's default.
 
 =tab-unload= is the other way to leave a tab: it releases every engine surface
@@ -652,7 +661,7 @@ already resumed, and leaves the tab unloaded.
 The same release happens without a command.  The core's event loop wakes once a
 second and unloads hidden, unpinned, live tabs whose last use is older than
 =tab-unload-idle= seconds; the default is 1800 (half an hour), and
-=(navigisto! 'tab-unload-idle 'off)= (or =NAVIGISTO_TAB_UNLOAD_IDLE=off=) keeps
+=(anansi! 'tab-unload-idle 'off)= (or =ANANSI_TAB_UNLOAD_IDLE=off=) keeps
 every tab live.  The first tick after the core starts only records each tab's
 baseline, so starting the browser does not evict anything.  One tick that unloads
 several tabs publishes one strip snapshot.
@@ -685,27 +694,27 @@ key table's default.
 
 ** The file
 
-The default path is =$XDG_CONFIG_HOME/navigisto/config.scm=, or
-=$HOME/.config/navigisto/config.scm= when =XDG_CONFIG_HOME= is unset.  Give
-=--config FILE= (or set =NAVIGISTO_CONFIG=) to read another file; set
-=NAVIGISTO_CONFIG_DIR= to move the directory the default lives in.  The file is
-plain Scheme: it gets =navigisto!= and =navigisto-include= on top of the
+The default path is =$XDG_CONFIG_HOME/anansi/config.scm=, or
+=$HOME/.config/anansi/config.scm= when =XDG_CONFIG_HOME= is unset.  Give
+=--config FILE= (or set =ANANSI_CONFIG=) to read another file; set
+=ANANSI_CONFIG_DIR= to move the directory the default lives in.  The file is
+plain Scheme: it gets =anansi!= and =anansi-include= on top of the
 language, but no browser or session bindings, so it is configuration, not
 browser code.
 
 #+begin_src scheme
-(navigisto! 'key-scheme 'cua)
-(navigisto! 'tab-unload-idle 900)
-(navigisto! 'open-new-tab-policy "sibling")   ; a string names the same choice
+(anansi! 'key-scheme 'cua)
+(anansi! 'tab-unload-idle 900)
+(anansi! 'open-new-tab-policy "sibling")   ; a string names the same choice
 
-(navigisto-include "local/keys.scm")          ; relative to this file
+(anansi-include "local/keys.scm")          ; relative to this file
 #+end_src
 
 Each pair is a setting name and a value.  A name may also be a keyword
 (=#:key-scheme=).  Repeated calls overlay, and the last write wins.  A
 closed-set value may be a symbol or a string, so ='dark= and ="dark"= name the
 same choice.  =#:allow-other-keys= is accepted and ignored, and an unknown name
-is reported rather than fatal: a file written for a newer navigisto still starts
+is reported rather than fatal: a file written for a newer anansi still starts
 an older one.  An include resolves relative to the including file; a missing
 file and a cycle are findings, and the rest of the including file still loads.
 
@@ -729,10 +738,10 @@ vertical strip (M2-09) is their consumer, so changing them today changes what
 ** Checking and printing
 
 #+begin_src shell
-navigisto --check-config              # findings; exit 1 when there are any
-navigisto --check-config mine.scm
-navigisto --print-config              # the effective values
-navigisto --dump-default-config       # a starter file, from the key table
+anansi --check-config              # findings; exit 1 when there are any
+anansi --check-config mine.scm
+anansi --print-config              # the effective values
+anansi --dump-default-config       # a starter file, from the key table
 #+end_src
 
 None of the three connects a socket or opens a window.  A start-up finding is
@@ -753,8 +762,8 @@ changes nothing.  The configuration in force stays, and the report names the lin
 and the form that failed:
 
 #+begin_example
-reload failed, so the configuration stays: /home/you/.config/navigisto/config.scm
-/home/you/.config/navigisto/config.scm: line 4: (car 1): In procedure car: Wrong type (expecting pair): 1
+reload failed, so the configuration stays: /home/you/.config/anansi/config.scm
+/home/you/.config/anansi/config.scm: line 4: (car 1): In procedure car: Wrong type (expecting pair): 1
 #+end_example
 
 A reload that succeeds says so, and a row the file no longer names goes back to
@@ -791,7 +800,7 @@ session.  It writes into the session's registry and publishes the new
 stylesheet:
 
 #+begin_src scheme
-(use-modules (navigisto face))
+(use-modules (anansi face))
 
 (define (my-mode-enable session buffer mode)
   (defface (session-faces session) 'my-marked-link
@@ -836,7 +845,7 @@ named:
 
 #+begin_src shell
 guile scripts/policy-bundle.scm                 # the table's defaults
-guile scripts/policy-bundle.scm ~/.config/navigisto/config.scm
+guile scripts/policy-bundle.scm ~/.config/anansi/config.scm
 #+end_src
 
 The focused buffer's modes are in the bundle as declared events and
@@ -861,26 +870,26 @@ explicit row wins.
 
 | Variable | Meaning | Default |
 |----------+---------+---------|
-| =NAVIGISTO_CONFIG= | configuration file when =--config= is absent | the platform path above |
-| =NAVIGISTO_ENGINE= | the engine the host drives: =chromium= or =mock= | =chromium= |
-| =NAVIGISTO_OPEN_URL= | the page the core opens once it is connected | unset: no page |
-| =NAVIGISTO_CEF= | cache root holding the pinned CEF distribution | unset: =~/.cache/navigisto/cef=, else no Chromium |
-| =NAVIGISTO_CACHE_DIR= | where the browser profile and cache live | a temp directory |
-| =NAVIGISTO_GUILE= | interpreter that runs the core | =guile= |
-| =NAVIGISTO_CORE_DIR= | the core's load path | =core= |
-| =NAVIGISTO_HOST= | the host binary | the one beside the launcher |
-| =NAVIGISTO_RUNTIME_DIR= | directory for the socket, created 0700 | =$XDG_RUNTIME_DIR/navigisto=, else a temp dir |
-| =NAVIGISTO_IPC_SOCKET=, =NAVIGISTO_IPC_TOKEN= | the socket and the handshake token | set by the launcher |
-| =NAVIGISTO_URL= | the page =maak browse= or =maak window= visits | Hacker News |
-| =NAVIGISTO_WINDOW= | =1= opens the browser window; the session waits for it to close | unset: no window |
-| =NAVIGISTO_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
-| =NAVIGISTO_KEYS= | the key scheme when the file is silent | =emacs= |
+| =ANANSI_CONFIG= | configuration file when =--config= is absent | the platform path above |
+| =ANANSI_ENGINE= | the engine the host drives: =chromium= or =mock= | =chromium= |
+| =ANANSI_OPEN_URL= | the page the core opens once it is connected | unset: no page |
+| =ANANSI_CEF= | cache root holding the pinned CEF distribution | unset: =~/.cache/anansi/cef=, else no Chromium |
+| =ANANSI_CACHE_DIR= | where the browser profile and cache live | a temp directory |
+| =ANANSI_GUILE= | interpreter that runs the core | =guile= |
+| =ANANSI_CORE_DIR= | the core's load path | =core= |
+| =ANANSI_HOST= | the host binary | the one beside the launcher |
+| =ANANSI_RUNTIME_DIR= | directory for the socket, created 0700 | =$XDG_RUNTIME_DIR/anansi=, else a temp dir |
+| =ANANSI_IPC_SOCKET=, =ANANSI_IPC_TOKEN= | the socket and the handshake token | set by the launcher |
+| =ANANSI_URL= | the page =maak browse= or =maak window= visits | Hacker News |
+| =ANANSI_WINDOW= | =1= opens the browser window; the session waits for it to close | unset: no window |
+| =ANANSI_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
+| =ANANSI_KEYS= | the key scheme when the file is silent | =emacs= |
 
 * What the messages mean
 
 - =listening on …= — the host bound its socket.  It is mode 0600 in a directory
   the launcher created.
-- =core connected (navigisto-core …)= — the handshake succeeded: protocol version,
+- =core connected (anansi-core …)= — the handshake succeeded: protocol version,
   peer name and version.  The handshake token itself is never printed.
 - =engine chromium attached= — the host drives a real browser.  =engine mock
   attached= means the scripted double, which renders nothing and reports
@@ -899,10 +908,38 @@ explicit row wins.
 
 * Troubleshooting
 
+** "The system library `gtk4` required by crate `gdk4-sys` was not found"
+
+The window, and the =anansi-chrome= crate every workspace build compiles, are
+GTK 4 through =gtk4-rs= with its =v4_18= feature.  That needs GTK 4.18 or newer
+*and* its development files: =pkg-config= has to find =gtk4.pc=, and answer 4.18
+or higher.
+
+#+begin_src shell
+pkg-config --modversion gtk4      # 4.18 or newer, or the build cannot start
+#+end_src
+
+A GTK *runtime* library alone is not enough — =gtk4.pc= is what the build reads —
+and 4.16 is too old whatever is installed beside it.  Package names: =gtk4-devel=
+on Void and Fedora, =libgtk-4-dev= on Debian and Ubuntu, =gtk4= on Arch,
+=gtk4.0-dev= on Alpine.
+
+Nothing here needs a display: the crate compiles off-screen, and every CEF task
+drives its browser windowless.  But almost every task builds it, because
+=maak demo= starts the window's binary beside the host even when no window opens,
+and =maak build=, =maak ci=, =maak browse= and =maak window= compile the whole
+workspace.  So on a machine without the headers the failure is not "the window
+does not open", it is =maak demo= refusing at its first command — the check below
+is the first thing to run on a fresh checkout.
+
+The exceptions are the CEF ones: =maak cef=, =maak cef-stop= and
+=maak conformance-chromium= build the host and the adapter, which are GTK-free, so
+a machine can prove the engine while this is still missing.
+
 ** "no code for module (json)"
 
 The =guile= on =PATH= is not the one with =guile-json=.  Use the Guix shell, or
-=export NAVIGISTO_GUILE=/usr/bin/guile= (or whichever interpreter answers
+=export ANANSI_GUILE=/usr/bin/guile= (or whichever interpreter answers
 =guile -c '(use-modules (json))'=).
 
 ** "the Chromium adapter is not compiled into this build"
@@ -913,15 +950,15 @@ so that the gate never needs a browser.
 
 ** "no CEF distribution is named"
 
-Nothing points at a distribution: =NAVIGISTO_CEF= and =CEF_PATH= are unset and the
-standard cache is not there.  Run =maak cef-fetch=, or set =NAVIGISTO_CEF= to a
+Nothing points at a distribution: =ANANSI_CEF= and =CEF_PATH= are unset and the
+standard cache is not there.  Run =maak cef-fetch=, or set =ANANSI_CEF= to a
 directory you own — the next =cef-runtime= build fetches into it, so the first one
 needs the network.  A machine that fetched and then moved the directory gets this
 message until it names the new one; =maak cef-fetch= says where it put things.
 
 ** The host dies with "Zygote could not fork"
 
-The engine's child processes could not start.  Check =NAVIGISTO_CACHE_DIR= points
+The engine's child processes could not start.  Check =ANANSI_CACHE_DIR= points
 at a real directory with space (a full =tmpfs= is enough to fail this way), and
 that user namespaces are enabled — the sandbox is never disabled to work around
 it.  On a machine where the sandbox cannot run, the adapter reports Chromium

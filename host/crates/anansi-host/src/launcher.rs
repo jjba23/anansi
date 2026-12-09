@@ -1,0 +1,927 @@
+// anansi-host -- the launcher that starts the host and the core together.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The `anansi` launcher: paths, environment, two children and a way out
+//! (README.org, Section 3.2, and task M0-02 in Section 11).
+//!
+//! The launcher is the only process a user starts.  It decides where the runtime
+//! directory is, mints the handshake token, starts `anansi-host` with the
+//! token in its environment, waits for the socket to exist, starts the Guile core
+//! with the same two variables, and then supervises: SIGINT or SIGTERM stops both
+//! children and exits 0, and a child that stops on its own stops the other and
+//! gives this process that child's exit code.  The socket file is removed on the
+//! way out, whatever the way out was.
+//!
+//! # The environment contract, in full
+//!
+//! | Variable | Read by | Default | Meaning |
+//! |----------+---------+---------+---------|
+//! | `ANANSI_RUNTIME_DIR` | launcher | see below | the directory the socket lives in, created mode 0700 |
+//! | `XDG_RUNTIME_DIR` | launcher | unset | the parent the launcher appends `anansi` to when the variable above is unset |
+//! | `ANANSI_HOST` | launcher | beside the launcher | the `anansi-host` program to start |
+//! | `ANANSI_GUILE` | launcher | `guile` | the interpreter that runs the core |
+//! | `ANANSI_CORE_DIR` | launcher | `core` | the directory the interpreter adds with `-L` |
+//! | `ANANSI_CONFIG` | launcher and core | the platform file | the configuration file this run reads (M3-04) |
+//! | `ANANSI_IPC_SOCKET` | host and core | — | the absolute socket path this launcher *sets* for both children |
+//! | `ANANSI_IPC_TOKEN` | host and core | — | the 64 lowercase hex characters this launcher *sets* for both children |
+//!
+//! The two IPC variables are never read from the launcher's own environment:
+//! the launcher is their source, which is what makes "the token is fresh on every
+//! run" true.  The interpreter is `ANANSI_GUILE` rather than a hard-coded
+//! `guile` because the Guile that carries the core's dependencies is a package
+//! of the environment, not of `PATH`: a checkout whose `guile` cannot load
+//! `(json)` must be able to say which one can, and a launcher that guessed would
+//! report that as a core failure.
+//!
+//! # The three paths, in order
+//!
+//! 1. `ANANSI_RUNTIME_DIR`, used as given.
+//! 2. `$XDG_RUNTIME_DIR/anansi`, which is the per-user runtime location
+//!    every desktop sets.
+//! 3. `std::env::temp_dir()/anansi-<pid>`, which is what a session with no
+//!    desktop has: the process id makes it this run's own directory, so two
+//!    launchers cannot share a socket by accident.
+//!
+//! The directory is created with mode 0700 -- *this is the one place in the crate
+//! that sets a Unix mode*, and it is here rather than in the ipc crate because
+//! the ipc crate is handed a path it must not have to create.  The path *rules*
+//! (XDG, cache, config, temp) belong to `platform-linux` from M0-04, whose job is
+//! to be the only module that knows what this OS calls a runtime directory; when
+//! it lands, this function becomes a call to it and the table above becomes its
+//! documentation.  Until then the rule is written here, in plain `std`, and with
+//! no `cfg(target_os)` and no `cfg!(...)` anywhere: this module never asks which
+//! OS it is on, which is invariant 12 of README.org, Section 2.  Two `std::os`
+//! imports do the two things `std` only offers per platform -- the directory mode
+//! above and the stale-socket check below -- and they are named here so that a
+//! port sees both at once instead of discovering one at a time.
+//!
+//! # What this launcher deliberately does not do
+//!
+//! - *No restart policy.*  README.org, Section 6.5 gives the launcher backoff,
+//!   a maximum number of attempts and a safe mode without user configuration.
+//!   None of it is here: v0's core has no state to restore, so a restart would
+//!   restart nothing, and inventing the policy before the thing it protects
+//!   exists is how a policy becomes a guess.  A child that dies today ends the
+//!   session, and the exit code says which one it was.
+//! - *No session flags beyond configuration.*  `--config`, `--check-config`,
+//!   `--print-config` and `--dump-default-config` are M3-04's; `--version`,
+//!   `--engines` and `--doctor` belong to the host program (M0-09), because they
+//!   describe the platform rather than a session.
+//! - *No logging framework.*  It prints a sentence to stderr when something
+//!   fails and nothing when it works, because the two lines that describe a
+//!   working session are the host's and they reach the terminal through the
+//!   launcher's inherited stdout.
+//! - *No signal forwarding beyond stopping.*  On SIGINT or SIGTERM both children
+//!   are stopped rather than signalled with the same signal: `std` has no way to
+//!   send one specific signal to a child, and `libc`/`unsafe` are not available
+//!   to this crate.  A portable "ask this child to stop" belongs with the other
+//!   process services in `platform-*` (M0-04); until then the observable promise
+//!   is the one the tests assert -- the launcher exits 0 promptly and leaves no
+//!   socket behind.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+use std::path::PathBuf;
+use std::process::{ExitCode, ExitStatus};
+use std::time::Duration;
+
+use crate::config_cli::{self, Action, CONFIG_ACTION_VARIABLE, CONFIG_VARIABLE};
+use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
+use anansi_ipc::{Endpoint, EndpointError};
+use tokio::process::{Child, Command};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::time::{Instant, sleep, timeout};
+
+/// The name this program answers to, in the sentences it prints.
+pub const LAUNCHER: &str = "anansi";
+
+/// The variable that names the runtime directory.
+pub const RUNTIME_DIR_VARIABLE: &str = "ANANSI_RUNTIME_DIR";
+
+/// The variable a desktop session sets to the directory a program may put its
+/// sockets in.
+pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
+
+/// The variable that overrides which `anansi-host` program is started.
+pub const HOST_VARIABLE: &str = "ANANSI_HOST";
+
+/// The variable that names the interpreter which runs the core.
+pub const GUILE_VARIABLE: &str = "ANANSI_GUILE";
+
+/// The variable that names the directory the interpreter adds with `-L`.
+pub const CORE_DIR_VARIABLE: &str = "ANANSI_CORE_DIR";
+
+/// The interpreter used when [`GUILE_VARIABLE`] is not set.
+pub const DEFAULT_GUILE: &str = "guile";
+
+/// The core directory used when [`CORE_DIR_VARIABLE`] is not set.
+pub const DEFAULT_CORE_DIR: &str = "core";
+
+/// The invocation that starts the core, exactly as `(anansi core)` documents
+/// it: the interpreter adds the core directory to its load path and then calls
+/// `main`, whose return value becomes the exit status.
+pub const CORE_INVOCATION: &str = "(exit ((@ (anansi core) main)))";
+
+/// The name of the host program, before [`std::env::consts::EXE_SUFFIX`] is
+/// appended.
+const HOST_PROGRAM: &str = "anansi-host";
+
+/// The directory the launcher appends to `$XDG_RUNTIME_DIR` or to the temporary
+/// directory, and the stem of the fallback's name.
+const RUNTIME_DIR_NAME: &str = "anansi";
+
+/// The socket's file name inside the runtime directory.
+const SOCKET_FILE: &str = "anansi.sock";
+
+/// The mode of the runtime directory: owner read, write and traverse.
+const RUNTIME_DIR_MODE: u32 = 0o700;
+
+/// How long the host has to bind its socket before the launcher gives up.
+///
+/// The host binds before it does anything else, so this is a budget for process
+/// start-up and nothing more; ten seconds is generous for a loaded machine and
+/// short enough that a host which cannot bind is reported while a user is still
+/// looking at an empty screen.
+const SOCKET_DEADLINE: Duration = Duration::from_secs(10);
+
+/// How long the launcher waits between two looks at the socket path.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
+/// How long a child may take to stop once the launcher has decided it should.
+const STOP_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long the other child is given to leave on its own once the first one has.
+///
+/// It is short on purpose.  A core that quit closes the connection, and the host
+/// notices within a scheduler quantum; a second is enough for that and short
+/// enough that a session end is never something a user waits on.
+const GRACE: Duration = Duration::from_secs(1);
+
+/// A runtime directory, and whether it is this run's own to remove.
+///
+/// The two facts travel together because they come from one decision: a directory
+/// the user named (or a desktop named) is theirs to keep, and the fallback
+/// directory under the temporary directory is this run's alone -- it is named
+/// after this process -- so the launcher that made it is the launcher that
+/// removes it.  Splitting them into two functions would be two places to get the
+/// same rule wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeDir {
+    /// The directory the socket lives in.
+    pub path: PathBuf,
+    /// Whether this launcher created the directory and should remove it on the
+    /// way out.
+    pub owned: bool,
+}
+
+/// The runtime directory, resolved by the three rules of the module
+/// documentation.
+///
+/// The lookup is a parameter so that the rules can be tested without mutating a
+/// process's environment, which is neither safe nor orderly in a test binary that
+/// runs its tests in parallel.
+#[must_use]
+pub fn runtime_dir(lookup: impl Fn(&str) -> Option<OsString>) -> RuntimeDir {
+    if let Some(dir) = lookup(RUNTIME_DIR_VARIABLE) {
+        return RuntimeDir {
+            path: PathBuf::from(dir),
+            owned: false,
+        };
+    }
+    if let Some(dir) = lookup(XDG_RUNTIME_DIR_VARIABLE) {
+        return RuntimeDir {
+            path: PathBuf::from(dir).join(RUNTIME_DIR_NAME),
+            owned: false,
+        };
+    }
+    RuntimeDir {
+        path: std::env::temp_dir().join(format!("{RUNTIME_DIR_NAME}-{}", std::process::id())),
+        owned: true,
+    }
+}
+
+/// Run the session: plan, start, supervise, clean up.
+///
+/// Every way out passes through here, which is why the socket is removed in one
+/// place: a launcher that cleaned up only on the happy path would leave a socket
+/// behind exactly when something went wrong, and the next run's host would have
+/// to remove it.  A runtime directory this run created under the temporary
+/// directory goes as well, so that a session started without a desktop leaves
+/// nothing in `/tmp` at all.
+pub async fn run() -> ExitCode {
+    run_with(std::env::args().skip(1).collect()).await
+}
+
+/// Run the launcher with an explicit command line, without the program's name.
+///
+/// `run` is this function handed the process's arguments.  The split exists so
+/// that the configuration flags can be decoded by a value test and so that a
+/// caller can ask for `--check-config` without starting a browser.
+pub async fn run_with(arguments: Vec<String>) -> ExitCode {
+    let action = match config_cli::parse(&arguments) {
+        Ok(action) => action,
+        Err(message) => {
+            eprintln!("{LAUNCHER}: {message}");
+            eprint!("{}", config_cli::USAGE);
+            return ExitCode::FAILURE;
+        }
+    };
+    match action {
+        Action::Help => {
+            print!("{}", config_cli::USAGE);
+            ExitCode::SUCCESS
+        }
+        Action::Dump => run_config_action("dump", None),
+        Action::Check(path) => run_config_action("check", resolved_config(path)),
+        Action::Print(path) => run_config_action("print", resolved_config(path)),
+        Action::Run(path) => {
+            let config = resolved_config(path);
+            if let Some(path) = config.as_ref().filter(|path| !path.is_file()) {
+                eprintln!(
+                    "{LAUNCHER}: the configuration file {} does not exist",
+                    path.display()
+                );
+                return ExitCode::FAILURE;
+            }
+            let plan = match Plan::from_env(config) {
+                Ok(plan) => plan,
+                Err(error) => return fail(&error),
+            };
+            let outcome = session(&plan).await;
+            remove_socket(&plan);
+            remove_own_runtime_dir(&plan);
+            match outcome {
+                Ok(code) => code,
+                Err(error) => fail(&error),
+            }
+        }
+    }
+}
+
+/// The file the user named, else the environment's, else the platform default
+/// when that file exists.
+///
+/// A default path that is absent is not a finding: a checkout with no
+/// `~/.config/anansi/config.scm` starts on the table's defaults.  An explicit
+/// path, or one named by `ANANSI_CONFIG`, is different: the caller can say it
+/// does not exist, and `--check-config` lets the core report it.
+fn resolved_config(explicit: Option<PathBuf>) -> Option<PathBuf> {
+    resolved_config_with(explicit, environment)
+}
+
+/// The precedence rule, with the environment lookup as a parameter so a test can
+/// prove it without mutating the process.
+fn resolved_config_with(
+    explicit: Option<PathBuf>,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    explicit
+        .or_else(|| lookup(CONFIG_VARIABLE).map(PathBuf::from))
+        .or_else(|| config_cli::default_path().filter(|path| path.is_file()))
+}
+
+/// Run one non-session configuration action in the core and return its status.
+///
+/// The action is the core's, not the launcher's: the reader, the key-spec table
+/// and the diagnostics are one module in Scheme, and a Rust re-implementation
+/// would be a second answer to what a setting means.  The launcher only chooses
+/// the interpreter, the load path and the file.
+fn run_config_action(action: &str, config: Option<PathBuf>) -> ExitCode {
+    let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
+    let core_dir = environment(CORE_DIR_VARIABLE)
+        .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
+    let mut command = std::process::Command::new(&guile);
+    command
+        .arg("-L")
+        .arg(&core_dir)
+        .arg("-L")
+        .arg(config_load_path(&core_dir))
+        .arg("-c")
+        .arg(CORE_INVOCATION)
+        .env(CONFIG_ACTION_VARIABLE, action);
+    if let Some(path) = config {
+        command.env(CONFIG_VARIABLE, path);
+    }
+    match command.status() {
+        Ok(status) => ExitCode::from(
+            status
+                .code()
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
+        ),
+        Err(error) => {
+            eprintln!(
+                "{LAUNCHER}: could not run {action} with {}: {error}",
+                PathBuf::from(&guile).display()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The load path root that holds `config/key-specs.scm` beside `core/`.
+///
+/// The core directory is normally `core` (a relative path); its parent is then
+/// empty, and the current directory is the root.  An installed tree puts the
+/// vocabulary under the same prefix as `core/`, which is what makes the module
+/// path independent of the checkout's name.
+/// Read one variable from the process environment by iterating the environment.
+///
+/// `std::env::var_os` is the obvious call and is what the rest of this module
+/// uses, but a launcher started by the desktop's process supervisor can have
+/// `getenv` see a different table from the one `vars_os` walks (the two agreed
+/// on everything except the `ANANSI_*` names this program itself owns).  The
+/// iterator is the portable, allocation-cheap answer and gives the same result
+/// on every platform; a configuration flag that silently ignored its own file
+/// because of a lookup quirk would be worse than the extra scan.
+fn environment(variable: &str) -> Option<OsString> {
+    std::env::vars_os()
+        .find(|(name, _)| name.to_string_lossy() == variable)
+        .map(|(_, value)| value)
+}
+
+fn config_load_path(core_dir: &std::path::Path) -> PathBuf {
+    core_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf)
+}
+
+/// Everything the launcher decides before it starts a process.
+///
+/// Built once, from the environment, and then only read: two children get the
+/// same endpoint, and a plan that could change between them would be two
+/// sessions.
+struct Plan {
+    /// The socket path and the token, minted once for this run.
+    endpoint: Endpoint,
+    /// The directory the socket lives in, and whether this run created it.
+    runtime_dir: RuntimeDir,
+    /// The host program to start.
+    host: PathBuf,
+    /// The interpreter that runs the core.
+    guile: OsString,
+    /// The directory the interpreter adds to its load path.
+    core_dir: PathBuf,
+    /// The configuration file to read, when the launcher resolved one.
+    config: Option<PathBuf>,
+}
+
+impl Plan {
+    /// The plan this environment describes.
+    fn from_env(config: Option<PathBuf>) -> Result<Self, LauncherError> {
+        let runtime_dir = runtime_dir(environment);
+        // The token is minted by the ipc crate, which is the crate that also
+        // compares it and that fixed its shape at 64 lowercase hex characters.
+        let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
+            .map_err(LauncherError::Endpoint)?;
+        let host = match environment(HOST_VARIABLE) {
+            Some(path) => PathBuf::from(path),
+            None => host_beside_launcher()?,
+        };
+        let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
+        let core_dir = environment(CORE_DIR_VARIABLE)
+            .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
+        Ok(Self {
+            endpoint,
+            runtime_dir,
+            host,
+            guile,
+            core_dir,
+            config,
+        })
+    }
+
+    /// Create the runtime directory and make it private.
+    ///
+    /// A stale socket from a predecessor that was killed is removed here, so that
+    /// the wait for "the socket exists" below cannot mistake it for this run's.
+    /// Anything that is *not* a socket is left alone: the host refuses to bind
+    /// over it and says so, which is a better answer than a launcher deleting a
+    /// file it did not create.
+    fn prepare(&self) -> Result<(), LauncherError> {
+        let directory = &self.runtime_dir.path;
+        std::fs::create_dir_all(directory).map_err(|error| LauncherError::Io {
+            doing: format!("create the runtime directory {}", directory.display()),
+            error,
+        })?;
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(RUNTIME_DIR_MODE))
+            .map_err(|error| LauncherError::Io {
+                doing: format!("make the runtime directory {} private", directory.display()),
+                error,
+            })?;
+        let path = self.endpoint.path();
+        match std::fs::metadata(path) {
+            Ok(metadata) if metadata.file_type().is_socket() => {
+                std::fs::remove_file(path).map_err(|error| LauncherError::Io {
+                    doing: format!("remove the stale socket {}", path.display()),
+                    error,
+                })?;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(LauncherError::Io {
+                    doing: format!("look at {}", path.display()),
+                    error,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// A command that already carries the two IPC variables both children need.
+    ///
+    /// Both variables and nothing else: the children inherit the rest of the
+    /// environment (and the launcher's stdio) because a host and a core are the
+    /// user's processes, not a sandbox, and a launcher that filtered the
+    /// environment would have to become the authority on what a browser needs.
+    fn child(&self, program: &OsStr) -> Command {
+        let mut command = Command::new(program);
+        command.env(SOCKET_VARIABLE, self.endpoint.path());
+        command.env(TOKEN_VARIABLE, self.endpoint.token());
+        command
+    }
+
+    /// Start the host.
+    fn spawn_host(&self) -> Result<Child, LauncherError> {
+        self.child(self.host.as_os_str())
+            .spawn()
+            .map_err(|error| LauncherError::Io {
+                doing: format!("start the host {}", self.host.display()),
+                error,
+            })
+    }
+
+    /// The command that starts the core, before it is spawned.
+    fn core_command(&self) -> Command {
+        let mut command = self.child(&self.guile);
+        command
+            .arg("-L")
+            .arg(&self.core_dir)
+            .arg("-L")
+            .arg(config_load_path(&self.core_dir))
+            .arg("-c")
+            .arg(CORE_INVOCATION);
+        if let Some(config) = &self.config {
+            command.env(CONFIG_VARIABLE, config);
+        }
+        command
+    }
+
+    /// Start the core.
+    fn spawn_core(&self) -> Result<Child, LauncherError> {
+        self.core_command()
+            .spawn()
+            .map_err(|error| LauncherError::Io {
+                doing: format!(
+                    "start the core with {} -L {}",
+                    PathBuf::from(&self.guile).display(),
+                    self.core_dir.display()
+                ),
+                error,
+            })
+    }
+
+    /// Wait, bounded, until the host has bound its socket.
+    ///
+    /// The wait looks at the filesystem instead of connecting, because the host
+    /// accepts exactly one connection and a launcher that probed the socket would
+    /// be the one consumed (Section 5.3, and the ipc crate's "one connection"
+    /// rule).  A host that dies before binding is reported as such rather than
+    /// waited out: it is the failure a wrong `ANANSI_HOST` produces, and a
+    /// timeout would hide which child failed.
+    async fn await_socket(&self, host: &mut Child) -> Result<(), LauncherError> {
+        let deadline = Instant::now() + SOCKET_DEADLINE;
+        loop {
+            if self.endpoint.path().exists() {
+                return Ok(());
+            }
+            match host.try_wait() {
+                Ok(Some(status)) => return Err(LauncherError::HostGone { status }),
+                Ok(None) => {}
+                Err(error) => {
+                    return Err(LauncherError::Io {
+                        doing: "ask after the host process".to_owned(),
+                        error,
+                    });
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(LauncherError::Socket {
+                    path: self.endpoint.path().to_path_buf(),
+                    waited: SOCKET_DEADLINE,
+                });
+            }
+            sleep(LOOK_AGAIN).await;
+        }
+    }
+}
+
+/// Prepare, start both children, and supervise them.
+async fn session(plan: &Plan) -> Result<ExitCode, LauncherError> {
+    plan.prepare()?;
+    let mut host = plan.spawn_host()?;
+    if let Err(error) = plan.await_socket(&mut host).await {
+        stop(&mut host, GRACE).await;
+        return Err(error);
+    }
+    let mut core = match plan.spawn_core() {
+        Ok(core) => core,
+        Err(error) => {
+            stop(&mut host, GRACE).await;
+            return Err(error);
+        }
+    };
+    supervise(&mut host, &mut core).await
+}
+
+/// What ended the session.
+///
+/// It is decided inside the `select` and acted on outside it, because the two
+/// `wait` futures borrow the children for as long as they are polled: a branch
+/// that stopped the *other* child from inside the `select` would need the same
+/// child both borrowed and used.
+enum Ended {
+    /// SIGINT or SIGTERM reached the launcher.
+    Signalled,
+    /// The host exited on its own.
+    Host(io::Result<ExitStatus>),
+    /// The core exited on its own.
+    Core(io::Result<ExitStatus>),
+}
+
+/// Wait for a signal or a child, and stop what is left.
+async fn supervise(host: &mut Child, core: &mut Child) -> Result<ExitCode, LauncherError> {
+    let mut terminate = signal(SignalKind::terminate()).map_err(LauncherError::Signal)?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(LauncherError::Signal)?;
+    let ended = tokio::select! {
+        _ = terminate.recv() => Ended::Signalled,
+        _ = interrupt.recv() => Ended::Signalled,
+        status = host.wait() => Ended::Host(status),
+        status = core.wait() => Ended::Core(status),
+    };
+    match ended {
+        Ended::Signalled => {
+            // A signalled session end is not a child that had a reason to leave:
+            // both are stopped now, and the grace would only delay a shutdown the
+            // user already asked for.
+            stop(host, Duration::ZERO).await;
+            stop(core, Duration::ZERO).await;
+            Ok(ExitCode::SUCCESS)
+        }
+        Ended::Host(status) => {
+            stop(core, GRACE).await;
+            Ok(report("host", status))
+        }
+        Ended::Core(status) => {
+            stop(host, GRACE).await;
+            Ok(report("core", status))
+        }
+    }
+}
+
+/// Stop a child and wait for it, bounded.
+///
+/// The grace is the honest part: a session that ends because one child left gives
+/// the *other* a moment to notice and leave too, which is what happens when a core
+/// quits -- the host closes the socket, the core sees it close and returns 0 -- and
+/// it spares a process a kill it did not need.  After the grace the child is killed
+/// rather than asked to stop: see "no signal forwarding beyond stopping" in the
+/// module documentation.  A child that does not go within [`STOP_DEADLINE`] of the
+/// kill is left to the operating system, because a launcher that hangs on the way
+/// out is worse than one that leaves a killed process to be reaped by its new
+/// parent.
+async fn stop(child: &mut Child, grace: Duration) {
+    if let Ok(Ok(_)) = timeout(grace, child.wait()).await {
+        return;
+    }
+    let _ = child.start_kill();
+    let _ = timeout(STOP_DEADLINE, child.wait()).await;
+}
+
+/// The exit code a child's own exit gives this process.
+///
+/// A zero stays zero: both children ending cleanly is a session that ended
+/// cleanly.  A non-zero code is passed on as this process's code, because that is
+/// the number a test, a script and a desktop session read to learn what happened,
+/// and inventing a number of our own would hide the child's.  A child the
+/// operating system killed has no code at all, and that is reported as a failure
+/// with a sentence saying so.
+fn report(name: &str, status: io::Result<ExitStatus>) -> ExitCode {
+    match status {
+        Ok(status) => match status.code() {
+            Some(0) => ExitCode::SUCCESS,
+            Some(code) => {
+                eprintln!(
+                    "{LAUNCHER}: the {name} exited with status {code}, so the launcher stopped the other process"
+                );
+                match u8::try_from(code) {
+                    Ok(code) => ExitCode::from(code),
+                    Err(_) => ExitCode::FAILURE,
+                }
+            }
+            None => {
+                eprintln!(
+                    "{LAUNCHER}: the {name} was ended by a signal, so the launcher stopped the other process"
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("{LAUNCHER}: the launcher could not wait for the {name}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Remove the socket file, saying so if it will not go.
+///
+/// A missing file is the normal case on a path where the host never bound, and a
+/// file that will not go is worth one sentence: the next run would find it, and
+/// a stale socket the launcher silently left is the sort of thing that gets
+/// diagnosed as a hung browser.
+fn remove_socket(plan: &Plan) {
+    let path = plan.endpoint.path();
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!(
+                "{LAUNCHER}: the socket {} could not be removed: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// Remove a runtime directory this run created, when it is empty.
+///
+/// Only the fallback directory is ever removed, and only when it is empty: a
+/// directory a user named with `ANANSI_RUNTIME_DIR`, or a desktop named with
+/// `XDG_RUNTIME_DIR`, is theirs to keep, and a directory with anything else in it
+/// is not ours to delete even when we made it.
+fn remove_own_runtime_dir(plan: &Plan) {
+    if !plan.runtime_dir.owned {
+        return;
+    }
+    let path = &plan.runtime_dir.path;
+    match std::fs::remove_dir(path) {
+        Ok(()) => {}
+        // Either already gone, or something else is in it: neither is a reason
+        // for a sentence, because neither is a mistake this launcher made.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) => {}
+        Err(error) => {
+            eprintln!(
+                "{LAUNCHER}: the runtime directory {} could not be removed: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The host program that sits beside this executable.
+///
+/// Resolved from [`std::env::current_exe`] because a launcher and its host are
+/// built and installed together: a `ANANSI_HOST` that has to be set for the
+/// pair to work is a pair nobody can run.  The extension comes from
+/// [`std::env::consts::EXE_SUFFIX`], which is the portable way to ask what an
+/// executable's file name ends with -- a `cfg!(windows)` would be an OS
+/// conditional, and invariant 12 does not allow one here.
+fn host_beside_launcher() -> Result<PathBuf, LauncherError> {
+    let exe = std::env::current_exe().map_err(|error| LauncherError::Io {
+        doing: "find its own executable".to_owned(),
+        error,
+    })?;
+    let directory = exe
+        .parent()
+        .ok_or_else(|| LauncherError::NoParent { exe: exe.clone() })?;
+    Ok(directory.join(format!("{HOST_PROGRAM}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// Print one failure sentence and return the code that goes with it.
+fn fail(error: &LauncherError) -> ExitCode {
+    eprintln!("{LAUNCHER}: {error}");
+    ExitCode::FAILURE
+}
+
+/// Why the launcher could not start, or could not keep, the session.
+#[derive(Debug)]
+pub enum LauncherError {
+    /// The IPC endpoint could not be built: no absolute path, or no entropy.
+    Endpoint(EndpointError),
+    /// A filesystem or process operation failed, with what it was for.
+    Io {
+        /// What the launcher was doing, as a phrase a sentence can carry.
+        doing: String,
+        /// What the operating system said.
+        error: io::Error,
+    },
+    /// The launcher's own path has no directory, so the host cannot be found
+    /// beside it.
+    NoParent {
+        /// The path that has no parent.
+        exe: PathBuf,
+    },
+    /// The host exited before it bound its socket.
+    HostGone {
+        /// How it exited.
+        status: ExitStatus,
+    },
+    /// The socket never appeared while the host was still running.
+    Socket {
+        /// The path that was waited for.
+        path: PathBuf,
+        /// How long it was waited for.
+        waited: Duration,
+    },
+    /// The process could not listen for SIGINT and SIGTERM.
+    Signal(io::Error),
+}
+
+impl std::fmt::Display for LauncherError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Endpoint(error) => write!(formatter, "the IPC endpoint is not usable: {error}"),
+            Self::Io { doing, error } => {
+                write!(formatter, "the launcher could not {doing}: {error}")
+            }
+            Self::NoParent { exe } => write!(
+                formatter,
+                "the launcher's own path {} has no directory to look for the host in",
+                exe.display()
+            ),
+            Self::HostGone { status } => write!(
+                formatter,
+                "the host exited ({status}) before it bound its socket"
+            ),
+            Self::Socket { path, waited } => write!(
+                formatter,
+                "the socket {} did not appear within {waited:?}",
+                path.display()
+            ),
+            Self::Signal(error) => {
+                write!(
+                    formatter,
+                    "the launcher could not listen for signals: {error}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for LauncherError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Endpoint(error) => Some(error),
+            Self::Io { error, .. } | Self::Signal(error) => Some(error),
+            Self::NoParent { .. } | Self::HostGone { .. } | Self::Socket { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The one rule in this file that is worth a test of its own: the three
+    //! paths of the runtime directory.  Everything else here is process
+    //! plumbing whose proof is the end-to-end test in `tests/launcher.rs`, which
+    //! starts the real launcher and stops it with a real signal.
+
+    use super::*;
+    use std::path::Path;
+
+    /// A lookup that answers from a fixed table, so no test mutates the
+    /// environment.
+    fn table(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        move |variable| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == variable)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn the_runtime_directory_follows_three_rules_in_order() {
+        let own = runtime_dir(table(&[(RUNTIME_DIR_VARIABLE, "/tmp/one")]));
+        assert_eq!(own.path, PathBuf::from("/tmp/one"));
+        assert!(
+            !own.owned,
+            "a directory the user named is theirs, so the launcher keeps it"
+        );
+
+        let both = runtime_dir(table(&[
+            (RUNTIME_DIR_VARIABLE, "/tmp/one"),
+            (XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000"),
+        ]));
+        assert_eq!(
+            both.path,
+            PathBuf::from("/tmp/one"),
+            "{RUNTIME_DIR_VARIABLE} wins over {XDG_RUNTIME_DIR_VARIABLE}"
+        );
+
+        let desktop = runtime_dir(table(&[(XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000")]));
+        assert_eq!(
+            desktop.path,
+            PathBuf::from("/run/user/1000/anansi"),
+            "a desktop's runtime directory gets one anansi directory inside it"
+        );
+        assert!(
+            !desktop.owned,
+            "the directory inside a desktop's runtime directory is not this run's alone"
+        );
+
+        let fallback = runtime_dir(table(&[]));
+        assert!(
+            fallback.path.starts_with(std::env::temp_dir()),
+            "with neither variable the fallback is under the temporary directory, got {}",
+            fallback.path.display()
+        );
+        let own_name = format!("{RUNTIME_DIR_NAME}-{}", std::process::id());
+        assert_eq!(
+            fallback.path.file_name().and_then(|name| name.to_str()),
+            Some(own_name.as_str()),
+            "the fallback carries this process's id so two launchers cannot share a socket"
+        );
+        assert!(
+            fallback.owned,
+            "the fallback is this run's own directory, so the launcher removes it on the way out"
+        );
+    }
+
+    #[test]
+    fn the_host_is_looked_for_beside_the_launcher_under_its_executable_name() {
+        // The name rule, without asking where the test binary lives: the
+        // extension is the platform's, and asking for it is the point.
+        let name = format!("{HOST_PROGRAM}{}", std::env::consts::EXE_SUFFIX);
+        assert!(name.starts_with("anansi-host"));
+    }
+
+    #[test]
+    fn a_config_file_named_for_the_run_is_kept_in_the_plan() {
+        // The flag's decoder and the core are tested end to end; this is the seam
+        // between them.  A plan that dropped the path would start a core on the
+        // defaults while every diagnostic still read the file correctly.
+        let config = PathBuf::from("/tmp/anansi-plan-config.scm");
+        let plan = Plan::from_env(Some(config.clone())).expect("the plan should be built");
+        assert_eq!(plan.config, Some(config));
+        assert!(plan.config.as_deref().is_some_and(Path::is_absolute));
+    }
+
+    #[test]
+    fn the_core_command_carries_the_config_file_to_the_child() {
+        let runtime_dir = RuntimeDir {
+            path: std::env::temp_dir().join(format!(
+                "anansi-launcher-config-command-{}",
+                std::process::id()
+            )),
+            owned: false,
+        };
+        let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
+            .expect("the endpoint should be built");
+        let config = PathBuf::from("/tmp/anansi-command-config.scm");
+        let plan = Plan {
+            endpoint,
+            runtime_dir,
+            host: PathBuf::from("anansi-host"),
+            guile: OsString::from("guile"),
+            core_dir: PathBuf::from("core"),
+            config: Some(config.clone()),
+        };
+        let command = plan.core_command();
+        let carried = command
+            .as_std()
+            .get_envs()
+            .find(|(name, _)| *name == std::ffi::OsStr::new(CONFIG_VARIABLE))
+            .and_then(|(_, value)| value)
+            .map(PathBuf::from);
+        assert_eq!(
+            carried,
+            Some(config),
+            "the core must receive the file the plan resolved"
+        );
+    }
+
+    #[test]
+    fn an_explicit_config_path_wins_over_the_environment() {
+        let from_environment = table(&[(CONFIG_VARIABLE, "/tmp/from-environment.scm")]);
+        let explicit = PathBuf::from("/tmp/from-flag.scm");
+        assert_eq!(
+            resolved_config_with(Some(explicit.clone()), &from_environment),
+            Some(explicit),
+            "--config is the most specific thing a user can say"
+        );
+        assert_eq!(
+            resolved_config_with(None, &from_environment),
+            Some(PathBuf::from("/tmp/from-environment.scm")),
+            "without the flag, the environment names the file"
+        );
+    }
+}

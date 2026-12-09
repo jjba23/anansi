@@ -1,7 +1,7 @@
 #+title: protocol fixtures
 #+options: toc:nil num:nil
 
-The conformance corpus of the navigisto IPC contract.  Each file is UTF-8
+The conformance corpus of the anansi IPC contract.  Each file is UTF-8
 newline-delimited JSON, one message per line, exactly as it would appear on the
 wire (README.org, Section 5.3), and every line is validated against
 =protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
@@ -97,7 +97,7 @@ matching rows (a word-start and a mid-word match), and the host answered the
 best ids and the scores the ported scorer gives them without copying a row's
 text back.  The scores are exact: a test pins the scorer's formula so a fixture
 does not quietly become fiction.  The last three pairs are M2-04's find: a
-=view.command= =find= for =navigisto= and its empty answer (a find is accepted,
+=view.command= =find= for =anansi= and its empty answer (a find is accepted,
 not awaited); the two =view.find-changed= reports the engine sends while and
 after it counts; and a =find= whose =query= is empty with all three options
 spelled out, which is how a cancelled search stops the engine's find.  The count
@@ -160,7 +160,7 @@ seam between the two processes -- and because it has two readers that must agree
   and a change to a binding, a prefix, a passthrough or the leader lands as a diff
   in this file rather than as a surprise in the host.
 - the *host* decodes it.  =host/crates/input/tests/snapshot.rs= decodes it into
-  `navigisto_input::Snapshot`, re-spells every sequence in the chord grammar to
+  `anansi_input::Snapshot`, re-spells every sequence in the chord grammar to
   prove the two languages agree on what a key is called, and routes `C-x C-f` to
   the command the core bound it to.
 

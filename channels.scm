@@ -1,4 +1,4 @@
-;; navigisto
+;; anansi
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,7 +17,7 @@
 ;;   guix time-machine --channels=channels.scm -- shell -m manifest.scm
 ;;
 ;; The pin is the one the sibling projects under ~/Hacking carry, so that
-;; navigisto, lenkesamler and araneola are built and tested by the same Guix.
+;; anansi, lenkesamler and araneola are built and tested by the same Guix.
 
 (list (channel
         (name 'guix)

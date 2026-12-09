@@ -1,4 +1,4 @@
-// navigisto-engine-mock -- the scripted double's own tests.
+// anansi-engine-mock -- the scripted double's own tests.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -11,10 +11,10 @@
 //! double has none to assert (README.org, Section 9: engine tests assert semantics, not
 //! pixels).
 
-use navigisto_engine_mock::{
+use anansi_engine_mock::{
     Input, LoadOutcome, MockEngine, Page, Received, Script, capabilities, without,
 };
-use navigisto_view::{
+use anansi_view::{
     Engine, EngineCapability, EngineError, ImeEvent, KeyEvent, LoadState, Point, PointerButton,
     PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent,
 };

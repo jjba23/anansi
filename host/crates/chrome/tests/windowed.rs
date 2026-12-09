@@ -1,4 +1,4 @@
-// navigisto-chrome -- the resize race, end to end, with a window.
+// anansi-chrome -- the resize race, end to end, with a window.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -11,7 +11,7 @@
 //! controllers have the same gap: their helpers are unit-tested, but no test drives the
 //! real GTK event path they are connected to.
 //!
-//! This binary is both proofs.  It opens the real `navigisto-window` program through the
+//! This binary is both proofs.  It opens the real `anansi-window` program through the
 //! host's own [`ChromeWindow`] handle, writes real page files into the surface the host
 //! created, and sends real state lines over the pipe.  It reads the window's pixels off
 //! the display and asserts what a person would see:
@@ -56,7 +56,7 @@
 //! Each says so by name and exits successfully, as README.org Section 9 asks.  A display
 //! that starts but a window that does not is a failure: that is the code, not the
 //! machine.  The parent also keeps the child's stderr and fails on the window's own
-//! `navigisto: ...` error line: a page read that *errors* instead of skipping keeps the
+//! `anansi: ...` error line: a page read that *errors* instead of skipping keeps the
 //! old picture too, so the pixels alone could not tell that regression from the skip
 //! this test is about.  The child says nothing on success; the parent prints the verdict
 //! only after that check, so a passing line never precedes a failure.
@@ -72,17 +72,17 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use libloading::Library;
-use navigisto_chrome::window::WINDOW_TITLE;
-use navigisto_chrome::{
+use anansi_chrome::window::WINDOW_TITLE;
+use anansi_chrome::{
     ChromeState, ChromeWindow, PageEvent, PageFrame, PageInput, Pane, WindowState,
 };
-use navigisto_view::{
+use anansi_view::{
     FrameSerial, LoadState, Modifiers, Point, PointerAction, PointerButton, Rect, Size, ViewId,
 };
+use libloading::Library;
 
 /// The variable that tells a re-run of this binary that it is the window's host.
-const CHILD_MARKER: &str = "NAVIGISTO_WINDOWED_TEST_CHILD";
+const CHILD_MARKER: &str = "ANANSI_WINDOWED_TEST_CHILD";
 
 /// The argument that matches [`CHILD_MARKER`], so a person reading `ps` sees why.
 const CHILD_ARGUMENT: &str = "--windowed-child";
@@ -303,7 +303,7 @@ fn child() -> ExitCode {
 /// The proof itself, in the process that has the display and owns the window handle.
 fn run() -> Result<(), String> {
     let root = TempRoot::create()?;
-    // The host's handle starts the real `navigisto-window` beside this binary, waits
+    // The host's handle starts the real `anansi-window` beside this binary, waits
     // for its `ready`, and gives the pages and the state pipe the host actually uses.
     // Its input callback is the host's side of the pipe: every line the window writes
     // is put on the channel the input proof reads, in the order the window saw them.
@@ -1273,10 +1273,8 @@ impl Display {
 
     /// Whether the server answers a request yet.
     fn answers(&mut self) -> bool {
-        let probe = env::temp_dir().join(format!(
-            "navigisto-windowed-probe-{}.png",
-            std::process::id()
-        ));
+        let probe =
+            env::temp_dir().join(format!("anansi-windowed-probe-{}.png", std::process::id()));
         let deadline = Instant::now() + DISPLAY_PATIENCE;
         while Instant::now() < deadline {
             if self.child.try_wait().is_ok_and(|status| status.is_some()) {
@@ -1314,7 +1312,7 @@ struct TempRoot {
 impl TempRoot {
     /// Make this run's directory, removing a stale one from a crashed run.
     fn create() -> Result<Self, String> {
-        let path = env::temp_dir().join(format!("navigisto-windowed-{}", std::process::id()));
+        let path = env::temp_dir().join(format!("anansi-windowed-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path)
             .map_err(|error| format!("the test's directory could not be created: {error}"))?;
@@ -1351,9 +1349,9 @@ fn screenshot_tools_are_present() -> bool {
 fn stage_window_program() -> Result<PathBuf, String> {
     let beside = env::current_exe()
         .map_err(|error| format!("this binary cannot find itself: {error}"))?
-        .with_file_name("navigisto-window");
+        .with_file_name("anansi-window");
     let _ = fs::remove_file(&beside);
-    let program = env!("CARGO_BIN_EXE_navigisto-window");
+    let program = env!("CARGO_BIN_EXE_anansi-window");
     // A link is instant and shares the build's inode; a copy is the fallback when the
     // build directory and this test's binary are on different filesystems, which a
     // link cannot cross.

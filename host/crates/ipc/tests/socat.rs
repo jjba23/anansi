@@ -1,4 +1,4 @@
-// The M0-02 done-when: a real socat transcript of a real navigisto conversation.
+// The M0-02 done-when: a real socat transcript of a real anansi conversation.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use navigisto_ipc::{Endpoint, Served, Server};
+use anansi_ipc::{Endpoint, Served, Server};
 
 /// How long the handshake may take.
 const HANDSHAKE: Duration = Duration::from_secs(2);
@@ -40,10 +40,9 @@ const EXCHANGE: Duration = Duration::from_secs(30);
 
 /// A socket path in a directory of this test's own.
 fn socket_path() -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("navigisto-ipc-{}-socat", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("anansi-ipc-{}-socat", std::process::id()));
     std::fs::create_dir_all(&directory).expect("the temporary directory must be creatable");
-    directory.join("navigisto.sock")
+    directory.join("anansi.sock")
 }
 
 /// Whether `socat` can be run at all, and if not, why.
@@ -69,8 +68,8 @@ fn socat_reason() -> Result<(), String> {
 fn script(token: &str) -> String {
     let hello = json!({
         "hello": {
-            "protocol": navigisto_ipc::PROTOCOL_VERSION,
-            "name": "navigisto-core",
+            "protocol": anansi_ipc::PROTOCOL_VERSION,
+            "name": "anansi-core",
             "version": "0.2.1",
             "token": token,
         }
@@ -89,15 +88,15 @@ fn script(token: &str) -> String {
 /// and nothing else, so a wrong answer is visible in the transcript.  The peer is
 /// not used here; the transcript's point is the wire, not the identity.
 fn handler(
-    _peer: &navigisto_ipc::Peer,
-    method: navigisto_ipc::Method,
+    _peer: &anansi_ipc::Peer,
+    method: anansi_ipc::Method,
     params: Value,
-) -> Result<Value, navigisto_ipc::ErrorBody> {
+) -> Result<Value, anansi_ipc::ErrorBody> {
     match method {
-        navigisto_ipc::Method::ViewCreate => Ok(json!({"view": "v7"})),
-        navigisto_ipc::Method::Quit => Ok(Value::Null),
-        other => Err(navigisto_ipc::ErrorBody::new(
-            navigisto_ipc::ErrorKind::CapabilityMissing,
+        anansi_ipc::Method::ViewCreate => Ok(json!({"view": "v7"})),
+        anansi_ipc::Method::Quit => Ok(Value::Null),
+        other => Err(anansi_ipc::ErrorBody::new(
+            anansi_ipc::ErrorKind::CapabilityMissing,
             format!("the transcript host does not implement {other}"),
         )
         .with_reason(params.to_string())),
@@ -166,7 +165,7 @@ async fn the_socat_transcript_shows_a_working_conversation() {
     );
     assert_eq!(
         answers[0],
-        json!({"hello-ack": {"protocol": navigisto_ipc::PROTOCOL_VERSION}}),
+        json!({"hello-ack": {"protocol": anansi_ipc::PROTOCOL_VERSION}}),
         "the host must acknowledge the handshake"
     );
     assert_eq!(
@@ -186,7 +185,7 @@ async fn the_socat_transcript_shows_a_working_conversation() {
     );
 
     // Every line of the exchange is a line the contract accepts.
-    let validator = jsonschema::validator_for(&navigisto_ipc::schema())
+    let validator = jsonschema::validator_for(&anansi_ipc::schema())
         .expect("the embedded schema does not compile");
     for answer in &answers {
         validator.validate(answer).unwrap_or_else(|error| {
@@ -267,7 +266,7 @@ fn write_report(transcript: &str, path: &Path) {
     std::fs::create_dir_all(&reports).expect("the reports directory must be creatable");
     let file = reports.join("ipc-socat-transcript.txt");
     let header = format!(
-        "# navigisto M0-02 socat transcript\n#\n# Recorded by `cargo test -p navigisto-ipc --test socat`.\n# The host listened on {path}.\n#\n# The script fed to socat (the launcher's token is redacted; it is generated\n# per run and lives only in the two processes the launcher started):\n# {script}\n#\n",
+        "# anansi M0-02 socat transcript\n#\n# Recorded by `cargo test -p anansi-ipc --test socat`.\n# The host listened on {path}.\n#\n# The script fed to socat (the launcher's token is redacted; it is generated\n# per run and lives only in the two processes the launcher started):\n# {script}\n#\n",
         path = path.display(),
         script = script("<the launcher's token>").replace('\n', "\n# "),
     );

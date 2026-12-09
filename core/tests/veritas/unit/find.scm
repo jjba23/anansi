@@ -1,4 +1,4 @@
-;; navigisto -- the page search as a value, spec for `(navigisto find)'
+;; anansi -- the page search as a value, spec for `(anansi find)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -21,7 +21,7 @@
 
 (define-module (veritas unit find)
   #:use-module (veritas veritas)
-  #:use-module (navigisto find)
+  #:use-module (anansi find)
   #:export (spec))
 
 ;; The sentence of the `find-error' THUNK raised, or #f when it raised none.
@@ -43,10 +43,10 @@
 (define find-suite
   (suite "a page search is a query, two options and the engine's count"
     (test "a search is built from the five things it is, or refused by name"
-      (let ((state (reported "navigisto" 17 3)))
+      (let ((state (reported "anansi" 17 3)))
         (assert-true (find-state? state)
           #:name "make-find-state answers a page search")
-        (assert-equal #:expect "navigisto"
+        (assert-equal #:expect "anansi"
           #:got (find-query state)
           #:name "the query is what was searched for")
         (assert-equal #:expect 17
@@ -69,7 +69,7 @@
           #:name "and no active match")
         (assert-false (find-open? fresh)
           #:name "the empty query is not an open search"))
-      (assert-false (find-state? "navigisto")
+      (assert-false (find-state? "anansi")
         #:name "a string is not a page search")
       (assert-matches #:pattern (make-regexp "a find's query is a string, not 5")
         #:got (refusal-message (lambda () (make-find-state #:query 5)))
@@ -89,8 +89,8 @@
 
     (test "a new query keeps the options and clears the count"
       (let* ((before (reported "nav" 17 3 #:match-case #t #:regex #t))
-             (after (find-with-query before "navigisto")))
-        (assert-equal #:expect "navigisto"
+             (after (find-with-query before "anansi")))
+        (assert-equal #:expect "anansi"
           #:got (find-query after)
           #:name "the query is the new one")
         (assert-true (find-match-case? after)
@@ -174,14 +174,14 @@
         (assert-equal #:expect 0
           #:got (find-matches before)
           #:name "the state the report was applied to is untouched"))
-      (let ((state (reported "navigisto" 17 3)))
+      (let ((state (reported "anansi" 17 3)))
         (assert-false (find-apply-report state "navi" 4 1)
           #:name "a report for text the person typed past is dropped")
         (assert-equal #:expect 17
           #:got (find-matches (or (find-apply-report state "navi" 4 1) state))
           #:name "so the count on screen is still the last one for this query")
         (assert-equal #:expect 0
-          #:got (find-active (find-apply-report state "navigisto" 1 0))
+          #:got (find-active (find-apply-report state "anansi" 1 0))
           #:name "the active ordinal is the report's even when it is 0"))
       (assert-matches #:pattern (make-regexp "matches is a whole number .* not \"17\"")
         #:got (refusal-message

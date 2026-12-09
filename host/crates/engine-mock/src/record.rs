@@ -1,4 +1,4 @@
-// navigisto-engine-mock -- the scripted engine test double.
+// anansi-engine-mock -- the scripted engine test double.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -14,13 +14,11 @@
 //!
 //! The record is a log of *calls into the engine*, never of anything the engine produced:
 //! events the double queued for the host are asserted through
-//! [`Engine::drain_events`](navigisto_view::Engine::drain_events), which is the path the
+//! [`Engine::drain_events`](anansi_view::Engine::drain_events), which is the path the
 //! real engine's events take, and asserting a separate copy would prove nothing about
 //! that path.
 
-use navigisto_view::{
-    ImeEvent, KeyEvent, PointerEvent, Rect, Scale, ScrollEvent, ViewId, WheelEvent,
-};
+use anansi_view::{ImeEvent, KeyEvent, PointerEvent, Rect, Scale, ScrollEvent, ViewId, WheelEvent};
 
 /// One input event the double received.
 ///
@@ -47,7 +45,7 @@ impl Input {
     ///
     /// It is what a failure message says ("the key input reached the engine, the text
     /// one did not"), and it is the same vocabulary as
-    /// [`ViewBackend`](navigisto_view::ViewBackend)'s methods.
+    /// [`ViewBackend`](anansi_view::ViewBackend)'s methods.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {

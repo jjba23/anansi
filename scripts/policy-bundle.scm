@@ -1,4 +1,4 @@
-;; navigisto -- the policy bundle, printed
+;; anansi -- the policy bundle, printed
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -7,7 +7,7 @@
 ;;
 ;; Section 7.3 says the core compiles commands, modes, hooks, keymaps, prompt
 ;; sources, intercept rules, chrome rows and content scripts into one versioned
-;; bundle, that the host executes the data, and that `navigisto --dump-policy`
+;; bundle, that the host executes the data, and that `anansi --dump-policy`
 ;; prints it.  The launcher's flag lands with the host's decoder, the rest of
 ;; M3-06; this program prints the same value today:
 ;;
@@ -25,9 +25,9 @@
 
 (use-modules (ice-9 format)
              (json)
-             (navigisto config)
-             (navigisto policy)
-             (navigisto session))
+             (anansi config)
+             (anansi policy)
+             (anansi session))
 
 ;; A session with no host, compiled with FILE's rows when FILE is given.  The
 ;; request and close procedures are the ones a windowless caller uses: the

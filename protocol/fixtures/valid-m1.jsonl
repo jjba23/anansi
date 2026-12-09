@@ -1,7 +1,7 @@
-{"hello":{"protocol":1,"name":"navigisto-core","version":"0.2.1","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}
+{"hello":{"protocol":1,"name":"anansi-core","version":"0.2.1","token":"9f2a7c4e1b5d8a03f6e2c9b7d4a1e8f0b6c3d9e5f7a1b2c4d6e8f0a1b3c5d7e9"}}
 {"hello-ack":{"protocol":1,"engine":"chromium"}}
 {"event":"keymap.changed","mode":"normal","bindings":{"C-g":"stop","C-x 2":"split-window-below","C-x 3":"split-window-right","C-x C-+":"zoom","C-x C-c":"quit","C-x C-f":"open-url","C-x o":"other-window","F5":"reload","g":"reload"},"prefixes":["C-x"],"passthrough":["C-z"],"leader":"ESC"}
-{"event":"faces.changed","theme":"system","light":".navigisto-url { color: #0b57d0; }\n.navigisto-mode-line { background-color: #f4f6f8; }\n","dark":".navigisto-url { color: #8ab4f8; }\n.navigisto-mode-line { background-color: #1f2429; }\n"}
+{"event":"faces.changed","theme":"system","light":".anansi-url { color: #0b57d0; }\n.anansi-mode-line { background-color: #f4f6f8; }\n","dark":".anansi-url { color: #8ab4f8; }\n.anansi-mode-line { background-color: #1f2429; }\n"}
 {"event":"chrome.rows","rows":["mode-line-url -- The address the mode line shows.","echo-area -- The echo area: what the last command said."]}
 {"id":51,"method":"view.create","params":{"buffer":"b8","engine":"chromium"}}
 {"id":51,"ok":true,"value":{"view":"v8"}}

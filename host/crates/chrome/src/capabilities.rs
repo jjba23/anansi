@@ -1,4 +1,4 @@
-// navigisto-chrome -- the declarative chrome state and the backends that draw it.
+// anansi-chrome -- the declarative chrome state and the backends that draw it.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -13,7 +13,7 @@
 //! is a [`Support`] with, for anything that is not a yes, a sentence saying what is
 //! missing.
 //!
-//! # Why this is not `navigisto_view`'s capability set
+//! # Why this is not `anansi_view`'s capability set
 //!
 //! That set answers about *pixels and engines* -- GPU import, overlays, video, HDR,
 //! damage rectangles, per-view scale, an input protocol -- because a view backend's job
@@ -22,14 +22,14 @@
 //! chrome backend answer a question about video, which is exactly the kind of shared
 //! vocabulary that ends up meaning nothing.
 //!
-//! [`Support`] itself *is* shared, and deliberately: `navigisto-view` already writes the
+//! [`Support`] itself *is* shared, and deliberately: `anansi-view` already writes the
 //! three-state answer with a reason, `ChromeBackend::capabilities` hands the same type
 //! back, and a report that printed both backends' sets in the same words is what lets a
 //! user read one table instead of two.
 
 use std::fmt;
 
-use navigisto_view::Support;
+use anansi_view::Support;
 
 /// One thing a chrome backend may or may not be able to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

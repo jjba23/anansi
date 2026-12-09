@@ -1,10 +1,10 @@
-# navigisto-chrome -- the declarative chrome state and the backends that draw it
+# anansi-chrome -- the declarative chrome state and the backends that draw it
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "navigisto-chrome"
+name = "anansi-chrome"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,12 +15,12 @@ description = "The declarative chrome state, the ChromeBackend contract, the GTK
 publish = false
 
 [lib]
-name = "navigisto_chrome"
+name = "anansi_chrome"
 path = "src/lib.rs"
 
 # Two dependencies, and each one is a decision.
 #
-# `navigisto-view` is here for one type: `LoadState` (README.org, Section 5.3's
+# `anansi-view` is here for one type: `LoadState` (README.org, Section 5.3's
 # `started`/`finished`/`failed`).  The mode line shows the engine's load state, so
 # the chrome must speak the engine's vocabulary rather than keep a mirror of it
 # that a protocol change would leave behind.  The crate is types and traits with
@@ -43,7 +43,7 @@ path = "src/lib.rs"
 # README.org, Section 5.1), no async runtime (nothing here waits for anything), no
 # socket, and no crate that would let this one reach a core or a file.
 [dependencies]
-navigisto-view = { path = "../view" }
+anansi-view = { path = "../view" }
 gtk4 = { version = "0.11", features = ["v4_18"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -59,8 +59,8 @@ libloading = "0.9"
 # the state the host composes.  The host starts the binary beside itself; nothing in
 # this crate starts it.
 [[bin]]
-name = "navigisto-window"
-path = "src/bin/navigisto-window.rs"
+name = "anansi-window"
+path = "src/bin/anansi-window.rs"
 
 # The native backend is proved in a binary with its own `main` rather than under
 # libtest, because GTK may only be initialised on the process's main thread and
@@ -79,7 +79,7 @@ name = "tabs"
 path = "tests/tabs.rs"
 harness = false
 
-# The windowed proof: a private Xvfb, the real `navigisto-window` process, the pixels
+# The windowed proof: a private Xvfb, the real `anansi-window` process, the pixels
 # it drew and the input lines it wrote.  The resize race, two-pane pointer movement,
 # a modifier-click whose release crosses panes, and wheel modifiers are proved where
 # a person would use them, not only in the helpers' own tests.  A binary of its own

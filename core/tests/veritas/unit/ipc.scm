@@ -1,4 +1,4 @@
-;; navigisto -- the core's side of the IPC contract, spec for `(navigisto ipc)'
+;; anansi -- the core's side of the IPC contract, spec for `(anansi ipc)'
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -29,8 +29,8 @@
 
 (define-module (veritas unit ipc)
   #:use-module (veritas veritas)
-  #:use-module (navigisto ipc)
-  #:use-module ((navigisto engines) #:select (engine-names))
+  #:use-module (anansi ipc)
+  #:use-module ((anansi engines) #:select (engine-names))
   #:use-module (json)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
@@ -116,7 +116,7 @@
   (set! %sockets (+ %sockets 1))
   (let* ((now (gettimeofday))
          (nanoseconds (+ (* (car now) 1000000) (cdr now))))
-    (format #f "~a/navigisto-ipc-~a-~a-~a.sock"
+    (format #f "~a/anansi-ipc-~a-~a-~a.sock"
             (temporary-directory)
             (getpid)
             nanoseconds
@@ -365,11 +365,11 @@
                      (refusal (assoc-ref request "id")
                               "unknown-method"
                               "the host has no such method"
-                              "navigisto.view.teleport"))
+                              "anansi.view.teleport"))
       (serve-answers port log))))
 
 ;; Send a line that is not JSON at all, then stay quiet.  A host cannot send this
-;; by accident, but a corrupted stream or a peer that is not a navigisto host
+;; by accident, but a corrupted stream or a peer that is not an anansi host
 ;; can, and the core has to name it rather than crash.
 (define (serve-garbage port log)
   (write-line port "this line is not JSON")
@@ -492,7 +492,7 @@
                        (let ((failure (caught
                                        (lambda ()
                                          (ipc-request connection
-                                                      "navigisto.view.teleport"
+                                                      "anansi.view.teleport"
                                                       '()
                                                       #:timeout %generous)))))
                          (list (cons "failure" failure)
@@ -765,7 +765,7 @@
         (assert-equal #:expect "the host has no such method"
           #:got (ipc-error-message failure)
           #:name "the host's message survives")
-        (assert-equal #:expect "navigisto.view.teleport"
+        (assert-equal #:expect "anansi.view.teleport"
           #:got (ipc-error-reason failure)
           #:name "the host's reason survives")
         (assert-equal #:expect #t
@@ -789,7 +789,7 @@
         (assert-equal #:expect 'malformed
           #:got (ipc-error-kind failure)
           #:name "JSON that is not a message is named as malformed")
-        (assert-equal #:expect "the host sent JSON that is not a navigisto message"
+        (assert-equal #:expect "the host sent JSON that is not an anansi message"
           #:got (ipc-error-message failure)
           #:name "the message says the line was not a message")))
     (test "a response to a request the core never sent is malformed, not accepted"

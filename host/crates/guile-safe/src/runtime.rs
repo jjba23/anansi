@@ -1,11 +1,11 @@
-// navigisto-guile-safe -- the one audited libguile boundary
+// anansi-guile-safe -- the one audited libguile boundary
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The interpreter, its guard, and the conversions across it.
 //!
-//! A [`Runtime`] is the only thing in navigisto that may talk to Guile.  It is
+//! A [`Runtime`] is the only thing in anansi that may talk to Guile.  It is
 //! created once, by [`init`], on the thread that will own the interpreter for
 //! the rest of the process's life, and every method on it checks that it is
 //! still on that thread before it calls anything (README.org, Section 16,
@@ -109,7 +109,7 @@ pub fn init() -> Result<Runtime, Error> {
 
 /// A Scheme value kept alive across calls.
 ///
-/// This is the only type in navigisto that holds a Guile value, and the only way
+/// This is the only type in anansi that holds a Guile value, and the only way
 /// to get one is to be handed it by the boundary: there is no public
 /// constructor, no `Clone`, and no accessor that answers a raw value
 /// (README.org, Section 16, rule 2).  It protects the value in Guile's root set
@@ -537,7 +537,7 @@ impl Runtime {
         Ok(items)
     }
 
-    /// Resolve a module by name, e.g. `"navigisto config"`.
+    /// Resolve a module by name, e.g. `"anansi config"`.
     ///
     /// The module has to have been loaded already: `scm_c_resolve_module` looks
     /// in the interpreter's module table, it does not read a file.

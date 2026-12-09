@@ -123,7 +123,7 @@ state.
   sequence through `Textures` (the old surface stays drawable, then the newer frame is
   imported). The end-to-end path has its own test,
   `host/crates/chrome/tests/windowed.rs`: it starts a private Xvfb, opens the real
-  `navigisto-window` through the host's `ChromeWindow`, paints frame 1 red at 200 by
+  `anansi-window` through the host's `ChromeWindow`, paints frame 1 red at 200 by
   100, publishes frame 2 and then frame 3 (400 by 50, the same byte count) over it,
   hands the window the state that names frame 2 while the page holds frame 3, and reads
   the display: the pane still draws frame 1's red in its new 400 by 50 rectangle, and

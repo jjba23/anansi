@@ -1,4 +1,4 @@
-// navigisto-view -- the contract's own tests.
+// anansi-view -- the contract's own tests.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,7 +17,7 @@
 //! depends on it), and the contract's tests do not need a script, only an engine that
 //! answers the trait.
 
-use navigisto_view::{
+use anansi_view::{
     Attachments, BackendCapabilities, BackendError, Capability, Damage, Engine, EngineCapabilities,
     EngineCapability, EngineError, FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState,
     Point, PointerEvent, Presented, RecordingSurface, Rect, Scale, ScrollEvent, Size, Support,
@@ -564,5 +564,5 @@ fn the_handles_read_as_the_sentences_that_use_them() {
     assert_eq!(ViewId::new(3).to_string(), "view 3");
     assert_eq!(FrameSerial::new(4).to_string(), "frame 4");
     assert_eq!(FrameSerial::new(4).next(), FrameSerial::new(5));
-    assert_eq!(navigisto_view::BufferId::new(2).to_string(), "buffer 2");
+    assert_eq!(anansi_view::BufferId::new(2).to_string(), "buffer 2");
 }
