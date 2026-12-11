@@ -113,17 +113,20 @@ pub const METHODS: &[&str] = &[
     "view.command",
     "view.destroy",
     "prompt.rank",
+    "job.start",
+    "job.cancel",
     "quit",
 ];
 
 /// Every event in the protocol, in the order the schema lists them.
 ///
-/// All but `command` and `prompt.input` are coalescible, as the schema records per event: the sender
+/// All but `command`, `prompt.input` and `job.finished` are coalescible, as the schema records per event: the sender
 /// may drop an undelivered one in favour of a newer one of the same kind, since
-/// only the latest title, URL, load state, find count, rectangle, focus answer or keymap is
-/// meaningful.  `command` and `prompt.input` are reliable because a dropped
-/// keystroke is a command or a character the user gave and the core never saw.
-/// Eight travel host to core and eleven core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// only the latest title, URL, load state, find count, rectangle, focus answer, keymap or job progress is
+/// meaningful.  `command`, `prompt.input` and `job.finished` are reliable because a dropped
+/// keystroke is a command or a character the user gave and the core never saw, and a
+/// dropped job end leaves a job that never goes away.
+/// Ten travel host to core and eleven core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -145,6 +148,8 @@ pub const EVENTS: &[&str] = &[
     "tab.strip",
     "prompt",
     "prompt.close",
+    "job.progress",
+    "job.finished",
 ];
 
 /// Why a request can fail, as the small closed vocabulary the core switches on.

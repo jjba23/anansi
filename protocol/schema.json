@@ -105,10 +105,10 @@
     "methodName": {
       "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with anansi_ipc::METHODS, so the three cannot drift.",
       "type": "string",
-      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "quit"]
+      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "job.start", "job.cancel", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command and prompt input to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, and what its tab strip, prompt and echo area show through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the layout and the keymap are coalescible because only the newest value is meaningful; command and prompt.input are reliable, because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab and a supervised job's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the job progress, the layout and the keymap are coalescible because only the newest value is meaningful; command, prompt.input and job.finished are reliable, because a dropped keystroke is a command or character the user gave, and a dropped job end leaves a job that never goes away. Ten travel host to core and eleven core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -129,7 +129,9 @@
         "view.resume",
         "tab.strip",
         "prompt",
-        "prompt.close"
+        "prompt.close",
+        "job.progress",
+        "job.finished"
       ]
     },
     "hello": {
@@ -232,6 +234,28 @@
         {
           "if": {
             "required": ["method"],
+            "properties": { "method": { "const": "job.start" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/job.start/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "job.cancel" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/job.cancel/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
             "properties": { "method": { "const": "quit" } }
           },
           "then": {
@@ -297,7 +321,9 @@
         { "$ref": "#/$defs/events/view.resume" },
         { "$ref": "#/$defs/events/tab.strip" },
         { "$ref": "#/$defs/events/prompt" },
-        { "$ref": "#/$defs/events/prompt.close" }
+        { "$ref": "#/$defs/events/prompt.close" },
+        { "$ref": "#/$defs/events/job.progress" },
+        { "$ref": "#/$defs/events/job.finished" }
       ]
     },
     "methods": {
@@ -567,6 +593,76 @@
             }
           },
           "description": "The ranked rows, best first."
+        }
+      },
+      "job.start": {
+        "description": "Start a supervised background child: a crawl, a link check, a history import, or any other work that would block the core's loop if it ran there (README.org, Sections 4.3 and 5.2; M3-09). The host spawns the process, watches its standard output for progress lines, enforces the time and URL budgets the request carries, and reports with job.progress and job.finished. The child is unprivileged and has no access to the browser's profile; a job is a program the browser runs, not a second browser. The kind decides what is run -- the host's table maps a kind to a program and its arguments -- and a kind this host has no table entry for is refused with capability-missing naming it, never guessed at. The answer is the job id the host minted; every later progress and the one finished report carry it.",
+        "params": {
+          "type": "object",
+          "required": ["kind", "budget"],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What kind of job this is, as the host's table spells it: crawl, check-bookmarks or import-history today. The core names the work; the host decides how to run it, which is why the wire carries a kind and not a command line."
+            },
+            "arguments": {
+              "type": "object",
+              "description": "The kind's own named arguments, as strings, such as a starting URL for a crawl. Optional, because a kind may need none; the host refuses an argument its kind does not take rather than passing it through.",
+              "additionalProperties": { "type": "string" }
+            },
+            "budget": {
+              "type": "object",
+              "description": "What the job may spend before the host stops it. Both bounds are required: a job with no time bound could hang forever, and one with no URL bound could fetch without end.",
+              "required": ["seconds", "urls"],
+              "properties": {
+                "seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 86400,
+                  "description": "The wall-clock budget in seconds. The host cancels the child when it passes, and the finished report says the budget was what ended it."
+                },
+                "urls": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "description": "The URL budget: how many addresses the job may visit. The child reports the count it has reached in its progress lines, and the host cancels it when the count passes this number."
+                }
+              }
+            }
+          },
+          "description": "The kind, its arguments and the budget."
+        },
+        "result": {
+          "type": "object",
+          "required": ["job"],
+          "properties": {
+            "job": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The job's id, minted by the host. Every job.progress and the job.finished for this job carry it, and job.cancel names it."
+            }
+          },
+          "description": "The id the host gave the job."
+        }
+      },
+      "job.cancel": {
+        "description": "Ask the host to stop a job and wait for its child to end (M3-09). The host signals the process, waits briefly for it to exit, and reports with job.finished -- status cancelled, with the reason the host or the child gave. Cancelling a job that has already finished is not an error: the answer means the job is over, which is what a caller wanted either way. The answer arrives after the child is gone, so a caller that starts a replacement job knows it is not running beside the old one.",
+        "params": {
+          "type": "object",
+          "required": ["job"],
+          "properties": {
+            "job": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The id job.start answered with."
+            }
+          },
+          "description": "Which job to stop."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The answer means the child is gone; the report of how it ended arrives as job.finished."
         }
       },
       "quit": {
@@ -976,6 +1072,74 @@
         "required": ["event"],
         "properties": {
           "event": { "const": "prompt.close" }
+        }
+      },
+      "job.progress": {
+        "description": "A supervised job's progress, as the host last read it (M3-09). Coalescible: only the newest state of one job is worth drawing, so an undelivered progress for the same job may be dropped in favour of a later one, and the finished report is what settles the job. The fraction is the child's own estimate when it gives one and the host's share of the budget when it does not, so a job that reports nothing still moves; the URL count is what the host's URL budget is enforced against, and it comes from the child because only the child knows how many addresses it has visited.",
+        "direction": "host-to-core",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "job", "kind"],
+        "properties": {
+          "event": { "const": "job.progress" },
+          "job": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The id job.start answered with."
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What kind of job this is, repeated so a report read on its own says what it is about."
+          },
+          "fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How far the job says it has got, from 0 to 1. Optional: a child that reports nothing still has the host's share of its time budget."
+          },
+          "urls": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many addresses the job has visited so far, as the child counted them. Optional, and it is what the URL budget is compared with."
+          },
+          "message": {
+            "type": "string",
+            "description": "One line the child said about what it is doing, when it said anything. It is shown as it arrives and never parsed."
+          }
+        }
+      },
+      "job.finished": {
+        "description": "A supervised job is over (M3-09). Reliable, not coalescible: a caller waits for exactly one finished report per job, and a dropped one would leave a job on screen forever. The status says which way it ended -- exited, failed, cancelled, or budget -- so that a caller does not have to infer a cancellation from an exit code, and the reason carries the sentence a person reads: the child's own last line, the signal the host sent, or which budget ran out. The code is the child's exit status when it exited normally, which is the one number a script would want and the one the finished report keeps for it.",
+        "direction": "host-to-core",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "job", "kind", "status"],
+        "properties": {
+          "event": { "const": "job.finished" },
+          "job": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The id job.start answered with."
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What kind of job it was."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["exited", "failed", "cancelled", "budget"],
+            "description": "How the job ended: exited (it returned 0), failed (it returned non-zero or could not be waited for), cancelled (the core or the user asked it to stop) or budget (its time or URL budget ran out). The four are distinct because a person's next action differs: only failed is a fault."
+          },
+          "code": {
+            "type": "integer",
+            "description": "The child's exit status, when it exited normally. Absent when it was killed, which is the case a script must tell apart from a failure."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One sentence about why it ended: the signal that stopped it, the budget that ran out, or the child's own last line of error output. Optional, because a clean exit has nothing to explain."
+          }
         }
       }
     }

@@ -225,7 +225,9 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewFindChanged,
             EventName::Command,
             EventName::PromptInput,
-            EventName::ViewNewTabRequest
+            EventName::ViewNewTabRequest,
+            EventName::JobProgress,
+            EventName::JobFinished
         ]
     );
     assert_eq!(

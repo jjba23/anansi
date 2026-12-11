@@ -1,0 +1,387 @@
+;; anansi -- the modes this tree ships, spec for `(anansi modes)'
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; M3-08's *done when* is five modes, each a file that loads in a headless core
+;; with its own tests.  So this file starts a session with no host, no display and
+;; no engine -- a `view.create' that answers a made-up handle, a `send' that
+;; records nothing -- installs the shipped modes the way the program does, and
+;; asserts what each one is: its rule in the policy bundle, the key its map adds to
+;; the snapshot, or the hook its file added to the registry.
+;;
+;; The last test is the M3 exit criterion's own sentence: "a third-party mode file
+;; adds a keymap, hooks a load event, renders a prompt row and adds an intercept
+;; rule without touching the core".  It defines a mode in this *test*, using only
+;; names `(anansi api)' exports, enables it, and checks all four claims.  If that
+;; test passes, a mode is a file.
+;;
+;; Nothing here reads a network, starts a process or needs a display.
+
+(define-module (veritas unit modes)
+  #:use-module (veritas veritas)
+  #:use-module (anansi api)
+  #:use-module (anansi config)
+  #:use-module (anansi modes)
+  #:use-module (anansi policy)
+  #:use-module ((anansi session)
+                #:select (session-dispatch-hooks!
+                          session-policy
+                          session-messages
+                          session-keymap-snapshot))
+  #:use-module (ice-9 regex)
+  #:use-module (srfi srfi-1)
+  ;; `dynamic-wind*': Veritas runs a suite's tests as fibers, and a plain
+  ;; `dynamic-wind' would remove the configuration file while its fibre is
+  ;; suspended.  See the note on the same helper in the config spec.
+  #:use-module (fibers scheduler)
+  #:export (spec))
+
+;; ====== A headless session with the shipped modes ======
+
+;; How many configuration files this process has asked for: two tests must not
+;; share a path.
+(define %config-files 0)
+
+(define (temporary-directory)
+  "The environment's temporary directory when it names one, else /tmp."
+  (let ((from-environment (getenv "TMPDIR")))
+    (if (and from-environment (> (string-length from-environment) 0))
+      from-environment
+      "/tmp")))
+
+;; Run THUNK with a real configuration file holding TEXT, and remove it after.
+;; The rows are the point: a mode's rules come from the configuration, so a test
+;; that faked the config would prove only that the fake agrees with itself.
+(define (call-with-config text thunk)
+  (set! %config-files (+ %config-files 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (path (format #f "~a/anansi-modes-~a-~a-~a.scm"
+                       (temporary-directory) (getpid) nanoseconds %config-files)))
+    (call-with-output-file path (lambda (port) (display text port)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk path))
+     (lambda () (when (file-exists? path) (delete-file path))))))
+
+;; The host side of these tests: it mints one view per `view.create' and records
+;; the requests, so a property can assert what a mode made the browser ask for.
+;; It answers nothing else, because no mode here asks for anything else.
+(define* (mode-session #:key (config #f) (recorded #f))
+  (let ((views 0))
+    (make-session
+     #:request (lambda (method parameters)
+                 (when recorded
+                   (vector-set! recorded 0
+                                (cons (cons method parameters)
+                                      (vector-ref recorded 0))))
+                 (if (equal? "view.create" method)
+                   (begin
+                     (set! views (+ views 1))
+                     (list (cons "view" (format #f "v~a" views))))
+                   '()))
+     #:close (lambda () #t)
+     #:send (lambda (message) (if recorded
+                                (vector-set! recorded 1
+                                             (cons message (vector-ref recorded 1)))
+                                #t))
+     #:config config
+     #:config-file #f
+     #:install-modes install-shipped-modes!)))
+
+;; A recorder for the requests and the events of one session.
+(define (make-recorder)
+  (vector '() '()))
+
+(define (recorded-requests recorder)
+  (reverse (vector-ref recorder 0)))
+
+;; The navigate arguments of every `view.command' the session sent, oldest first.
+(define (navigations recorder)
+  (filter-map (lambda (request)
+                (and (equal? "view.command" (car request))
+                  (equal? "navigate" (assoc-ref (cdr request) "command"))
+                  (assoc-ref (assoc-ref (cdr request) "arguments") "url")))
+              (recorded-requests recorder)))
+
+;; A config whose rows are TEXT, loaded the way `main' loads one.
+(define (config-with text)
+  (call-with-config text load-config-file))
+
+;; The bundle's intercept rules, as a list.
+(define (intercept-rules session)
+  (vector->list (policy-intercept (session-policy session))))
+
+;; The bundle's content rules, as a list.
+(define (content-rules session)
+  (vector->list (policy-content (session-policy session))))
+
+;; The binding a keymap snapshot gives SEQUENCE, or #f.
+(define (snapshot-binding session sequence)
+  (assoc-ref (assoc-ref (session-keymap-snapshot session) "bindings") sequence))
+
+;; Run THUNK and return the sentence of the `command-error' it raised, or #f.
+(define (refusal-message thunk)
+  (catch 'command-error
+         (lambda () (thunk) #f)
+         (lambda (key procedure message arguments data)
+           (apply format #f message arguments))))
+
+(define modes-suite
+  (suite "the shipped modes are files, and a mode is a file"
+    (test "the five modes install into a headless session, each with its commands"
+      (let* ((session (mode-session))
+             (registry (session-modes session)))
+        (assert-equal #:expect '(blocklist dark force-https user-css zoom)
+          #:got (map mode-name (mode-registry-modes registry))
+          #:name "installing the shipped modes defines the five, in file order")
+        (assert-equal #:expect (shipped-mode-names)
+          #:got (map mode-name (mode-registry-modes registry))
+          #:name "and the catalogue's names are the registry's")
+        (for-each
+         (lambda (name)
+           (let ((command (session-command session
+                                           (string->symbol
+                                            (string-append
+                                             (symbol->string name)
+                                             "-toggle")))))
+             (assert-true (and command (command? command))
+               #:name (format #f "~a defined its toggle command" name))))
+         '(blocklist dark force-https user-css))
+        (assert-equal #:expect "(mode-documentation mode) is never blank"
+          #:got (if (every (lambda (mode)
+                             (> (string-length (mode-documentation mode)) 0))
+                           (mode-registry-modes registry))
+                  "(mode-documentation mode) is never blank"
+                  "a mode without documentation")
+          #:name "every shipped mode can be described")
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "installing a mode does not enable it")))
+
+    (test "a mode named in the modes row is enabled before the first keymap"
+      (let* ((config (config-with "(anansi! 'modes '(\"dark\" \"zoom\"))\n"))
+             (session (mode-session #:config config)))
+        (assert-equal #:expect '(dark zoom)
+          #:got (buffer-modes (session-buffer session))
+          #:name "the row's names are the buffer's modes, in the row's order")
+        (assert-equal #:expect "dark-toggle"
+          #:got (snapshot-binding session "C-c D")
+          #:name "the first snapshot already carries the mode's key")
+        (assert-equal #:expect "zoom-in"
+          #:got (snapshot-binding session "C-c +")
+          #:name "and so does the other mode's")))
+
+    (test "a mode the configuration names but the core lacks is a message, not a refusal"
+      (let* ((config (config-with "(anansi! 'modes '(\"nonesuch\"))\n"))
+             (session (mode-session #:config config)))
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "nothing was enabled")
+        (assert-equal #:expect 1
+          #:got (length (session-messages session))
+          #:name "the start-up said so")
+        (assert-matches #:pattern (make-regexp "enables the mode nonesuch")
+          #:got (car (session-messages session))
+          #:name "and named the row it could not honour")))
+
+    (test "the blocklist compiles the configured patterns into intercept rules"
+      (let* ((config (config-with
+                      (string-append
+                       "(anansi! 'blocklist '(\"ads.example.com\" \"t.example\"))\n"
+                       "(anansi! 'modes '(\"blocklist\"))\n")))
+             (session (mode-session #:config config))
+             (rules (intercept-rules session)))
+        (assert-equal #:expect 2
+          #:got (length rules)
+          #:name "one rule per pattern")
+        (assert-equal #:expect '("block" "block")
+          #:got (map (lambda (rule) (assoc-ref rule "action")) rules)
+          #:name "both are blocks")
+        (assert-equal #:expect '("ads.example.com" "t.example")
+          #:got (map (lambda (rule) (assoc-ref rule "pattern")) rules)
+          #:name "and the patterns are the row's, sorted")
+        (assert-equal #:expect '("blocklist" "blocklist")
+          #:got (map (lambda (rule) (assoc-ref rule "mode")) rules)
+          #:name "each rule names the mode that asked for it")
+        (assert-equal #:expect '()
+          #:got (policy-diff (session-policy session) (session-policy session))
+          #:name "two compiles of one session are the same bundle")))
+
+    (test "the blocklist compiles nothing when its row is empty"
+      (let ((session (mode-session)))
+        (enable-mode session 'blocklist)
+        (assert-equal #:expect '()
+          #:got (intercept-rules session)
+          #:name "a mode with no patterns blocks nothing, not everything")))
+
+    (test "the dark mode compiles one sheet into the content section"
+      (let ((session (mode-session)))
+        (enable-mode session 'dark)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "css"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "a sheet")
+          (assert-matches #:pattern (make-regexp "prefers-color-scheme|color-scheme")
+            #:got (assoc-ref (car rules) "text")
+            #:name "whose text is the dark sheet")
+          (assert-equal #:expect "dark"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the dark mode"))))
+
+    (test "the user CSS mode compiles a file path, and nothing when the row is empty"
+      (let* ((config (config-with "(anansi! 'user-css \"/tmp/my.css\")\n"))
+             (session (mode-session #:config config)))
+        (enable-mode session 'user-css)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule for a configured sheet")
+          (assert-equal #:expect "/tmp/my.css"
+            #:got (assoc-ref (car rules) "url")
+            #:name "the rule names the file, not its text")
+          (assert-equal #:expect "css"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "as a stylesheet")))
+      (let ((session (mode-session)))
+        (enable-mode session 'user-css)
+        (assert-equal #:expect '()
+          #:got (content-rules session)
+          #:name "an unconfigured sheet is no rule at all")))
+
+    (test "force-HTTPS compiles one upgrade rule and reacts to an http page"
+      (let* ((recorder (make-recorder))
+             (session (mode-session #:recorded recorder)))
+        (open-url session "https://example.org/")
+        (enable-mode session 'force-https)
+        (assert-equal #:expect '(("upgrade" "*"))
+          #:got (map (lambda (rule)
+                       (list (assoc-ref rule "action")
+                             (assoc-ref rule "pattern")))
+                     (intercept-rules session))
+          #:name "every http request is upgraded")
+        (let ((before (length (navigations recorder))))
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "http://example.org/page")))
+          (assert-equal #:expect "https://example.org/page"
+            #:got (last (navigations recorder))
+            #:name "a page that landed on http:// is navigated to https://")
+          (assert-equal #:expect (+ before 1)
+            #:got (length (navigations recorder))
+            #:name "once")
+          ;; The same report again is the site's answer, not a new navigation.
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "http://example.org/page")))
+          (assert-equal #:expect (+ before 1)
+            #:got (length (navigations recorder))
+            #:name "and the loop guard stops a site that redirects back")))
+      ;; Disabled: the hook is still on the registry and must stay quiet.
+      (let* ((recorder (make-recorder))
+             (session (mode-session #:recorded recorder)))
+        (open-url session "https://example.org/")
+        (let ((before (length (navigations recorder))))
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "http://example.org/again")))
+          (assert-equal #:expect before
+            #:got (length (navigations recorder))
+            #:name "a mode that is not enabled upgrades nothing"))))
+
+    (test "the zoom mode steps the page and stops at the core's bounds"
+      (let* ((session (mode-session))
+             (registry (session-modes session)))
+        (enable-mode session 'zoom)
+        (open-url session "https://example.org/")
+        (session-dispatch session 'zoom-in '())
+        (assert-true (> (buffer-variable (session-buffer session) 'zoom 1.0) 1.0)
+          #:name "zoom-in enlarges the page")
+        (let loop ((count 0))
+          (when (< count 40)
+            (session-dispatch session 'zoom-in '())
+            (loop (+ count 1))))
+        (assert-equal #:expect 5.0
+          #:got (buffer-variable (session-buffer session) 'zoom 1.0)
+          #:name "a held key stops at the maximum instead of refusing")
+        (let loop ((count 0))
+          (when (< count 60)
+            (session-dispatch session 'zoom-out '())
+            (loop (+ count 1))))
+        (assert-equal #:expect 0.25
+          #:got (buffer-variable (session-buffer session) 'zoom 1.0)
+          #:name "and at the minimum in the other direction")
+        (session-dispatch session 'zoom-reset '())
+        (assert-equal #:expect 1.0
+          #:got (buffer-variable (session-buffer session) 'zoom 1.0)
+          #:name "zoom-reset shows the page at its own size")))
+
+    ;; The M3 exit criterion, as a test: a mode defined here -- not in the core,
+    ;; not in a shipped file -- does all four things a mode is for.
+    (test "a third-party mode adds a keymap, a hook, a prompt row and an intercept rule"
+      (let* ((session (mode-session))
+             (registry (session-modes session))
+             (keys (make-keymap 'probe))
+             (seen '()))
+        (define-key keys "C-c p" 'probe-show)
+        (define-command (session-registry session) 'probe-show '()
+                        "Show the probe's rows in a prompt."
+                        (lambda (session)
+                          (let ((prompt (make-prompt #:title "Probe" #:limit 5)))
+                            (prompt-add-source!
+                             prompt 'probe
+                             (lambda (query deliver)
+                               (list (make-prompt-row #:id "probe:1"
+                                                      #:title "the probe's row"))))
+                            (prompt-refresh! prompt)
+                            (session-show-prompt! session prompt)
+                            (prompt-rows (session-prompt-buffer session))))
+                        #:interactive '())
+        (define-hook (session-hooks session) 'view.load-changed
+                     "The probe watches a load.")
+        (add-hook-handler! (session-hooks session) 'view.load-changed
+                           (lambda (session event)
+                             (set! seen (assoc-ref event "state"))))
+        (define-mode registry 'probe
+                     "A mode defined in a test, with keys, a hook, rows and a rule."
+                     #:keymap keys
+                     #:priority 40
+                     #:events '(view.load-changed)
+                     #:capabilities '(network)
+                     #:intercept (list (list (cons "action" "block")
+                                             (cons "pattern" "probe.example"))))
+        (enable-mode session 'probe)
+        (assert-equal #:expect "probe-show"
+          #:got (snapshot-binding session "C-c p")
+          #:name "its key is in the compiled snapshot the host routes")
+        (session-dispatch-hooks!
+         session
+         '(("event" . "view.load-changed") ("view" . "v1")
+           ("state" . "started")))
+        (assert-equal #:expect "started"
+          #:got seen
+          #:name "its hook saw the load event")
+        (let ((rows (session-dispatch session 'probe-show '())))
+          (assert-equal #:expect '("the probe's row")
+            #:got (map prompt-row-title rows)
+            #:name "its command opened a prompt with its own row"))
+        (assert-equal #:expect '(("block" "probe.example" "probe"))
+          #:got (map (lambda (rule)
+                       (list (assoc-ref rule "action")
+                             (assoc-ref rule "pattern")
+                             (assoc-ref rule "mode")))
+                     (intercept-rules session))
+          #:name "and its intercept rule is in the bundle the host executes")
+        (assert-equal #:expect '("network")
+          #:got (vector->list (policy-capabilities (session-policy session)))
+          #:name "with its capability declared where a policy can account for it")))))
+
+(define (spec)
+  (veritas-run modes-suite))

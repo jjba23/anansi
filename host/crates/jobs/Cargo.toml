@@ -1,0 +1,22 @@
+# anansi-jobs -- supervised background children (M3-09).
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-jobs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Supervised background children for anansi: spawn, progress, budget and cancel"
+publish = false
+
+[lib]
+name = "anansi_jobs"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json.workspace = true

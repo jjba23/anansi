@@ -102,6 +102,10 @@ anansi-platform-linux = { path = "../platform-linux" }
 # in their own crate so the host's request handler and the benchmark use the
 # same code the protocol method does.
 anansi-prompt-rank = { path = "../prompt-rank" }
+# M3-09's supervised children: spawn, coalesced progress, the time and URL
+# budgets, and cancellation by signal.  The crate knows what a job is; the host
+# knows which program a kind runs.
+anansi-jobs = { path = "../jobs" }
 anansi-view = { path = "../view" }
 anansi-view-native = { path = "../view-native" }
 anansi-view-texture = { path = "../view-texture" }

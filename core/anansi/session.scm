@@ -143,6 +143,7 @@
                           config-fatal?
                           config-value
                           config-diagnostics-text))
+  #:use-module (anansi job)
   #:use-module (anansi face)
   #:use-module (anansi policy)
   #:use-module (anansi command)
@@ -150,6 +151,7 @@
                 #:select (absolute-url? url-or-search))
   #:use-module ((anansi pages)
                 #:select (start-page-address
+                          rows-page-url
                           start-page-url
                           error-page-url
                           crash-page-url))
@@ -185,6 +187,9 @@
             session-prompt-buffer
             session-find-prompt
             session-show-prompt!
+            show-input-prompt!
+            session-input-prompt
+            show-internal-page
             session-submit-prompt!
             session-prompt-input!
             session-close-prompt!
@@ -214,6 +219,12 @@
             describe-policy
             session-buffer-for-view
             session-view-tab-unloaded?
+            session-jobs
+            session-start-job!
+            note-job-progress!
+            note-job-finished!
+            jobs
+            job-cancel
             apply-buffer-zoom!
             note-view-load!
             note-title!
@@ -356,7 +367,8 @@
 (define-record-type <session>
   (%make-session request close prompt send registry workspace history bookmarks
                  echo next-id stopping policy strip idle-seconds clock stamps
-                 recent prompt-buffer prompt-sent find-prompt
+                 recent prompt-buffer prompt-sent find-prompt input-prompt
+                 input-action
                  ;; Modes (M3-01): the registry a buffer's names are looked up
                  ;; in, the scheme the composed keymap starts from, and the
                  ;; snapshot the host was last sent.  The last one is what makes
@@ -373,6 +385,11 @@
                  ;; reason the mode registry is: a value a test builds, and no
                  ;; global list outlives the session that owns it.
                  hooks
+                 ;; The jobs this session is watching (M3-09): what the host
+                 ;; reported, newest first.  It is the session's for the reason the
+                 ;; hook registry is -- a value a test builds, and nothing global
+                 ;; outlives the session that asked for the work.
+                 jobs
                  ;; The configuration this session runs (M3-05): the value the
                  ;; reader answered, the file it came from (`#f` for a session on
                  ;; the table's defaults), and the *Messages* log a reload writes
@@ -460,6 +477,12 @@
   ;; record's last field because it is the newest, and a session that never
   ;; searched answers `#f` -- there is no such prompt to edit.
   (find-prompt %session-find-prompt %set-session-find-prompt!)
+  ;; The single-line input prompt a command opened and the action its Return runs
+  ;; (M3-07).  Like the find prompt it is the session's, because the host's
+  ;; keystrokes arrive as one stream and something has to decide which reader a
+  ;; character belongs to.
+  (input-prompt %session-input-prompt %set-session-input-prompt!)
+  (input-action %session-input-action %set-session-input-action!)
   (modes %session-modes)
   ;; The scheme the composed keymap starts from.  A reload that names another
   ;; scheme replaces it (M3-05), which is why this one has a setter.
@@ -471,6 +494,10 @@
   (keymap-sent %session-keymap-sent %set-session-keymap-sent!)
   (mode-work %session-mode-work %set-session-mode-work!)
   (hooks %session-hooks)
+  ;; The jobs this session is watching (M3-09): what the host reported, newest
+  ;; first.  The session owns it for the reason it owns the hook registry: a value a
+  ;; test builds, and nothing global outlives the session that asked for the work.
+  (jobs %session-jobs)
   ;; The configuration and its *Messages* log (M3-05).
   (config %session-config %set-session-config!)
   (config-file %session-config-file %set-session-config-file!)
@@ -519,6 +546,7 @@ apart: both ask this one place."
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
                        (engine %engine)
                        (config #f) (config-file #f)
+                       (install-modes #f)
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
                         (key-spec-default (key-spec-ref 'open-new-tab-policy)))
@@ -566,6 +594,19 @@ file it was read from (M3-05).  `main' reads the file before it connects and han
 both over, so `reload-config' knows what to read again without resolving a path of
 its own; a caller that names neither gets a session on the key table's defaults
 that has nothing to reload and says so by name.
+
+@var{install-modes} is the procedure that puts the modes a program ships into the
+session's registry (M3-08).  It is called once, with the session, before the
+configuration's `modes' row is enabled, so a mode file can define its mode, its
+commands and its hooks where the session will find them.  The default -- no
+installer -- leaves the registry empty, which is what a test wants: a registry
+holds exactly what its caller put in it.
+
+The `modes' row of @var{config} names modes to enable on the focused buffer at
+start-up.  A name the registry does not have is appended to *Messages* as a
+finding and the start-up continues; a name it has is enabled through
+`enable-mode', so its callback runs and its keys are in the first keymap the host
+is sent.
 
 @var{theme} is the theme the chrome draws with: @code{light}, @code{dark} or
 @code{system}.  It is the config row's value, and @code{system} is published as
@@ -630,19 +671,35 @@ is reachable through `session-workspace' and the policy through
                                  (make-history) '() '() 2 '() open-new-tab-policy '()
                                  idle-seconds #f '() '() #f #f
                                  ;; No find prompt: a session starts having
-                                 ;; searched for nothing.
-                                 #f
+                                 ;; searched for nothing.  And no input prompt
+                                 ;; (M3-07): nothing is being typed.
+                                 #f #f #f
                                  ;; Modes (M3-01): an empty registry, the
                                  ;; scheme the keys compose with, and no
                                  ;; snapshot sent yet.  The snapshot is taken
                                  ;; once the session exists, so the cache holds
                                  ;; exactly what `main' is about to send.
                                  (make-mode-registry) key-scheme 'normal #f '()
-                                 (make-hook-registry)
+                                 (make-hook-registry) (make-job-registry)
                                  config config-file '() 'unseen #f
                                  faces theme #f '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
+    ;; A program installs the modes it ships here (M3-08): the installer is
+    ;; called with the session, so a mode file can define its mode, its commands
+    ;; and its hooks in the registry the session owns.  The registry is empty when
+    ;; no installer is given, which is what keeps a test's registry exactly what
+    ;; the test put in it -- and why the shipped modes are a program's choice and
+    ;; not a session default.
+    (when install-modes
+      (check-procedure 'make-session 'install-modes install-modes)
+      (install-modes session))
+    ;; The modes the configuration names are enabled on the focused buffer now,
+    ;; before the keymap the host is first sent, so a session starts routing the
+    ;; keys the file asked for instead of publishing a second snapshot a moment
+    ;; later.  A name the core does not have is left in *Messages* and does not
+    ;; stop the start-up: a mode file that is missing is a finding, not a crash.
+    (enable-configured-modes! session)
     ;; The host is handed the compiled keymap once, right after the handshake;
     ;; the session records that value so a later focus or mode change only sends
     ;; when the map really differs.  A session with no `#:send' still records the
@@ -654,6 +711,41 @@ is reachable through `session-workspace' and the policy through
     ;; sheet the handshake already carried.
     (%set-session-faces-sent! session (session-faces-message session))
     session))
+
+;; ====== What the configuration asks to be enabled (M3-08) ======
+
+;; Enable every mode the configuration's `modes' row names on the focused buffer.
+;;
+;; It runs during `make-session', before the first keymap is published, so a
+;; session starts with the grammar its file asked for.  A name the registry does
+;; not have is a message and not a refusal: the row is data a user typed, and a
+;; browser that refused to start because one mode file was not installed would be
+;; worse than one that says which name it did not find.  A mode that is already on
+;; the buffer is left alone for the same reason `enable-mode' refuses it: the row
+;; is a request, and the answer to a request already met is nothing.
+(define (enable-configured-modes! session)
+  (let ((buffer (session-buffer session))
+        (config (%session-config session)))
+    ;; One row entry: a name, looked up, enabled, or reported.
+    (define (enable-one name)
+      (let* ((symbol (and (or (symbol? name) (string? name))
+                       (if (symbol? name) name (string->symbol name))))
+             (mode (and symbol
+                     (mode-registry-ref (%session-modes session) symbol))))
+        (cond
+          [(not mode)
+           (append-messages!
+            session
+            (list (format #f
+                          "the configuration enables the mode ~a, and this core has ~s"
+                          name
+                          (map mode-name
+                               (mode-registry-modes (%session-modes session))))))]
+          [(memq (mode-name mode) (buffer-modes buffer)) #t]
+          [else (enable-mode session (mode-name mode) #:buffer buffer)])))
+    (when config
+      (for-each enable-one (or (config-value config 'modes) '()))))
+  session)
 
 ;; ====== Prompt commands (M2-03) ======
 
@@ -722,6 +814,10 @@ prompt is edited exactly as it was before M2-04."
       (cond
         [(eq? prompt (%session-find-prompt session))
          (find-prompt-input! session prompt kind value)]
+        ;; A single-line prompt (M3-07) has no rows either: what is typed is the
+        ;; line a command asked for, and Return is what runs the command.
+        [(eq? prompt (%session-input-prompt session))
+         (input-prompt-input! session prompt kind value)]
         [(equal? kind "text")
          (prompt-set-input! prompt (string-append (prompt-input prompt) value))
          (publish-prompt! session)]
@@ -1084,6 +1180,16 @@ instead of asking for input the native core cannot collect yet."
     (define-command registry 'describe-policy '()
                     "Describe the policy bundle: keys, events, prompt, chrome and the rest."
                     describe-policy
+                    #:interactive '())
+    ;; The jobs (M3-09): what the browser is running in the background, and how to
+    ;; stop one.  Both take no argument, so `M-x' reaches every one of them.
+    (define-command registry 'jobs '()
+                    "Show the *Jobs* buffer: every job watched and how it ended."
+                    jobs
+                    #:interactive '())
+    (define-command registry 'job-cancel '()
+                    "Choose a running job and cancel it."
+                    job-cancel
                     #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
@@ -1660,32 +1766,246 @@ redefining one.  The rows are left in the echo area and returned."
         (cons "input" (prompt-input prompt))
         (cons "selected" (prompt-selected-index prompt))))
 
+;; One rule's text, for an order that does not depend on how a mode happened to
+;; be written: `action=block pattern=ads.example.com mode=blocklist'.  Two rules
+;; that sort the same are the same rule, which is what makes the bundle's
+;; sections comparable byte for byte.
+(define (rule-text rule)
+  (string-join (map (lambda (entry) (string-append (car entry) "=" (cdr entry)))
+                    rule)
+               " "))
+
+;; The rules one SLOT of the focused buffer's enabled modes compiles, as a
+;; sorted, duplicate-free list of alists with string keys (M3-08).
+;;
+;; Each rule carries the name of the mode that produced it under `mode', so
+;; `--dump-policy' answers "who asked for this request to be blocked?" without a
+;; second lookup, and a duplicate rule -- two modes blocking one host -- reaches
+;; the host once.  A rule's own keys are validated by `(anansi mode)' where the
+;; mode is defined, so what arrives here is already the shape the host decodes.
+(define (session-mode-rules session slot)
+  (let* ((buffer (session-buffer session))
+         (modes (session-enabled-modes session))
+         (rules
+          (append-map
+           (lambda (mode)
+             (let ((rules (if (eq? slot 'intercept)
+                            (mode-intercept-rules mode session buffer)
+                            (mode-content-rules mode session buffer))))
+               (map (lambda (rule)
+                      (cons (cons "mode" (symbol->string (mode-name mode))) rule))
+                    rules)))
+           modes)))
+    (sort (delete-duplicates rules)
+          (lambda (left right) (string<? (rule-text left) (rule-text right))))))
+
 (define (session-policy session)
   "Return @var{session}'s policy bundle: the data the host could execute.
 
 It is Section 7.3's seven sections, compiled from the session the spec names:
 keys are the same snapshot `keymap.changed' carries, events are the protocol's
 host-to-core set plus the focused buffer's mode declarations, the prompt is the
-open prompt's descriptor (or @code{#f}), chrome is the theme and both
+open prompt's descriptor (or @code{#f}), intercept and content are the rules the
+focused buffer's enabled modes compile (M3-08), chrome is the theme and both
 stylesheets, and capabilities are the focused buffer's mode declarations.
-Intercept rules and content scripts are empty, because the core compiles neither
-yet -- M3-08's blocklist and user CSS are their first producers.
 
 The bundle is a value, so a reader pays one compile and no state changes; a
 reload names the sections its config rows changed without compiling it again.
-It is not yet on the wire: the host's decoder is the rest of M3-06, and until it
-lands a person reads the bundle through `scripts/policy-bundle.scm' and
-`describe-policy'."
+`--dump-policy' prints it, `scripts/policy-bundle.scm' prints it from a checkout
+with no session, and `describe-policy' shows its counts in the echo area."
   (let ((modes (session-enabled-modes session))
         (prompt (session-prompt-buffer session)))
     (make-policy
      #:keys (session-compiled-keymap session)
      #:events (policy-forwarded-events modes)
      #:prompt (and prompt (session-prompt-descriptor prompt))
+     #:intercept (list->vector (session-mode-rules session 'intercept))
      #:chrome (list (cons "theme" (symbol->string (session-theme session)))
                     (cons "light" (faces-css (%session-faces session) 'light))
                     (cons "dark" (faces-css (%session-faces session) 'dark)))
+     #:content (list->vector (session-mode-rules session 'content))
      #:capabilities (policy-declared-capabilities modes))))
+
+;; ====== Jobs (M3-09) ======
+
+;; The protocol's job methods and events, spelled once each: a typo in a method name
+;; is answered with `unknown-method` by a correct host, which is a slow way to find
+;; out that a string was misspelled.
+(define %job-start
+  "job.start")
+
+(define %job-cancel
+  "job.cancel")
+
+;; A job's default budget when a caller names none: half an hour and a thousand
+;; addresses.  They are the crawl defaults the manual documents, and they are here
+;; rather than in `(anansi job)' because the budget is a request's field and this
+;; module is what composes one.
+(define %job-default-seconds
+  1800)
+
+(define %job-default-urls
+  1000)
+
+(define (session-jobs session)
+  "Return @var{session}'s job registry: what the host reported, newest first.
+
+It is the value `(anansi job)' describes and the *Jobs* buffer draws.  The registry
+holds a job until it is ended, and the ended ones stay: a person who looks after a
+crawl is gone wants to see how it ended."
+  (%session-jobs session))
+
+(define* (session-start-job! session kind #:key (arguments '())
+                             (seconds %job-default-seconds)
+                             (urls %job-default-urls))
+  "Ask the host to start a job of @var{kind}, and return the job it minted.
+
+@var{arguments} is an alist of string names to string values, which the host's kind
+table decides about: `crawl` takes a URL, `import-history` a file, and a kind with
+no argument is given none.  @var{seconds} and @var{urls} are the budget the host
+enforces; a job that passed either is stopped by the host and reported as `budget`.
+
+The request answers the job's id, which is put in the registry before this returns,
+so the `job.progress` that may arrive immediately afterwards finds a job to describe.
+A host that refuses the request is reported as its own failure and no job is
+recorded: an id nobody minted would be a row nothing could ever end."
+  (require-send session 'command-error 'session-start-job! %job-start)
+  (unless (and (string? kind) (not (string-null? kind)))
+    (refuse-command 'session-start-job!
+                    "a job's kind is a non-empty string, not ~s"
+                    kind))
+  (let* ((value (ask session
+                     %job-start
+                     (list (cons "kind" kind)
+                           (cons "arguments" (arguments-object arguments))
+                           (cons "budget"
+                                 (list (cons "seconds" seconds)
+                                       (cons "urls" urls))))))
+         (id (and (list? value) (assoc-ref value "job"))))
+    (unless (and (string? id) (not (string-null? id)))
+      (refuse-command 'session-start-job!
+                      "the host answered ~s, and a job's id is a string"
+                      value))
+    (let ((job (make-job #:id id #:kind kind)))
+      (job-registry-record! (%session-jobs session) job)
+      (note-job-messages! session)
+      job)))
+
+;; An alist of Scheme values as the JSON object the request carries: keys and values
+;; as strings, because the protocol's `arguments` is a map of strings.  A number is
+;; written out rather than refused -- a depth of 3 is an argument a person means --
+;; and anything else is the caller's mistake.
+(define (arguments-object arguments)
+  (map (lambda (entry)
+         (unless (and (pair? entry) (string? (car entry)))
+           (refuse-command 'session-start-job!
+                           "a job's arguments are an alist of string names, not ~s"
+                           entry))
+         (cons (car entry)
+               (let ((value (cdr entry)))
+                 (cond
+                   [(string? value) value]
+                   [(number? value) (number->string value)]
+                   [else
+                     (refuse-command
+                      'session-start-job!
+                      "a job's argument ~a is a string or a number, not ~s"
+                      (car entry)
+                      value)]))))
+       arguments))
+
+;; Apply one `job.progress` to the registry, and answer the job it moved (or #f for
+;; one this session never started).  A late report for a job that ended is dropped
+;; by `(anansi job)', so a finished job never looks alive again.
+(define (note-job-progress! session event)
+  (let* ((id (assoc-ref event "job"))
+         (job (and (string? id) (job-registry-ref (%session-jobs session) id))))
+    (when job
+      (job-note job
+                #:fraction (assoc-ref event "fraction")
+                #:urls (assoc-ref event "urls")
+                #:message (assoc-ref event "message")))
+    job))
+
+;; Apply one `job.finished` to the registry, and leave the sentence in *Messages*:
+;; a job's end is something a person may not be looking at the *Jobs* buffer for.
+(define (note-job-finished! session event)
+  (let* ((id (assoc-ref event "job"))
+         (job (and (string? id) (job-registry-ref (%session-jobs session) id))))
+    (when job
+      (job-finish job
+                  #:status (status-from-name (assoc-ref event "status"))
+                  #:reason (assoc-ref event "reason")
+                  #:code (assoc-ref event "code"))
+      (note-job-messages! session))
+    job))
+
+;; The status a wire name means.  A name the protocol does not have becomes `failed`
+;; with the name in the reason, because a job the core cannot describe is over and
+;; pretending it is still running would leave it on screen forever.
+(define (status-from-name name)
+  (let ((status (and (string? name) (string->symbol name))))
+    (if (memq status (delete 'running (job-statuses)))
+      status
+      'failed)))
+
+;; Leave the jobs' state in the echo area and in *Messages*: the newest report as a
+;; row, so a windowless run prints it and a window draws it below the page.
+(define (note-job-messages! session)
+  (let ((rows (job-registry-report (%session-jobs session))))
+    (append-messages! session rows)
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
+
+;; The address of the *Jobs* buffer.  It is the same shape as the REPL's: a named
+;; internal page a person asks for by name.
+(define %jobs-address
+  "anansi:jobs")
+
+(define %jobs-buffer-name
+  "*Jobs*")
+
+(define (jobs session)
+  "Show the *Jobs* buffer: every job this session has watched, and how it ended.
+
+This is the `jobs` command.  The page is built from the registry with the same rows
+the echo area gets, so the buffer and the message cannot disagree, and it is a buffer
+of its own so a person can keep it beside the page they are reading."
+  (let* ((rows (job-registry-rows (%session-jobs session)))
+         (url (rows-page-url %jobs-buffer-name rows)))
+    (show-internal-page session %jobs-address %jobs-buffer-name url)))
+
+(define (job-choice-rows session)
+  (map (lambda (job)
+         (make-prompt-row
+          #:id (job-id job)
+          #:title (job-summary job)
+          #:detail (format #f "~a" (job-status job))
+          #:action (lambda (row) (job-cancel-one session (job-id job)))))
+       (filter job-running? (job-registry-jobs (%session-jobs session)))))
+
+(define (job-cancel-one session id)
+  (require-send session 'command-error 'job-cancel %job-cancel)
+  (let ((answer (ask session %job-cancel (list (cons "job" id)))))
+    (append-messages! session (list (format #f "cancelled ~a" id)))
+    answer))
+
+(define (job-cancel session)
+  "Choose a running job and cancel it.
+
+This is the `job-cancel` command: it opens a prompt over the running jobs, and the
+chosen row asks the host to signal the job and wait for its child.  A session with no
+running job says so by name instead of opening an empty prompt."
+  (require-send session 'command-error 'job-cancel %job-cancel)
+  (let ((running (filter job-running? (job-registry-jobs (%session-jobs session)))))
+    (unless (pair? running)
+      (refuse-command 'job-cancel "there is no job to cancel"))
+    (let ((prompt (make-prompt #:title "Cancel which job?" #:limit 10)))
+      (prompt-add-source! prompt 'jobs
+                          (lambda (query deliver) (job-choice-rows session)))
+      (prompt-refresh! prompt)
+      (session-show-prompt! session prompt)
+      prompt)))
 
 (define (describe-policy session)
   "Show @var{session}'s policy bundle as one row per section, in the echo area.
@@ -2255,9 +2575,108 @@ it said; the program prints and clears the echo after the command, as it does fo
     (%set-session-echo! session (append (%session-echo session) (text->rows text)))
     text))
 
+;; ====== A buffer of the core's own rows (M3-07, M3-09) ======
+
+;; Show an internal page in the focused window, in a buffer of its own.
+;;
+;; The page is a data URL the core built from rows (M3-07's REPL transcript, M3-09's
+;; job table), and the buffer is the one whose address is ADDRESS -- so asking for
+;; the page twice shows the same buffer twice rather than growing a new one every
+;; time a command runs.  It is the start, error and crash pages' shape with one
+;; difference: those replace the page a buffer is already on, and this one is a
+;; page a person asks for, so it gets its own buffer and the page they were reading
+;; is still a tab switch away.
+(define (show-internal-page session address title page-url)
+  "Show the internal page @var{page-url} in a buffer addressed @var{address}.
+
+@var{title} is the buffer's name, which the mode line and the strip show.  The
+focused window is pointed at the buffer (created when the session has none with
+that address) and navigated to the document.  Answers the buffer.
+
+The page marker is @code{transcript}, the one marker both of the core's own row
+pages share: `reload' on one of them asks the core for the rows again rather than
+handing the engine the address @code{anansi:repl}, which is not a URL an engine can
+resolve."
+  (require-send session 'command-error 'show-internal-page %view-show)
+  (let* ((existing (find (lambda (candidate)
+                           (equal? (buffer-url candidate) address))
+                         (session-buffers session)))
+         (buffer (or existing (new-buffer! session)))
+         (window (session-window session)))
+    (set-window-buffer! window buffer)
+    (ensure-window-view! session 'show-internal-page window buffer)
+    (show-window! session 'command-error 'show-internal-page window)
+    (focus-window! session
+                   'command-error
+                   'show-internal-page
+                   window
+                   (window-focus? window))
+    (set-buffer-page! buffer 'transcript page-url)
+    (set-buffer-url! buffer address)
+    (set-buffer-title! buffer title)
+    (navigate-buffer! session buffer page-url)
+    (touch-buffer-tab! session buffer)
+    (refresh-buffer-tab-lifecycle! session buffer)
+    buffer))
+
 (define (session-prompt-buffer session)
   "Return the prompt this session has open, or #f when none is."
   (%session-prompt-buffer session))
+
+(define (session-input-prompt session)
+  "Return the single-line input prompt @var{session} has open, or @code{#f}.
+
+It is the prompt `show-input-prompt!' opened (M3-07): a question with one line of
+text and no rows, whose Return runs the action the command registered.  Keeping it
+apart from the find prompt is what lets `session-prompt-input!' send a keystroke to
+the right reader -- a page search or a form the person is typing."
+  (%session-input-prompt session))
+
+(define (show-input-prompt! session title action)
+  "Show a single-line prompt titled @var{title}, and run @var{action} on Return.
+
+@var{action} is called as @code{(ACTION session text)} when the person presses
+Return, with the prompt still open so a refusal can leave the text where it was.
+The prompt has no rows and no source: what is typed is the line, not a filter, and
+`session-prompt-input!' edits it through the same `prompt' event the host already
+sends.  Answers the prompt it opened."
+  (unless (procedure? action)
+    (refuse-command 'show-input-prompt!
+                    "an input prompt's action is a procedure, not ~s"
+                    action))
+  (let ((prompt (make-prompt #:title title #:limit 1)))
+    (session-show-prompt! session prompt)
+    (%set-session-input-prompt! session prompt)
+    (%set-session-input-action! session action)
+    prompt))
+
+;; One edit to the input prompt: text appends, BS deletes, Return runs the action
+;; and closes, ESC closes.  The arrows do nothing, because there is no list to move
+;; in: a prompt with no rows that moved a selection would move nothing.
+(define (input-prompt-input! session prompt kind value)
+  (cond
+    [(equal? kind "text")
+     (prompt-set-input! prompt (string-append (prompt-input prompt) value))
+     (publish-prompt! session)]
+    [(equal? kind "key")
+     (cond
+       [(equal? value "RET")
+        (let ((action (%session-input-action session))
+              (text (prompt-input prompt)))
+          ;; The action runs before the prompt closes, so a refusal can keep the
+          ;; text: a person who mistyped a form does not retype it.
+          (action session text)
+          (when (eq? prompt (%session-prompt-buffer session))
+            (session-close-prompt! session)))]
+       [(equal? value "ESC") (session-close-prompt! session)]
+       [(equal? value "BS")
+        (let ((input (prompt-input prompt)))
+          (unless (string-null? input)
+            (prompt-set-input! prompt
+                               (substring input 0 (- (string-length input) 1)))
+            (publish-prompt! session)))]
+       [else #f])]
+    [else #f]))
 
 (define (session-find-prompt session)
   "Return the page search's prompt @var{session} has open, or @code{#f}.
@@ -2293,7 +2712,10 @@ sends nothing, which is what a headless test needs."
       ;; field, and a stale value would send the next keystroke of the prompt that
       ;; replaced it to the page search.
       (when (eq? replaced (%session-find-prompt session))
-        (%set-session-find-prompt! session #f))))
+        (%set-session-find-prompt! session #f))
+      (when (eq? replaced (%session-input-prompt session))
+        (%set-session-input-prompt! session #f)
+        (%set-session-input-action! session #f))))
   (%set-session-prompt-buffer! session buffer)
   (%set-session-prompt-sent! session #f)
   (publish-prompt! session))
@@ -2323,9 +2745,13 @@ it."
       (%set-session-prompt-buffer! session #f)
       (%set-session-prompt-sent! session #f)
       ;; The find prompt's own field points at a prompt that is now closed: a find
-      ;; nobody is looking at must not keep a claim on the next keystroke.
+      ;; nobody is looking at must not keep a claim on the next keystroke.  The
+      ;; same goes for the input prompt (M3-07) and the action its Return ran.
       (when (eq? buffer (%session-find-prompt session))
-        (%set-session-find-prompt! session #f))))
+        (%set-session-find-prompt! session #f))
+      (when (eq? buffer (%session-input-prompt session))
+        (%set-session-input-prompt! session #f)
+        (%set-session-input-action! session #f))))
   session)
 
 ;; The rectangle WINDOW occupies in the session's frame, as the list
@@ -2451,6 +2877,13 @@ it."
 ;; names a view, and with more than one pane the focused pane is not necessarily
 ;; the one the engine is reporting about.
 (define (session-buffer-for-view session view)
+  "Return the buffer the pane holding @var{view} shows, or @code{#f}.
+
+A view handle belongs to a pane, and a pane belongs to a window, so this is the
+walk from one to the other: an event that names a view names a page, and a
+handler that wants to act on the page -- a mode's, not the core's -- asks here.
+@code{#f} is a view this session does not show, which is what a report for a
+destroyed pane looks like."
   (let ((window (window-for-view session view)))
     (and window (window-buffer window))))
 

@@ -499,6 +499,9 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-r" 'find-previous)
     (define-key keymap "M-c" 'find-toggle-case)
     (define-key keymap "M-r" 'find-toggle-regex)
+    ;; M3-07: evaluate a form, as Emacs's `C-x C-e' does.  It stands beside the
+    ;; prompt keys and takes no letter from a page.
+    (define-key keymap "C-x C-e" 'eval-expression)
     (define-passthrough keymap "C-z")
     keymap))
 

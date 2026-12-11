@@ -93,6 +93,10 @@ pub enum Method {
     ViewDestroy,
     /// `prompt.rank`: fuzzy-rank prompt rows and answer the best ones (M2-02).
     PromptRank,
+    /// `job.start`: spawn a supervised background child (M3-09).
+    JobStart,
+    /// `job.cancel`: signal a running job and wait for its child to end (M3-09).
+    JobCancel,
     /// `quit`: ask the host to tear the window and its engines down.
     Quit,
 }
@@ -103,11 +107,13 @@ impl Method {
     /// The array is what `tests/codec.rs` compares against [`crate::METHODS`], so
     /// a method added to one list and not the other fails the suite instead of
     /// becoming a name that only one side can spell.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::ViewCreate,
         Self::ViewCommand,
         Self::ViewDestroy,
         Self::PromptRank,
+        Self::JobStart,
+        Self::JobCancel,
         Self::Quit,
     ];
 
@@ -119,6 +125,8 @@ impl Method {
             Self::ViewCommand => "view.command",
             Self::ViewDestroy => "view.destroy",
             Self::PromptRank => "prompt.rank",
+            Self::JobStart => "job.start",
+            Self::JobCancel => "job.cancel",
             Self::Quit => "quit",
         }
     }
@@ -189,6 +197,10 @@ pub enum EventName {
     Prompt,
     /// `prompt.close`: the core closed its prompt.
     PromptClose,
+    /// `job.progress`: a supervised job's progress, coalesced (M3-09).
+    JobProgress,
+    /// `job.finished`: a supervised job is over (M3-09).
+    JobFinished,
 }
 
 /// Which way an event travels.
@@ -235,7 +247,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -255,6 +267,8 @@ impl EventName {
         Self::TabStrip,
         Self::Prompt,
         Self::PromptClose,
+        Self::JobProgress,
+        Self::JobFinished,
     ];
 
     /// The event's name on the wire, exactly as the schema spells it.
@@ -280,6 +294,8 @@ impl EventName {
             Self::TabStrip => "tab.strip",
             Self::Prompt => "prompt",
             Self::PromptClose => "prompt.close",
+            Self::JobProgress => "job.progress",
+            Self::JobFinished => "job.finished",
         }
     }
 
@@ -294,7 +310,9 @@ impl EventName {
             | Self::ViewFindChanged
             | Self::Command
             | Self::PromptInput
-            | Self::ViewNewTabRequest => EventDirection::HostToCore,
+            | Self::ViewNewTabRequest
+            | Self::JobProgress
+            | Self::JobFinished => EventDirection::HostToCore,
             Self::ViewShow
             | Self::ViewFocus
             | Self::KeymapChanged

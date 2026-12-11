@@ -170,3 +170,37 @@ that are half-typed grammar), =passthrough= (the chords the page keeps) and
 =leader= (the one chord the core receives in every engine mode).  Unknown fields
 are ignored by the decoder, which is Section 5.3's envelope rule applied to the
 same kind of value: a newer core stays loadable in an older host.
+
+* policy.json
+
+Not a transcript either: one line of JSON, and the whole *policy bundle* the core
+compiles for the host to execute (README.org, Section 7.3; task M3-06).  It is
+the larger sibling of =keys-emacs.json= -- the keys section is that same snapshot
+-- with the other six sections beside it: =events=, =prompt=, =intercept=,
+=chrome=, =content= and =capabilities=.
+
+It has the same two readers, for the same reason:
+
+- the *core* writes it.  =scripts/policy-bundle.scm= prints the bundle for a
+  session on the table's defaults, and =core/tests/veritas/unit/policy.scm=
+  compares the running session's bundle with this text byte for byte.
+  Regenerate it with
+
+  #+begin_example
+  guile scripts/policy-bundle.scm > protocol/fixtures/policy.json
+  #+end_example
+
+  and a new default, a new binding or a new face lands as a diff in this file
+  rather than as a surprise in the window.
+- the *host* decodes it.  =host/crates/anansi-host/src/policy.rs= is the decoder,
+  and =host/crates/anansi-host/tests/m3_06_policy.rs= decodes this file and asserts
+  the refusals around it: a version the host does not speak, a missing section, a
+  rule with an action or a kind nobody implements, a content rule with both a text
+  and a URL.  =anansi --dump-policy= prints the file's own bytes after that decoder
+  has accepted them, so a person never reads a bundle the host could not run.
+
+A section is an object field, so Section 5.3's envelope rule applies: an unknown
+section is ignored and kept for a dump, which is what lets a newer core stay
+loadable in an older host.  An absent *prompt* is =false=, not =null=, because
+the core's absent value is Scheme's =#f= and =(json)= writes it as =false=; the
+decoder accepts a =null= too.

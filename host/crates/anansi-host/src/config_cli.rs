@@ -3,16 +3,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The launcher's configuration flags (task M3-04).
+//! The launcher's configuration flags (task M3-04) and the policy dump (M3-06).
 //!
 //! The file itself is Scheme, and its reader lives in the core, where the
 //! key-spec table and the diagnostics live.  This module is the *decoder* the
 //! launcher needs before it starts anything: it turns `--config FILE`,
-//! `--check-config [FILE]`, `--print-config [FILE]` and
-//! `--dump-default-config` into an [`Action`], rejects a misspelling with one
-//! sentence, and resolves the platform's default path.  It evaluates nothing and
-//! reads no configuration: the core's `main` is what does both, in the same
-//! module the session starts with.
+//! `--check-config [FILE]`, `--print-config [FILE]`,
+//! `--dump-default-config` and `--dump-policy [FILE]` into an [`Action`], rejects
+//! a misspelling with one sentence, and resolves the platform's default path.  It
+//! evaluates nothing and reads no configuration: the core's `main` is what does
+//! both, in the same module the session starts with.
+//!
+//! `--dump-policy` is the odd one of the five: the core prints the bundle, but the
+//! *launcher* decodes it before printing it (see [`crate::policy`]).  A bundle the
+//! host cannot read is a bundle it could not execute, and a dump that printed one
+//! would be a promise the browser cannot keep.
 //!
 //! The split is the same one the rest of the tree uses.  A path rule belongs to
 //! `platform-linux`; a Scheme value belongs to the core; the launcher is the
@@ -46,6 +51,10 @@ pub enum Action {
     Print(Option<PathBuf>),
     /// Print the starter file rendered from the key-spec table.
     Dump,
+    /// Print the compiled policy bundle, decoded first (M3-06).
+    Policy(Option<PathBuf>),
+    /// Connect to the running core's REPL (M3-07).
+    Repl,
     /// Print the usage and exit successfully.
     Help,
 }
@@ -56,26 +65,32 @@ usage: anansi [--config FILE]
        anansi --check-config [FILE]
        anansi --print-config [FILE]
        anansi --dump-default-config
+       anansi --dump-policy [FILE]
+       anansi repl
        anansi --help
 
   --config FILE          read FILE instead of the platform default
   --check-config [FILE]  print configuration findings; exit non-zero on any
   --print-config [FILE]  print the effective settings
   --dump-default-config  print the starter configuration
+  --dump-policy [FILE]   print the policy bundle the host executes
+  repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
 ";
 
 /// Decode a command line, without the program's own name.
 ///
-/// `--check-config` and `--print-config` take an optional file.  A following
-/// argument that begins with `-` is the next flag, not a file: a user who typed
-/// `--check-config --print-config` asked for two actions, and the decoder says
-/// so rather than treating the second flag as a path.
+/// `--check-config`, `--print-config` and `--dump-policy` take an optional file.
+/// A following argument that begins with `-` is the next flag, not a file: a user
+/// who typed `--check-config --print-config` asked for two actions, and the
+/// decoder says so rather than treating the second flag as a path.
 pub fn parse(arguments: &[String]) -> Result<Action, String> {
     match arguments {
         [] => Ok(Action::Run(None)),
         [flag] if flag == "--help" => Ok(Action::Help),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
+        [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
+        [flag] if flag == "repl" => Ok(Action::Repl),
         [flag] if flag == "--check-config" => Ok(Action::Check(None)),
         [flag] if flag == "--config" => Err("--config needs a file".to_string()),
         [flag] if flag == "--print-config" => Ok(Action::Print(None)),
@@ -84,6 +99,15 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
                 Err(format!("--config needs a file, and {path} is another flag"))
             } else {
                 Ok(Action::Run(Some(PathBuf::from(path))))
+            }
+        }
+        [flag, path] if flag == "--dump-policy" => {
+            if path.starts_with('-') {
+                Err(format!(
+                    "--dump-policy takes at most one file, and {path} is another flag"
+                ))
+            } else {
+                Ok(Action::Policy(Some(PathBuf::from(path))))
             }
         }
         [flag, path] if flag == "--check-config" => {
@@ -110,6 +134,14 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
                 Err("--config= needs a file".to_string())
             } else {
                 Ok(Action::Run(Some(PathBuf::from(path))))
+            }
+        }
+        [argument] if argument.starts_with("--dump-policy=") => {
+            let path = &argument["--dump-policy=".len()..];
+            if path.is_empty() {
+                Err("--dump-policy= needs a file".to_string())
+            } else {
+                Ok(Action::Policy(Some(PathBuf::from(path))))
             }
         }
         [argument] if argument.starts_with("--check-config=") => {
@@ -201,6 +233,15 @@ mod tests {
             Action::Print(Some(PathBuf::from("mine.scm")))
         );
         assert_eq!(parse_ok(&["--dump-default-config"]), Action::Dump);
+        assert_eq!(parse_ok(&["--dump-policy"]), Action::Policy(None));
+        assert_eq!(
+            parse_ok(&["--dump-policy", "mine.scm"]),
+            Action::Policy(Some(PathBuf::from("mine.scm")))
+        );
+        assert_eq!(
+            parse_ok(&["--dump-policy=mine.scm"]),
+            Action::Policy(Some(PathBuf::from("mine.scm")))
+        );
         assert_eq!(parse_ok(&["--help"]), Action::Help);
     }
 
@@ -209,6 +250,8 @@ mod tests {
         assert!(parse_err(&["--chek-config"]).contains("unknown option --chek-config"));
         assert!(parse_err(&["--config"]).contains("--config needs a file"));
         assert!(parse_err(&["--config", "--check-config"]).contains("another flag"));
+        assert!(parse_err(&["--dump-policy="]).contains("needs a file"));
+        assert!(parse_err(&["--dump-policy", "--help"]).contains("another flag"));
         assert!(parse_err(&["extra.scm"]).contains("unexpected argument extra.scm"));
     }
 }

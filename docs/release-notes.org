@@ -2,6 +2,92 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
+* v0.6.0 -- experimental M3 snapshot: modes, the REPL, jobs and the policy decoder
+
+This is the snapshot tagged =v0.6.0=, and it finishes M3.  Built on =v0.5.0=, it
+adds the five modes that ship, the policy bundle's decoder and =--dump-policy=, a
+live REPL on an opt-in socket, and supervised jobs with budgets, cancellation and
+a =*Jobs*= buffer.  What M3 promised is now whole: a third-party mode file adds
+keys, hooks, prompt rows and an intercept rule without touching the core; a mode
+that subscribes to every event is visible in =--dump-policy= and its hook is
+budgeted; a reload keeps the session.
+
+** Modes are files, and five ship (M3-08)
+
+- A mode may now compile *rules* for the host: =#:intercept= (block a pattern, or
+  upgrade it to HTTPS) and =#:content= (a sheet or a script, as text or as a file
+  the host reads).  Either slot may be a producer called when the bundle is
+  compiled, which is how a mode reads its configuration without touching the
+  request path.
+- =blocklist=, =dark=, =force-HTTPS=, =user-css= and =zoom= are files under
+  =core/anansi/modes/=, each with its own tests in =(veritas unit modes)= and its
+  own toggle under =C-c=.  =force-HTTPS= is both a rule and a hook: the rule
+  upgrades every request, and the hook navigates a page that landed on =http://=
+  anyway, once per address, with a guard so a redirect back cannot bounce the
+  browser.
+- The program installs the shipped modes (=core/anansi/modes.scm=); a session
+  still starts with an empty registry, so a test's registry holds exactly what the
+  test put in it.  Adding a sixth mode is a file and one line; a third party's mode
+  needs no line anywhere, and the suite proves it with a mode defined inside the
+  test.
+- The configuration grew the rows the modes read -- =modes=, =blocklist=,
+  =user-css= -- and the inventory the =string= and =string-list= types they use.
+- The bundle's =intercept= and =content= sections are no longer always empty: the
+  enabled modes' rules are compiled into them, sorted, deduplicated, and each rule
+  names the mode that asked for it.
+- =describe-mode= now reports the rules a mode compiles, and =buffer-variable= /
+  =set-buffer-variable!= are the API a mode keeps its per-buffer state with.
+
+** The policy bundle's decoder and =--dump-policy= (M3-06, host half)
+
+- =host/crates/anansi-host/src/policy.rs= is the one door a bundle comes through.
+  It refuses a version it does not speak, a missing section, an intercept action
+  or content kind nobody implements, a redirect with no destination and a content
+  rule with both a text and a URL -- naming the field -- and ignores a section it
+  does not know, so a newer core still loads.  The keys section decodes into the
+  router's own =Snapshot= and the chrome into the window's own =Faces=, so a dump
+  cannot describe a keymap or a sheet the browser would not use.
+- =anansi --dump-policy [FILE]= runs the core, decodes what it printed, and only
+  then writes it out.  A bundle the host cannot read is a refusal with the field and
+  the sentence, never a dump that looks like an answer.
+- =protocol/fixtures/policy.json= closes the loop: the core compares the default
+  session's bundle with it byte for byte, and the host's =tests/m3_06_policy.rs=
+  decodes it and asserts the refusals around it.
+
+** The REPL (M3-07)
+
+- =(anansi! 'repl 'on)= (or =ANANSI_REPL=on=) opens =repl.sock= beside the IPC
+  socket, mode =0600=.  Forms are evaluated *by the event loop*, never by the
+  socket's thread, so a form that changes a buffer cannot race the loop that owns
+  it; the loop's maintenance interval drops to a millisecond while a REPL is open,
+  and the round trip measures p95 well inside the 5 ms budget.
+- =anansi repl= is the client: one line of Scheme in, the answer's value out, a
+  refusal on standard error, and one sentence naming the =repl= row when nothing is
+  listening.
+- =C-x C-e= is =eval-expression=: a one-line prompt, the same module, and both the
+  form and its answer left in the =*REPL*= buffer, an internal page at
+  =anansi:repl= that =M-x repl= shows.
+- A session's REPL module is kept per session, so a definition outlives the form
+  that made it and two sessions never see each other's.
+
+** Jobs (M3-09)
+
+- =job.start= (kind, arguments, budget) and =job.cancel= are the protocol's two
+  new methods; =job.progress= (coalescible) and =job.finished= (reliable) are the
+  two new events.  A job's end is =exited=, =failed=, =cancelled= or =budget=, with
+  the child's status and the sentence that explains it.
+- =host/crates/jobs/= is the supervisor: a reader thread per child, progress
+  coalesced to the newest report per tick, both budgets enforced, cancellation by
+  signal with a wait before the answer.  Its suite cancels a hanging child in under
+  a second, stops one by its URL budget and one by its clock, and reads a failure's
+  code and its own last line.
+- The host's kind table is the whole answer to what a job may be: =crawl=,
+  =check-bookmarks= and =import-history= map to the launcher's subcommands (M6-06
+  and M4-07 fill them in), and a kind the host does not have is refused by name.
+- The core's =(anansi job)= is what a person reads: =M-x jobs= shows the =*Jobs*=
+  buffer, =M-x job-cancel= opens a prompt over the running jobs, and
+  =session-start-job!= is the API a later task starts a crawl with.
+
 * v0.5.0 -- experimental M3 snapshot: the echo in the window, the fetch, the environment
 
 This is the snapshot tagged =v0.5.0=.  It is still not installable — no package
@@ -185,8 +271,8 @@ milestones in [[file:milestones.org][the milestone list]] are the plan towards =
   =scripts/policy-bundle.scm [FILE]= prints the whole bundle as JSON, compiled
   with a settings file when one is named.  A reload names the sections its rows
   changed in =*Messages*= (for example =policy changed: keys=), which is how the
-  hot swap reports itself.  The host's decoder and the launcher's
-  =--dump-policy= are the rest of M3-06.
+  hot swap reports itself.  (The host's decoder and the launcher's
+  =--dump-policy= arrived after =v0.5.0=, with the five modes, the REPL and jobs.)
 
 ** Prompt buffer (M2-01)
 

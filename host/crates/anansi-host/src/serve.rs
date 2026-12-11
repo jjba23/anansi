@@ -93,6 +93,7 @@ use tokio::sync::oneshot;
 
 use crate::NAME;
 use crate::browser::{Browser, Engines};
+use crate::jobs::Jobs;
 
 /// How long the core has to complete the handshake.
 ///
@@ -232,9 +233,10 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
         // commands.  The event channel is bounded; the pump's outbox is the second,
         // coalescing bound.
         let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
-        let pump = pump(&browser, &reports, None);
+        let jobs = Jobs::new();
+        let pump = pump(&browser, &jobs, &reports, None);
         tokio::select! {
-            served = serve(accepted, &browser, None, Some(report_events)) => served,
+            served = serve(accepted, &browser, &jobs, None, Some(report_events)) => served,
             () = pump => unreachable!("the frame pump is an endless clock"),
         }
     }
@@ -297,11 +299,13 @@ pub async fn run_windowed(
         let mut browser = Browser::windowed(window);
         browser.set_command_sink(commands);
         let browser = RefCell::new(browser);
-        let ticker = pump(&browser, &reports, Some(inputs));
+        let jobs = Jobs::new();
+        let ticker = pump(&browser, &jobs, &reports, Some(inputs));
         tokio::select! {
             served = serve(
                 accepted,
                 &browser,
+                &jobs,
                 Some(command_events),
                 Some(report_events),
             ) => served.map(Ended::Core),
@@ -449,6 +453,15 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         // cheaper than a rule the core already implements (M2-04).  The schema
         // permits coalescing it, which is what makes that a choice and not a duty.
         EventName::ViewFindChanged => None,
+        // A job's progress is a fact like a title: only the newest one for a job is
+        // worth drawing, so an undelivered one is replaced (M3-09).
+        EventName::JobProgress => Some((
+            event.name,
+            event.payload.get("job").and_then(Value::as_str)?,
+        )),
+        // A job's end is reliable: dropping it would leave a job on screen forever.
+        // One per job, so it needs no coalescing key.
+        EventName::JobFinished => None,
     }
 }
 
@@ -468,6 +481,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
 /// bounded channel, so a core that stops reading cannot grow the host's memory.
 async fn pump(
     browser: &RefCell<Browser>,
+    jobs: &Jobs,
     outgoing: &tokio::sync::mpsc::Sender<Outgoing>,
     mut inputs: Option<tokio::sync::mpsc::UnboundedReceiver<PageInput>>,
 ) {
@@ -479,6 +493,11 @@ async fn pump(
         browser.tick();
         for event in browser.take_events() {
             outbox.push(event);
+        }
+        // The jobs' children are read on the same clock, and for the same reason: a
+        // progress line is something that happened between two requests (M3-09).
+        for (name, payload) in jobs.tick() {
+            outbox.push(Outgoing::new(name, payload));
         }
         outbox.flush(outgoing);
         // The same clock as the frames, and for the same reason: both are things
@@ -502,6 +521,7 @@ async fn pump(
 async fn serve(
     accepted: Accepted,
     browser: &RefCell<Browser>,
+    jobs: &Jobs,
     commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
     reports: Option<tokio::sync::mpsc::Receiver<Outgoing>>,
 ) -> Result<Served, HostError> {
@@ -516,7 +536,7 @@ async fn serve(
                 // whatever it had already queued: an error is not a reason to lose the
                 // events of the call that produced it.
                 events.append(outgoing);
-                answer(&mut browser.borrow_mut(), method, params, outgoing)
+                answer(&mut browser.borrow_mut(), jobs, method, params, outgoing)
             },
             |name, payload| browser.borrow_mut().apply_event(name, &payload),
             commands,
@@ -598,6 +618,7 @@ impl std::error::Error for HostError {
 /// quit, and inventing an interface for them now is the guess this project refuses.
 fn answer(
     browser: &mut Browser,
+    jobs: &Jobs,
     method: Method,
     params: Value,
     events: &mut Vec<Outgoing>,
@@ -608,6 +629,8 @@ fn answer(
         Method::ViewCommand => browser.command(&params, events),
         Method::ViewDestroy => browser.destroy(&params),
         Method::PromptRank => crate::rank::rank_prompt(&params),
+        Method::JobStart => jobs.start(&params),
+        Method::JobCancel => jobs.cancel(&params),
     }
 }
 
@@ -633,6 +656,7 @@ mod tests {
 
     use super::{HANDSHAKE_TIMEOUT, OUTGOING_EVENTS, Outbox, pump, serve};
     use crate::browser::{Browser, Engines};
+    use crate::jobs::Jobs;
     use anansi_chrome::{PageEvent, PageInput};
 
     fn socket_path() -> PathBuf {
@@ -670,7 +694,7 @@ mod tests {
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, Some(command_events), None).await
+            serve(accepted, &browser, &Jobs::new(), Some(command_events), None).await
         };
         let core = async {
             let mut connection = Connection::new(
@@ -798,7 +822,8 @@ mod tests {
         let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
         browser.borrow_mut().set_command_sink(commands);
         let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
-        let pump = pump(&browser, &reports, None);
+        let jobs = Jobs::new();
+        let pump = pump(&browser, &jobs, &reports, None);
 
         let server = async {
             let accepted = listener
@@ -808,6 +833,7 @@ mod tests {
             serve(
                 accepted,
                 &browser,
+                &jobs,
                 Some(command_events),
                 Some(report_events),
             )
@@ -942,14 +968,15 @@ mod tests {
         let mut control = engine.clone();
         let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
         let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
-        let pump = pump(&browser, &reports, None);
+        let jobs = Jobs::new();
+        let pump = pump(&browser, &jobs, &reports, None);
 
         let server = async {
             let accepted = listener
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, None, Some(report_events)).await
+            serve(accepted, &browser, &jobs, None, Some(report_events)).await
         };
         let core = async {
             let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
@@ -1146,7 +1173,8 @@ mod tests {
         browser.borrow_mut().tick();
 
         let (outgoing, mut received) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
-        let pump = pump(&browser, &outgoing, None);
+        let jobs = Jobs::new();
+        let pump = pump(&browser, &jobs, &outgoing, None);
         let collect = async {
             loop {
                 let report = received
@@ -1200,7 +1228,8 @@ mod tests {
         browser.borrow_mut().tick();
 
         let (outgoing, mut received) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
-        let pump = pump(&browser, &outgoing, None);
+        let jobs = Jobs::new();
+        let pump = pump(&browser, &jobs, &outgoing, None);
         let collect = async {
             let mut reports = Vec::new();
             loop {
@@ -1371,5 +1400,138 @@ mod tests {
         assert_eq!(waiting.len(), 2);
         assert_eq!(waiting[0].payload["title"], json!("title-999"));
         assert_eq!(waiting[1].payload["url"], json!("https://example.org/999"));
+    }
+
+    #[tokio::test]
+    async fn a_job_starts_over_the_wire_and_its_end_reaches_the_core() {
+        // The whole M3-09 path, with a real child: the core asks for a job of a kind
+        // the table has, the host spawns the program the table names (a shell here,
+        // which cannot run the kind's subcommand and so exits non-zero), and the end
+        // arrives as one `job.finished` -- status failed, with the child's status and
+        // its own line as the reason.
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let browser = RefCell::new(Browser::with_sink(
+            Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
+            None,
+            None,
+        ));
+        let jobs = Jobs::with_program("/bin/sh");
+        let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &jobs, &reports, None);
+
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(accepted, &browser, &jobs, None, Some(report_events)).await
+        };
+        let core = async {
+            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the host must complete the handshake");
+            let mut client = Client::new(connection);
+            let started = client
+                .request(
+                    Method::JobStart,
+                    json!({
+                        "kind": "crawl",
+                        "arguments": { "url": "https://example.org/" },
+                        "budget": { "seconds": 30, "urls": 10 }
+                    }),
+                    HANDSHAKE_TIMEOUT,
+                )
+                .await
+                .expect("job.start answers");
+            let job = started["job"].as_str().expect("job.start answers an id");
+            assert!(!job.is_empty(), "the id is the host's");
+            // The end is reliable and is the one event this test waits for.
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let (name, payload) = client
+                    .next_event(remaining)
+                    .await
+                    .expect("the job ends within the test's bound");
+                if name == EventName::JobFinished {
+                    assert_eq!(payload["job"], job, "the end names the job it ends");
+                    assert_eq!(payload["kind"], "crawl");
+                    assert_eq!(
+                        payload["status"], "failed",
+                        "a shell that cannot run the subcommand fails: {payload}"
+                    );
+                    assert!(
+                        payload.get("code").is_some(),
+                        "and its exit status comes with it: {payload}"
+                    );
+                    break;
+                }
+            }
+            client
+                .request(Method::Quit, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the host answers quit");
+        };
+        tokio::select! {
+            served = server => { let _ = served; }
+            () = core => {}
+            () = pump => unreachable!("the pump is an endless clock"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_kind_this_host_cannot_run_is_refused_by_name_over_the_wire() {
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let browser = RefCell::new(Browser::with_sink(
+            Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
+            None,
+            None,
+        ));
+        let jobs = Jobs::new();
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(accepted, &browser, &jobs, None, None).await
+        };
+        let core = async {
+            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the host must complete the handshake");
+            let mut client = Client::new(connection);
+            let refusal = client
+                .request(
+                    Method::JobStart,
+                    json!({ "kind": "teleport", "budget": { "seconds": 1, "urls": 1 } }),
+                    HANDSHAKE_TIMEOUT,
+                )
+                .await
+                .expect_err("an unknown kind is refused");
+            let anansi_ipc::ClientError::Remote(body) = refusal else {
+                panic!("an unknown kind is refused by the host: {refusal:?}");
+            };
+            assert_eq!(body.kind, anansi_ipc::ErrorKind::CapabilityMissing);
+            assert!(
+                body.message.contains("teleport"),
+                "the refusal names the kind: {body:?}"
+            );
+            client
+                .request(Method::Quit, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the host answers quit");
+        };
+        tokio::select! {
+            served = server => { let _ = served; }
+            () = core => {}
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

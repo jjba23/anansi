@@ -48,14 +48,16 @@
   "Return one configuration row: NAME, TYPE, DEFAULT and DOCUMENTATION.
 
 TYPE is @code{closed-set} (CHOICES are its symbols), @code{integer} (with
-optional MINIMUM and MAXIMUM), @code{duration} (whole seconds or @code{off}) or
-@code{boolean}.  The config module is what interprets these values; a row only
-states them."
+optional MINIMUM and MAXIMUM), @code{duration} (whole seconds or @code{off}),
+@code{boolean}, @code{string} (any text, including the empty one) or
+@code{string-list} (a list of names, strings or symbols, kept as strings).  The
+config module is what interprets these values; a row only states them."
   (unless (symbol? name)
     (error "a key-spec's name is a symbol, not ~s" name))
-  (unless (memq type '(closed-set integer duration boolean))
-    (error "a key-spec's type is closed-set, integer, duration or boolean, not ~s"
-           type))
+  (unless (memq type '(closed-set integer duration boolean string string-list))
+    (error
+     "a key-spec's type is closed-set, integer, duration, boolean, string or string-list, not ~s"
+     type))
   (when (eq? type 'closed-set)
     (unless (and (list? choices) (pair? choices) (every symbol? choices))
       (error "a closed-set key-spec needs a non-empty list of symbols, not ~s"
@@ -88,6 +90,13 @@ states them."
   (when (eq? type 'boolean)
     (unless (boolean? default)
       (error "a boolean key-spec's default is #t or #f, not ~s" default)))
+  (when (eq? type 'string)
+    (unless (string? default)
+      (error "a string key-spec's default is a string, not ~s" default)))
+  (when (eq? type 'string-list)
+    (unless (and (list? default) (every string? default))
+      (error "a string-list key-spec's default is a list of strings, not ~s"
+             default)))
   (%make-key-spec name type default choices minimum maximum documentation))
 
 ;; The inventory.  The tab rows are here before the vertical strip is drawn
@@ -136,7 +145,41 @@ states them."
     #:default 'system
     #:choices '(light dark system)
     #:documentation
-    "The chrome theme: light, dark or system.")))
+    "The chrome theme: light, dark or system.")
+   ;; M3-08's rows.  They are settings a mode reads, not settings the core acts on
+   ;; by itself: the blocklist mode compiles `blocklist' into the policy bundle's
+   ;; intercept rules, the user CSS mode compiles `user-css' into its content
+   ;; rules, and `modes' is what a session enables on the start buffer.  A mode
+   ;; that is not enabled has no effect, so an unset row costs nothing.
+   (make-key-spec
+    #:name 'modes
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    "Modes to enable at start-up, by name, such as (\"blocklist\" \"zoom\").")
+   (make-key-spec
+    #:name 'blocklist
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    "Host patterns the blocklist mode refuses to fetch, such as (\"ads.example.com\").")
+   (make-key-spec
+    #:name 'user-css
+    #:type 'string
+    #:default ""
+    #:documentation
+    "The stylesheet the user CSS mode injects; empty injects nothing.")
+   ;; M3-07's row.  `on` opens a Scheme listener on `repl.sock` in the runtime
+   ;; directory, mode 0600; `off` -- the default -- opens nothing.  It is a
+   ;; closed set and not a path because where the socket lives is the launcher's
+   ;; answer, not the file's.
+   (make-key-spec
+    #:name 'repl
+    #:type 'closed-set
+    #:default 'off
+    #:choices '(off on)
+    #:documentation
+    "Whether the core listens for `anansi repl` on its own socket: on or off.")))
 
 (define (key-spec-ref name)
   "Return the key-spec named NAME, or @code{#f} when the inventory has none."

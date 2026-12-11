@@ -74,6 +74,8 @@ fn echo_handler(_peer: &Peer, method: Method, params: Value) -> Result<Value, Er
         .with_reason("evaluate")),
         Method::ViewDestroy => Ok(json!({})),
         Method::PromptRank => Ok(json!({ "rows": [] })),
+        Method::JobStart => Ok(json!({ "job": "j1" })),
+        Method::JobCancel => Ok(json!({})),
         Method::Quit => Ok(Value::Null),
     }
 }

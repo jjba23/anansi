@@ -212,7 +212,7 @@
         (assert-equal #:expect #f
           #:got (buffer-page-url buffer)
           #:name "and the document with it")
-        (assert-matches #:pattern (make-regexp "#f, start, error or crash")
+        (assert-matches #:pattern (make-regexp "#f, start, error, crash or transcript")
           #:got (refusal-message
                  (lambda () (set-buffer-page! buffer 'blank #f)))
           #:name "a page the core does not build is refused by name")

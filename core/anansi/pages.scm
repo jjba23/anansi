@@ -27,11 +27,14 @@
   #:declarative? #t
   #:use-module (sxml simple)
   #:use-module (web uri)
+  #:use-module (srfi srfi-13)
   #:export (page->html
             page->data-url
             start-page
             start-page-url
             start-page-address
+            rows-page
+            rows-page-url
             error-page
             error-page-url
             crash-page
@@ -143,11 +146,48 @@ behind it.  Keeping the two apart is what lets the mode line say
 (define (start-page-address)
   "Return the address a buffer shows while it is on the start page.
 
-It is @code{anansi:start}: a URL with a scheme, as the protocol requires, and a
-name a person can read.  It is not what the engine is given -- that is
-@code{start-page-url} -- because an engine cannot resolve a page that lives in the
-core."
+  It is @code{anansi:start}: a URL with a scheme, as the protocol requires, and a
+  name a person can read.  It is not what the engine is given -- that is
+  @code{start-page-url} -- because an engine cannot resolve a page that lives in the
+  core."
   %start-address)
+
+;; ====== Pages made of rows (M3-07, M3-09) ======
+
+;; A page whose body is a list of text rows: the REPL's transcript and the job
+;; table are two views of the same shape, so the shape is written once.
+;;
+;; Why a data URL and not a chrome area: the rows are *buffer content* a person can
+;; scroll, select and keep beside the page they are reading, and an engine already
+;; renders text.  A core-owned row list would be a second renderer.
+(define (rows-page title rows)
+  "Return @var{rows} as an SXML page called @var{title}.
+
+@var{rows} is a list of strings, oldest first; the page puts each one on its own
+line in a monospaced block, so a Scheme value's whitespace survives.  The document
+is escaped by `page->html' like every other internal page, so a row that contains
+markup is text.
+
+An empty row list says so in a sentence rather than rendering an empty page: a
+page with nothing on it looks like a page that failed to load."
+  (document
+   title
+   `((h1 ,title)
+     ,@(if (null? rows)
+         '((p (@ (class "lede")) "Nothing here yet."))
+         `((pre ,(string-join rows "\n"))))
+     (p (@ (class "foot"))
+        "This page is built from SXML by anansi itself."))))
+
+(define (rows-page-url title rows)
+  "Return `rows-page' for @var{title} and @var{rows} as the data URL an engine loads.
+
+The text is shortened by the same rule as the error page's, because a transcript
+is a person's data and a long one must not make a URL the protocol refuses."
+  (fit-page-url (lambda (limit)
+                  (page->data-url
+                   (rows-page title
+                              (map (lambda (row) (abbreviate row limit)) rows))))))
 
 ;; An engine's URL can be as long as the protocol allows (8192 characters), and
 ;; percent-encoding an HTML document expands the worst case several times over:

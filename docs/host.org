@@ -115,7 +115,14 @@ documentation map in the README says which file holds which section.
   ranker itself is still benchmarked at 100,000 rows.
 - Jobs are started with =job.start= (kind, arguments, budget) and report
   coalescible =job.progress= events plus one reliable =job.finished=; =job.cancel=
-  sends a signal and waits for the exit.
+  sends a signal and waits for the exit.  The supervisor is =host/crates/jobs/=
+  (M3-09): a reader thread per child, the newest report per tick, both budgets
+  enforced (the clock from the host's instant, the URL count from what the child
+  reports), and one of four statuses at the end -- =exited=, =failed=,
+  =cancelled= or =budget= -- so only =failed= reads as a fault.  The kind table
+  lives in =anansi-host='s =jobs= module and is the whole answer to what a job may
+  be: a request carries a kind, never a command line, and an unknown kind is
+  refused with =capability-missing= naming it.
 - Tab visibility and the strip are host-visible but core-owned: =view.show= and
   =view.hide= move a tab's view between attached and hidden, and
   =view.suspend=/=view.resume= release and rebuild its engine surface without

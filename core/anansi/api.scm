@@ -198,6 +198,8 @@
   #:use-module (anansi find)
   #:use-module (anansi mode)
   #:use-module (anansi hook)
+  #:use-module (anansi job)
+  #:use-module (anansi config)
   #:use-module (anansi session)
   #:use-module (anansi keys)
   #:export (anansi-version)
@@ -213,6 +215,8 @@
                buffer-load-state
                buffer-engine
                buffer-variables
+               buffer-variable
+               set-buffer-variable!
                buffer-visit-cursor
                buffer-page
                buffer-page-url
@@ -259,9 +263,29 @@
                session-open-new-tab-policy
                session-history
                session-buffers
+               ;; M3-08: the settings a mode reads.  `session-config' is the
+               ;; configuration the session runs and `config-value' resolves one
+               ;; row; a mode that reads a row does not need the file or the
+               ;; reader, and a row's default is still the table's.
+               session-config
+               config-value
+               session-buffer-for-view
+               ;; M3-09: the jobs a session watches.  `session-start-job!' is the
+               ;; one writer -- it asks the host and records the id it answered --
+               ;; and `jobs' and `job-cancel' are the commands that show and stop.
+               session-jobs
+               session-start-job!
+               jobs
+               job-cancel
+               ;; M3-08: the command registry a mode file defines its commands
+               ;; in.  A mode adds commands through `define-command', and this is
+               ;; the registry the session dispatches against.
+               session-registry
                session-add-bookmark!
                session-bookmarks
                session-prompt-buffer
+               session-input-prompt
+               show-input-prompt!
                session-show-prompt!
                session-submit-prompt!
                session-prompt-input!
@@ -391,6 +415,14 @@
                mode-priority
                mode-events
                mode-capabilities
+               ;; M3-08: what a mode compiles for the host.  `intercept' and
+               ;; `content' are the rules themselves (or the producer that answers
+               ;; them, which is how a mode reads its configuration); the two
+               ;; `-rules' readers are what the bundle and a test call.
+               mode-intercept
+               mode-content
+               mode-intercept-rules
+               mode-content-rules
                make-mode-registry
                mode-registry?
                define-mode
@@ -433,18 +465,18 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.5.0")
+  "0.6.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
 
 The result is a semantic version, @code{\"MAJOR.MINOR.PATCH\"}, such as
-@code{\"0.5.0\"}.  It names the tree the running core was read from and it is
+@code{\"0.6.0\"}.  It names the tree the running core was read from and it is
 the string the host reports, so a user filing a report and a developer reading
 the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.5.0\"
+@result{} \"0.6.0\"
 @end example"
   %version)

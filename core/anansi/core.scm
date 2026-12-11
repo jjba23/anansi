@@ -62,6 +62,13 @@
 (define-module (anansi core)
   #:declarative? #t
   #:use-module (anansi ipc)
+  ;; The REPL's socket I/O runs in a thread of its own (M3-07).
+  #:use-module (ice-9 threads)
+  ;; The policy bundle is printed as JSON by `--dump-policy' (M3-06), so the
+  ;; program reads `(json)' itself: the bundle's own encoder is in
+  ;; `(anansi policy)' and this is the one call that turns its value into the
+  ;; text a person or the host's decoder reads.
+  #:use-module (json)
   ;; Only the constructor, not the whole module: what this program needs from a
   ;; session is to build one.  `#:select' is also how a module says it wants
   ;; nothing to do with the names it does not use -- `quit-session' is one of
@@ -116,9 +123,33 @@
                                        ;; for the snapshot instead of compiling
                                        ;; one here.
                                        session-keymap-snapshot
+                                       ;; M3-06: the policy bundle the host
+                                       ;; executes, printed by `--dump-policy'.
+                                       ;; The bundle is compiled by the same
+                                       ;; session the window would run, so the
+                                       ;; printed value and the one on the wire
+                                       ;; cannot disagree.
+                                       session-policy
+                                       ;; M3-09: what a job's events do to the
+                                       ;; session, and the *Jobs* buffer's rows.
+                                       note-job-progress! note-job-finished!
                                        session-dispatch-hooks!))
   #:use-module ((anansi tab) #:select (tab-id tab-parent))
   #:use-module ((anansi keys) #:select (key-schemes))
+  ;; M3-08: the modes this tree ships.  The *program* installs them, not the
+  ;; session, so a test's session starts with an empty mode registry and a
+  ;; browser's starts with the five files plus whatever else its program installs.
+  #:use-module ((anansi modes) #:select (install-shipped-modes!))
+  ;; M3-07: the REPL.  The commands are always installed; the socket is opened
+  ;; only when the configuration's `repl' row asks for it.
+  #:use-module ((anansi repl)
+                #:select (install-repl! make-repl repl-open repl-close
+                                        repl-serve! repl-drain!
+                                        repl-tick-milliseconds repl-serving?
+                                        repl-socket-name))
+  ;; M3-06: the bundle's wire form.  `--dump-policy' prints exactly the alist
+  ;; the host's decoder reads, which is why the core does not format it itself.
+  #:use-module ((anansi policy) #:select (policy->alist))
   #:use-module ((anansi buffer)
                 #:select (buffer-id
                           buffer-url
@@ -163,6 +194,14 @@
 ;; inventory must not drift about what "unset" means.
 (define %default-idle-seconds
   (key-spec-default (key-spec-ref 'tab-unload-idle)))
+
+;; The variable that turns the REPL socket on for a run whose file is silent
+;; (M3-07).  `on` opens it, `off` -- the default -- does not; the configuration's
+;; `repl' row wins when it has one.  It is an environment variable and not a
+;; command-line flag for the same reason `ANANSI_KEYS' is: it is a property of the
+;; run, and the launcher already passes the run's properties as variables.
+(define %repl-variable
+  "ANANSI_REPL")
 
 ;; The variable that names the key scheme when the settings file is silent.
 ;;
@@ -224,6 +263,32 @@
 (define (effective-key-scheme config)
   (let ((entry (configured-value config 'key-scheme)))
     (if entry (cdr entry) (key-scheme-from-environment))))
+
+;; The effective REPL setting: #t when this run should listen, #f when not.
+;;
+;; The file's row wins, then @code{ANANSI_REPL}, then the table's default.  A value
+;; the table does not know is refused by name rather than guessed at: @code{on} and
+;; @code{off} are the whole vocabulary, and a run that said @code{yes} meant
+;; something to the person who wrote it.
+(define (effective-repl config)
+  (let ((entry (configured-value config 'repl)))
+    (cond
+      [entry (eq? (cdr entry) 'on)]
+      [else
+        (let ((given (getenv %repl-variable)))
+          (cond
+            [(not given) #f]
+            [(member given '("on" "1" "yes")) #t]
+            [(member given '("off" "0" "no" "")) #f]
+            [else 'invalid]))])))
+
+;; The REPL's socket path: @code{repl.sock} beside the IPC socket the launcher
+;; named.  The core composes it from the file name and the directory it was given,
+;; so it never names a platform directory of its own.
+(define (repl-socket-path)
+  (let ((socket (getenv %socket-variable)))
+    (and socket
+      (string-append (dirname socket) "/" (repl-socket-name)))))
 
 ;; The effective idle policy: #f for off, a whole number of seconds otherwise.
 (define (effective-idle-seconds config)
@@ -325,6 +390,15 @@
 (define %find-changed-event
   "view.find-changed")
 
+;; The events a supervised job reports (M3-09): its progress while it runs, and its
+;; one end.  They are the protocol's `job.progress` and `job.finished`, spelled once
+;; here so a typo is a failing test rather than a report nobody applies.
+(define %job-progress-event
+  "job.progress")
+
+(define %job-finished-event
+  "job.finished")
+
 ;; The event name that ends the process cleanly.
 ;;
 ;; It is a courtesy to a later host: v0's event table (README.org, Section 5.3)
@@ -382,31 +456,40 @@
                              (open-new-tab-policy
                               (key-spec-default
                                (key-spec-ref 'open-new-tab-policy))))
-  (make-session
-   #:request (lambda (method params) (ipc-request connection method params))
-   ;; The strip and the prompt are chrome, and a session with no window has
-   ;; nothing to draw them in.  A headless run has no host consumer for
-   ;; `tab.strip', `prompt' or `prompt.close' (the launcher never asks for one),
-   ;; so those events stop here while every view event -- which a headless host
-   ;; still applies -- travels.
-   #:send (lambda (message)
-            (let ((event (assoc-ref message "event")))
-              (when (or window?
-                      (not (member event '("tab.strip" "prompt" "prompt.close"))))
-                (ipc-send connection message))))
-   #:close (lambda () (ipc-close connection))
-   #:engine (or (ipc-host-engine connection) "chromium")
-   ;; The configuration and the file `main' read it from travel with the session
-   ;; so `reload-config' and the monitor have one thing to read again and no path
-   ;; of their own (M3-05).
-   #:config config
-   #:config-file config-file
-   ;; The theme the chrome draws with (M3-06).  It travels from the config row
-   ;; through `main' to the session, which publishes it with the stylesheet.
-   #:theme theme
-   #:idle-seconds idle-seconds
-   #:key-scheme key-scheme
-   #:open-new-tab-policy open-new-tab-policy))
+  (let ((session
+         (make-session
+          #:request (lambda (method params) (ipc-request connection method params))
+          ;; The strip and the prompt are chrome, and a session with no window has
+          ;; nothing to draw them in.  A headless run has no host consumer for
+          ;; `tab.strip', `prompt' or `prompt.close' (the launcher never asks for one),
+          ;; so those events stop here while every view event -- which a headless host
+          ;; still applies -- travels.
+          #:send (lambda (message)
+                   (let ((event (assoc-ref message "event")))
+                     (when (or window?
+                             (not (member event '("tab.strip" "prompt" "prompt.close"))))
+                       (ipc-send connection message))))
+          #:close (lambda () (ipc-close connection))
+          #:engine (or (ipc-host-engine connection) "chromium")
+          ;; The configuration and the file `main' read it from travel with the session
+          ;; so `reload-config' and the monitor have one thing to read again and no path
+          ;; of their own (M3-05).
+          #:config config
+          #:config-file config-file
+          ;; M3-08: the modes the program ships are defined before the session is used,
+          ;; so the configuration's `modes' row can enable one by name and the first
+          ;; keymap the host is sent already carries the mode's keys.
+          #:install-modes install-shipped-modes!
+          ;; The theme the chrome draws with (M3-06).  It travels from the config row
+          ;; through `main' to the session, which publishes it with the stylesheet.
+          #:theme theme
+          #:idle-seconds idle-seconds
+          #:key-scheme key-scheme
+          #:open-new-tab-policy open-new-tab-policy)))
+    ;; M3-07: the REPL's commands are in every session -- the buffer and `C-x C-e` --
+    ;; whether or not the socket is open.  The socket is the run's decision.
+    (install-repl! session)
+    session))
 
 ;; ====== The transcript, and what an event does to a buffer ======
 
@@ -521,6 +604,22 @@
        ;; A refused row reports in the echo area, the same place a refused
        ;; command does; print it once and clear it, as the command path does.
        (print-echo session)
+       #f]
+      ;; A job's progress and end (M3-09).  Neither is about a view, so both are
+      ;; answered before the `(not buffer)' arm: a job is the session's work, not
+      ;; a page's, and a session with no buffer still watches one.  Progress is
+      ;; coalescible and says nothing worth a line; the end is reliable and leaves
+      ;; a sentence in the echo area, because a person may not be looking at the
+      ;; *Jobs* buffer when a crawl finishes.
+      [(equal? name %job-progress-event)
+       (note-job-progress! session event)
+       #f]
+      [(equal? name %job-finished-event)
+       (note-job-finished! session event)
+       (print-echo session)
+       (trace "job.finished ~a ~a"
+              (assoc-ref event "job")
+              (assoc-ref event "status"))
        #f]
       ;; A suspended view has no engine and cannot report anything fresh.  Its
       ;; host destroyed the surface, so every event naming it was queued before
@@ -769,6 +868,31 @@
 ;; Send the keymap, treating a host that has already gone as the clean end `serve'
 ;; would report a line later.  The write is the first thing after the handshake, so a
 ;; host that hangs up immediately meets it rather than a request.
+;; Open the REPL's socket and start the thread that serves it (M3-07).
+;;
+;; The thread is what keeps the event loop free: it accepts clients, reads their
+;; forms and writes their answers, and the loop evaluates them.  A failure to bind
+;; is reported and the session runs without a REPL -- a socket somebody else holds
+;; must not stop the browser -- and answers #f so `serve' skips the drain.
+(define (open-repl! session)
+  (let ((path (repl-socket-path)))
+    (cond
+      [(not path)
+       (trace "no IPC socket is set, so the REPL has no directory to listen in")
+       #f]
+      [else
+        (catch #t
+               (lambda ()
+                 (let ((repl (repl-open (make-repl #:path path))))
+                   (call-with-new-thread (lambda () (repl-serve! repl)))
+                   (trace "repl listening on ~a" path)
+                   repl))
+               (lambda (key . arguments)
+                 (trace "the REPL could not listen on ~a: ~a"
+                        path
+                        (if (pair? arguments) (car arguments) key))
+                 #f))])))
+
 (define (send-keymap! connection session)
   (catch 'ipc-error
          (lambda () (send-keymap connection session))
@@ -848,8 +972,9 @@ before printing.  A timeout is normal: a page without a title has none to report
 ;; other wakeup; the idle policy and the configuration monitor ask for theirs only
 ;; while they are on, and the shortest wins, because one tick runs every policy
 ;; that is due.
-(define (maintenance-milliseconds session)
+(define (maintenance-milliseconds session repl)
   (let loop ((wanted (list
+                      (and repl (repl-serving? repl) (repl-tick-milliseconds))
                       (and (session-prompt-buffer session)
                         %prompt-tick-milliseconds)
                       (and (session-idle-seconds session)
@@ -866,11 +991,11 @@ before printing.  A timeout is normal: a page without a title has none to report
 ;; The next event, or `#f` when a maintenance tick elapsed first.  The transport
 ;; reports a timeout as an `ipc-error`; that is a normal wakeup here, and every
 ;; other kind is re-raised so the caller's `closed` handling is unchanged.
-(define (next-event-or-idle connection session)
+(define (next-event-or-idle connection session repl)
   (catch 'ipc-error
          (lambda ()
            (ipc-next-event connection
-                           #:timeout (maintenance-milliseconds session)))
+                           #:timeout (maintenance-milliseconds session repl)))
          (lambda (key error)
            (if (eq? (ipc-error-kind error) 'timeout)
              #f
@@ -921,12 +1046,27 @@ before printing.  A timeout is normal: a page without a title has none to report
              (trace "prompt tick failed: ~a"
                     (if (pair? arguments) (car arguments) key))))))
 
-(define (serve connection session open? window?)
+;; Evaluate whatever the REPL's socket thread has queued, and hand the answers
+;; back.  It runs on every idle wake, so a client's form is evaluated by the loop
+;; that owns the session and never by the thread that read it (M3-07).  A form can
+;; raise and it cannot take the loop down: `repl-evaluate' catches its own errors,
+;; and the only thing that reaches here is a broken queue.
+(define (run-repl! repl session)
+  (when (and repl (repl-serving? repl))
+    (catch #t
+           (lambda () (repl-drain! repl session))
+           (lambda (key . arguments)
+             (trace "the REPL could not answer a form: ~a"
+                    (if (pair? arguments) (car arguments) key)))))
+  session)
+
+(define (serve connection session open? window? repl)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
              (run-prompt-tick! session)
-             (let ((event (next-event-or-idle connection session)))
+             (run-repl! repl session)
+             (let ((event (next-event-or-idle connection session repl)))
                (cond
                  [(not event)
                   (run-idle-policy! session)
@@ -962,8 +1102,41 @@ before printing.  A timeout is normal: a page without a title has none to report
   (let ((action (getenv %config-action-variable)))
     (cond
       [(not action) #f]
-      [(member action '("check" "print" "dump")) action]
+      [(member action '("check" "print" "dump" "policy")) action]
       [else 'invalid])))
+
+;; ====== The policy bundle, printed (M3-06) ======
+
+;; A session with no host at all, for the values that are compiled without one.
+;;
+;; The two capabilities the constructor requires answer by refusing: the bundle is
+;; a value, so nothing here creates a view, asks the host for anything or reads a
+;; socket.  Building the real session -- and not a second, smaller compiler -- is
+;; what makes `--dump-policy' print the bundle the window would actually run.
+(define (hostless-session config config-file key-scheme idle-seconds
+                          open-new-tab-policy theme)
+  (make-session #:request (lambda (method parameters)
+                            (error "the policy bundle asks no host" method parameters))
+                #:close (lambda () #t)
+                #:config config
+                #:config-file config-file
+                #:key-scheme key-scheme
+                #:idle-seconds idle-seconds
+                #:open-new-tab-policy open-new-tab-policy
+                #:theme theme))
+
+(define (policy-dump-text config config-file key-scheme idle-seconds
+                          open-new-tab-policy theme)
+  "The effective policy bundle as the JSON the host's decoder reads.
+
+It is one line, like every message this tree writes: the version first, then the
+seven sections in README.org Section 7.3's order.  `--dump-policy' prints it, the
+launcher's decoder validates it before the text reaches a person, and
+`protocol/fixtures/policy.json' is the same bytes for the default session."
+  (let ((session (hostless-session config config-file key-scheme idle-seconds
+                                   open-new-tab-policy theme)))
+    (string-append (scm->json-string (policy->alist (session-policy session)))
+                   "\n")))
 
 (define (main)
   "Run the core and return the process's exit code.
@@ -1015,6 +1188,7 @@ it returned; the launcher is what turns the number into a process status."
          (window? (equal? %window-requested (getenv %window-variable)))
          (idle-seconds (effective-idle-seconds config))
          (keys (effective-key-scheme config))
+         (repl? (effective-repl config))
          (open-new-tab-policy (effective-open-new-tab-policy config)))
     (cond
       [(eq? action 'invalid)
@@ -1024,6 +1198,35 @@ it returned; the launcher is what turns the number into a process status."
       [(equal? action "dump")
        (display (config-default-text))
        0]
+      [(equal? action "policy")
+       ;; The bundle needs the configuration to be readable: a file that could not
+       ;; be read whole is a fatal finding, and a bundle compiled around it would
+       ;; be a policy the user never wrote.  `--check-config' is the flag that
+       ;; reports the finding itself, so this one names it on stderr and exits 1.
+       ;; The two rows the session validates are refused with the same sentences
+       ;; a session's `main' gives, because the bundle is compiled by a session.
+       (cond
+         [(and config (config-fatal? config))
+          (display (config-diagnostics-text config) (current-error-port))
+          1]
+         [(eq? idle-seconds 'invalid)
+          (stop-with
+           (format #f "~a is ~s, and the tab idle policy is a whole number of seconds or off"
+                   %idle-variable (getenv %idle-variable)))]
+         [(eq? keys 'invalid)
+          (stop-with
+           (format #f "~a is ~s, and the key schemes are ~s"
+                   %keys-variable
+                   (getenv %keys-variable)
+                   (key-schemes)))]
+         [else
+           (display (policy-dump-text config
+                                      config-file
+                                      keys
+                                      idle-seconds
+                                      open-new-tab-policy
+                                      (config-value config 'theme)))
+           0])]
       [(equal? action "check")
        (display (config-diagnostics-text config))
        (if (config-ok? config) 0 1)]
@@ -1046,6 +1249,11 @@ it returned; the launcher is what turns the number into a process status."
                     %keys-variable
                     (getenv %keys-variable)
                     (key-schemes)))]
+          [(eq? repl? 'invalid)
+           (stop-with
+            (format #f "~a is ~s, and the REPL is on or off"
+                    %repl-variable
+                    (getenv %repl-variable)))]
           [(not socket-path)
            (stop-with
             (format #f "the launcher did not set ~a, so there is no socket to connect to"
@@ -1090,7 +1298,20 @@ it returned; the launcher is what turns the number into a process status."
                                            [window?
                                              (trace "showing the start page")
                                              (show-start-page session)])
-                                         (serve connection session (and open-url #t) window?))))
+                                         ;; The REPL's socket, when this run asked
+                                         ;; for one (M3-07).  It is opened after
+                                         ;; the handshake and the two snapshots,
+                                         ;; so a client that connects at once
+                                         ;; finds a session that is already
+                                         ;; serving, and it is closed on the way
+                                         ;; out below.
+                                         (let ((repl (and repl? (open-repl! session))))
+                                           (let ((code (serve connection session
+                                                              (and open-url #t)
+                                                              window?
+                                                              repl)))
+                                             (when repl (repl-close repl))
+                                             code)))))
                                   (ipc-close connection)
                                   code))
                               (lambda (key . arguments)

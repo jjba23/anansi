@@ -22,6 +22,8 @@
   #:use-module (anansi mode)
   #:use-module (anansi prompt)
   #:use-module (anansi config)
+  #:use-module (ice-9 rdelim)
+  #:use-module (json)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   ;; `dynamic-wind*', for the script fixture's temp-file bracket.
@@ -264,7 +266,36 @@
           #:name "and no mode has declared one")
         (assert-equal #:expect rows
           #:got (take-right (session-echo session) 8)
-          #:name "the rows are left where a windowless session prints them")))))
+          #:name "the rows are left where a windowless session prints them")))
+
+    (test "the default session's bundle is the golden fixture, byte for byte"
+      (let ((session (make-session #:request (lambda (method parameters) '())
+                                   #:close (lambda () #t))))
+        (assert-equal #:expect (fixture-text)
+          #:got (scm->json-string (policy->alist (session-policy session)))
+          #:name
+          (string-append
+           %fixture
+           " is what a session on the table's defaults compiles to; regenerate it"
+           " with `guile scripts/policy-bundle.scm`"))))))
+
+;; ====== The golden bundle (M3-06) ======
+
+;; The file the host's decoder reads, relative to the repository root: the suite
+;; runs with the checkout as its working directory, as the version-drift gate in
+;; `api.scm` relies on.  It is written by `guile scripts/policy-bundle.scm' and
+;; compared byte for byte, so the core cannot print a shape the host refuses
+;; without a red test on one side or the other.
+(define %fixture
+  "protocol/fixtures/policy.json")
+
+;; The fixture's text, without its trailing newline: the script prints one and the
+;; comparison drops it.
+(define (fixture-text)
+  (call-with-input-file %fixture
+                        (lambda (port)
+                          (let ((line (read-line port)))
+                            (if (eof-object? line) "" line)))))
 
 (define (spec)
   (veritas-run policy-suite))

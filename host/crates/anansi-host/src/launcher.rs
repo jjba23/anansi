@@ -237,6 +237,11 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
         Action::Dump => run_config_action("dump", None),
         Action::Check(path) => run_config_action("check", resolved_config(path)),
         Action::Print(path) => run_config_action("print", resolved_config(path)),
+        Action::Policy(path) => run_policy_action(resolved_config(path)),
+        Action::Repl => {
+            let runtime = runtime_dir(environment);
+            crate::repl::run(&runtime.path.join(crate::repl::SOCKET_NAME))
+        }
         Action::Run(path) => {
             let config = resolved_config(path);
             if let Some(path) = config.as_ref().filter(|path| !path.is_file()) {
@@ -290,9 +295,73 @@ fn resolved_config_with(
 /// would be a second answer to what a setting means.  The launcher only chooses
 /// the interpreter, the load path and the file.
 fn run_config_action(action: &str, config: Option<PathBuf>) -> ExitCode {
+    with_core_command(action, config, |command| match command.status() {
+        Ok(status) => Ok(code_of(status)),
+        Err(error) => Err(format!("could not run {action} with {error}")),
+    })
+}
+
+/// Run the `--dump-policy` action: the core compiles the bundle, this side reads
+/// it, and only then does it reach standard output.
+///
+/// The decoder is [`crate::policy::Bundle::decode`], the same one a host would
+/// use to execute the bundle, so a dump that a person reads is a dump the browser
+/// could run.  A bundle that fails to decode is a launcher failure with the
+/// sentence and a non-zero status: printing a bundle nobody can read would be
+/// worse than printing nothing, because it looks like an answer.
+fn run_policy_action(config: Option<PathBuf>) -> ExitCode {
+    let mut printed = Vec::new();
+    let status = with_core_command("policy", config, |command| {
+        let output = command
+            .output()
+            .map_err(|error| format!("could not run policy with {error}"))?;
+        // Everything the core wrote to standard error is the core's own report
+        // (a fatal configuration finding, for instance), and it belongs on this
+        // process's standard error whether or not the bundle decodes.
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        if !output.status.success() {
+            return Ok(code_of(output.status));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        crate::policy::Bundle::decode(text.trim()).map_err(|error| {
+            format!("the core printed a policy bundle this host cannot read: {error}")
+        })?;
+        // The text printed is the core's own, byte for byte: the decoder is a
+        // check, not a formatter, so a person comparing a dump with a fixture is
+        // comparing what the core wrote.
+        printed.extend_from_slice(&output.stdout);
+        Ok(ExitCode::SUCCESS)
+    });
+    if status != ExitCode::SUCCESS {
+        return status;
+    }
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    match stdout.write_all(&printed).and_then(|()| stdout.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{LAUNCHER}: could not write the policy bundle: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Build the core process for a diagnostic ACTION and hand it to ANSWER.
+///
+/// One place makes the command, so the interpreter, the two load paths and the
+/// variable that names the action cannot drift between the four flags.
+fn with_core_command<T>(
+    action: &str,
+    config: Option<PathBuf>,
+    answer: impl FnOnce(&mut std::process::Command) -> Result<T, String>,
+) -> T
+where
+    T: From<ExitCode>,
+{
     let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
     let core_dir = environment(CORE_DIR_VARIABLE)
         .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
+    let shown = PathBuf::from(&guile);
     let mut command = std::process::Command::new(&guile);
     command
         .arg("-L")
@@ -305,21 +374,26 @@ fn run_config_action(action: &str, config: Option<PathBuf>) -> ExitCode {
     if let Some(path) = config {
         command.env(CONFIG_VARIABLE, path);
     }
-    match command.status() {
-        Ok(status) => ExitCode::from(
-            status
-                .code()
-                .and_then(|code| u8::try_from(code).ok())
-                .unwrap_or(1),
-        ),
-        Err(error) => {
-            eprintln!(
-                "{LAUNCHER}: could not run {action} with {}: {error}",
-                PathBuf::from(&guile).display()
-            );
-            ExitCode::FAILURE
+    match answer(&mut command) {
+        Ok(value) => value,
+        Err(message) => {
+            eprintln!("{LAUNCHER}: {message} ({action} with {})", shown.display());
+            T::from(ExitCode::FAILURE)
         }
     }
+}
+
+/// A process's exit status as the code this process should answer with.
+///
+/// A child killed by a signal has no code, and one is the honest answer: the run
+/// did not succeed and there is nothing more specific to say.
+fn code_of(status: std::process::ExitStatus) -> ExitCode {
+    ExitCode::from(
+        status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .unwrap_or(1),
+    )
 }
 
 /// The load path root that holds `config/key-specs.scm` beside `core/`.

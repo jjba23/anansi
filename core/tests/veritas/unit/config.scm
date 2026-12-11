@@ -96,7 +96,8 @@
   (suite "the config file is Scheme with two forms, and a mistake is a finding"
     (test "the key-spec table is the one home of every default"
       (assert-equal #:expect '(key-scheme tab-unload-idle open-new-tab-policy
-                                          strip-position strip-width theme)
+                                          strip-position strip-width theme
+                                          modes blocklist user-css repl)
         #:got (map key-spec-name key-specs)
         #:name "the inventory is the documented row order")
       (assert-equal #:expect (length key-specs)
@@ -146,6 +147,51 @@
              (assert-equal #:expect "key-scheme = vi"
                #:got (car (string-split (config-print-text config) #\newline))
                #:name "the printed form names the effective value"))))))
+
+    (test "a list of names and a path are rows a mode can read (M3-08)"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(anansi! 'modes '(\"blocklist\" zoom)\n"
+                        "             'blocklist '(\"ads.example.com\" \"t.example\")\n"
+                        "             'user-css \"/home/u/style.css\")\n"))
+           (let ((config (load-config-file path)))
+             (assert-true (config-ok? config)
+               #:name "both new types accept what a person writes")
+             (assert-equal #:expect '("blocklist" "zoom")
+               #:got (config-value config 'modes)
+               #:name "a symbol in a string-list is kept as its name")
+             (assert-equal #:expect '("ads.example.com" "t.example")
+               #:got (config-value config 'blocklist)
+               #:name "the blocklist keeps its patterns in order")
+             (assert-equal #:expect "/home/u/style.css"
+               #:got (config-value config 'user-css)
+               #:name "a string row keeps its text")
+             (let ((defaults (load-config-file #f)))
+               (assert-equal #:expect '()
+                 #:got (config-value defaults 'modes)
+                 #:name "no file enables no modes")
+               (assert-equal #:expect ""
+                 #:got (config-value defaults 'user-css)
+                 #:name "and injects no stylesheet")))))))
+
+    (test "a string-list of something that is not a name is a finding"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path "(anansi! 'modes '(\"dark\" 7))\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "the row is refused by name")
+             (assert-matches #:pattern (make-regexp "expected a list of names")
+               #:got (finding-text config 'invalid-value)
+               #:name "the finding says what shape the row has")
+             (assert-equal #:expect '()
+               #:got (config-value config 'modes)
+               #:name "the default stays in force"))))))
 
     (test "an unknown key is a finding, not a failure"
       (call-with-config-directory

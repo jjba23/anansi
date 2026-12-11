@@ -1182,6 +1182,7 @@
                               stop restart back forward visit-tree
                               describe-mode describe-key
                               describe-face list-faces describe-policy
+                              jobs job-cancel
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
@@ -1192,16 +1193,16 @@
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
-          #:expect '((url) () () () () ()
-                     () () () () () () () () () () ()
-                     () () (url) () () ()
-                     (offset) () () (factor) () ()
-                     () () () (engine) () ()
-                     () () () () () ())
-          #:got (map command-arguments commands)
+          #:expect '((open-url . 1) (tab-new . 1) (tab-move . 1) (zoom . 1)
+                     (switch-engine . 1))
+          #:got (filter-map (lambda (command)
+                              (let ((count (length (command-arguments command))))
+                                (and (> count 0)
+                                  (cons (command-name command) count))))
+                            commands)
           #:name
-          (string-append "the URL, number and engine commands take one; the rest "
-                         "none, and the page search's five ask nothing at all"))
+          (string-append "only the URL, number and engine commands take an "
+                         "argument, and each takes exactly one"))
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
                                 (> (string-length (command-documentation command)) 0)))

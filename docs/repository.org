@@ -32,7 +32,10 @@ core/                       Guile 3 (anansi-core)
     bookmark.scm            the bookmark tree in the lenkesamler shape
     outline.scm             site outlines produced by a crawl
     tab.scm                 tabs, tab groups, the tab forest, unload policy
-    job.scm                 supervised background children, progress, cancel
+    job.scm                 the core's job registry: what the host reported,
+                            the sentences a person reads, the *Jobs* buffer
+    face.scm policy.scm     faces as values, and the policy bundle the host executes
+    modes.scm modes/        the modes this tree ships, one file each
     crawl.scm linkcheck.scm the job-side commands (anansi crawl|check)
     core.scm                the program the launcher starts: connect, handshake,
                             and hand the loop to the modules above

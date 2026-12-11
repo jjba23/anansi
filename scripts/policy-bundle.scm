@@ -8,8 +8,7 @@
 ;; Section 7.3 says the core compiles commands, modes, hooks, keymaps, prompt
 ;; sources, intercept rules, chrome rows and content scripts into one versioned
 ;; bundle, that the host executes the data, and that `anansi --dump-policy`
-;; prints it.  The launcher's flag lands with the host's decoder, the rest of
-;; M3-06; this program prints the same value today:
+;; prints it.  This program prints the same value from a checkout:
 ;;
 ;;   guile scripts/policy-bundle.scm [CONFIG-FILE]
 ;;
@@ -22,6 +21,10 @@
 ;; seven sections in Section 7.3's order, with both stylesheets as text.  A human
 ;; who wants counts rather than every character runs `M-x describe-policy' in a
 ;; session instead, and the two read the same bundle.
+;; `protocol/fixtures/policy.json' is this program's output for the default
+;; session, and two suites read it: the core's compares it byte for byte (so the
+;; table's defaults cannot drift) and the host's decodes it (so the core cannot
+;; print a shape the host refuses).
 
 (use-modules (ice-9 format)
              (json)

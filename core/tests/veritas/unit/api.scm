@@ -146,6 +146,9 @@ the set, not the walk."
     ;; writes it to a file.
     session-history session-buffers session-add-bookmark! session-bookmarks
     session-prompt-buffer session-show-prompt! session-submit-prompt!
+    ;; M3-07: a single-line prompt is the session's, and this is the command half
+    ;; of `C-x C-e`: it shows the question and runs the action its Return carries.
+    session-input-prompt show-input-prompt!
     session-prompt-input! session-close-prompt! session-prompt-tick!
     ;; M2-04: the page search as a value a mode reads -- what was searched for,
     ;; with which options, and what the engine counted -- and the one sentence the
@@ -166,12 +169,25 @@ the set, not the walk."
     ;; a name on and off, and the command that describes what is on.
     make-mode mode? mode-name mode-documentation mode-keymap mode-priority
     mode-events mode-capabilities
+    ;; M3-08: what a mode compiles for the host -- its intercept and content
+    ;; rules, or the producers that answer them -- and the two readers that
+    ;; resolve either.  With these a mode file is a file and nothing else: no
+    ;; core change is needed to add a rule the host applies.
+    mode-intercept mode-content mode-intercept-rules mode-content-rules
     make-mode-registry mode-registry? define-mode mode-registry-ref
     mode-registry-modes
     compose-modes composition? composition-keymap composition-conflicts
     describe-modes
     buffer-modes session-modes session-keymap session-key-mode
     enable-mode disable-mode describe-mode
+    ;; M3-08: the buffer's one-variable writer and reader, where a mode keeps its
+    ;; per-buffer state, and the session's configuration, which is what a mode
+    ;; reads a row from.
+    buffer-variable set-buffer-variable! session-config config-value
+    session-buffer-for-view session-registry
+    ;; M3-09: the jobs a session watches -- the writer that asks the host for one,
+    ;; the registry it lands in, and the two commands that show and stop them.
+    session-jobs session-start-job! jobs job-cancel
     ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
     ;; budget and strict mode -- the session owns its registry, and the two
     ;; writers add and remove a handler.  Dispatching stays internal: events run

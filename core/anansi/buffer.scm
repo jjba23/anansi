@@ -88,6 +88,8 @@
             buffer-load-state
             buffer-engine
             buffer-variables
+            buffer-variable
+            set-buffer-variable!
             buffer-modes
             set-buffer-modes!
             buffer-visit-cursor
@@ -466,6 +468,40 @@ shared."
   (%set-buffer-variables! buffer variables)
   buffer)
 
+(define* (buffer-variable buffer name #:optional default)
+  "Return @var{buffer}'s variable @var{name}, or @var{default} when it has none.
+
+A variable is one `(name . value)' entry of `buffer-variables', and a name is a
+symbol.  The zoom a buffer's page is shown at and the search it is running live
+here, and so does the state a mode keeps for one buffer (M3-08): the buffer is
+where a per-page value belongs, because a tab switch must not lose it.
+@var{default} is what a buffer that has never set the variable answers, so a
+reader does not need a second `#f' test for \"never set\" and \"set to #f\"."
+  (unless (buffer? buffer)
+    (refuse 'buffer-variable "a variable is asked of a buffer, not ~s" buffer))
+  (unless (symbol? name)
+    (refuse 'buffer-variable "a buffer variable's name is a symbol, not ~s" name))
+  (let ((entry (assq name (%buffer-variables buffer))))
+    (if entry (cdr entry) default)))
+
+(define (set-buffer-variable! buffer name value)
+  "Set @var{buffer}'s variable @var{name} to @var{value} and return @var{buffer}.
+
+This is the one-variable writer a mode uses for its per-buffer state (M3-08):
+the entry is replaced in place and the order of the other variables is kept, so
+two modes setting one variable cannot reorder a third's.  The whole-list writer,
+`set-buffer-variables!', is what the session uses for the state it owns -- the
+zoom, the search -- where replacing the list is the honest shape."
+  (unless (buffer? buffer)
+    (refuse 'set-buffer-variable! "a variable is set on a buffer, not ~s" buffer))
+  (unless (symbol? name)
+    (refuse 'set-buffer-variable!
+            "a buffer variable's name is a symbol, not ~s"
+            name))
+  (%set-buffer-variables! buffer
+                          (assq-set! (%buffer-variables buffer) name value))
+  buffer)
+
 (define (set-buffer-modes! buffer modes)
   "Set @var{buffer}'s enabled mode names to @var{modes}, and return @var{buffer}.
 
@@ -479,18 +515,18 @@ with `buffer-modes' and changes which modes are on by calling those procedures."
   buffer)
 
 (define (check-page page)
-  (unless (memq page '(#f start error crash))
+  (unless (memq page '(#f start error crash transcript))
     (refuse 'set-buffer-page!
-            "a buffer's page is #f, start, error or crash, not ~s"
+            "a buffer's page is #f, start, error, crash or transcript, not ~s"
             page))
   page)
 
 (define (set-buffer-page! buffer page page-url)
   "Set the internal page @var{buffer} shows and return @var{buffer}.
 
-@var{page} is @code{#f} for an ordinary page, or @code{start}, @code{error}
-or @code{crash} for the three pages the core renders from SXML (M1-04,
-M1-07).  @var{page-url} is the
+@var{page} is @code{#f} for an ordinary page, or @code{start}, @code{error},
+@code{crash} or @code{transcript} for the pages the core renders from SXML
+(M1-04, M1-07, M3-07, M3-09).  @var{page-url} is the
 data URL the engine loads for it, or @code{#f} when there is no internal page.
 The two are written together because one without the other is a buffer whose
 mode line and whose engine disagree about what is being shown.

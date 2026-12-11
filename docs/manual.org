@@ -392,10 +392,11 @@ keeps whatever the grammar says.
 A mode is a file that gives a buffer behaviour and keys without touching the
 core.  It is a value, not a service: a name, a docstring, an optional keymap
 built with the same =define-key= a user uses, a whole-number priority, the
-events it wants delivered and the capabilities it may ask for, and optional
-=enable= and =disable= procedures.  No mode ships yet -- the first real ones are
-M3-08 -- so this section is what a mode file uses and what =M-x describe-mode=
-shows.
+events it wants delivered, the capabilities it may ask for, the rules it compiles
+for the host, and optional =enable= and =disable= procedures.  Five modes ship --
+blocklist, dark, force-HTTPS, user CSS and zoom -- and each is a file under
+=core/anansi/modes/=.  This section is what a mode file uses and what =M-x
+describe-mode= shows.
 
 #+begin_src scheme
 (define keys (make-keymap 'blocklist))
@@ -409,6 +410,33 @@ shows.
              #:capabilities '(network)
              #:enable (lambda (session buffer mode) ...)
              #:disable (lambda (session buffer mode) ...))
+#+end_src
+
+*Rules a mode compiles for the host.*  A mode does not run on the request or the
+content path; it *states rules* and the host applies them.  =#:intercept= takes
+request rules -- =("action" . "block")= with a =("pattern" . "ads.example.com")=
+to refuse a request, or =("action" . "upgrade")= with a pattern to send it as
+HTTPS -- and =#:content= takes sheets and scripts: =("kind" . "css")= with either
+=("text" . "…")= or =("url" . "/home/me/style.css")=.  An action or a kind the
+host does not implement is refused where the mode is defined, because a rule the
+engine would ignore is a policy that silently does nothing.  Either slot may also
+be a *producer*, a procedure called with =(session buffer mode)= when the policy
+bundle is compiled -- that is how the blocklist reads its =blocklist= row and the
+user CSS mode its =user-css= file -- and it must be pure: it is read when a
+bundle is compiled, never per keystroke.
+
+#+begin_src scheme
+(define (blocklist-rules session buffer mode)
+  (map (lambda (pattern)
+         (list (cons "action" "block") (cons "pattern" pattern)))
+       (config-value (session-config session) 'blocklist)))
+
+(define-mode (session-modes session) 'blocklist
+             "Refuse network requests whose host matches the blocklist row."
+             #:keymap keys
+             #:priority 20
+             #:capabilities '(network)
+             #:intercept blocklist-rules)
 #+end_src
 
 =define-mode= files the mode in the session's registry under its name;
@@ -437,6 +465,24 @@ snapshot when the composed map actually differs, and nothing when it does not.
 =M-x describe-mode= (or calling it from the REPL) lists the enabled modes with
 their documentation, declared events and capabilities, the keys each claims and
 the conflicts composition resolved; the same rows are left in the echo area.
+*The modes that ship.*  =blocklist= compiles one =block= rule per pattern in the
+=blocklist= row (a list of host patterns) and opens its own prompt with those
+patterns.  =dark= injects a small =color-scheme= sheet so a page that ignores the
+platform's preference is still dark.  =force-HTTPS= compiles one =upgrade= rule
+for every request, and hooks =view.url-changed= so a page that *landed* on
+=http://= anyway is navigated once to its =https://= address; a per-buffer guard
+remembers the address it last upgraded, so a site that redirects back cannot
+bounce the browser.  =user-css= compiles the =user-css= row (a file path) as a
+sheet, and compiles nothing when the row is empty.  =zoom= binds =C-c +=, =C-c -=
+and =C-c 0= to three commands over the core's =zoom=, clamped to the core's own
+bounds.  Each has a =C-c=-prefixed toggle, so nothing a page types is taken.
+
+The program installs these with =(anansi modes)= in =core/anansi/modes.scm=; the
+session starts with an empty registry, so a test's registry holds exactly what the
+test put in it.  To add a mode of your own, write the file and pass its installer
+to =make-session='s =#:install-modes= beside the shipped one -- no core change is
+needed, and =(veritas unit modes)= proves it with a mode defined in the test.
+
 =describe-mode= is the command; =enable-mode= and =disable-mode= are the API a
 mode file uses.  Closing a tab does not run its buffers' =disable= callbacks
 yet: the callback runs when a mode is turned off, and buffer teardown is still
@@ -728,9 +774,21 @@ file and a cycle are findings, and the rest of the including file still loads.
 | =strip-position= | =horizontal=, =left=, =right=, =off= | =horizontal= | where the tab strip is drawn |
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
 | =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
+| =modes= | a list of names | =()= | modes to enable at start-up |
+| =blocklist= | a list of host patterns | =()= | what the blocklist mode refuses |
+| =user-css= | a string (a file path) | =""= | the sheet the user CSS mode injects |
+| =repl= | =off=, =on= | =off= | whether the core listens for =anansi repl= |
+
+A list is written either way: =(anansi! 'modes '("dark" zoom))= and
+=(anansi! 'modes '(dark zoom))= name the same two modes, and a value in a list
+that is neither a name nor a string is a finding.
 
 The key scheme, idle policy, new-tab policy and theme take effect now: a changed
 theme picks the stylesheet the window installs (see *Faces and the theme* below).
+The three mode rows are read by the modes that own them (see *Modes*), and
+=modes= is what a session enables before its first keymap.  =repl= is read at
+start-up only: the socket is bound once, and a reload cannot move it.
+
 =strip-position= and =strip-width= are carried and validated by the table; the
 vertical strip (M2-09) is their consumer, so changing them today changes what
 =--print-config= reports and nothing visual yet.
@@ -851,16 +909,96 @@ guile scripts/policy-bundle.scm ~/.config/anansi/config.scm
 The focused buffer's modes are in the bundle as declared events and
 capabilities -- an event the host does not forward is refused, not promised --
 and the keys section is the same snapshot the window already routes with, so the
-two cannot disagree about what a key does.  Intercept rules and content scripts stay
-empty until M3-08's blocklist and user CSS compile them; a section with a
-placeholder would promise what the host cannot execute.
+two cannot disagree about what a key does.  Intercept rules and content scripts
+come from the enabled modes (M3-08): each rule names the mode that compiled it,
+so =--dump-policy= answers "who wanted this request blocked?", duplicates are
+compiled once, and a section with no producer stays empty rather than promising
+what the host cannot execute.
 
 A reload names the bundle sections its rows changed in =*Messages*=, such as
 =policy changed: keys=.  That is how the hot swap reports itself: the keymap
 event already changed routing without a restart, and the report says what else
 moved.  Only two config rows are in the bundle (the key scheme and the theme),
-so the report is the rows that differ, read before they are overwritten.  The launcher's =--dump-policy=
-flag and the host's decoder for the bundle are the rest of M3-06.
+so the report is the rows that differ, read before they are overwritten.
+
+The bundle is also printable without starting a browser:
+
+#+begin_src shell
+anansi --dump-policy                     # the default session's bundle
+anansi --dump-policy ~/.config/anansi/config.scm
+#+end_src
+
+The core compiles it and the *host* decodes it before a byte reaches standard
+output -- a bundle the host cannot read is a bundle it could not execute, so the
+flag refuses with the field and the sentence instead of printing something that
+looks like an answer.  The decoder refuses a version it does not speak, a missing
+section, an intercept action or content kind nobody implements, a redirect with no
+destination and a content rule carrying both a text and a URL; it ignores a
+section it does not know, so a newer core still loads.  =protocol/fixtures/policy.json=
+is the same bytes for the default session, compared by the core's suite and decoded
+by the host's, which is what keeps the two halves of the gate reading one file.
+
+** The REPL
+
+The core can listen for Scheme on its own socket, off by default:
+
+#+begin_src scheme
+(anansi! 'repl 'on)      ; or ANANSI_REPL=on for a run with no file
+#+end_src
+
+It binds =repl.sock= beside the IPC socket in the runtime directory, mode =0600=,
+and serves one line of Scheme in, one line of JSON out, until the client hangs up.
+=anansi repl= is the client: standard input to the socket, the answer's value on
+standard output, a refusal on standard error.
+
+#+begin_src shell
+$ anansi repl
+(+ 1 2)
+3
+(open-url session "https://example.org/")
+#<<buffer> id: "b1" url: "https://example.org/" …>
+#+end_src
+
+Every form is *evaluated by the event loop*, not by the socket's thread: the
+thread only reads and queues, and the loop evaluates on the session it owns, so a
+form that changes a buffer, a tab or a frame cannot race the loop that writes
+them.  A form is evaluated in a module holding =(anansi api)= and =session= --
+and whatever earlier forms defined -- so the REPL is a REPL and not an evaluator,
+and two sessions never see each other's definitions.
+
+=C-x C-e= is =eval-expression=: it opens a one-line prompt, evaluates the form in
+the same module, and leaves both the form and its answer in the =*REPL*= buffer,
+an internal page at =anansi:repl=.  =M-x repl= shows the buffer, which works with
+the socket off.  The round trip is measured at p95 well under the 5 ms budget of
+Section 7.6 of the quality document, because the event loop's maintenance interval
+drops to one millisecond while a REPL is open.
+
+Two limits are known and not hidden: the socket is bound at start-up, so a reload
+cannot move or close it, and a form that does not return holds the loop it runs on
+-- which is the price of "the REPL never touches the UI thread" and the reason it
+is opt-in.
+
+** Jobs
+
+Work that would block the loop -- a crawl, a link check, a history import -- is a
+*supervised child process* the host owns.  The core asks with =job.start= (a kind,
+its arguments and a budget of seconds and URLs), the host spawns the program its
+kind table names, and everything the child says comes back coalesced as
+=job.progress= or once as =job.finished=.
+
+The kind table is the whole answer to "what may a job be?" -- a request carries a
+kind, never a command line -- and a kind this host does not have is refused by
+name.  A job's end is one of four statuses: =exited= (clean), =failed= (a fault),
+=cancelled= (somebody asked it to stop, and the reason names the signal) or
+=budget= (its time or URL bound ran out, and the reason says which and how far it
+got).  Only the last two need explaining, and they are separate because only
+=failed= means something went wrong.
+
+=M-x jobs= shows the =*Jobs*= buffer: every job this session watched, newest
+first, with its kind, how far it got, and how it ended.  =M-x job-cancel= opens a
+prompt over the running jobs and cancels the chosen one; the host signals the
+child and waits for it to be gone before answering.  A form in the REPL starts one
+with =(session-start-job! session "crawl" #:arguments '(("url" . "https://example.org/")))=.
 
 ** Environment variables
 
@@ -884,6 +1022,7 @@ explicit row wins.
 | =ANANSI_WINDOW= | =1= opens the browser window; the session waits for it to close | unset: no window |
 | =ANANSI_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
 | =ANANSI_KEYS= | the key scheme when the file is silent | =emacs= |
+| =ANANSI_REPL= | =on= opens the REPL socket, =off= does not | =off= |
 
 * What the messages mean
 

@@ -32,6 +32,14 @@
 ;;                 `filesystem', `clipboard', ...; M3-06 and Section 9), declared
 ;;                 so `describe-mode' can show them and `--dump-policy' can
 ;;                 account for them;
+;;   intercept     the request rules the mode compiles into the policy bundle's
+;;                 `intercept' section (M3-08): a blocklist entry or an upgrade
+;;                 from http to https.  The host applies them; no request crosses
+;;                 into Lisp (Section 7.3);
+;;   content       the sheets and scripts the mode compiles into the bundle's
+;;                 `content' section (M3-08): user CSS, the dark sheet, or a
+;;                 script.  They are data for the same reason: a page's content
+;;                 path is never Scheme;
 ;;   enable        an optional procedure run when the mode is enabled on a
 ;;                 buffer, called as `(enable session buffer mode)';
 ;;   disable       an optional procedure run when it is disabled, same arguments.
@@ -89,6 +97,10 @@
             mode-priority
             mode-events
             mode-capabilities
+            mode-intercept
+            mode-content
+            mode-intercept-rules
+            mode-content-rules
             mode-enable
             mode-disable
             make-mode-registry
@@ -151,6 +163,150 @@
     (refuse procedure "a mode's ~a is a procedure or #f, not ~s" slot value))
   value)
 
+;; ====== The rules a mode compiles for the host (M3-08) ======
+
+;; A rule is an alist with string keys and string values, because it becomes one
+;; JSON object in the policy bundle and the bundle is data the host executes.  A
+;; symbol key would encode as a string the host never asked for, and a procedure
+;; in a rule would be Scheme on a request path -- the one thing Section 7.3
+;; forbids.
+;;
+;; The shapes are closed on purpose.  An action the host does not implement is a
+;; rule that would be ignored in the engine, where nobody reads a sentence; so a
+;; mode that says `blockd' is refused where it is defined.
+
+;; The intercept actions a mode may compile.
+(define %intercept-actions '("block" "upgrade"))
+
+;; The content kinds a mode may compile.
+(define %content-kinds '("css" "script"))
+
+;; When a content script runs, if it says.  A sheet is injected wherever it
+;; applies, so a kind of `css' ignores this key; a script may ask for the
+;; document's start or its end, which is the vocabulary a preload script has.
+(define %content-whens '("document-start" "document-end"))
+
+;; The keys each kind of rule may carry, and the ones it must.  Anything else is
+;; refused by name rather than dropped: a rule whose author meant something the
+;; host does not read is a policy that silently does nothing.
+(define (rule-keys procedure slot allowed required rule)
+  (unless (and (list? rule) (every pair? rule))
+    (refuse procedure "a mode's ~a rule is an alist, not ~s" slot rule))
+  (for-each (lambda (entry)
+              (unless (and (string? (car entry)) (string? (cdr entry)))
+                (refuse procedure
+                        "a mode's ~a rule holds string keys and string values, not ~s"
+                        slot
+                        entry)))
+            rule)
+  (let ((given (map car rule)))
+    (for-each (lambda (name)
+                (unless (member name allowed)
+                  (refuse procedure
+                          "a mode's ~a rule has the key ~s; it may have ~s"
+                          slot
+                          name
+                          allowed)))
+              given)
+    (for-each (lambda (name)
+                (unless (member name given)
+                  (refuse procedure
+                          "a mode's ~a rule has no ~s key: ~s"
+                          slot
+                          name
+                          rule)))
+              required)))
+
+;; One intercept rule, refused by name when it is not one of the two shapes:
+;; `block' (a pattern the engine must not fetch) and `upgrade' (a pattern whose
+;; http requests go out as https).
+(define (check-intercept-rule procedure rule)
+  (rule-keys procedure "intercept" '("action" "pattern") '("action" "pattern") rule)
+  (let ((action (assoc-ref rule "action"))
+        (pattern (assoc-ref rule "pattern")))
+    (unless (member action %intercept-actions)
+      (refuse procedure
+              "a mode's intercept action is one of ~s, not ~s"
+              %intercept-actions
+              action))
+    (when (string-null? pattern)
+      (refuse procedure "a mode's intercept rule has an empty pattern"))
+    rule))
+
+;; One content rule: a sheet or a script, given as text or as the URL of a file
+;; the host reads.  `css' is the user CSS and the dark sheet; `script' is what
+;; later modes inject, and it is here now so that the vocabulary does not grow a
+;; second time.
+(define (check-content-rule procedure rule)
+  (rule-keys procedure
+             "content"
+             '("kind" "text" "url" "when")
+             '("kind")
+             rule)
+  (let ((kind (assoc-ref rule "kind"))
+        (text (assoc-ref rule "text"))
+        (url (assoc-ref rule "url"))
+        (when-value (assoc-ref rule "when")))
+    (unless (member kind %content-kinds)
+      (refuse procedure
+              "a mode's content kind is one of ~s, not ~s"
+              %content-kinds
+              kind))
+    (unless (or (and text (not url)) (and url (not text)))
+      (refuse procedure
+              "a mode's content rule carries exactly one of text and url, not ~s"
+              rule))
+    (when (and text (string-null? text))
+      (refuse procedure "a mode's content rule has empty text"))
+    (when (and url (string-null? url))
+      (refuse procedure "a mode's content rule has an empty url"))
+    (when (and when-value (not (member when-value %content-whens)))
+      (refuse procedure
+              "a mode's content `when' is one of ~s, not ~s"
+              %content-whens
+              when-value))
+    rule))
+
+;; The rules a mode declares for one slot: either a list of rules, validated
+;; here, or a procedure that answers one.  A procedure is what a mode whose rules
+;; depend on the configuration uses (M3-08's blocklist reads its patterns from
+;; the `blocklist' row), and it is called with `(session buffer mode)` when the
+;; policy bundle is compiled -- never on a request path and never per keystroke.
+(define (check-rule-source procedure slot check value)
+  (cond
+    [(procedure? value) value]
+    [(list? value)
+     (for-each (lambda (rule) (check procedure rule)) value)
+     value]
+    [else
+      (refuse procedure
+              "a mode's ~a is a list of rules or a procedure, not ~s"
+              slot
+              value)]))
+
+;; Check one produced rule list, so a procedure's answer gets the same scrutiny
+;; as a declared list.
+(define (check-produced-rules procedure slot check value)
+  (unless (list? value)
+    (refuse procedure "a mode's ~a procedure answered ~s, not a list" slot value))
+  (for-each (lambda (rule) (check procedure rule)) value)
+  value)
+
+;; Resolve the rules SLOT of MODE for SESSION and BUFFER.  It is the one reader
+;; the policy bundle compiles from: a declared list comes back as itself, and a
+;; producer is called once, with its answer validated like a declared list.  A
+;; producer that asks for the bundle it is compiling would recurse; the rule is
+;; the same one `enable-mode' has for its callbacks, and the refusal names it.
+(define (rules-of procedure slot source check session buffer mode)
+  (cond
+    [(not source) '()]
+    [(procedure? source)
+     (check-produced-rules procedure
+                           slot
+                           check
+                           (source session buffer mode))]
+    [else source]))
+
 ;; ====== The record ======
 
 ;; One mode, with the slots Section 4.2 gives it.  The field getters carry a `%'
@@ -159,7 +315,8 @@
 ;; mode's author writes them, and nothing else needs to run one behind the
 ;; session's back.
 (define-record-type <mode>
-  (%make-mode name documentation keymap priority events capabilities enable disable)
+  (%make-mode name documentation keymap priority events capabilities intercept
+              content enable disable)
   %mode?
   (name %mode-name)
   (documentation %mode-documentation)
@@ -167,6 +324,8 @@
   (priority %mode-priority)
   (events %mode-events)
   (capabilities %mode-capabilities)
+  (intercept %mode-intercept)
+  (content %mode-content)
   (enable %mode-enable)
   (disable %mode-disable))
 
@@ -177,6 +336,8 @@
                     (priority 0)
                     (events '())
                     (capabilities '())
+                    (intercept '())
+                    (content '())
                     (enable #f)
                     (disable #f))
   "Return a new mode called @var{name}.
@@ -195,6 +356,17 @@ one key resolve, and why @code{describe-modes} can say which one lost.
 @var{events} and @var{capabilities} are the declarations Section 4.2 gives a mode:
 the events it wants delivered and what it may ask the platform for.
 
+@var{intercept} and @var{content} are the rules the mode compiles into the
+policy bundle's `intercept' and `content' sections (M3-08).  An intercept rule is
+an alist with an @code{action} (@code{block} or @code{upgrade}) and a
+@code{pattern}; a content rule is an alist with a @code{kind} (@code{css} or
+@code{script}) and exactly one of @code{text} or @code{url}, plus an optional
+@code{when} of @code{document-start} or @code{document-end}.  Both may also be a
+procedure called as @code{(RULES session buffer mode)} when the bundle is
+compiled, which is how a mode whose rules come from the configuration (the
+blocklist's patterns, the user CSS file) declares them.  The host executes the
+rules; no request and no page text crosses into Lisp.
+
 @var{enable} and @var{disable} are optional callbacks, called as
 @code{(@var{enable} session buffer mode)} when the mode is turned on for a buffer
 and with the same three arguments when it is turned off.  They are where a mode
@@ -209,7 +381,9 @@ fails leaves the mode enabled rather than half removed.
            #:keymap keys
            #:priority 20
            #:events '(view.load-changed)
-           #:capabilities '(network))
+           #:capabilities '(network)
+           #:intercept (list (list (cons \"action\" \"block\")
+                                   (cons \"pattern\" \"ads.example.com\"))))
 @end example"
   (unless (symbol? name)
     (refuse 'make-mode "a mode's name is a symbol, not ~s" name))
@@ -228,6 +402,8 @@ fails leaves the mode enabled rather than half removed.
               priority
               (check-symbol-list 'make-mode "events" events)
               (check-symbol-list 'make-mode "capabilities" capabilities)
+              (check-rule-source 'make-mode "intercept" check-intercept-rule intercept)
+              (check-rule-source 'make-mode "content" check-content-rule content)
               (check-callback 'make-mode "enable" enable)
               (check-callback 'make-mode "disable" disable)))
 
@@ -291,6 +467,59 @@ are declared rather than discovered so that a policy bundle (M3-06) and a user
 reading `describe-mode' can account for them."
   (%mode-capabilities mode))
 
+(define (mode-intercept mode)
+  "Return the request rules @var{mode} compiles, or the procedure that answers them.
+
+The rules become the policy bundle's `intercept' section, which the host executes
+on the request path (M3-08): an @code{action} of @code{block} or @code{upgrade}
+and the @code{pattern} it applies to.  A mode whose rules come from the
+configuration declares a procedure instead, called as
+@code{(RULES session buffer mode)} when the bundle is compiled;
+`mode-intercept-rules' is the reader that resolves both."
+  (%mode-intercept mode))
+
+(define (mode-content mode)
+  "Return the sheets and scripts @var{mode} compiles, or the procedure that answers them.
+
+The rules become the policy bundle's `content' section, which the host injects
+into the page (M3-08): a @code{kind} of @code{css} or @code{script} and its
+@code{text} or @code{url}.  A mode whose sheet comes from a file declares a
+procedure instead; `mode-content-rules' is the reader that resolves both."
+  (%mode-content mode))
+
+(define (mode-intercept-rules mode session buffer)
+  "Return @var{mode}'s intercept rules for @var{session} and @var{buffer}, resolved.
+
+A declared list comes back as itself; a producer is called with
+@code{(session buffer mode)} and its answer is validated like a declared list, so
+a mode cannot smuggle a rule the host cannot execute into the bundle.  The result
+is a fresh list, empty when the mode intercepts nothing."
+  (unless (mode? mode)
+    (refuse 'mode-intercept-rules "the rules of ~s are asked, and it is not a mode" mode))
+  (rules-of 'mode-intercept-rules
+            "intercept"
+            (%mode-intercept mode)
+            check-intercept-rule
+            session
+            buffer
+            mode))
+
+(define (mode-content-rules mode session buffer)
+  "Return @var{mode}'s content rules for @var{session} and @var{buffer}, resolved.
+
+This is the other half of `mode-intercept-rules', with the same rule: a declared
+list comes back as itself, a producer is called once and its answer is checked.
+The result is a fresh list, empty when the mode injects nothing."
+  (unless (mode? mode)
+    (refuse 'mode-content-rules "the rules of ~s are asked, and it is not a mode" mode))
+  (rules-of 'mode-content-rules
+            "content"
+            (%mode-content mode)
+            check-content-rule
+            session
+            buffer
+            mode))
+
 (define (mode-enable mode)
   "Return @var{mode}'s enable callback, or @code{#f}.
 
@@ -352,6 +581,8 @@ to \"who put it there?\"."
                       (priority 0)
                       (events '())
                       (capabilities '())
+                      (intercept '())
+                      (content '())
                       (enable #f)
                       (disable #f))
   "Define a mode in @var{registry} and return it.
@@ -366,7 +597,9 @@ file reads like a definition:
   #:keymap keys
   #:priority 20
   #:events '(view.load-changed)
-  #:capabilities '(network))
+  #:capabilities '(network)
+  #:intercept (list (list (cons \"action\" \"block\")
+                          (cons \"pattern\" \"ads.example.com\"))))
 @end example
 
 A name that is already defined is refused: a registry that held both would make
@@ -381,6 +614,8 @@ reload will replace the registry rather than edit it."
                          #:priority priority
                          #:events events
                          #:capabilities capabilities
+                         #:intercept intercept
+                         #:content content
                          #:enable enable
                          #:disable disable)))
     (%set-mode-registry-entries! registry
@@ -676,6 +911,15 @@ or print it."
         ", ")
        ".\n"))))
 
+;; A rule source is a count without calling a producer: a declared list says how
+;; many rules it holds, and a producer says that it answers at compile time.
+;; `describe-mode' runs on the command path and must not compile the policy.
+(define (rule-source-line label source)
+  (cond
+    [(not source) (format #f "  ~a: none.~%" label)]
+    [(procedure? source) (format #f "  ~a: compiled when the policy is.~%" label)]
+    [else (format #f "  ~a: ~a.~%" label (length source))]))
+
 ;; One mode's paragraph: the name and priority, the documentation, what it
 ;; declares and the keys it claims.
 (define (mode-paragraph mode)
@@ -690,6 +934,8 @@ or print it."
            (if (null? (mode-capabilities mode))
              "none"
              (string-join (map symbol->string (mode-capabilities mode)) ", ")))
+   (rule-source-line "Intercept rules" (mode-intercept mode))
+   (rule-source-line "Content rules" (mode-content mode))
    (mode-keys-line mode)
    "\n"))
 

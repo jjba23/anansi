@@ -574,13 +574,93 @@ four strip layouts render from the same state and a re-parent reloads nothing.
    buffer, main-loop marshaling.  Done when the socket is =0600=, a
    UI-touching call marshals to the main loop, and the round-trip budget
    holds.
+   Delivered: =core/anansi/repl.scm= opens a Unix socket named =repl.sock= beside
+   the IPC socket, mode =0600=, only when the configuration's =repl= row (or
+   =ANANSI_REPL=) says =on=, and serves it in a thread of its own.  The thread
+   only *queues*: every form a client sends is evaluated by `repl-drain!` on the
+   event loop that owns the session, so a form that opens a URL runs where the
+   buffers, tabs and frames live and never beside them; the loop's maintenance
+   interval drops to one millisecond while a REPL is open, which is what keeps a
+   round trip inside the 5 ms budget (measured p95 in =(veritas unit repl)= over
+   thirty forms).  A connection carries one line of Scheme in and one line of
+   JSON out, ={"ok":true,"value":"3"}= or ={"ok":false,"error":"…"}=, with no ids
+   because a connection has one form outstanding at a time.  Forms are evaluated
+   in a module holding =(anansi api)= and =session=, kept per session, so a
+   definition is still there for the next form and two sessions never see each
+   other's.  `anansi repl` is the client (=host/crates/anansi-host/src/repl.rs=):
+   standard input to the socket, the answer's value to standard output, a
+   refusal to standard error, and one sentence naming the =repl= row when nothing
+   is listening.  =C-x C-e= is `eval-expression`: the session grew a single-line
+   input prompt (=show-input-prompt!=), so the form is typed in the same prompt
+   the page search uses, evaluated in the same module, and left in the *REPL*
+   buffer with its answer -- an internal page at =anansi:repl= built from rows,
+   like the start, error and crash pages before it.  Two limits are known and not
+   hidden: the socket is opened at start-up, so a reload cannot move it, and a
+   form that never returns holds the loop it was evaluated on.
 8. *M3-08 First real modes:* blocklist, dark, force-HTTPS, user CSS, zoom.
    Done when each is a file that loads in a headless core with its own tests,
    and the core diff is empty.
+   Delivered: a mode can now compile rules for the host, and the five modes are
+   files under =core/anansi/modes/= that use only =(anansi api)=.  A mode's
+   =intercept= and =content= slots take either a list of rules or a producer
+   called with =(session buffer mode)= when the bundle is compiled, which is how
+   a mode whose rules come from the configuration reads its row; a rule is an
+   alist with string keys -- =block= or =upgrade= with a =pattern= for
+   interception, =css= or =script= with exactly one of =text= and =url= for
+   content -- and an action or a kind the host does not implement is refused
+   where the mode is defined, not in an engine.  The session compiles the focused
+   buffer's enabled modes into the bundle's =intercept= and =content= sections,
+   sorted and deduplicated, each rule carrying the name of the mode that asked
+   for it, so =--dump-policy= answers "who wanted this blocked?".  The bundle's
+   decoder reads those rules back (=InterceptRule=, =ContentRule=).  Two
+   configuration rows arrived for the modes that need them: =blocklist= (a list of
+   host patterns) and =user-css= (a stylesheet's path), plus =modes= (what to
+   enable at start-up), and the config inventory grew the =string= and
+   =string-list= types those rows use.  The modes: =blocklist= compiles one
+   `block` rule per pattern; =dark= injects a small =color-scheme= sheet;
+   =force-HTTPS= compiles one `upgrade` rule for every request *and* a hook on
+   =view.url-changed= that upgrades a page which landed on =http://= anyway, with
+   a per-buffer guard so a site that redirects back cannot bounce; =user-css=
+   compiles the row's file as a sheet and nothing when the row is empty; =zoom=
+   binds three keys to the core's =zoom= with the core's own bounds.  The
+   catalogue that installs them is =core/anansi/modes.scm= -- the program installs
+   it, the session starts with an empty registry -- so a sixth mode is a file and
+   one line there, and a third party's mode is its own file with no line
+   anywhere.  =(veritas unit modes)= proves each mode, and its last test is the
+   M3 exit criterion itself: a mode defined in the test adds a keymap, hooks a
+   load event, renders a prompt row and adds an intercept rule, with nothing in
+   the core changed.
 9. *M3-09 Jobs.*  =core/anansi/job.scm= and =host/crates/jobs/=: spawn a
    supervised child, stream coalesced progress, enforce a time and URL budget,
    cancel by signal, surface state in a =*Jobs*= buffer.  Done when a fake job
    that hangs is cancelled within a second and reports why.
+   Delivered: the protocol grew two methods and two events.  =job.start= carries a
+   *kind*, the kind's arguments and a budget of seconds and URLs; the host's table
+   is the whole answer to what a job may be -- a kind it does not have is refused
+   with =capability-missing= naming it -- and it maps =crawl=,
+   =check-bookmarks= and =import-history= to the launcher's own subcommands, which
+   M6-06 and M4-07 will fill in; until then starting one is a real job that fails
+   with the launcher's sentence.  =job.cancel= signals the child and waits for it
+   to be gone before answering.  =job.progress= is coalescible and
+   =job.finished= reliable, with one of four statuses -- =exited=, =failed=,
+   =cancelled=, =budget= -- because only =failed= is a fault and "why did my crawl
+   stop at 1,000 pages?" has to be answerable.  =host/crates/jobs/= is the
+   supervisor: a reader thread per child, progress coalesced to the newest report
+   per tick, both budgets enforced (the clock from the host's instant, the URL
+   count from what the child reports), and cancellation by signal with a wait.
+   Its suite runs real children: a hanging job cancelled in under a second with
+   the signal in the reason, a job stopped by its URL budget, one by its clock,
+   and a failure carrying its code and its own last line.  The core's
+   =core/anansi/job.scm= is the registry a person reads: a job's state is the
+   last thing the host said, progress never moves a job that ended, an unknown
+   status becomes =failed= rather than a job that never goes away, and the
+   sentence names the kind, the share, the URL count and why it ended.  =M-x
+   jobs= shows the *Jobs* buffer (an internal row page at =anansi:jobs=), =M-x
+   job-cancel= opens a prompt over the running jobs and cancels the chosen one,
+   and =session-start-job!= is the API a later task starts a crawl with.  The wire
+   is proved end to end in =host/crates/anansi-host/src/serve.rs='s tests: a
+   =job.start= over a real socket, a real child, and the one =job.finished= that
+   reaches the core with the child's status.
 
 Exit criteria: a third-party mode file adds a keymap, hooks a load event,
 renders a prompt row and adds an intercept rule without touching the core; a
@@ -916,7 +996,7 @@ Exit criteria:
 | =0.2.1= | snapshot: M1-09 tabs, strip and popups | no |
 | =0.4.0= | snapshot: M3 configuration, reload, faces and the policy bundle | no |
 | =0.5.0= | snapshot: M3-06's echo in the window, =maak cef-fetch=, GTK in the environment | no |
-| =next= | later M3 work: the bundle's host decoder, the REPL, real modes | no |
+| =0.6.0= | snapshot: M3 finished -- the bundle's decoder and =--dump-policy=, five modes, the REPL, jobs | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |
@@ -926,7 +1006,7 @@ Exit criteria:
 | =1.5.0= | M13: the Emacs Lisp client | yes |
 
 Tags were reset while the tree is still experimenting: =v0.2.0=, =v0.2.1=,
-=v0.4.0= and =v0.5.0= are snapshots, not promises.  A release is a real release: tagged, with notes,
+=v0.4.0=, =v0.5.0= and =v0.6.0= are snapshots, not promises.  A release is a real release: tagged, with notes,
 saying what it is not.  1.0 does not wait for M9-M13; a slip moves the tag, not
 the release.  M13's row is a place in the plan, not a dependency: an editor
 client needs a frozen core, not WebKit, macOS or Windows, so it can ship in

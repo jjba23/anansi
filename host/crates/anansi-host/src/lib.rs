@@ -48,6 +48,13 @@
 //!   engine-neutral half lives here and not in an adapter (M2-04).
 //! - [`rank`] answers M2-02's `prompt.rank`: fuzzy scoring and top-N selection
 //!   for prompt rows a core source offers, with the candidate list on the wire.
+//! - [`policy`] decodes the core's policy bundle (M3-06): the one door the
+//!   versioned value comes through, and what `--dump-policy` prints only after
+//!   this side can read it.
+//! - [`repl`] is `anansi repl` (M3-07): the client half of the core's REPL socket,
+//!   which carries lines to the core and answers back and evaluates nothing.
+//! - [`jobs`] is the job table (M3-09): which program a kind runs, and the wire
+//!   shapes of `job.start`, `job.cancel`, `job.progress` and `job.finished`.
 //!
 //! The store and the job supervisor are still absent: each arrives with its own
 //! milestone task (README.org, Section 11) and brings the interface the design
@@ -63,8 +70,11 @@ pub mod browser;
 pub mod cli;
 pub mod config_cli;
 pub mod find;
+pub mod jobs;
 pub mod launcher;
+pub mod policy;
 pub mod rank;
+pub mod repl;
 pub mod serve;
 
 /// The name this side of the browser answers to.

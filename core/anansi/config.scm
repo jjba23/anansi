@@ -135,6 +135,8 @@
          [else "expected an integer"]))]
     [(duration) "expected a whole number of seconds or off"]
     [(boolean) "expected #t or #f"]
+    [(string) "expected a string"]
+    [(string-list) "expected a list of names, strings or symbols"]
     [else "expected a value"]))
 
 (define (normalise-value spec value)
@@ -162,6 +164,22 @@ the same choice; the accepted value is always the symbol in the table."
     [(boolean)
      (if (boolean? value)
        (values #t value)
+       (values #f #f))]
+    ;; A string row is text of any length, including the empty string, which a
+    ;; mode reads as "nothing named": the user CSS row's empty default is the
+    ;; honest way to say no file without a second `off' vocabulary.
+    [(string)
+     (if (string? value) (values #t value) (values #f #f))]
+    ;; A list of names, where a name is a string or a symbol: a row such as
+    ;; `modes' is written `("dark" "zoom")' by one person and `(dark zoom)' by
+    ;; another, and both mean the same list.  The accepted value is always a list
+    ;; of strings so that the reader of a row has one shape to handle.
+    [(string-list)
+     (if (and (list? value)
+           (every (lambda (entry) (or (string? entry) (symbol? entry))) value))
+       (values #t (map (lambda (entry)
+                         (if (symbol? entry) (symbol->string entry) entry))
+                       value))
        (values #f #f))]
     [else (values #f #f)]))
 
@@ -427,8 +445,13 @@ path that names no file, which is also a value a monitor can compare."
      (cons (stat:mtime info) (stat:size info)))))
 
 (define (config-value config name)
-  "Return NAME's effective value in CONFIG: its explicit value or its default."
-  (let ((entry (assq name (config-explicit config))))
+  "Return NAME's effective value in CONFIG: its explicit value or its default.
+
+CONFIG may be @code{#f} -- a session that started without a file -- and then the
+answer is the table's default, which is what that session is running.  The
+alternative, refusing, would make every reader of a row handle two shapes for one
+question, and the default is not a guess: it is the row's own."
+  (let ((entry (and config (assq name (config-explicit config)))))
     (if entry
       (cdr entry)
       (let ((spec (key-spec-ref name)))

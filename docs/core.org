@@ -352,6 +352,19 @@ deleting the database loses no visit, bookmark or outline.
   can freeze the window is not a feature.
 - Only =anansi/api= is stable; =anansi/internal/*= may change.
 
+Delivered in M3-07 as =(anansi repl)=.  The socket is a Unix socket named
+=repl.sock= beside the IPC socket, mode =0600=, opened only when the =repl= row
+or =ANANSI_REPL= asks; a line of Scheme in, a line of JSON out.  Marshaling is
+structural rather than a call the evaluator makes: the socket's thread only
+queues, and `repl-drain!` on the event loop evaluates every queued form against
+the session, so *every* call is on the main loop and none can race it.  Forms are
+evaluated in a per-session module holding =(anansi api)= and =session=, which is
+what makes a definition outlive the form that made it.  =C-x C-e= is
+`eval-expression`, which reads the form in the session's single-line input prompt
+and leaves it and its answer in the =*REPL*= buffer (an internal row page at
+=anansi:repl=).  Two limits are known: the socket is bound at start-up, so a
+reload cannot move it, and a form that never returns holds the loop.
+
 ** 4.9 The hackability contract
 
 Hackability is a promise with tests, not "the source is available".

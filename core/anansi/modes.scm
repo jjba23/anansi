@@ -1,0 +1,56 @@
+;; anansi -- the modes this tree ships
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The list of mode files a program installs (M3-08).
+;;
+;; This module exists so that the *program* decides which modes are loaded and the
+;; session does not: `make-session' starts with an empty registry, so a test's
+;; registry holds exactly what the test put in it, and `main' installs this list
+;; before the configuration's `modes' row is enabled.
+;;
+;; It is one list of name/installer pairs, and it is the only thing a shipped mode
+;; touches outside its own file.  Adding a mode is: write the file, export its
+;; installer, add one line here.  Nothing in `(anansi session)', `(anansi mode)' or
+;; `(anansi policy)' knows the name of a shipped mode, which is what makes the modes
+;; prove the API rather than be a special case of it -- and why a third party's mode
+;; file needs no entry anywhere: whoever starts the browser installs it too.
+;;
+;; Nothing here reads a file, starts a process or names an OS (invariant 12).
+
+(define-module (anansi modes)
+  #:declarative? #t
+  #:use-module (anansi modes blocklist)
+  #:use-module (anansi modes dark)
+  #:use-module (anansi modes force-https)
+  #:use-module (anansi modes user-css)
+  #:use-module (anansi modes zoom)
+  #:export (shipped-modes
+            shipped-mode-names
+            install-shipped-modes!))
+
+;; The pairs, in install order.  The order is the order the modes are *defined*,
+;; not the order they compose in: composition reads priority (M3-01), so two modes
+;; here never depend on being listed before each other.
+(define shipped-modes
+  (list (cons 'blocklist define-blocklist-mode!)
+        (cons 'dark define-dark-mode!)
+        (cons 'force-https define-force-https-mode!)
+        (cons 'user-css define-user-css-mode!)
+        (cons 'zoom define-zoom-mode!)))
+
+(define (shipped-mode-names)
+  "Return the names of the modes this tree ships, as symbols, in install order."
+  (map car shipped-modes))
+
+(define (install-shipped-modes! session)
+  "Define every mode this tree ships in @var{session}, and return @var{session}.
+
+This is what the core's program passes as `make-session''s `#:install-modes'.  Each
+installer defines its mode, its commands and its hooks; the modes are *not* enabled
+here, because enabling is the configuration's row or the user's command, and a
+browser that turned five modes on by itself would be a browser doing work nobody
+asked for."
+  (for-each (lambda (entry) ((cdr entry) session)) shipped-modes)
+  session)
