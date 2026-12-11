@@ -185,6 +185,9 @@
                           start-page-url
                           error-page-url
                           crash-page-url))
+  #:use-module ((anansi checks)
+                #:select (checks-file load-checks checks-rows checks-summary
+                                      checks-failing))
   #:use-module ((anansi tree)
                 #:select (tree-node-parent))
   #:use-module ((anansi history)
@@ -270,6 +273,8 @@
             note-job-finished!
             jobs
             job-cancel
+            check-bookmarks
+            checks
             apply-buffer-zoom!
             note-view-load!
             note-title!
@@ -296,6 +301,9 @@
             tab-move
             tab-pin
             tab-unload
+            session->sexp
+            session-restore!
+            session-resume!
             session-default-idle-seconds
             session-idle-seconds
             session-idle-tick!
@@ -465,7 +473,7 @@
   ;; The tab forest (M1-09).  One workspace holds every tab, and the active tab
   ;; owns the frame the session lays out; the current buffer is not a slot of the
   ;; session but a reading of that frame, so the two cannot disagree.
-  (workspace %session-workspace)
+  (workspace %session-workspace %set-session-workspace!)
   ;; Where a `view.new-tab-request' lands: `child' (the default), `sibling' or
   ;; `window'.  It is policy, not state: a command never changes it, and a reload
   ;; of the configuration file is what does (M3-05).
@@ -1626,6 +1634,14 @@ instead of asking for input the native core cannot collect yet."
                     "Show the *Jobs* buffer: every job watched and how it ended."
                     jobs
                     #:interactive '())
+    (define-command registry 'check-bookmarks '()
+                    "Check every bookmark's link as a job, and report where each leads."
+                    check-bookmarks
+                    #:interactive '())
+    (define-command registry 'checks '()
+                    "Show the *Checks* buffer: what the last link check found."
+                    checks
+                    #:interactive '())
     (define-command registry 'job-cancel '()
                     "Choose a running job and cancel it."
                     job-cancel
@@ -2416,7 +2432,12 @@ recorded: an id nobody minted would be a row nothing could ever end."
                   #:status (status-from-name (assoc-ref event "status"))
                   #:reason (assoc-ref event "reason")
                   #:code (assoc-ref event "code"))
-      (note-job-messages! session))
+      (note-job-messages! session)
+      ;; A link check's reading is a file the child wrote; the core reads it now
+      ;; and sends it to the index as bookmark rows (M4-07).  Every other job's
+      ;; end is its rows and nothing else.
+      (when (equal? (job-kind job) "check-bookmarks")
+        (note-check-finished! session job)))
     job))
 
 ;; The status a wire name means.  A name the protocol does not have becomes `failed`
@@ -2453,6 +2474,370 @@ of its own so a person can keep it beside the page they are reading."
   (let* ((rows (job-registry-rows (%session-jobs session)))
          (url (rows-page-url %jobs-buffer-name rows)))
     (show-internal-page session %jobs-address %jobs-buffer-name url)))
+
+;; ====== A session as a datum (M4-08) ======
+;;
+;; A restart has to put back what a person arranged: the tabs and their order,
+;; which tab was shown, each tab's splits and which pane has the keyboard, the
+;; page each pane shows and where its cursor stands in the visit tree, the pins,
+;; and whether a tab was live or unloaded.  The datum is the whole of it; the
+;; *file* around it -- a version and a digest -- is `(anansi session-file)'s, the
+;; same envelope the history tree uses.
+;;
+;; A restored page is *not loaded*.  Only the active tab gets a view and a
+;; navigation; every other tab comes back `unloaded` with its page, layout and
+;; cursor, which is what makes a twenty-tab session cost one page on the wire
+;; and is the point of remembering tabs at all.
+
+;; A buffer as the session writes it.  The id is the buffer's identity in the
+;; file and in the strip; the load state is written as the symbol the buffer
+;; already uses (`unloaded` for a tab nobody is looking at), so a restore does
+;; not have to invent one.
+(define (buffer->session-datum buffer)
+  (list (list 'id (buffer-id buffer))
+        (list 'url (buffer-url buffer))
+        (list 'title (buffer-title buffer))
+        (list 'engine (buffer-engine buffer))
+        (list 'cursor (buffer-visit-cursor buffer))
+        (list 'load (buffer-load-state buffer))))
+
+;; A window as the session writes it: its scroll, whether it has the keyboard,
+;; and the buffer it shows.  A pane with no buffer is written as one -- the
+;; datum for "not decided yet" -- because a restored pane with a page that was
+;; never chosen should stay that way.
+(define (window->session-datum window)
+  (list (list 'scroll (window-scroll window))
+        (list 'focus (window-focus? window))
+        (list 'buffer (and (window-buffer window)
+                        (buffer->session-datum (window-buffer window))))))
+
+(define (session->sexp session)
+  "Return @var{session}'s tabs and layouts as a datum a session file can write.
+
+The shape is one @code{anansi-session} with a version, the active tab's id and
+one entry per tab in strip order: its id, parent, pin, lifecycle, and its frame
+(the split tree with each pane's scroll, focus and buffer).  The order is the
+strip's, so a restore draws the same forest; the ids are the ones buffers'
+visit cursors and views were written under.
+
+@example
+(car (session->sexp session))
+@result{} anansi-session
+@end example"
+  (let ((workspace (%session-workspace session)))
+    (cons 'anansi-session
+          (cons (list 'version 1)
+                (cons (list 'active-tab (tab-id (workspace-active-tab workspace)))
+                      (map (lambda (tab)
+                             (list 'tab
+                                   (list 'id (tab-id tab))
+                                   (list 'parent (tab-parent tab))
+                                   (list 'pinned (tab-pinned? tab))
+                                   (list 'lifecycle (tab-lifecycle tab))
+                                   (list 'frame
+                                         (frame->sexp
+                                          (tab-frame tab)
+                                          #:window->datum window->session-datum))))
+                           (workspace-tabs workspace)))))))
+
+;; One `(name VALUE)' clause of the session datum.
+(define (session-clause procedure clause)
+  (unless (and (pair? clause)
+            (symbol? (car clause))
+            (pair? (cdr clause))
+            (null? (cddr clause)))
+    (refuse-session procedure "a session clause is a name and one value, not ~s"
+                    clause))
+  clause)
+
+;; The value of the clause named NAME in CLAUSES, or #f.  `parent' is the one
+;; whose value may be #f, and the tab builder asks by presence rather than by
+;; value so a root is not confused with a missing clause.
+(define (clause-value clauses name)
+  (let ((found (assq name clauses)))
+    (and found (cadr found))))
+
+;; The clauses of a `(name VALUE)' entry, each checked once.
+(define (entry-clauses procedure entry)
+  (map (lambda (clause) (session-clause procedure clause)) entry))
+
+;; A buffer from its datum, made once per id: one page shown in two windows is
+;; one buffer, and two would be two cursors into one visit.
+(define (buffer-from-session-datum procedure datum buffers)
+  (let* ((fields (entry-clauses procedure datum))
+         (id (cadr (or (assq 'id fields)
+                     (refuse-session procedure "a buffer datum names no id: ~s" datum))))
+         (known (hash-ref buffers id #f)))
+    (or known
+      (let ((made (make-buffer
+                   #:id id
+                   #:url (clause-value fields 'url)
+                   #:title (clause-value fields 'title)
+                   #:engine (or (clause-value fields 'engine) %engine)
+                   #:load-state (or (clause-value fields 'load) 'unloaded))))
+        ;; The visit cursor is the page's place in the history the run loaded
+        ;; before this file; a buffer that came back without it would open at the
+        ;; top of a tree the person had walked.
+        (let ((cursor (clause-value fields 'cursor)))
+          (when cursor
+            (set-buffer-visit-cursor! made cursor)))
+        (hash-set! buffers id made)
+        made))))
+
+;; A window from its datum: scroll, focus and the buffer it shows.
+(define (window-from-session-datum procedure datum buffers)
+  (let* ((parts (entry-clauses procedure datum))
+         (buffer-datum (clause-value parts 'buffer))
+         (focus (clause-value parts 'focus))
+         (scroll (clause-value parts 'scroll)))
+    (make-window #:buffer (and buffer-datum
+                            (buffer-from-session-datum procedure buffer-datum buffers))
+                 #:focus (if (eq? focus #f) #f #t)
+                 #:scroll (or scroll 0))))
+
+;; One tab's spec: its id, parent, pin, lifecycle and the frame its entry holds.
+(define (restored-tab procedure entry buffers)
+  (unless (and (pair? entry) (eq? (car entry) 'tab))
+    (refuse-session procedure "a tab entry starts with tab, not ~s" entry))
+  (let* ((clauses (entry-clauses procedure (cdr entry)))
+         (id (cadr (or (assq 'id clauses)
+                     (refuse-session procedure "a tab entry names no id: ~s" entry))))
+         (frame-datum (cadr (or (assq 'frame clauses)
+                              (refuse-session procedure
+                                              "the tab ~s names no frame" id))))
+         (frame (sexp->frame
+                 frame-datum
+                 #:datum->window
+                 (lambda (datum)
+                   (window-from-session-datum procedure datum buffers)))))
+    (list id
+          (clause-value clauses 'parent)
+          frame
+          (and (clause-value clauses 'pinned) #t)
+          (or (clause-value clauses 'lifecycle) 'live))))
+
+(define (session-restore! session datum)
+  "Apply the saved @var{datum} to @var{session} and return it.
+
+The tabs, their frames and panes, the buffers each shows, their visit cursors,
+the active tab and the pins come back exactly as the datum states.  Every buffer
+id is shared across tabs, so one page shown twice is one buffer; every tab's
+lifecycle is the saved one, so a tab written `unloaded` comes back without a
+view.  A malformed datum is refused by name and the session is left as it was:
+a session restored half way is a forest nobody arranged.
+
+Calling this on a session that was never saved -- the first run -- is a no-op
+the core does not make: it reads the file and calls this only when there is one.
+
+@example
+(session-restore! session (session->sexp saved))
+@result{} the session, with the saved tabs
+@end example"
+  (unless (and (pair? datum) (eq? (car datum) 'anansi-session))
+    (refuse-session 'session-restore!
+                    "a session datum starts with anansi-session, not ~s" datum))
+  (unless (and (list? (cdr datum))
+            (pair? (cdr datum))
+            (equal? (assq 'version (cdr datum)) (list 'version 1)))
+    (refuse-session 'session-restore!
+                    "this build reads session version 1, and the datum says ~s"
+                    (and (pair? (cdr datum)) (cadr datum))))
+  (let* ((clauses (cddr datum))
+         (active (or (let ((entry (assq 'active-tab clauses)))
+                       (and entry (pair? (cdr entry)) (cadr entry)))
+                   (refuse-session 'session-restore!
+                                   "the session datum names no active tab")))
+         (entries (filter (lambda (clause)
+                            (and (pair? clause) (eq? (car clause) 'tab)))
+                          clauses))
+         (buffers (make-hash-table))
+         (tabs (map (lambda (entry)
+                      (restored-tab 'session-restore! entry buffers))
+                    entries))
+         (workspace (workspace-rebuild tabs active))
+         (largest (apply max
+                         (cons 0
+                               (map (lambda (id)
+                                      (or (and (string? id)
+                                            (string-prefix? "b" id)
+                                            (string->number
+                                             (substring id 1 (string-length id))))
+                                        0))
+                                    (hash-map->list (lambda (key value) key) buffers))))))
+    (%set-session-workspace! session workspace)
+    (%set-session-next-id! session (+ largest 1))
+    session))
+
+;; The first page a restored session loads, and the only one: the active tab's
+;; focused pane.  A navigation is sent without recording a visit -- the visit the
+;; page already has is the one the cursor points at, and a restore is not a
+;; navigation a person made -- and no other tab gets a view.
+(define (session-resume! session)
+  "Load the active tab of a restored @var{session}, and nothing else.
+
+The focused pane asks the host for its view and its page; every other tab stays
+`unloaded` with its layout and cursor, so a restart with twenty tabs puts one
+page on the wire.  A buffer with no URL, or with an internal page's address, is
+not asked for: there is nothing for the engine to load.
+
+@example
+(session-resume! session)
+@result{} the session, with one page loading
+@end example"
+  ;; A tab that was live when the session was written has no view in this
+  ;; process yet; until it is activated it is unloaded, and the strip must say so
+  ;; -- a row that claims a live engine surface nobody has is a lie a person
+  ;; reads.  A crashed tab keeps its crash page and is not touched.
+  (let* ((workspace (%session-workspace session))
+         (active-id (tab-id (workspace-active-tab workspace))))
+    (for-each
+     (lambda (tab)
+       (when (and (not (eqv? (tab-id tab) active-id))
+               (eq? (tab-lifecycle tab) 'live))
+         (workspace-set-lifecycle! workspace (tab-id tab) 'unloaded)))
+     (workspace-tabs workspace)))
+  (let* ((window (session-window session))
+         (buffer (and window (window-buffer window))))
+    (when (and window buffer (buffer-url buffer)
+            (not (equal? (buffer-url buffer) (start-page-address)))
+            (not (eq? (buffer-page buffer) 'start)))
+      (ensure-window-view! session 'session-resume! window buffer)
+      (show-window! session 'session-error 'session-resume! window)
+      (focus-window! session 'session-error 'session-resume!
+                     window (window-focus? window))
+      (navigate-buffer! session buffer (buffer-url buffer)))
+    session))
+
+;; ====== Link checks (M4-07) ======
+
+;; The file a check writes its reading to is the bookmarks file's neighbour: the
+;; job child and the core compute the same path, so no temporary file and no
+;; protocol field decide where the reading lives.
+(define (session-checks-file session)
+  (checks-file (bookmark-tree-file (session-bookmarks session))))
+
+;; The address and name of the *Checks* buffer: a named internal page, the same
+;; shape as *Jobs* and *Bookmarks*.
+(define %checks-address
+  "anansi:checks")
+(define %checks-buffer-name
+  "*Checks*")
+
+(define (checks session)
+  "Show the *Checks* buffer: what the last link check found, one row per address.
+
+This is the `checks` command.  The page is read from the file the check job
+wrote, so a run that ended before this session started still shows its reading,
+and the rows are the checker's own sentences.  A check that has not run is one
+row saying so, not an empty buffer.
+
+@example
+(checks session)
+@end example"
+  (let* ((path (session-checks-file session))
+         (rows (checks-rows (if path (load-checks path) '())))
+         (url (rows-page-url %checks-buffer-name rows)))
+    (show-internal-page session %checks-address %checks-buffer-name url)))
+
+;; The status one address got, or #f when the reading did not name it.
+(define (check-for checks url)
+  (find (lambda (check) (equal? (assoc-ref check 'url) url)) checks))
+
+;; The `#:added' value of a link's datum, or the empty string: the index's
+;; bookmark row always has a string there, and a link the file gave no date is
+;; checked as one with no date rather than refused.
+(define (link-added link)
+  (let ((entry (memq #:added (cddr link))))
+    (and entry (cadr entry))))
+
+;; The index row for one checked link: the bookmark tuple with the check's three
+;; columns filled in.  A link the reading did not mention is not written at all --
+;; a check stopped by its budget is a partial reading, and a partial reading must
+;; not erase a complete one.
+(define (bookmark-check-row path link url check moment)
+  (and check
+    (vector (bookmark-path-label path)
+            (bookmark-link-name link)
+            url
+            (or (link-added link) "")
+            (list->vector
+             (map (lambda (tag)
+                    (if (symbol? tag) (symbol->string tag) tag))
+                  (or (bookmark-link-tags link) '())))
+            moment
+            (symbol->string (assoc-ref check 'status))
+            (assoc-ref check 'moved-to))))
+
+(define (publish-bookmark-checks! session checks)
+  (when (%session-send session)
+    (let* ((tree (session-bookmarks session))
+           (entries (bookmark-tree-links tree))
+           (moment (current-time))
+           (rows (filter-map
+                  (lambda (entry)
+                    (let ((path (car entry))
+                          (link (cdr entry)))
+                      (bookmark-check-row path link
+                                          (bookmark-link-url link)
+                                          (check-for checks (bookmark-link-url link))
+                                          moment)))
+                  entries)))
+      (when (pair? rows)
+        (send-event! session 'command-error 'publish-bookmark-checks "tree.append"
+                     (list (cons "event" "tree.append")
+                           (cons "tree" "bookmark")
+                           (cons "nodes" (list->vector rows))))))))
+
+;; What a finished check leaves: the reading in the index, the summary in the
+;; echo area and *Messages*, and the *Checks* buffer a command away.
+(define (note-check-finished! session job)
+  (let* ((path (session-checks-file session))
+         (checks (if path (load-checks path) '())))
+    (publish-bookmark-checks! session checks)
+    (let ((summary (checks-summary checks)))
+      (append-messages! session (list summary))
+      (%set-session-echo! session (append (%session-echo session) (list summary))))
+    checks))
+
+(define %check-seconds
+  600)
+
+(define %check-urls
+  1000)
+
+(define (check-bookmarks session)
+  "Check every link the bookmark tree holds, as a job, and report where they lead.
+
+This is the `check-bookmarks` command.  It starts the `check-bookmarks` job with
+the tree's file and the reading's path, and the host runs the launcher's child.
+The child asks each address through the pinned `lenkesamler` checker and writes
+the reading beside the bookmarks file; when the job ends the core sends the
+reading to the index as bookmark rows and leaves the summary in the echo area.
+`M-x checks` shows every row.
+
+A session with no bookmarks file has nothing to check and refuses by name: a job
+about a file that does not exist would fail with a sentence about a path instead
+of about the command.
+
+@example
+(check-bookmarks session)
+@end example"
+  (let* ((file (bookmark-tree-file (session-bookmarks session)))
+         (results (checks-file file)))
+    (unless (and file (string? file) (not (string-null? file)))
+      (refuse-command 'check-bookmarks
+                      "the bookmark tree has no file, so there are no links to check"))
+    (session-start-job! session "check-bookmarks"
+                        #:arguments (list (cons "file" file)
+                                          (cons "results" results))
+                        #:seconds %check-seconds
+                        #:urls %check-urls)
+    ;; The job's rows are in the echo area already; the sentence that names what
+    ;; is being checked is the command's own.
+    (let ((line (format #f "checking the links in ~a" file)))
+      (append-messages! session (list line))
+      (%set-session-echo! session (append (%session-echo session) (list line))))
+    session))
 
 (define (job-choice-rows session)
   (map (lambda (job)
@@ -4408,6 +4793,18 @@ the report was applied to, or @code{#f} when it was ignored."
 ;; the two commands fail for the same reason and a person who ran either should
 ;; read the same kind of sentence.
 (define (find-buffer session procedure)
+  ;; A tab that was live when the session was written has no view in this
+  ;; process yet; until it is activated it is unloaded, and the strip must say so
+  ;; -- a row that claims a live engine surface nobody has is a lie a person
+  ;; reads.  A crashed tab keeps its crash page and is not touched.
+  (let* ((workspace (%session-workspace session))
+         (active-id (tab-id (workspace-active-tab workspace))))
+    (for-each
+     (lambda (tab)
+       (when (and (not (eqv? (tab-id tab) active-id))
+               (eq? (tab-lifecycle tab) 'live))
+         (workspace-set-lifecycle! workspace (tab-id tab) 'unloaded)))
+     (workspace-tabs workspace)))
   (let* ((window (session-window session))
          (buffer (and window (window-buffer window))))
     (unless buffer

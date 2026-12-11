@@ -23,8 +23,12 @@
 (define-module (anansi internal lenkesamler)
   #:declarative? #f
   #:use-module (rnrs bytevectors)
+  #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (ice-9 format)
+  #:use-module (web client)
+  #:use-module (web response)
+  #:use-module (web uri)
   #:export (url-schemes
             url-string-with-protocol
             absolute-url?
@@ -34,7 +38,9 @@
             bookmark-datum?
             bookmarks-source
             bookmarks-of-import-text
-            render-bookmarks-text))
+            render-bookmarks-text
+            link-addresses
+            check-links))
 
 ;; The schemes a browser command may open without treating the text as a
 ;; search.  It is a list and not a predicate so a settings file or a test can
@@ -225,6 +231,9 @@ that did nothing and said it had.
 
 (define %lenkesamler-main
   (false-if-exception (resolve-interface '(lenkesamler main))))
+
+(define %lenkesamler-checker
+  (false-if-exception (resolve-interface '(lenkesamler checker))))
 
 (define (lenkesamler-available?)
   "Return @code{#t} when this image loaded lenkesamler's bookmark modules.
@@ -501,3 +510,180 @@ only @code{scheme} is available here, and every other mode refuses by name.
               (string-append "~s is not an output mode; the modes are scheme, html, xbel, "
                              "org, markdown, csv and json")
               mode)]))
+
+;; ====== Checking the links a bookmark tree holds ======
+;;
+;; M4-07 asks the browser's bookmarks where they lead now, through the pinned
+;; sibling's checker.  The checker owns what each answer means; this wrapper owns
+;; the two things the browser adds to it: the addresses come from *our* datum,
+;; and the probe goes through this process's own HTTP client with its
+;; content type kept -- a 200 that is not a page (a PDF, an archive, a bytes
+;; response) is "not a page", which is a different finding from "gone" and the
+;; one a person wants when a bookmark stopped being a bookmark.
+;;
+;; A `mailto:' or `magnet:' address is skipped by the checker before any request,
+;; so a bookmarks file with one never fails a check; that rule is the sibling's
+;; and this wrapper does not restate it.
+
+;; The addresses a bookmark datum holds, in file order, each once.  A folder is
+;; walked; a link is handed over as `url-string-with-protocol' spells it, which
+;; is how the checker knows `codeberg.org/x' is a page.
+(define (link-addresses bookmarks)
+  "Return the addresses @var{bookmarks} holds, in file order, without repeats.
+
+@var{bookmarks} is a list of bookmark datum -- @code{(dir ...)} and
+@code{(url ...)} forms -- and the answer is what a link check asks a server
+about.  A link written without a scheme is handed over as an https address,
+which is the same rule the file's author meant; a folder is walked.
+
+@example
+(link-addresses (list (list 'url \"codeberg.org/x\")))
+@result{} (\"https://codeberg.org/x\")
+@end example"
+  (delete-duplicates
+   (append-map
+    (lambda (bookmark)
+      (cond
+        [(dir-datum? bookmark) (link-addresses (cddr bookmark))]
+        [(url-datum? bookmark)
+         (let ((link (cadr bookmark)))
+           (list (if (url-string-with-protocol link)
+                   link
+                   (string-append "https://" link))))]
+        [else '()]))
+    bookmarks)
+   string=?))
+
+;; A response's content type, lower-cased and without its parameters, or #f.
+(define (document-type headers)
+  (let* ((type (assq-ref headers 'content-type))
+         (semicolon (and (string? type) (string-index type #\;))))
+    (and (string? type)
+      (string-downcase
+       (string-trim (if semicolon (substring type 0 semicolon) type))))))
+
+(define %page-types
+  '("text/html" "application/xhtml+xml"))
+
+;; Whether TYPE -- a Content-Type header, parameters and all -- names a document
+;; a person reads.  `#f' is "the server did not say", which is not evidence that
+;; the answer is not a page, so it stays a page.
+(define (page-type? type)
+  (and (string? type)
+    (member (string-downcase
+             (string-trim (car (string-split type #\;))))
+            %page-types)))
+
+;; A HEAD request is what the sibling uses; a server that does not know it (405,
+;; 501) is asked for the page itself, exactly as the checker does.  The answer is
+;; `(CODE . LOCATION)' and the content type is kept in CONTENT-TYPES, because the
+;; checker's answer does not carry it.
+(define (http-answer url)
+  (define headers '((user-agent . "anansi")))
+  (define (response-for method)
+    (if (eq? method 'HEAD)
+      (http-head url #:headers headers)
+      (call-with-values
+        (lambda () (http-get url #:headers headers #:streaming? #f))
+        (lambda (response page) response))))
+  (let loop ((method 'HEAD))
+    (let* ((response (response-for method))
+           (code (response-code response))
+           (response-headers (response-headers response))
+           (location (assq-ref response-headers 'location))
+           (type (document-type response-headers)))
+      (if (and (eq? method 'HEAD) (memv code '(405 501)))
+        (loop 'GET)
+        ;; An alist, because the checker wants a pair and the browser's "is it
+        ;; a page?" question wants a third fact the pair cannot carry.
+        (list (cons 'code code)
+              (cons 'location
+                    (and location
+                      (if (uri? location) (uri->string location) location)))
+              (cons 'type type))))))
+
+;; The browser's status for one of the checker's readings.  The checker's own
+;; statuses are `ok', `moved', `broken', `error' and `skipped'; the browser calls
+;; a refusal or no answer `gone', and splits `ok' into a page and something that
+;; answered but is not a document.
+(define (checker-ref name)
+  (sibling-ref %lenkesamler-checker '(lenkesamler checker) name))
+
+(define (browser-status url check content-types)
+  (let ((status ((checker-ref 'check-status) check))
+        (type (hash-ref content-types url #f)))
+    (cond
+      [(eq? status 'skipped) 'skipped]
+      [(eq? status 'moved) 'moved]
+      [(eq? status 'broken) 'gone]
+      [(eq? status 'error) 'gone]
+      [(eq? status 'ok)
+       (if (or (not type) (page-type? type)) 'ok 'not-a-page)]
+      [else 'gone])))
+
+(define* (check-links bookmarks
+                      #:key
+                      (progress (lambda (done total result) #t))
+                      (probe http-answer))
+  "Check every link @var{bookmarks} holds and return one reading per address.
+
+@var{bookmarks} is the tree's datum, and the answer is a list of alists in file
+order, each with:
+
+- @code{url}, the address the server was asked about;
+- @code{status}, one of @code{ok}, @code{moved}, @code{gone}, @code{not-a-page}
+  or @code{skipped} (a @code{mailto:} address and anything else that is not a
+  page is skipped, never a failure);
+- @code{detail}, the checker's own sentence (the code, or why there was none);
+- @code{moved-to}, the address a redirect leads to, or @code{#f}.
+
+@var{probe} is the request the check makes for an address; the default is this
+process's HTTP client, and a test hands over its own so a reading can be proven
+without a network.  It answers an alist with @code{code}, @code{location} (where
+a redirect leads, or @code{#f}) and @code{type} (the response's content type,
+parameters and all, or @code{#f}).  @var{progress} is
+called after each address with the count done, the count to
+do and the reading just made, which is how the job child prints the progress
+the host coalesces.  The probe is this process's HTTP client, so the checker
+owns what an answer means and the browser owns the request.
+
+@example
+(map (lambda (check) (assoc-ref check 'status))
+     (check-links (list (list 'url \"https://example.org/\"))))
+@result{} (ok)
+@end example"
+  (unless %lenkesamler-checker
+    (refuse 'check-links
+            (string-append
+             "checking links needs the pinned lenkesamler checker; "
+             "run `maak siblings-fetch`")))
+  (for-each (lambda (bookmark) (validate-datum 'check-links bookmark)) bookmarks)
+  (let* ((addresses (link-addresses bookmarks))
+         (total (length addresses))
+         (content-types (make-hash-table))
+         (done 0))
+    (map (lambda (url)
+           (let* ((check ((checker-ref 'check-link)
+                          url
+                          #:probe (lambda (address)
+                                    (let* ((answer (probe address))
+                                           (type (assoc-ref answer 'type)))
+                                      (when type
+                                        (hash-set! content-types address type))
+                                      (cons (assoc-ref answer 'code)
+                                            (assoc-ref answer 'location))))))
+                  (result (list (cons 'url url)
+                                (cons 'status (browser-status url check content-types))
+                                (cons 'detail ((checker-ref 'check-detail) check))
+                                (cons 'moved-to
+                                      (and (eq? ((checker-ref 'check-status) check) 'moved)
+                                        (let* ((detail ((checker-ref 'check-detail) check))
+                                               (arrow (string-contains detail " -> ")))
+                                          (and arrow
+                                            (substring detail
+                                                       (+ arrow 4)
+                                                       (string-length detail)))))))))
+             (set! done (+ done 1))
+             (progress done total result)
+             result))
+         addresses)))

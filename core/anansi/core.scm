@@ -81,8 +81,19 @@
   ;; writes it back when the run ends, and the two flags `--export-history' and
   ;; `--import-history' are the same reader and writer without a socket.
   #:use-module ((anansi bookmark)
-                #:select (load-bookmarks make-bookmark-tree))
+                #:select (load-bookmarks make-bookmark-tree
+                                         bookmark-tree-datum))
+  #:use-module ((anansi checks)
+                #:select (checks-file write-checks! checks-summary
+                                      checks-failing))
+  #:use-module ((anansi internal lenkesamler)
+                #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
+  #:use-module ((anansi session-file)
+                #:select (load-session-file write-session-file!
+                                            default-session-file))
+  #:use-module ((anansi session)
+                #:select (session-restore! session-resume!))
   #:use-module ((anansi history-file)
                 #:select (load-history-file read-history-file
                                             write-history-file!
@@ -466,6 +477,7 @@
                              #:key (config #f) (config-file #f)
                              (history (make-history))
                              (bookmarks (make-bookmark-tree))
+                             (session-datum #f)
                              (theme (key-spec-default (key-spec-ref 'theme)))
                              (idle-seconds %default-idle-seconds)
                              (key-scheme
@@ -514,6 +526,12 @@
     ;; M3-07: the REPL's commands are in every session -- the buffer and `C-x C-e` --
     ;; whether or not the socket is open.  The socket is the run's decision.
     (install-repl! session)
+    ;; M4-08: the tabs and layouts the file held.  A restore happens after the
+    ;; session exists -- it replaces the workspace, not the registry, the
+    ;; history or the hooks -- and before the first keymap is sent, so the strip
+    ;; the host draws is the restored forest.
+    (when session-datum
+      (session-restore! session session-datum))
     session))
 
 ;; ====== The transcript, and what an event does to a buffer ======
@@ -1130,6 +1148,22 @@ before printing.  A timeout is normal: a page without a title has none to report
 (define %history-variable
   "ANANSI_HISTORY_FILE")
 
+;; The bookmarks file a check reads and the file it writes its reading to
+;; (M4-07).  The launcher sets both from the job's arguments; a person running
+;; `anansi check-bookmarks' by hand may set the first and let the core derive
+;; the second beside it.
+(define %check-file-variable
+  "ANANSI_CHECK_FILE")
+
+(define %check-results-variable
+  "ANANSI_CHECK_RESULTS")
+
+;; The session file a run reads at start and writes when it ends (M4-08).  The
+;; launcher does not set it: like the history, it is a state file the core owns,
+;; named by the person when they want another.
+(define %session-variable
+  "ANANSI_SESSION_FILE")
+
 ;; The file `--import-history' writes to when it is not the file it read.  The
 ;; launcher sets it to the session's own history path, so importing another
 ;; browser's tree does not overwrite the file it came from.
@@ -1156,6 +1190,36 @@ what @code{ANANSI_HISTORY_FILE=/tmp/history.scm anansi ...} means.
   "Report MESSAGE, the sentence for a history file that was ignored."
   (format (current-error-port) "anansi: history: ~a~%" message))
 
+(define (run-session-file)
+  "The session file this run reads and writes, or #f when it has none.
+
+The variable wins; otherwise the XDG default is used only when it already exists,
+so the first run of a browser leaves no session file behind.  A named file that
+does not exist yet is the one this run will create.
+"
+  (or (let ((named (getenv %session-variable)))
+        (and named (not (string-null? named)) named))
+    (let ((default (default-session-file)))
+      (and default (file-exists? default) default))))
+
+(define (report-torn-session message)
+  "Report MESSAGE, the sentence for a session file that was ignored."
+  (format (current-error-port) "anansi: session: ~a~%" message))
+
+(define (save-session! path session)
+  "Write SESSION to PATH, reporting a failure without ending the run.
+
+A browser that closed normally did what the person asked; a session that could
+not be saved is a sentence on standard error, not a non-zero status.
+"
+  (when path
+    (catch #t
+           (lambda () (write-session-file! path session))
+           (lambda (key . arguments)
+             (format (current-error-port)
+                     "anansi: session: ~a could not be saved~%"
+                     path)))))
+
 (define (report-torn-bookmarks message)
   "Report MESSAGE, the sentence for a bookmarks file that was ignored."
   (format (current-error-port) "anansi: bookmarks: ~a~%" message))
@@ -1181,7 +1245,7 @@ for a browser that closed normally.
     (cond
       [(not action) #f]
       [(member action '("check" "print" "dump" "policy" "version"
-                        "export-history" "import-history"))
+                        "export-history" "import-history" "check-bookmarks"))
        action]
       [else 'invalid])))
 
@@ -1264,6 +1328,9 @@ it returned; the launcher is what turns the number into a process status."
          (history-path (run-history-file))
          (history (load-history-file history-path #:on-torn report-torn-history))
          (bookmarks (load-bookmarks #:on-torn report-torn-bookmarks))
+         (session-path (run-session-file))
+         (session-datum (load-session-file session-path
+                                           #:on-torn report-torn-session))
          (socket-path (getenv %socket-variable))
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
@@ -1279,7 +1346,7 @@ it returned; the launcher is what turns the number into a process status."
         (format #f
                 (string-append
                  "~a is ~s, and the actions are check, print, dump, policy, "
-                 "version, export-history or import-history")
+                 "version, export-history, import-history or check-bookmarks")
                 %config-action-variable (getenv %config-action-variable)))]
       [(equal? action "version")
        ;; The core's own name and the pins it was built against.  The siblings are
@@ -1331,6 +1398,62 @@ it returned; the launcher is what turns the number into a process status."
                                       open-new-tab-policy
                                       (config-value config 'theme)))
            0])]
+      [(equal? action "check-bookmarks")
+       ;; M4-07's job child: ask every address the bookmarks file holds where it
+       ;; leads now, print one JSON report per address for the host to coalesce,
+       ;; write the reading beside the file, and answer the shell with the
+       ;; lenkesamler rule -- a gone or not-a-page link is a non-zero status, so
+       ;; a pipeline can hear it.  The check itself is the wrapper's, which uses
+       ;; the pinned sibling's checker.
+       (let* ((source (let ((named (getenv %check-file-variable)))
+                        (and named (not (string-null? named)) named)))
+              (results (or (let ((named (getenv %check-results-variable)))
+                             (and named (not (string-null? named)) named))
+                         (checks-file source))))
+         (cond
+           [(not source)
+            (stop-with
+             (format #f
+                     "no bookmarks file is named, and ~a is unset"
+                     %check-file-variable))]
+           [(not (file-exists? source))
+            (stop-with (format #f "the bookmarks file ~a does not exist" source))]
+           [(not results)
+            (stop-with "there is no file the check could write its reading to")]
+           [else
+             (catch 'bookmark-error
+                    (lambda ()
+                      (catch 'lenkesamler-error
+                             (lambda ()
+                               (let* ((tree (load-bookmarks #:file source))
+                                      (bookmarks (bookmark-tree-datum tree))
+                                      (total (length (link-addresses bookmarks)))
+                                      (checks
+                                       (check-links
+                                        bookmarks
+                                        #:progress
+                                        (lambda (done total reading)
+                                          (format #t "{\"fraction\":~a,\"urls\":~a}~%"
+                                                  (if (zero? total)
+                                                    1.0
+                                                    (/ done total))
+                                                  done)))))
+                                 (write-checks! results checks)
+                                 (format (current-error-port)
+                                         "anansi: ~a~%"
+                                         (checks-summary checks))
+                                 (if (null? (checks-failing checks)) 0 1)))
+                             (lambda (key . arguments)
+                               (stop-with
+                                (if (and (>= (length arguments) 2)
+                                      (string? (cadr arguments)))
+                                  (apply format #f (cadr arguments) (caddr arguments))
+                                  "the link checker refused the bookmarks file")))))
+                    (lambda (key . arguments)
+                      (stop-with
+                       (if (and (>= (length arguments) 2) (string? (cadr arguments)))
+                         (apply format #f (cadr arguments) (caddr arguments))
+                         (format #f "~a could not be read" source)))))]))]
       [(equal? action "export-history")
        ;; The tree as the file it is.  A named file is read strictly, because a
        ;; person asking to export something wants to hear that it is torn rather
@@ -1460,6 +1583,13 @@ it returned; the launcher is what turns the number into a process status."
                                              (trace "opening ~a" open-url)
                                              (session-dispatch session 'open-url
                                                                (list open-url))]
+                                           [session-datum
+                                             ;; M4-08: a restored session loads
+                                             ;; only its active tab; every other
+                                             ;; tab stays unloaded with its page,
+                                             ;; layout and cursor.
+                                             (trace "resuming the saved session")
+                                             (session-resume! session)]
                                            [window?
                                              (trace "showing the start page")
                                              (show-start-page session)])
@@ -1478,6 +1608,7 @@ it returned; the launcher is what turns the number into a process status."
                                              (when repl (repl-close repl))
                                              (save-history! history-path
                                                             (session-history session))
+                                             (save-session! session-path session)
                                              code)))))
                                   (ipc-close connection)
                                   code))

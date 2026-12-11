@@ -44,6 +44,12 @@ pub const CONFIG_ACTION_VARIABLE: &str = "ANANSI_CONFIG_ACTION";
 /// navigates (M4-02).
 pub const HISTORY_VARIABLE: &str = "ANANSI_HISTORY_FILE";
 
+/// The variable that names the bookmarks file a link check reads (M4-07).
+pub const CHECK_FILE_VARIABLE: &str = "ANANSI_CHECK_FILE";
+
+/// The variable that names the file a link check writes its reading to (M4-07).
+pub const CHECK_RESULTS_VARIABLE: &str = "ANANSI_CHECK_RESULTS";
+
 /// The file name under the platform's config directory.
 pub const CONFIG_FILE: &str = "config.scm";
 
@@ -68,6 +74,13 @@ pub enum Action {
     ImportHistory(PathBuf),
     /// Print the browser's version and the sibling pins it expects (M4-01).
     Version,
+    /// Check every link a bookmarks file holds (M4-07).  The job child.
+    CheckBookmarks {
+        /// The bookmarks file to read; the core derives the default when absent.
+        file: Option<PathBuf>,
+        /// Where the reading is written; the core derives it beside the file.
+        results: Option<PathBuf>,
+    },
     /// Print the usage and exit successfully.
     Help,
 }
@@ -82,6 +95,7 @@ usage: anansi [--config FILE]
        anansi --export-history [FILE]
        anansi --import-history FILE
        anansi --version
+       anansi check-bookmarks [--file FILE] [--results FILE]
        anansi repl
        anansi --help
 
@@ -93,9 +107,54 @@ usage: anansi [--config FILE]
   --export-history [FILE]  print the visit tree in FILE (or the session's file)
   --import-history FILE    read FILE and write it as the session's history
   --version                print the core's version and the pinned siblings
+  check-bookmarks          check every link the bookmarks file holds (a job child)
   repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
 ";
+
+/// Parse `check-bookmarks [--file FILE] [--results FILE]`, the subcommand already
+/// consumed.
+///
+/// Both files are optional, because a person running the check by hand names
+/// neither: the core derives the bookmarks file from `ANANSI_BOOKMARKS_FILE` or
+/// the XDG data directory, and writes the reading beside it.  A job passes both,
+/// so the core and the child agree on one path without a temporary directory or
+/// a message.
+fn parse_check_bookmarks(arguments: &[String]) -> Result<Action, String> {
+    let mut file = None;
+    let mut results = None;
+    let mut rest = arguments;
+    while let Some((argument, tail)) = rest.split_first() {
+        let (name, inline) = match argument.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (argument.as_str(), None),
+        };
+        if name != "--file" && name != "--results" {
+            return Err(format!(
+                "check-bookmarks takes --file and --results, and {name} is neither"
+            ));
+        }
+        let value = if let Some(value) = inline {
+            rest = tail;
+            value
+        } else {
+            let (value, after) = tail
+                .split_first()
+                .ok_or_else(|| format!("{name} needs a file"))?;
+            rest = after;
+            value.clone()
+        };
+        if value.is_empty() {
+            return Err(format!("{name}= needs a file"));
+        }
+        if name == "--file" {
+            file = Some(PathBuf::from(value));
+        } else {
+            results = Some(PathBuf::from(value));
+        }
+    }
+    Ok(Action::CheckBookmarks { file, results })
+}
 
 /// Decode a command line, without the program's own name.
 ///
@@ -108,6 +167,7 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
         [] => Ok(Action::Run(None)),
         [flag] if flag == "--help" => Ok(Action::Help),
         [flag] if flag == "--version" => Ok(Action::Version),
+        [command, rest @ ..] if command == "check-bookmarks" => parse_check_bookmarks(rest),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
         [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
         [flag] if flag == "repl" => Ok(Action::Repl),

@@ -989,6 +989,45 @@ ignored with a sentence and is not overwritten until the next save.  Bookmarks
 the import does not name are kept, and a link already present under the same
 folder is merged rather than duplicated.
 
+** Link checks
+
+=M-x check-bookmarks= starts a supervised job that asks every address the
+bookmarks file holds where it leads now.  The child is the launcher's
+=check-bookmarks= subcommand, and it uses the pinned =lenkesamler= checker
+through the same HTTP client the process runs on, so a response's content type
+is kept and a 200 that is not a document is reported as =not a page= rather than
+as a page.  The reading is written beside the bookmarks file
+(=bookmarks.scm.checks.scm=), mode =0600=, atomically.
+
+#+begin_src shell
+anansi check-bookmarks                         # the default bookmarks file
+anansi check-bookmarks --file mine.scm --results mine.checks.scm
+#+end_src
+
+The statuses are =ok=, =moved=, =gone=, =not a page= and =skipped=.  A
+=mailto:= or =magnet:= address is skipped before any request: it was never a
+page, so it is never a failure.  The command's exit status is the checker's --
+non-zero when a link is gone or is not a page -- which is what a pipeline hears.
+
+=M-x checks= shows the =*Checks*= buffer: a summary row and one row per address,
+status first.  The same reading goes to the derived index as bookmark rows with
+=checked_at=, =status= and =moved_to=, so a later search can ask for the dead
+ones.
+
+** Sessions
+
+A session is saved when the browser ends and read when it starts, from
+=$XDG_STATE_HOME/anansi/session.scm= (or =ANANSI_SESSION_FILE=).  It holds the
+tab forest in strip order, each tab's splits and focused pane, its pin and
+lifecycle, and each page's URL, engine and visit cursor.  It is one versioned
+s-expression with a digest over its text, written atomically and mode =0600=; a
+torn file is ignored rather than restored as a session with a tab missing.
+
+A restart puts the tabs and layouts back and loads *one* page: the active tab's.
+Every other tab comes back unloaded with its page, layout and cursor, and is
+resumed when it is first activated.  Groups and collapse are not part of a
+session because the browser does not have them yet.
+
 ** The REPL
 
 The core can listen for Scheme on its own socket, off by default:

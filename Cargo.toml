@@ -21,10 +21,10 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.7.0 is the M4 snapshot, with the trees and their index and not yet the
-# checker, sessions or downloads.  `maak release' (M8-05) is what will move it
-# from here.
-version = "0.7.0"
+# 0.8.0 is the M4 snapshot with the trees, their index, the link checker and
+# sessions; downloads are the one M4 task it does not have.  `maak release'
+# (M8-05) is what will move it from here.
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

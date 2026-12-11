@@ -96,7 +96,7 @@ fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<Strin
     let (wanted, required): (&[&str], bool) = match kind {
         "crawl" => (&["url"], true),
         "import-history" => (&["file"], true),
-        "check-bookmarks" => (&[], false),
+        "check-bookmarks" => (&["file", "results"], false),
         _ => (&[], false),
     };
     for name in given.keys() {
@@ -111,7 +111,9 @@ fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<Strin
     for name in wanted {
         match given.get(*name).and_then(Value::as_str) {
             Some(value) => {
-                arguments.push((*name).to_string());
+                // Flags, not a bare pair: the launcher's subcommand parses its own
+                // options, and `--file F` is what a person would type too.
+                arguments.push(format!("--{name}"));
                 arguments.push(value.to_string());
             }
             None if required => {

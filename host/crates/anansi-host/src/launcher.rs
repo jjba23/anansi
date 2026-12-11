@@ -88,7 +88,10 @@ use std::path::PathBuf;
 use std::process::{ExitCode, ExitStatus};
 use std::time::Duration;
 
-use crate::config_cli::{self, Action, CONFIG_ACTION_VARIABLE, CONFIG_VARIABLE, HISTORY_VARIABLE};
+use crate::config_cli::{
+    self, Action, CHECK_FILE_VARIABLE, CHECK_RESULTS_VARIABLE, CONFIG_ACTION_VARIABLE,
+    CONFIG_VARIABLE, HISTORY_VARIABLE,
+};
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use anansi_ipc::{Endpoint, EndpointError};
 use tokio::process::{Child, Command};
@@ -235,6 +238,7 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Action::Version => run_config_action("version", None),
+        Action::CheckBookmarks { file, results } => run_check_bookmarks(file, results),
         Action::Dump => run_config_action("dump", None),
         Action::Check(path) => run_config_action("check", resolved_config(path)),
         Action::Print(path) => run_config_action("print", resolved_config(path)),
@@ -375,6 +379,30 @@ fn core_command(action: &str, config: Option<PathBuf>) -> std::process::Command 
         command.env(CONFIG_VARIABLE, path);
     }
     command
+}
+
+/// Run `check-bookmarks` in the core and return its status (M4-07).
+///
+/// The child of the `check-bookmarks` job, and the same program a person runs by
+/// hand.  The two files travel as the variables the core reads, so the job's kind
+/// table decides the paths and the core does not invent a second rule.  Its exit
+/// status is the checker's: zero when every link answered or moved, non-zero when
+/// one is gone or is not a page, which is what a pipeline hears.
+fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitCode {
+    let mut command = core_command("check-bookmarks", None);
+    if let Some(path) = file {
+        command.env(CHECK_FILE_VARIABLE, path);
+    }
+    if let Some(path) = results {
+        command.env(CHECK_RESULTS_VARIABLE, path);
+    }
+    match command.status() {
+        Ok(status) => code_of(status),
+        Err(error) => {
+            eprintln!("{LAUNCHER}: could not run check-bookmarks: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Run `--export-history` or `--import-history` in the core and return its status.

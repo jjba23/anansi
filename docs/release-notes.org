@@ -2,6 +2,85 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
+* v0.8.0 -- experimental M4 snapshot: link checks and sessions
+
+This is the snapshot tagged =v0.8.0=.  It carries =v0.7.0='s trees -- the visit
+tree and its file, the bookmark tree, the pinned siblings and the derived
+SQLite index -- and adds the two tasks that were missing from them: the link
+checker and session save/restore.  One M4 task is *not* in it: downloads
+(M4-09), whose protocol events, commands and =*Downloads*= buffer do not exist
+yet.  The milestone is therefore one task short, and this note says so rather
+than calling M4 finished.
+
+** Link checks (M4-07)
+
+- =M-x check-bookmarks= starts a supervised `check-bookmarks` job.  The host runs
+  the launcher's child, which reads the browser's bookmarks file, asks every
+  address through the pinned `lenkesamler` checker -- with this process's HTTP
+  client, so the response's content type is kept -- and writes one versioned
+  reading beside the bookmarks file, through the shared atomic 0600 writer.
+- The statuses are the browser's: =ok=, =moved= (with the address it leads to),
+  =gone= (a refusal or no answer), =not-a-page= (an answer that is not a
+  document -- a PDF, an archive) and =skipped=.  A =mailto:= address is skipped
+  before any request and never makes a run red, which is the difference between
+  a link that is gone and one that was never a page.
+- The child prints one JSON report per address for the host to coalesce, and its
+  exit status is the checker's: non-zero when a link is gone or not a page, so a
+  pipeline hears it.
+- When the job ends the core reads the reading, sends it to the derived index as
+  bookmark rows (=checked_at=, =status=, =moved_to=), and leaves the summary in
+  the echo area.  =M-x checks= shows the =*Checks*= buffer: a summary row and one
+  row per address, status first.
+- =(veritas unit checks)= proves a fixture site's five answers -- a probe that
+  answers as a site does, so the test needs no network or port -- (one of each
+  kind and the skipped mailto), the moved-to address, the once-per-address rule,
+  the file's digest-less versioned shape and its 0600, a torn reading being
+  ignored rather than half-loaded, the summary counts, and the real job child
+  through the core: a closed port is =gone=, a mailto is =skipped=, the reading
+  is written, and the exit status is 1.
+
+** Sessions (M4-08)
+
+- A session is one versioned file with a SHA-256 digest over its text, written
+  atomically and mode 0600, in =$XDG_STATE_HOME/anansi/session.scm= (or the file
+  =ANANSI_SESSION_FILE= names).  It holds the tab forest in strip order, each
+  tab's id, parent, pin and lifecycle, its split tree with every pane's scroll,
+  focus and buffer, and each buffer's URL, title, engine and visit cursor.
+- A restart restores the tabs and their layouts, the active tab, the pins and the
+  cursors; =session-resume!= loads only the active tab's focused page, so a
+  session with twenty tabs puts one view and one navigation on the wire.  Every
+  other tab comes back =unloaded= with its page, layout and cursor.
+- The frame's split tree gained a datum (=(frame (size W H) (split right 1/2
+  ...))=), and the workspace a constructor that rebuilds a forest with explicit
+  ids, parents, pins and lifecycles -- a new tab mints an id, while a restored
+  one has to keep the id its view and cursor were written under.
+- =(veritas unit session-file)= builds a person's session (open, pin, new tab,
+  split), writes it, restores it, and proves the tabs, active tab, pin, two
+  panes, page and cursor come back and the datum is identical; that the restored
+  session makes exactly one =view.create= and one =view.command= for the active
+  tab and the unselected tab has no view; and that a torn or foreign file is
+  ignored or refused by name.
+- Groups and collapse are not restored because the browser does not have them
+  yet; the README's "does not exist yet" says so in the same words.
+
+** Not in this snapshot
+
+- M4-09 downloads: no download events, no host download registry, no
+  =download-cancel=, =download-open=, =download-reveal= and no =*Downloads*=
+  buffer.  A page that offers a file has nothing to catch it.
+- Bookmark edits are not yet sent to the index as =tree.append= deltas; the
+  visit tree's are, and a link check's rows are.
+- Groups, collapse, the four strip layouts and the per-workspace cap remain the
+  plan.
+
+** The gate
+
+=maak ci= is green on this tag: formatting, =sift= and the portability lint, the
+docs gate (54 commands and 228 public exports), the Rust and Scheme suites, both
+upstream sibling suites, and the pin check.  The gate's Veritas step now hands
+the specs the interpreter it chose (=ANANSI_GUILE=), because a spec that runs
+the core as a real child must use the Guile that can load =(json)=.
+
 * v0.7.0 -- experimental M4 snapshot: the visit tree, the bookmark tree and the index
 
 This is the snapshot tagged =v0.7.0=, and it is *part* of M4 -- the trees -- and

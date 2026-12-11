@@ -74,6 +74,7 @@
             tab-pinned?
             tab-lifecycle
             make-workspace
+            workspace-rebuild
             workspace?
             workspace-tab
             workspace-tab-count
@@ -335,6 +336,64 @@ the first in strip order, which is the one whose row is read first."
         (workspace-tabs workspace)))
 
 ;; ====== Building and changing one ======
+
+(define (workspace-rebuild tabs active)
+  "Return a workspace holding @var{tabs}, with @var{active} as the shown one.
+
+@var{tabs} is a list of @code{(id parent frame pinned lifecycle)} specs in the
+order the strip draws them, and @var{active} the id of the tab the window shows.
+This is the constructor a *restore* uses: `workspace-add!' mints ids and always
+makes a live tab, because a new tab is a new tab, while a saved session has to
+come back with the ids its views and cursors were written under, the parent each
+tab was opened from, its pin and whether it was live or unloaded.
+
+Every spec is checked: ids are positive and unique, a parent names a tab in the
+same list, the active id names one of them, and a lifecycle is one of the three
+the strip draws.  A session that cannot be rebuilt is refused by name rather
+than restored into a forest with an orphan or a tab nobody can activate.
+
+@example
+(workspace-rebuild (list (list 1 #f frame #f 'live)) 1)
+@result{} a workspace with one live, active tab
+@end example"
+  (unless (and (list? tabs) (pair? tabs))
+    (refuse 'workspace-rebuild "a workspace needs at least one tab"))
+  (let* ((tabs (map (lambda (spec)
+                      (unless (and (list? spec) (= (length spec) 5))
+                        (refuse
+                         'workspace-rebuild
+                         "a tab spec is (id parent frame pinned lifecycle), not ~s"
+                         spec))
+                      spec)
+                    tabs))
+         (ids (map car tabs)))
+    (let loop ((rest ids) (seen '()))
+      (unless (null? rest)
+        (check-id 'workspace-rebuild (car rest))
+        (when (memv (car rest) seen)
+          (refuse 'workspace-rebuild
+                  "the tab id ~s appears twice" (car rest)))
+        (loop (cdr rest) (cons (car rest) seen))))
+    (for-each (lambda (spec)
+                (let ((parent (cadr spec)))
+                  (when (and parent (not (memv parent ids)))
+                    (refuse 'workspace-rebuild
+                            "the tab ~s names the parent ~s, which is not in the session"
+                            (car spec) parent))))
+              tabs)
+    (unless (memv active ids)
+      (refuse 'workspace-rebuild
+              "the active tab ~s is not one of the session's tabs" active))
+    (let* ((nodes (map (lambda (spec)
+                         (%make-tab (car spec)
+                                    (cadr spec)
+                                    (caddr spec)
+                                    (and (cadddr spec) #t)
+                                    (check-lifecycle 'workspace-rebuild
+                                                     (car (cddddr spec)))))
+                       tabs))
+           (next (apply max (map (lambda (spec) (+ 1 (car spec))) tabs))))
+      (%make-workspace (list->vector nodes) active next 1))))
 
 (define* (make-workspace #:key (frame #f))
   "Return a workspace holding one tab that shows @var{frame}.

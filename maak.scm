@@ -317,7 +317,12 @@ disappeared is worse than one that is red."
                "--test-top-dir" %scheme-test-top-dir
                "--test-module" %scheme-test-module
                "--test-type" %scheme-test-type)
-         #:env (list "GUILE_LOAD_PATH=./core:.")
+         ;; The interpreter the gate chose travels to the specs too: a test that
+         ;; runs the core as a real child (the link checker's job child) must use
+         ;; the one that can load `(json)', and the first `guile' on PATH is not
+         ;; always it.
+         #:env (list "GUILE_LOAD_PATH=./core:."
+                     (string-append "ANANSI_GUILE=" guile))
          #:verbose? #t))
   (show-socat-transcript))
 

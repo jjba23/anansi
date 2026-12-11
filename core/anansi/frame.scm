@@ -57,6 +57,8 @@
             frame-split-right!
             set-frame-size!
             frame-layout
+            frame->sexp
+            sexp->frame
             frame-mode-line))
 
 ;; Raise a `frame-error' naming the refusing procedure, the sentence a human reads
@@ -357,6 +359,114 @@ policy and lives here, and drawing it is the host's (invariant 2).
 @end example"
   (let ((size (frame-size frame)))
     (layout-node (%frame-root frame) 0 0 (car size) (cdr size))))
+
+;; ====== A frame as a datum (M4-08) ======
+;;
+;; A session that survives a restart has to write the layout down and build it
+;; again, and the split tree is the part that cannot be inferred from the
+;; rectangles: two panes side by side is a `right' split with a ratio, and the
+;; order of the leaves is what `C-x o' walks.  The datum is the tree itself, with
+;; the windows left to a mapping the caller supplies -- this module knows a
+;; window is a pane with a buffer, and the session file is what decides how a
+;; buffer is written.
+
+(define (frame-node->sexp node window->datum)
+  (cond
+    [(%split? node)
+     (list 'split
+           (%split-orientation node)
+           (%split-ratio node)
+           (frame-node->sexp (%split-first node) window->datum)
+           (frame-node->sexp (%split-second node) window->datum))]
+    [(window? node) (list 'window (window->datum node))]
+    [else (refuse 'frame->sexp "not a frame node: ~s" node)]))
+
+(define* (frame->sexp frame #:key (window->datum (lambda (window) window)))
+  "Return @var{frame}'s split tree as a datum a session file can write.
+
+The shape is @code{(frame (size W H) (window DATUM))} or
+@code{(frame (size W H) (split ORIENTATION RATIO FIRST SECOND))}, with
+@var{window->datum} deciding what a window becomes.  The orientation, the exact
+ratio and the order of the children are kept, so a restore puts every pane back
+where it was and `C-x o' walks the same order.  A frame's size travels with it,
+because the layout the core computes is divided from that number.
+
+@example
+(frame->sexp (make-frame #:window (make-window #:buffer buffer) #:width 80 #:height 24)
+             #:window->datum window-buffer)
+@result{} (frame (size 80 24) (window #<buffer>))
+@end example"
+  (check-frame 'frame->sexp frame)
+  (let ((size (frame-size frame)))
+    (list 'frame
+          (list 'size (car size) (cdr size))
+          (frame-node->sexp (%frame-root frame) window->datum))))
+
+;; One clause of the datum -- `(size 80 24)' -- refused unless it is the name
+;; and the values it must have.
+(define (frame-size-clause clause)
+  (unless (and (pair? clause)
+            (eq? (car clause) 'size)
+            (pair? (cdr clause))
+            (pair? (cddr clause))
+            (null? (cdddr clause))
+            (integer? (cadr clause))
+            (> (cadr clause) 0)
+            (integer? (caddr clause))
+            (> (caddr clause) 0))
+    (refuse 'sexp->frame "a frame size is (size W H) with whole pixels, not ~s" clause))
+  (cons (cadr clause) (caddr clause)))
+
+(define (frame-node-of datum datum->window)
+  (unless (and (pair? datum) (symbol? (car datum)))
+    (refuse 'sexp->frame "a frame node is a list starting with window or split, not ~s"
+            datum))
+  (case (car datum)
+    [(window)
+     (unless (and (pair? (cdr datum)) (null? (cddr datum)))
+       (refuse 'sexp->frame "a window node is (window DATUM), not ~s" datum))
+     (datum->window (cadr datum))]
+    [(split)
+     (unless (and (list? (cdr datum)) (= (length (cdr datum)) 4))
+       (refuse 'sexp->frame
+               "a split node is (split ORIENTATION RATIO FIRST SECOND), not ~s"
+               datum))
+     (let* ((orientation (cadr datum))
+            (ratio (caddr datum))
+            (first (frame-node-of (cadddr datum) datum->window))
+            (second (frame-node-of (car (cddddr datum)) datum->window)))
+       (unless (memq orientation '(below right))
+         (refuse 'sexp->frame "a split is below or right, not ~s" orientation))
+       (unless (and (rational? ratio) (> ratio 0) (< ratio 1))
+         (refuse 'sexp->frame "a split's ratio is between 0 and 1, not ~s" ratio))
+       (unless (and (window? first) (window? second))
+         (refuse 'sexp->frame "a split's children are windows or splits, not ~s" datum))
+       (%make-split orientation ratio first second))]
+    [else
+      (refuse 'sexp->frame "a frame node starts with window or split, not ~s"
+              (car datum))]))
+
+(define* (sexp->frame datum #:key (datum->window (lambda (datum) datum)))
+  "Return the frame @var{datum} describes, checking every node and size.
+
+@var{datum} is what `frame->sexp' wrote, and @var{datum->window} turns one
+window's datum back into the window it was -- the session file's own reader, so
+a restored frame shows the buffers the file holds.  A malformed orientation, a
+ratio outside @code{(0 . 1)}, a node that is not a window or a split, and a
+size that is not two positive whole numbers are refused by name.
+
+@example
+(sexp->frame (frame->sexp frame) #:datum->window identity)
+@result{} a frame with the same tree
+@end example"
+  (unless (and (pair? datum) (eq? (car datum) 'frame))
+    (refuse 'sexp->frame "a frame datum starts with frame, not ~s" datum))
+  (unless (and (list? (cdr datum)) (= (length (cdr datum)) 2))
+    (refuse 'sexp->frame "a frame datum is (frame (size W H) ROOT), not ~s" datum))
+  (let ((size (frame-size-clause (cadr datum))))
+    (%make-frame (frame-node-of (caddr datum) datum->window)
+                 (car size)
+                 (cdr size))))
 
 ;; ====== The mode line of one pane ======
 

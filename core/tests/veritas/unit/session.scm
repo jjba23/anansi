@@ -1192,7 +1192,7 @@
                               stop restart back forward visit-tree
                               describe-mode describe-key
                               describe-face list-faces describe-policy
-                              jobs job-cancel
+                              jobs check-bookmarks checks job-cancel
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
