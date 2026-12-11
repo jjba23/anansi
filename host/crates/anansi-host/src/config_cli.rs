@@ -37,6 +37,13 @@ pub const CONFIG_VARIABLE: &str = "ANANSI_CONFIG";
 /// The variable that asks the core for a diagnostic action instead of a session.
 pub const CONFIG_ACTION_VARIABLE: &str = "ANANSI_CONFIG_ACTION";
 
+/// The variable that names the history file a history action reads.
+///
+/// The core reads the same name; `--export-history FILE` and `--import-history
+/// FILE` are this variable plus an action, and a session reads it as the tree it
+/// navigates (M4-02).
+pub const HISTORY_VARIABLE: &str = "ANANSI_HISTORY_FILE";
+
 /// The file name under the platform's config directory.
 pub const CONFIG_FILE: &str = "config.scm";
 
@@ -55,6 +62,10 @@ pub enum Action {
     Policy(Option<PathBuf>),
     /// Connect to the running core's REPL (M3-07).
     Repl,
+    /// Print the visit tree as its history file (M4-02).
+    ExportHistory(Option<PathBuf>),
+    /// Read a history file and write it to the session's own history (M4-02).
+    ImportHistory(PathBuf),
     /// Print the usage and exit successfully.
     Help,
 }
@@ -66,6 +77,8 @@ usage: anansi [--config FILE]
        anansi --print-config [FILE]
        anansi --dump-default-config
        anansi --dump-policy [FILE]
+       anansi --export-history [FILE]
+       anansi --import-history FILE
        anansi repl
        anansi --help
 
@@ -74,6 +87,8 @@ usage: anansi [--config FILE]
   --print-config [FILE]  print the effective settings
   --dump-default-config  print the starter configuration
   --dump-policy [FILE]   print the policy bundle the host executes
+  --export-history [FILE]  print the visit tree in FILE (or the session's file)
+  --import-history FILE    read FILE and write it as the session's history
   repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
 ";
@@ -92,6 +107,10 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
         [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
         [flag] if flag == "repl" => Ok(Action::Repl),
         [flag] if flag == "--check-config" => Ok(Action::Check(None)),
+        [flag] if flag == "--export-history" => Ok(Action::ExportHistory(None)),
+        [flag] if flag == "--import-history" => {
+            Err("--import-history needs a file to read".to_string())
+        }
         [flag] if flag == "--config" => Err("--config needs a file".to_string()),
         [flag] if flag == "--print-config" => Ok(Action::Print(None)),
         [flag, path] if flag == "--config" => {
@@ -108,6 +127,24 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
                 ))
             } else {
                 Ok(Action::Policy(Some(PathBuf::from(path))))
+            }
+        }
+        [flag, path] if flag == "--export-history" => {
+            if path.starts_with('-') {
+                Err(format!(
+                    "--export-history takes at most one file, and {path} is another flag"
+                ))
+            } else {
+                Ok(Action::ExportHistory(Some(PathBuf::from(path))))
+            }
+        }
+        [flag, path] if flag == "--import-history" => {
+            if path.starts_with('-') {
+                Err(format!(
+                    "--import-history needs a file to read, and {path} is another flag"
+                ))
+            } else {
+                Ok(Action::ImportHistory(PathBuf::from(path)))
             }
         }
         [flag, path] if flag == "--check-config" => {
@@ -142,6 +179,22 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
                 Err("--dump-policy= needs a file".to_string())
             } else {
                 Ok(Action::Policy(Some(PathBuf::from(path))))
+            }
+        }
+        [argument] if argument.starts_with("--export-history=") => {
+            let path = &argument["--export-history=".len()..];
+            if path.is_empty() {
+                Err("--export-history= needs a file".to_string())
+            } else {
+                Ok(Action::ExportHistory(Some(PathBuf::from(path))))
+            }
+        }
+        [argument] if argument.starts_with("--import-history=") => {
+            let path = &argument["--import-history=".len()..];
+            if path.is_empty() {
+                Err("--import-history= needs a file".to_string())
+            } else {
+                Ok(Action::ImportHistory(PathBuf::from(path)))
             }
         }
         [argument] if argument.starts_with("--check-config=") => {

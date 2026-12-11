@@ -50,7 +50,8 @@
                            (list (cons "job" (format #f "j~a"
                                                      (length (filter
                                                               (lambda (request)
-                                                                (equal? "job.start" (car request)))
+                                                                (equal? "job.start"
+                                                                        (car request)))
                                                               requests)))))]
                           [(equal? "view.create" method)
                            (set! views (+ views 1))

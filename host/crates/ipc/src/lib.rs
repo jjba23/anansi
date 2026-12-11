@@ -51,9 +51,11 @@
 //!   and belongs to `platform-linux` (M0-04) behind a portable capability, not to
 //!   a transport that has to stay free of OS conditionals.  The socket's mode and
 //!   the handshake token are what v0 has.
-//! - *Events from the host.*  v0's event table is host to core, and the server's
-//!   handler answers requests; the events `tree.append` and `view.show` arrive
-//!   with the task that first sends them (README.org, Section 5.3).
+//! - *What a message means.*  The codec carries a method or event *name* and a
+//!   payload; what the payload must contain is the schema's `$defs.methods` and
+//!   `$defs.events` tables, and the handler that runs it is the host's (`serve`'s
+//!   dispatch, `prompt.rank`'s ranker, `tree.*`'s store).  A receiver that
+//!   validated a payload here as well would be a second copy of the contract.
 //! - *Coalescing.*  The schema says which events may be coalesced; deciding to do
 //!   it belongs to the sender, which is the side that knows an event is stale.
 //! - *Restart policy.*  Serving one connection and returning is the whole
@@ -113,6 +115,10 @@ pub const METHODS: &[&str] = &[
     "view.command",
     "view.destroy",
     "prompt.rank",
+    "tree.subtree",
+    "tree.siblings",
+    "tree.search",
+    "tree.rebuild",
     "job.start",
     "job.cancel",
     "quit",
@@ -120,13 +126,14 @@ pub const METHODS: &[&str] = &[
 
 /// Every event in the protocol, in the order the schema lists them.
 ///
-/// All but `command`, `prompt.input` and `job.finished` are coalescible, as the schema records per event: the sender
+/// All but `command`, `prompt.input`, `job.finished` and `tree.append` are coalescible, as the schema records per event: the sender
 /// may drop an undelivered one in favour of a newer one of the same kind, since
 /// only the latest title, URL, load state, find count, rectangle, focus answer, keymap or job progress is
-/// meaningful.  `command`, `prompt.input` and `job.finished` are reliable because a dropped
-/// keystroke is a command or a character the user gave and the core never saw, and a
-/// dropped job end leaves a job that never goes away.
-/// Ten travel host to core and eleven core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// meaningful.  `command`, `prompt.input`, `job.finished` and `tree.append` are reliable because a dropped
+/// keystroke is a command or a character the user gave and the core never saw, a
+/// dropped job end leaves a job that never goes away, and a dropped node is history
+/// the derived index never had.
+/// Ten travel host to core and twelve core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -150,6 +157,7 @@ pub const EVENTS: &[&str] = &[
     "prompt.close",
     "job.progress",
     "job.finished",
+    "tree.append",
 ];
 
 /// Why a request can fail, as the small closed vocabulary the core switches on.
@@ -157,13 +165,17 @@ pub const EVENTS: &[&str] = &[
 /// The list is short because a core has to handle each one differently and a
 /// vocabulary nobody switches on is decoration.  An engine that cannot do what
 /// was asked answers `capability-missing` with the capability's name in the
-/// reason, never a silent no-op and never a crash (README.org, Section 3.6).
+/// reason, never a silent no-op and never a crash (README.org, Section 3.6), and
+/// the derived index answers `store-failed` with the store's own sentence when it
+/// cannot open, read or rebuild itself (M4-03): a stored index that failed quietly
+/// would answer every later question from rows nobody should trust.
 pub const ERROR_KINDS: &[&str] = &[
     "unknown-method",
     "malformed",
     "timeout",
     "unsupported-version",
     "capability-missing",
+    "store-failed",
 ];
 
 /// The IPC schema, embedded at build time.

@@ -546,6 +546,7 @@ apart: both ask this one place."
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
                        (engine %engine)
                        (config #f) (config-file #f)
+                       (history (make-history))
                        (install-modes #f)
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
@@ -668,7 +669,7 @@ is reachable through `session-workspace' and the policy through
          (session (%make-session request close prompt send
                                  (make-command-registry)
                                  (make-workspace #:frame frame)
-                                 (make-history) '() '() 2 '() open-new-tab-policy '()
+                                 history '() '() 2 '() open-new-tab-policy '()
                                  idle-seconds #f '() '() #f #f
                                  ;; No find prompt: a session starts having
                                  ;; searched for nothing.  And no input prompt

@@ -9,7 +9,9 @@ files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
 one prompt snapshot, two =prompt.input= edits, a close, one =prompt.rank=
 request and answer, and the find request and the =view.find-changed= reports it
 causes, because the prompt events need no request and the ranking needs no open
-prompt.
+prompt.  =valid-m4.jsonl= is the derived index's traffic in one file: the
+=tree.append= events the core sends, the three queries and the rebuild the host
+answers, and the two refusals a store makes.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message
@@ -116,6 +118,46 @@ key names the core handles; a =view.command= =find= with no =query=, because
 the query is what the command is; a =view.find-changed= whose =matches= is
 negative, because a count is not; and a =view.find-changed= with no =final=
 flag, because a reader could not tell a partial count from a settled one.
+
+* valid-m4.jsonl
+
+The derived index, core to host and back (M4-03).  Four =tree.append= events --
+two visit batches, one bookmark, one outline -- then the three queries and the
+rebuild, and finally the two refusals a person will actually meet: a question
+about a tree this index does not answer, and a rebuild of a file the store
+refused.
+
+The appended nodes are tuples in their tree's own column order, which is what
+=docs/host.org='s transcript writes (=[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]=):
+the visit tuple is =[id parent url canonical title at engine visits]=, the
+bookmark tuple is =[path name url added tags checked_at status moved_to]=, and the
+outline tuple is =[store node parent url title depth]=.  One batch carries at most 4,096 nodes, a count bound beside the line's byte bound.  A =null= canonical is
+deliberate: the column exists now and M4-04's merge is what fills it.  The
+answers are the triple a caller acts on: =tree.subtree= and =tree.siblings= answer
+=nodes= in that same tuple shape (in pre-order for a subtree), =tree.search=
+answers =rows= of ={id, score, title, url}=, and =tree.rebuild= answers the count
+and not the nodes, because ten thousand nodes do not fit one line and the core
+already owns the tree it asked to have indexed.
+
+=id 65= is =capability-missing=: the outline tree's rows are written by
+=tree.append= and are not answered by =tree.search= in this build, because an
+outline node's identity is =(store, node)= and a query that carries one integer
+would be a different question.  =id 66= is =store-failed=: the store's own
+sentence travels in the message, with the line and column of the file it refused,
+because a rebuild that replaced the visit table with a file it could not read
+would be history a person lost without an error to explain it.
+
+* invalid-m4.jsonl
+
+Eleven lines, each rejected for a different reason, and each a message a peer
+could plausibly send: a =tree.append= naming =download=, a tree the schema's
+=$defs.tree= does not have; a visit tuple with seven items, one column short of
+the eight a visit has; a visit whose =parent= is the string ="12"= rather than a
+number; a bookmark whose =tags= is one string instead of a list of them; a
+=tree.append= whose =nodes= is an object; a =tree.subtree= with no =id=; one whose
+=depth= is 100,000, past the index's own walk guard; a =tree.search= with a zero
+=limit=; one whose =query= is a number; a =tree.rebuild= that names no file; and a
+=tree.siblings= whose =id= is text.
 
 * invalid-m0.jsonl
 

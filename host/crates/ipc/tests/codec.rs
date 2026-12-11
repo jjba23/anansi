@@ -243,7 +243,8 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewResume,
             EventName::TabStrip,
             EventName::Prompt,
-            EventName::PromptClose
+            EventName::PromptClose,
+            EventName::TreeAppend
         ]
     );
     assert_eq!(Method::from_name("view.show"), None);

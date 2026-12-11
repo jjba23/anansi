@@ -46,12 +46,12 @@
   (let ((keys (make-keymap 'user-css)))
     (define-key keys "C-c U" 'user-css-toggle)
     (define-command (session-registry session) 'user-css-toggle '()
-                    "Turn the user CSS mode on or off for the focused buffer."
-                    user-css-toggle
-                    #:interactive '())
+      "Turn the user CSS mode on or off for the focused buffer."
+      user-css-toggle
+      #:interactive '())
     (define-mode (session-modes session) 'user-css
-                 "Inject the stylesheet the user-css row names into every page."
-                 #:keymap keys
-                 #:priority 5
-                 #:capabilities '(filesystem)
-                 #:content user-css-rules)))
+      "Inject the stylesheet the user-css row names into every page."
+      #:keymap keys
+      #:priority 5
+      #:capabilities '(filesystem)
+      #:content user-css-rules)))

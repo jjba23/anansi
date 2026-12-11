@@ -68,18 +68,18 @@
     (define-key keys "C-c -" 'zoom-out)
     (define-key keys "C-c 0" 'zoom-reset)
     (define-command (session-registry session) 'zoom-in '()
-                    "Enlarge the focused page one step."
-                    zoom-in
-                    #:interactive '())
+      "Enlarge the focused page one step."
+      zoom-in
+      #:interactive '())
     (define-command (session-registry session) 'zoom-out '()
-                    "Shrink the focused page one step."
-                    zoom-out
-                    #:interactive '())
+      "Shrink the focused page one step."
+      zoom-out
+      #:interactive '())
     (define-command (session-registry session) 'zoom-reset '()
-                    "Show the focused page at its own size."
-                    zoom-reset
-                    #:interactive '())
+      "Show the focused page at its own size."
+      zoom-reset
+      #:interactive '())
     (define-mode (session-modes session) 'zoom
-                 "Bind three keys that enlarge, shrink and reset a page's zoom."
-                 #:keymap keys
-                 #:priority 0)))
+      "Bind three keys that enlarge, shrink and reset a page's zoom."
+      #:keymap keys
+      #:priority 0)))

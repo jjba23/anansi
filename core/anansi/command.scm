@@ -553,30 +553,30 @@ useful answer.
                                 (command-name command)
                                 arguments))))
       (with-output-to-string
-       (lambda ()
-         (display signature)
-         (newline)
-         (newline)
-         (display (command-documentation command))
-         (newline)
-         (newline)
-         (cond
-           [(not interactive)
-            (display "It cannot be called from M-x: it has no interactive spec.")
-            (newline)]
-           [(null? interactive)
-            (display "Interactively it takes no arguments.")
-            (newline)]
-           [else
-             (display "Interactively it asks for ")
-             (let loop ((names arguments) (kinds interactive) (first? #t))
-               (unless (null? names)
-                 (unless first? (display ", "))
-                 (display (format #f "~a (~a)" (argument-kind-prompt (car kinds))
-                                  (car names)))
-                 (loop (cdr names) (cdr kinds) #f)))
-             (display "; this core does not provide an argument prompt yet.")
-             (newline)]))))))
+        (lambda ()
+          (display signature)
+          (newline)
+          (newline)
+          (display (command-documentation command))
+          (newline)
+          (newline)
+          (cond
+            [(not interactive)
+             (display "It cannot be called from M-x: it has no interactive spec.")
+             (newline)]
+            [(null? interactive)
+             (display "Interactively it takes no arguments.")
+             (newline)]
+            [else
+              (display "Interactively it asks for ")
+              (let loop ((names arguments) (kinds interactive) (first? #t))
+                (unless (null? names)
+                  (unless first? (display ", "))
+                  (display (format #f "~a (~a)" (argument-kind-prompt (car kinds))
+                                   (car names)))
+                  (loop (cdr names) (cdr kinds) #f)))
+              (display "; this core does not provide an argument prompt yet.")
+              (newline)]))))))
 
 ;; ====== Reading one command ======
 

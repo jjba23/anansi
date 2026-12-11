@@ -1,0 +1,16 @@
+{"event":"tree.append","tree":"visit","nodes":[[12,null,"https://example.org/",null,"Example",1769260323,"chromium",1],[13,12,"https://example.org/a","https://example.org/a","A Lisp browser",1769260331,"chromium",1]]}
+{"event":"tree.append","tree":"visit","nodes":[[14,12,"https://example.org/b",null,"B",1769260402,"chromium",3],[15,14,"https://example.org/b/1",null,"B1",1769260405,"chromium",1]]}
+{"event":"tree.append","tree":"bookmark","nodes":[["Work/Lisp","Lisp","https://example.org/lisp","2026-02-11",["lisp","web"],null,null,null]]}
+{"event":"tree.append","tree":"outline","nodes":[["example.org",1,null,"https://example.org/","Example",0],["example.org",2,1,"https://example.org/a","A",1]]}
+{"id":61,"method":"tree.subtree","params":{"tree":"visit","id":12,"depth":1}}
+{"id":61,"ok":true,"value":{"nodes":[[12,null,"https://example.org/",null,"Example",1769260323,"chromium",1],[13,12,"https://example.org/a","https://example.org/a","A Lisp browser",1769260331,"chromium",1],[14,12,"https://example.org/b",null,"B",1769260402,"chromium",3]]}}
+{"id":62,"method":"tree.siblings","params":{"tree":"visit","id":13}}
+{"id":62,"ok":true,"value":{"nodes":[[14,12,"https://example.org/b",null,"B",1769260402,"chromium",3]]}}
+{"id":63,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
+{"id":63,"ok":true,"value":{"rows":[{"id":13,"score":0.7622530937312391,"title":"A Lisp browser","url":"https://example.org/a"}]}}
+{"id":64,"method":"tree.rebuild","params":{"tree":"visit","path":"/run/user/1000/anansi/history.sexp"}}
+{"id":64,"ok":true,"value":{"nodes":3}}
+{"id":65,"method":"tree.search","params":{"tree":"outline","query":"example","limit":10}}
+{"id":65,"ok":false,"error":{"kind":"capability-missing","message":"the outline tree is not queried by this index","reason":"tree.search"}}
+{"id":66,"method":"tree.rebuild","params":{"tree":"visit","path":"/run/user/1000/anansi/broken.sexp"}}
+{"id":66,"ok":false,"error":{"kind":"store-failed","message":"line 3, column 12: (canonical ...) is not a field anansi-history version 1 has"}}

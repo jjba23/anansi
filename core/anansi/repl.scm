@@ -424,12 +424,12 @@ and never in the socket's: the session is the loop's."
 ;; prefixed by the arrow a REPL types at, and the answer.
 (define (transcript-rows session)
   (let ((buffer (repl-buffer session)))
-    (if (not buffer)
-      '()
+    (if buffer
       (append-map (lambda (entry)
                     (list (string-append "> " (car entry))
                           (cdr entry)))
-                  (buffer-variable buffer %transcript-variable '())))))
+                  (buffer-variable buffer %transcript-variable '()))
+      '())))
 
 ;; Add one form and its answer to the transcript, keeping the newest entries.
 (define (note-transcript! session form answer)
@@ -489,13 +489,13 @@ buffer and `C-x C-e`, and the socket is what the configuration's `repl' row asks
 for.  Defining the commands always is what lets the key exist in every session and
 the row decide only whether the outside world may talk to it."
   (define-command (session-registry session) 'repl '()
-                  "Show the *REPL* buffer: the forms evaluated and what they answered."
-                  show-repl
-                  #:interactive '())
+    "Show the *REPL* buffer: the forms evaluated and what they answered."
+    show-repl
+    #:interactive '())
   (define-command (session-registry session) 'eval-expression '()
-                  "Read a Scheme form in a prompt, evaluate it, and show the *REPL* buffer."
-                  eval-expression
-                  #:interactive '())
+    "Read a Scheme form in a prompt, evaluate it, and show the *REPL* buffer."
+    eval-expression
+    #:interactive '())
   session)
 
 ;; Answer ENTRY with what the evaluation said, and wake the client.  The answer is

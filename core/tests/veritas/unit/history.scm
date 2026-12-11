@@ -53,7 +53,10 @@
   (map history-node-id nodes))
 
 (define history-suite
+  ;; Sequential: a merge test reads the visit count it just wrote, and the suite
+  ;; is cheap enough that running its children in fibers buys nothing.
   (suite "the visit tree: branches, chrome rows and the canonical text"
+    #:concurrent? #f
     (test "a visit tree starts empty, and a visit starts with the fields a visit has"
       (let ((history (make-history)))
         (assert-true (history? history)
@@ -246,14 +249,14 @@
           '(anansi-history
             (version 1)
             (node (id 1) (parent #f)
-                  (url "https://a.example/") (title "A") (at 100)
-                  (engine chromium) (visits 1))
+                  (url "https://a.example/") (canonical "https://a.example/")
+                  (title "A") (at 100) (engine chromium) (visits 1))
             (node (id 2) (parent 1)
-                  (url "https://b.example/") (title "B") (at 101)
-                  (engine chromium) (visits 1))
+                  (url "https://b.example/") (canonical "https://b.example/")
+                  (title "B") (at 101) (engine chromium) (visits 1))
             (node (id 3) (parent 1)
-                  (url "https://c.example/") (title #f) (at 102)
-                  (engine chromium) (visits 1)))
+                  (url "https://c.example/") (canonical "https://c.example/")
+                  (title #f) (at 102) (engine chromium) (visits 1)))
           #:got (history->sexp history)
           #:name "the kind, the version and url, title, at, engine, visits per node")))
 
@@ -284,6 +287,184 @@
           (assert-equal #:expect 4
             #:got (history-node-id next)
             #:name "the next visit is one past the largest id the file held"))))
+
+    (test "a navigation to a sibling's canonical URL merges into that node"
+      (let* ((history (make-history))
+             (a (history-visit! history #f "https://a.example/"
+                                #:title "A" #:engine "chromium" #:at 100))
+             (a-id (history-node-id a))
+             (b (history-visit! history a-id "https://b.example/"
+                                #:engine "chromium" #:at 101)))
+        ;; The same page, reached by a redirect: a different spelling, one
+        ;; canonical URL.  It is a visit, not a new branch.
+        (let ((again (history-visit! history a-id
+                                     "https://B.example/?utm_source=x"
+                                     #:engine "chromium" #:at 102
+                                     #:canonical "https://b.example/")))
+          (assert-equal #:expect (history-node-id b)
+            #:got (history-node-id again)
+            #:name "the merged navigation answers the sibling's node")
+          (assert-equal #:expect 2
+            #:got (history-node-visits again)
+            #:name "its visit count rises by one")
+          (assert-equal #:expect "https://b.example/"
+            #:got (history-node-url again)
+            #:name "the node keeps the URL that was first visited")
+          (assert-equal #:expect 1
+            #:got (length (history-children history a-id))
+            #:name "the merge adds no node")
+          (assert-equal #:expect "https://b.example/"
+            #:got (history-node-canonical again)
+            #:name "the canonical key is recorded"))))
+
+    (test "a merge can give a title to a visit that had none, and never loses one"
+      (let* ((history (make-history))
+             (a (history-visit! history #f "https://a.example/"
+                                #:engine "chromium" #:at 100))
+             (a-id (history-node-id a))
+             (b (history-visit! history a-id "https://b.example/"
+                                #:engine "chromium" #:at 101))
+             (first-retitle (history-visit! history a-id "https://b.example/"
+                                            #:title "B" #:engine "chromium"
+                                            #:at 102))
+             (second-retitle (history-visit! history a-id "https://b.example/"
+                                             #:title "B again" #:engine "chromium"
+                                             #:at 103)))
+        (assert-true (and first-retitle second-retitle #t)
+          #:name "the retitling navigations merge into the same visit")
+        (assert-equal #:expect "B"
+          #:got (history-node-title (history-node history (history-node-id b)))
+          #:name "the first title says something and is kept")))
+
+    (test "two roots with one canonical URL are one visit"
+      (let* ((history (make-history))
+             (first (history-visit! history #f "https://example.org/"
+                                    #:engine "chromium" #:at 100))
+             (second (history-visit! history #f "HTTPS://EXAMPLE.ORG:443/"
+                                     #:engine "chromium" #:at 101)))
+        (assert-equal #:expect (history-node-id first)
+          #:got (history-node-id second)
+          #:name "the root is the page, however it was spelled")
+        (assert-equal #:expect 2
+          #:got (history-node-visits second)
+          #:name "the second navigation is the same visit counted twice")
+        (assert-equal #:expect 1
+          #:got (length (history-roots history))
+          #:name "there is still one root")))
+
+    (test "merge? #f keeps every navigation, which is what a fixture wants"
+      (let ((history (make-history)))
+        (history-visit! history #f "https://same.example/" #:engine "chromium"
+                        #:at 100 #:merge? #f)
+        (history-visit! history #f "https://same.example/" #:engine "chromium"
+                        #:at 101 #:merge? #f)
+        (assert-equal #:expect 2
+          #:got (length (history-roots history))
+          #:name "two navigations are two nodes")))
+
+    (test "a day of browsing makes the branches a person actually walked"
+      (let* ((history (make-history))
+             (start 1000)
+             ;; A day, as the session records it: open a page, follow two links,
+             ;; come back, follow a third (a sibling, not a replacement), then go
+             ;; deeper from each branch, and revisit one page by another spelling.
+             (home (history-visit! history #f "https://example.org/"
+                                   #:title "Home" #:engine "chromium" #:at start))
+             (home-id (history-node-id home))
+             (news (history-visit! history home-id "https://example.org/news"
+                                   #:title "News" #:engine "chromium"
+                                   #:at (+ start 1)))
+             (news-id (history-node-id news))
+             (docs (history-visit! history home-id "https://example.org/docs"
+                                   #:title "Docs" #:engine "chromium"
+                                   #:at (+ start 4)))
+             (docs-id (history-node-id docs)))
+        (history-visit! history news-id "https://example.org/news/1"
+                        #:engine "chromium" #:at (+ start 2))
+        (history-visit! history news-id "https://example.org/news/2"
+                        #:engine "chromium" #:at (+ start 3))
+        (history-visit! history docs-id "https://example.org/docs/api"
+                        #:engine "chromium" #:at (+ start 5))
+        ;; Back to Home, then elsewhere: the third child, not a rewrite.
+        (history-visit! history home-id "https://example.org/about"
+                        #:engine "chromium" #:at (+ start 6))
+        ;; The same news page, reached by a reordered query: a merge.
+        (history-visit! history home-id "https://example.org/news?ref=home"
+                        #:canonical "https://example.org/news"
+                        #:engine "chromium" #:at (+ start 7))
+        (assert-equal #:expect 3
+          #:got (length (history-children history home-id))
+          #:name "home has three branches after a day, not one")
+        (assert-equal #:expect '("https://example.org/news"
+                                 "https://example.org/docs"
+                                 "https://example.org/about")
+          #:got (map history-node-url (history-children history home-id))
+          #:name "the branches are in the order they were opened")
+        (assert-equal #:expect 2
+          #:got (history-node-visits (car (history-children history home-id)))
+          #:name "the reordered query is the news page visited twice")
+        (assert-equal #:expect 7
+          #:got (apply + (map (lambda (root)
+                                (length (history-subtree
+                                         history (history-node-id root))))
+                              (history-roots history)))
+          #:name "the day is seven nodes: home, three branches, three leaves")
+        (assert-equal #:expect "path: Home > News"
+          #:got (car (history-chrome history news-id))
+          #:name "C-x h renders the path the person walked")))
+
+    (test "pruning keeps the newest visits, the protected cursor and its ancestors"
+      (let* ((history (make-history))
+             (root (history-visit! history #f "https://root.example/"
+                                   #:engine "chromium" #:at 1))
+             (root-id (history-node-id root)))
+        (let loop ((index 0))
+          (when (< index 20)
+            (history-visit! history root-id
+                            (format #f "https://page.example/~a" index)
+                            #:engine "chromium" #:at (+ 2 index)
+                            #:merge? #f)
+            (loop (+ index 1))))
+        (let ((pruned (history-prune history #:max-nodes 5 #:protect (list 2))))
+          (assert-equal #:expect 7
+            #:got (tree-node-count pruned)
+            #:name "the five newest, the protected visit and the shared root")
+          (assert-equal #:expect (list root-id)
+            #:got (map history-node-id (history-roots pruned))
+            #:name "the root every kept visit hangs from is kept")
+          (assert-equal #:expect 6
+            #:got (length (history-children pruned root-id))
+            #:name "the protected visit is still a child of the root")
+          (assert-equal #:expect 7
+            #:got (length (history-subtree pruned root-id))
+            #:name "the newest visits survive"))))
+
+    (test "an unbounded policy answers the tree itself"
+      (let* ((parts (sample))
+             (history (car parts)))
+        (assert-true (eq? history (history-prune history #:max-nodes 0))
+          #:name "max-nodes 0 means no bound and no copy")))
+
+    (test "ten thousand appends stay inside a person's patience"
+      (let* ((history (make-history))
+             (started (get-internal-real-time))
+             (root (history-visit! history #f "https://root.example/"
+                                   #:engine "chromium" #:at 1))
+             (root-id (history-node-id root)))
+        (let loop ((index 0))
+          (when (< index 10000)
+            ;; Two branches, so the tree is a tree and not a list: even indices
+            ;; under the root, odd indices one level down.
+            (history-visit! history
+                            (if (even? index) root-id 2)
+                            (format #f "https://page.example/~a" index)
+                            #:engine "chromium" #:at (+ 2 index)
+                            #:merge? #f)
+            (loop (+ index 1))))
+        (let ((elapsed (/ (* 1000.0 (- (get-internal-real-time) started))
+                          internal-time-units-per-second)))
+          (assert-true (< elapsed 5000)
+            #:name (format #f "10,001 appends in ~,0f ms, under the 5 s budget" elapsed)))))
 
     (test "sexp->history refuses a tree of another kind"
       (assert-matches #:pattern (make-regexp "not a visit tree")

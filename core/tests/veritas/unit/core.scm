@@ -194,7 +194,7 @@
                              %token
                              (lambda ()
                                (with-open-url
-                                (lambda () (body)))))))))
+                                 (lambda () (body)))))))))
 
 ;; Run the keyboard fixture once with the key scheme SCHEME, and record the
 ;; snapshot the core pushed in `%keymap'.
@@ -1393,7 +1393,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1439,8 +1439,8 @@
                                              %token
                                              (lambda ()
                                                (with-window
-                                                (lambda ()
-                                                  (with-no-open-url run-main)))))))))
+                                                 (lambda ()
+                                                   (with-no-open-url run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1501,7 +1501,7 @@
                               %token
                               (lambda ()
                                 (with-open-url
-                                 (lambda () (with-window run-main)))))))))
+                                  (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1548,7 +1548,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1687,9 +1687,9 @@
              #:name "the requested tab's page still became the active page")))))
     (test "an unknown key scheme stops the core before it connects"
       (let* ((run (with-environment
-                   (fresh-socket-path)
-                   %token
-                   (lambda () (with-keys "vim" run-main))))
+                    (fresh-socket-path)
+                    %token
+                    (lambda () (with-keys "vim" run-main))))
              (code (assoc-ref run "code"))
              (sentence (report-of run)))
         (assert-equal #:expect 1
@@ -1714,7 +1714,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (inputs (map (lambda (snapshot) (assoc-ref snapshot "input"))
@@ -1746,7 +1746,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (input %key-description-input)
@@ -1790,7 +1790,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (rows (and %echo-rows
                      (vector->list (assoc-ref %echo-rows "rows")))))
@@ -1832,9 +1832,9 @@
                                                (with-idle "off"
                                                           (lambda ()
                                                             (with-open-url
-                                                             (lambda ()
-                                                               (with-window
-                                                                run-main)))))))))))
+                                                              (lambda ()
+                                                                (with-window
+                                                                 run-main)))))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (err (assoc-ref run "stderr")))
@@ -1866,7 +1866,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (bindings (and %keymap (assoc-ref %keymap "bindings"))))
@@ -1927,7 +1927,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1951,7 +1951,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1976,7 +1976,7 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda () (with-window run-main)))))))))
+                                                 (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -1996,10 +1996,10 @@
                                              %token
                                              (lambda ()
                                                (with-open-url
-                                                (lambda ()
-                                                  (with-window
-                                                   (lambda ()
-                                                     (with-idle "0" run-main)))))))))))
+                                                 (lambda ()
+                                                   (with-window
+                                                     (lambda ()
+                                                       (with-idle "0" run-main)))))))))))
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout")))
         (assert-equal #:expect 0
@@ -2019,9 +2019,9 @@
 
     (test "a malformed idle interval stops the core before it connects"
       (let* ((run (with-environment
-                   (fresh-socket-path)
-                   %token
-                   (lambda () (with-idle "soon" run-main))))
+                    (fresh-socket-path)
+                    %token
+                    (lambda () (with-idle "soon" run-main))))
              (code (assoc-ref run "code")))
         (assert-equal #:expect 1
           #:got code
@@ -2096,10 +2096,10 @@
            ("view" . "v1")
            ("title" . "Example")))
         (let ((output (with-output-to-string
-                       (lambda ()
-                         ((@@ (anansi core) settle-title!)
-                          connection
-                          session)))))
+                        (lambda ()
+                          ((@@ (anansi core) settle-title!)
+                           connection
+                           session)))))
           (assert-equal #:expect
             (string-append
              "anansi: view.title-changed v1 \"Example\"\n"

@@ -93,6 +93,14 @@ pub enum Method {
     ViewDestroy,
     /// `prompt.rank`: fuzzy-rank prompt rows and answer the best ones (M2-02).
     PromptRank,
+    /// `tree.subtree`: the branch under one node of the derived index (M4-03).
+    TreeSubtree,
+    /// `tree.siblings`: the other children of one node's parent (M4-03).
+    TreeSiblings,
+    /// `tree.search`: search one tree's titles and URLs, best match first (M4-03).
+    TreeSearch,
+    /// `tree.rebuild`: rebuild the index's visit tree from the canonical file (M4-03).
+    TreeRebuild,
     /// `job.start`: spawn a supervised background child (M3-09).
     JobStart,
     /// `job.cancel`: signal a running job and wait for its child to end (M3-09).
@@ -107,11 +115,15 @@ impl Method {
     /// The array is what `tests/codec.rs` compares against [`crate::METHODS`], so
     /// a method added to one list and not the other fails the suite instead of
     /// becoming a name that only one side can spell.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::ViewCreate,
         Self::ViewCommand,
         Self::ViewDestroy,
         Self::PromptRank,
+        Self::TreeSubtree,
+        Self::TreeSiblings,
+        Self::TreeSearch,
+        Self::TreeRebuild,
         Self::JobStart,
         Self::JobCancel,
         Self::Quit,
@@ -125,6 +137,10 @@ impl Method {
             Self::ViewCommand => "view.command",
             Self::ViewDestroy => "view.destroy",
             Self::PromptRank => "prompt.rank",
+            Self::TreeSubtree => "tree.subtree",
+            Self::TreeSiblings => "tree.siblings",
+            Self::TreeSearch => "tree.search",
+            Self::TreeRebuild => "tree.rebuild",
             Self::JobStart => "job.start",
             Self::JobCancel => "job.cancel",
             Self::Quit => "quit",
@@ -201,6 +217,8 @@ pub enum EventName {
     JobProgress,
     /// `job.finished`: a supervised job is over (M3-09).
     JobFinished,
+    /// `tree.append`: the core states nodes of one of its trees for the index (M4-03).
+    TreeAppend,
 }
 
 /// Which way an event travels.
@@ -247,7 +265,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -269,6 +287,7 @@ impl EventName {
         Self::PromptClose,
         Self::JobProgress,
         Self::JobFinished,
+        Self::TreeAppend,
     ];
 
     /// The event's name on the wire, exactly as the schema spells it.
@@ -296,6 +315,7 @@ impl EventName {
             Self::PromptClose => "prompt.close",
             Self::JobProgress => "job.progress",
             Self::JobFinished => "job.finished",
+            Self::TreeAppend => "tree.append",
         }
     }
 
@@ -323,7 +343,8 @@ impl EventName {
             | Self::ViewResume
             | Self::TabStrip
             | Self::Prompt
-            | Self::PromptClose => EventDirection::CoreToHost,
+            | Self::PromptClose
+            | Self::TreeAppend => EventDirection::CoreToHost,
         }
     }
 
@@ -366,16 +387,19 @@ pub enum ErrorKind {
     UnsupportedVersion,
     /// The engine cannot do what was asked, named rather than emulated.
     CapabilityMissing,
+    /// The derived index could not open, read or rebuild itself (M4-03).
+    StoreFailed,
 }
 
 impl ErrorKind {
     /// Every kind, in the order the schema lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::UnknownMethod,
         Self::Malformed,
         Self::Timeout,
         Self::UnsupportedVersion,
         Self::CapabilityMissing,
+        Self::StoreFailed,
     ];
 
     /// The kind's name on the wire, exactly as the schema spells it.
@@ -387,6 +411,7 @@ impl ErrorKind {
             Self::Timeout => "timeout",
             Self::UnsupportedVersion => "unsupported-version",
             Self::CapabilityMissing => "capability-missing",
+            Self::StoreFailed => "store-failed",
         }
     }
 

@@ -1,0 +1,11 @@
+{"event":"tree.append","tree":"download","nodes":[[1,null,"https://example.org/",null,"Example",1769260323,"chromium",1]]}
+{"event":"tree.append","tree":"visit","nodes":[[13,12,"https://example.org/a",null,"A",1769260331,"chromium"]]}
+{"event":"tree.append","tree":"visit","nodes":[[13,"12","https://example.org/a",null,"A",1769260331,"chromium",1]]}
+{"event":"tree.append","tree":"bookmark","nodes":[["Work/Lisp","Lisp","https://example.org/lisp","2026-02-11","lisp web",null,null,null]]}
+{"event":"tree.append","tree":"visit","nodes":{"id":13}}
+{"id":61,"method":"tree.subtree","params":{"tree":"visit","depth":1}}
+{"id":62,"method":"tree.subtree","params":{"tree":"visit","id":12,"depth":100000}}
+{"id":63,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":0}}
+{"id":64,"method":"tree.search","params":{"tree":"visit","query":7,"limit":10}}
+{"id":65,"method":"tree.rebuild","params":{"tree":"visit"}}
+{"id":66,"method":"tree.siblings","params":{"tree":"visit","id":"12"}}

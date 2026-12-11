@@ -48,6 +48,11 @@
 //!   engine-neutral half lives here and not in an adapter (M2-04).
 //! - [`rank`] answers M2-02's `prompt.rank`: fuzzy scoring and top-N selection
 //!   for prompt rows a core source offers, with the candidate list on the wire.
+//! - [`store`] owns the derived SQLite index (M4-03): where its database lives, the
+//!   `tree.append` event that writes it, and the `tree.subtree`, `tree.siblings`,
+//!   `tree.search` and `tree.rebuild` methods that read it.  Every SQL string is in
+//!   the `anansi-store` crate; this module only turns the protocol's shapes into its
+//!   calls and its refusals into the protocol's.
 //! - [`policy`] decodes the core's policy bundle (M3-06): the one door the
 //!   versioned value comes through, and what `--dump-policy` prints only after
 //!   this side can read it.
@@ -56,7 +61,7 @@
 //! - [`jobs`] is the job table (M3-09): which program a kind runs, and the wire
 //!   shapes of `job.start`, `job.cancel`, `job.progress` and `job.finished`.
 //!
-//! The store and the job supervisor are still absent: each arrives with its own
+//! The job supervisor is the last seam still absent: it arrives with its own
 //! milestone task (README.org, Section 11) and brings the interface the design
 //! settled on.  A module written now would be an API invented before the thing
 //! that needs it.
@@ -76,6 +81,7 @@ pub mod policy;
 pub mod rank;
 pub mod repl;
 pub mod serve;
+pub mod store;
 
 /// The name this side of the browser answers to.
 ///

@@ -39,13 +39,12 @@
 ;; A visit's *label* prefers the page's title and falls back to the URL, so the rows
 ;; are readable before an engine has reported a title.
 ;;
-;; *What M1-08 does not build.*  `canonical' (araneola's canonical URL) and the
-;; `visits' count a sibling merge keeps are M4-04's, and the loads and merges
-;; that use them are M4-03/M4-04; the file writer and reader with their atomic
-;; rename are M4-02; the prompt sources over the tree ("subtree", "siblings",
-;; "path to root") are M2-07.  The canonical form is already this module's
-;; `history->sexp', so those tasks read and write the shape M1-08 chose rather
-;; than inventing one.
+;; *What M4-04 added.*  A visit records `canonical', araneola's canonical URL,
+;; and `history-visit!' merges a navigation into a sibling with the same key
+;; instead of adding a node (Section 4.5, rule 5).  The file writer and reader and
+;; their digest are M4-02's, the index that answers the long tail is M4-03's, and
+;; the prompt sources over the tree are later tasks; the canonical form is still
+;; this module's `history->sexp'.
 ;;
 ;; Nothing here does I/O, names an OS or runs on an input or frame path.
 
@@ -54,6 +53,7 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (anansi tree)
+  #:use-module (anansi internal araneola)
   #:export (make-history
             history?
             history-visit!
@@ -61,6 +61,7 @@
             history-node
             history-node-id
             history-node-url
+            history-node-canonical
             history-node-title
             history-node-at
             history-node-engine
@@ -74,6 +75,7 @@
             history-siblings
             history-depth
             history-chrome
+            history-prune
             history->sexp
             sexp->history))
 
@@ -145,7 +147,29 @@ rebuilds: a tree whose kind is @code{anansi-history}.  A tree of another kind
     (refuse 'history-visit! "a visit's title is a string or #f, not ~s" value))
   value)
 
-(define* (history-visit! history parent url #:key (title #f) (engine #f) (at #f))
+(define (visit-canonical url)
+  "Return the key two navigations to one page share, for a visit's URL.
+
+The key is `canonical-url' -- araneola's documented rule, or its own module when
+the pinned sibling is on the load path -- and a URL that is not an http or https
+address answers itself: the start page's `anansi:start' and a `data:' document are
+navigations a person made, and they must not all collapse into one node.  An empty
+key would do exactly that, which is why the fallback is the URL and not #f."
+  (or (canonical-url url) url))
+
+(define (same-visit? node canonical)
+  (equal? (or (tree-node-field node 'canonical) (tree-node-field node 'url))
+          canonical))
+
+(define (visit-siblings history parent)
+  "Return the nodes a new visit under PARENT would be a sibling of."
+  (if parent
+    (history-children history parent)
+    (history-roots history)))
+
+(define* (history-visit! history parent url
+                         #:key (title #f) (engine #f) (at #f)
+                         (canonical #f) (merge? #t))
   "Append a visit to @var{history} under @var{parent} and return its node.
 
 @var{parent} is the id of the visit the user came from, or @code{#f} when this is
@@ -161,9 +185,14 @@ the symbol the canonical form writes.  @var{at} is when the visit happened, in
 whole seconds since the epoch; it defaults to the clock, and a test passes its
 own so the s-expression it compares has no wall-clock number in it.
 
-The node's fields are written in the canonical order -- url, title, at, engine,
-visits -- and a visit starts with one visit; the sibling merge that increments
-the count is M4-04's.
+The node's fields are written in the canonical order -- url, canonical, title,
+at, engine, visits.  @var{canonical} is the key the visit is merged by; it
+defaults to `canonical-url' of @var{url}, or @var{url} itself when that is not an
+http(s) address.  With @var{merge?} -- the default -- a visit whose canonical URL
+matches a sibling's is not a new node: the sibling's @code{visits} rises by one
+and this procedure returns that node.  The merge is Section 4.5's rule 5, and it
+is what makes a redirect or a reordered query one page instead of two.  A test
+that wants every navigation as its own node passes @code{#:merge? #f}.
 
 @example
 (history-visit! history #f \"https://example.org/\" #:engine \"chromium\")
@@ -178,18 +207,44 @@ the count is M4-04's.
     (refuse 'history-visit!
             "a visit's parent is a visit of this tree, and ~s is not one"
             parent))
-  (let ((moment (or at (current-time))))
+  (let* ((moment (or at (current-time)))
+         (key (or canonical (visit-canonical url))))
     (unless (and (integer? moment) (>= moment 0))
       (refuse 'history-visit!
               "a visit's time is a whole number of seconds, not ~s"
               at))
-    (tree-add! history
-               parent
-               (list (cons 'url url)
-                     (cons 'title title)
-                     (cons 'at moment)
-                     (cons 'engine (engine-symbol engine))
-                     (cons 'visits 1)))))
+    (unless (or (not canonical) (string? canonical))
+      (refuse 'history-visit!
+              "a visit's canonical URL is a string or #f, not ~s"
+              canonical))
+    ;; Section 4.5, rule 5: a sibling whose canonical URL is the same is the same
+    ;; page reached again -- a redirect, a reordered query, a re-typed address --
+    ;; so its count rises by one and no node is added.  The merge never moves a
+    ;; branch and never rewrites the URL that was visited: the node keeps the
+    ;; spelling the person first saw, and the canonical is the key that made the
+    ;; two one node.
+    (let ((existing
+           (and merge?
+             (find (lambda (node) (same-visit? node key))
+                   (visit-siblings history parent)))))
+      (if existing
+        (begin
+          (tree-set-field! existing 'visits
+                           (+ 1 (or (tree-node-field existing 'visits) 1)))
+          ;; A merge may be the first time the page has a title: keep the one
+          ;; that says something rather than the #f the first visit recorded.
+          (when (and title
+                  (not (tree-node-field existing 'title)))
+            (tree-set-field! existing 'title title))
+          existing)
+        (tree-add! history
+                   parent
+                   (list (cons 'url url)
+                         (cons 'canonical key)
+                         (cons 'title title)
+                         (cons 'at moment)
+                         (cons 'engine (engine-symbol engine))
+                         (cons 'visits 1)))))))
 
 ;; ====== Reading one ======
 
@@ -237,6 +292,15 @@ visit records @code{anansi:start}, the name a person recognises, not the data
 URL the engine loaded."
   (tree-node-field node 'url))
 
+(define (history-node-canonical node)
+  "Return the canonical URL @var{node} was merged by.
+
+It is araneola's canonical identity of the URL that was visited (Section 4.5, rule
+5), and it is what `history-visit!' compares to decide that two navigations are one
+page.  A visit written by M1-08 -- a file from before the field existed -- answers
+its URL instead, so an old history still merges by its own addresses."
+  (or (tree-node-field node 'canonical) (tree-node-field node 'url)))
+
 (define (history-node-title node)
   "Return the title @var{node} records, or @code{#f}.
 
@@ -265,10 +329,10 @@ report of a visit and a line of its file say the same thing."
 (define (history-node-visits node)
   "Return how many times @var{node} records the page being visited.
 
-M1-08 always writes 1: every navigation is its own node.  The sibling merge that
-counts repeated visits to one canonical URL is M4-04's, and this field is where
-its count will live, which is why it is written now rather than added to every
-file later."
+The count rises when a navigation to the same canonical URL is merged into this
+node (Section 4.5, rule 5); a navigation that was not merged starts at 1.  It is
+the number the visit tree's rows do not print and a report can: how often this
+page was reached from this branch."
   (tree-node-field node 'visits))
 
 ;; ====== Walking one ======
@@ -424,6 +488,86 @@ rows to its transcript.  Nothing here runs on a frame or input path.
                  (history-node history parent)
                  node)))
     (cons path-row (visit-rows history root id))))
+
+;; ====== Retention ======
+;;
+;; Section 4.5, rule 6: memory is bounded, and retention is a policy applied in
+;; the background, never on the input path.  The tree has no delete -- an id is a
+;; cursor and a parent link, so removing one node in place would leave a hole
+;; nothing else knows about -- so pruning builds the tree that should remain and
+;; answers it.  The caller swaps its own reference; no reader ever sees a
+;; half-pruned tree.
+;;
+;; A protected visit is one a buffer's cursor is on, and every ancestor of one:
+;; back and forward walk the path to the root, so keeping a cursor without its
+;; ancestors would keep a cursor to a visit the tree no longer holds.  Protection
+;; wins over the bound: a policy that broke a live cursor would be a policy that
+;; lost the user's place.
+
+(define (all-visits history)
+  (append-map (lambda (root) (history-subtree history (history-node-id root)))
+              (history-roots history)))
+
+(define (ancestors-of history id)
+  (map history-node-id (history-path history id)))
+
+(define* (history-prune history #:key (max-nodes 0) (protect '()))
+  "Return @var{history} keeping at most @var{max-nodes} visits.
+
+The newest visits are kept, and every visit in @var{protect} -- a buffer's cursor
+-- with its ancestors, because a cursor whose path is gone is a cursor to nothing.
+The kept nodes keep their ids, their order, their fields and their links where
+both ends survive; a kept node whose parent was dropped becomes a root, which is
+the shape a branch whose beginning was forgotten actually has.  @var{max-nodes}
+of 0 (or less) means no bound and answers the tree unchanged.
+
+The answer is a new tree; this procedure removes nothing in place.  A caller that
+owns the tree -- the session does -- swaps its reference, and a reader holding the
+old tree keeps a consistent one.  That is what makes retention safe to run on a
+tick rather than on the input path.
+
+@example
+(history-node-count (history-prune history #:max-nodes 100))
+@result{} 100
+@end example"
+  (require-history 'history-prune history)
+  (unless (and (integer? max-nodes) (>= max-nodes 0))
+    (refuse 'history-prune
+            "a retention bound is a whole number of visits, not ~s" max-nodes))
+  (unless (and (list? protect) (every (lambda (id) (and (integer? id) (> id 0))) protect))
+    (refuse 'history-prune
+            "the protected visits are visit ids, not ~s" protect))
+  (let* ((visits (all-visits history))
+         (count (length visits)))
+    (if (or (zero? max-nodes) (<= count max-nodes))
+      history
+      (let* ((protected (delete-duplicates
+                         (append-map (lambda (id)
+                                       (if (history-node history id)
+                                         (ancestors-of history id)
+                                         '()))
+                                     protect)))
+             (newest (map history-node-id
+                          (take-right visits (min count max-nodes))))
+             (kept (delete-duplicates (append protected newest) eqv?))
+             ;; Insertion order, so the pruned tree still reads oldest first.
+             (ordered (filter (lambda (node) (memv (history-node-id node) kept))
+                              visits)))
+        (sexp->history
+         (cons 'anansi-history
+               (cons (list 'version 1)
+                     (map (lambda (node)
+                            (cons 'node
+                                  (cons (list 'id (history-node-id node))
+                                        (cons (list 'parent
+                                                    (let ((parent (tree-node-parent node)))
+                                                      (and parent
+                                                        (memv parent kept)
+                                                        parent)))
+                                              (map (lambda (field)
+                                                     (list (car field) (cdr field)))
+                                                   (tree-node-fields node))))))
+                          ordered))))))))
 
 ;; ====== The canonical s-expression ======
 

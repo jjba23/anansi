@@ -54,7 +54,7 @@
   #:declarative? #t
   #:export (bakeoff bench bench-memory browse build cef cef-fetch cef-stop ci
            conformance conformance-chromium demo docs fmt fmt-check gif lint
-           unit window)
+           siblings siblings-fetch siblings-test unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -65,7 +65,7 @@
 ;; own tooling -- of which the portability lint and the docs gate are the first
 ;; two.  Naming the roots leaves the generated `reports/' directory out.
 (define %scheme-roots
-  '("core" "config" "scripts"))
+  '("core" "config" "scripts" "siblings/pins.scm"))
 
 ;; sift is a Scheme reader, and this tree's Scheme is not all ASCII: the core's
 ;; error-page spec holds a CJK character literal (`#\中'), and a Guile with no
@@ -320,6 +320,62 @@ disappeared is worse than one that is red."
          #:env (list "GUILE_LOAD_PATH=./core:.")
          #:verbose? #t))
   (show-socat-transcript))
+
+;; ====== The pinned siblings ======
+
+;; The checker, the fetcher and the upstream-suite runner for `lenkesamler' and
+;; `araneola' (M4-01).  It lives in `scripts/' because it is the tree's tooling,
+;; and it reads its pins from `(siblings pins)' so that the task and the wrappers
+;; cannot disagree about which release is pinned.
+(define %siblings-script
+  "scripts/siblings.scm")
+
+(define (siblings)
+  "Check the pinned sibling libraries against the files that repeat them.
+
+M4-01's *done when*: the pin check fails on a mismatched tag or commit, and the
+three files that install the toolchain agree.  The check reads
+`siblings/pins.scm`, asks `manifest.scm`, `guix.scm` and `flake.nix` to name each
+pinned tag, and -- when `siblings/checkouts/` holds a clone -- compares the
+checkout's `HEAD` and tag with the pin.
+
+A missing checkout is a named skip rather than a failure, so `maak ci` still runs
+on a fresh machine with no network; `maak siblings-fetch` is what fills the
+directory, and then this same check is the one that can fail.
+
+Not part of the branch-protection story by accident: `ci` runs it after the lint,
+because a pin that drifted is a dependency no compiler would notice."
+  (run (list (core-interpreter) "-L" "." "-L" "core" %siblings-script "check")
+       #:env (list "GUILE_LOAD_PATH=.:core")
+       #:verbose? #t))
+
+(define (siblings-fetch)
+  "Clone each pinned sibling into `siblings/checkouts/' at its tag.
+
+The directory is ignored by git: a checkout is a pin, not a copy in this tree
+(Section 18, rule 2).  A checkout that is already there is left alone, because
+fetching is a pin and not an update; `maak siblings` is what says whether it is
+the right one."
+  (run (list (core-interpreter) "-L" "." "-L" "core" %siblings-script "fetch")
+       #:env (list "GUILE_LOAD_PATH=.:core")
+       #:verbose? #t))
+
+(define (siblings-test)
+  "Run the upstream suites for the sibling modules anansi consumes.
+
+`lenkesamler`'s Veritas suite covers the bookmarks model, the Scheme renderer,
+both importers and the checker; `araneola`'s runner covers the URL
+canonicaliser M4-04 merges visits by.  The interpreter is the one the gate chose
+(`ANANSI_GUILE`), because the suites need `(scriba)`, `(htmlprag)` and `(json)`
+as well as the standard library, and that is not always the first `guile`.
+
+A checkout that is not there is a named skip.  `ci` runs this after the unit
+suites, so a pinned dependency whose own tests fail is a red gate and not a
+surprise in a release."
+  (run (list (core-interpreter) "-L" "." "-L" "core" %siblings-script "test")
+       #:env (list "GUILE_LOAD_PATH=.:core"
+                   (string-append "ANANSI_GUILE=" (core-interpreter)))
+       #:verbose? #t))
 
 ;; ====== The engine conformance suite ======
 
@@ -852,6 +908,8 @@ capability tests (M1-05) and the performance budgets (M0-10) -- so it stays a
 sequence of named tasks rather than a list of commands repeated here."
   (fmt-check)
   (lint)
+  (siblings)
   (docs)
   (build)
-  (unit))
+  (unit)
+  (siblings-test))

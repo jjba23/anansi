@@ -5,8 +5,9 @@
 
 //! The command line: what `anansi-host` answers before it serves anything.
 //!
-//! Three questions a person asks of a browser, and one answer that has to be
-//! honest about what is missing (README.org, Section 11, M0-09):
+//! Three questions a person asks of a browser, one index they may need to rebuild,
+//! and one answer that has to be honest about what is missing (README.org,
+//! Section 11, M0-09; M4-03):
 //!
 //! - `--version` says what this binary is: the smallest answer, and the one a
 //!   bug report needs.
@@ -18,10 +19,17 @@
 //! - `--doctor` asks the whole host: the platform tier, the resolved directories,
 //!   every platform service with its reason, the view backends compiled in, the
 //!   engines discovered, and the versions this build can report without guessing.
+//! - `--rebuild-index FILE [--database PATH]` rebuilds the derived SQLite index
+//!   from a canonical history file and prints how many nodes it wrote.  The index
+//!   is derived from the core's trees, so this is the whole of losing it: delete
+//!   the database, run this, and every search answers what it answered before
+//!   (docs/core.org Section 4.5, rule 3).
 //!
-//! Everything but `--version` prints JSON, because a report only a human can read
-//! is a report no test can assert, and the tests here assert the shape of every
-//! one.
+//! Everything but `--version` and `--rebuild-index` prints JSON, because a report
+//! only a human can read is a report no test can assert, and the tests here assert
+//! the shape of every one.  A rebuild prints one line with the count, because that
+//! number is what a script checks and what a person reads to know the file was
+//! understood.
 //!
 //! The report is *composed*, not restated: the platform half is
 //! [`anansi_platform_linux::Doctor`] flattened into it, the backend half is
@@ -29,7 +37,7 @@
 //! A second copy of any of those answers is the drift this report exists to
 //! prevent.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde::Serialize;
@@ -38,7 +46,7 @@ use anansi_platform_linux::Doctor;
 use anansi_view::{Capability, ViewBackend};
 
 /// What a `anansi-host` invocation was asked to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// Print the name and version, and exit.
     Version,
@@ -46,24 +54,50 @@ pub enum Mode {
     Engines,
     /// Print the whole host report, as JSON.
     Doctor,
+    /// Rebuild the derived index from a canonical history file, and print how many
+    /// nodes it wrote (M4-03).
+    RebuildIndex {
+        /// The s-expression to read: an
+        /// `(anansi-history (version 1) (node ...))` form.
+        file: PathBuf,
+        /// The database to write, when `--database` named one.  `None` means the
+        /// session's own index: `ANANSI_INDEX`, or `index.sqlite` in the runtime
+        /// directory.
+        database: Option<PathBuf>,
+    },
     /// Print the usage, and exit successfully.
     Help,
 }
 
 /// Why an invocation was not understood.
+///
+/// Two variants because there are two different mistakes: an option this program
+/// does not have, and an option whose own argument is missing or is (another flag).
+/// A user who typed `--rebuild-index` needs to be told which one it was, and a
+/// single "not an option" sentence for both would hide the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CliError {
-    /// The argument that was not understood, as it was given.
-    pub argument: String,
+pub enum CliError {
+    /// An argument that is not one of [`OPTIONS`].
+    Unknown {
+        /// The argument as it was given.
+        argument: String,
+    },
+    /// An option whose argument is missing, or is another flag.
+    Incomplete {
+        /// The message to show, naming the option and what it needs.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for CliError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{} is not an option this program knows; try --help",
-            self.argument
-        )
+        match self {
+            Self::Unknown { argument } => write!(
+                formatter,
+                "{argument} is not an option this program knows; try --help"
+            ),
+            Self::Incomplete { message } => formatter.write_str(message),
+        }
     }
 }
 
@@ -80,6 +114,14 @@ pub const OPTIONS: &[(&str, &str)] = &[
         "print the engines this build can drive, as JSON",
     ),
     ("--doctor", "print the whole host report, as JSON"),
+    (
+        "--rebuild-index FILE",
+        "rebuild the derived index from a canonical history file",
+    ),
+    (
+        "--database PATH",
+        "the database --rebuild-index writes, instead of the session's index",
+    ),
     ("--help", "print this list"),
 ];
 
@@ -92,17 +134,21 @@ pub const OPTIONS: &[(&str, &str)] = &[
 ///
 /// # Errors
 ///
-/// Returns [`CliError`] naming the first argument that is not one of [`OPTIONS`].
+/// [`CliError::Unknown`] naming the first argument that is not one of [`OPTIONS`],
+/// or [`CliError::Incomplete`] when an option's own argument is missing or is
+/// another flag -- `--rebuild-index --database x` named no file.
 pub fn parse(arguments: &[String]) -> Result<Option<Mode>, CliError> {
+    let mut rest = arguments.iter();
     let mut mode = None;
-    for argument in arguments {
+    while let Some(argument) = rest.next() {
         let requested = match argument.as_str() {
             "--version" => Mode::Version,
             "--engines" => Mode::Engines,
             "--doctor" => Mode::Doctor,
             "--help" | "-h" => Mode::Help,
+            "--rebuild-index" => return rebuild_index(&mut rest).map(Some),
             other => {
-                return Err(CliError {
+                return Err(CliError::Unknown {
                     argument: other.to_owned(),
                 });
             }
@@ -112,13 +158,60 @@ pub fn parse(arguments: &[String]) -> Result<Option<Mode>, CliError> {
     Ok(mode)
 }
 
+/// Parse `--rebuild-index FILE [--database PATH]`, the file already consumed.
+///
+/// The file is required and the database is not: a rebuild with no `--database`
+/// writes the index the session would use, which is the case a person who deleted
+/// their database is in.  A following argument that begins with `-` is the next
+/// flag and not a path, because a file whose name starts with a dash is a
+/// `./-file` away and a missing path is the mistake worth naming.
+fn rebuild_index(rest: &mut std::slice::Iter<'_, String>) -> Result<Mode, CliError> {
+    let file = rest.next().ok_or_else(|| CliError::Incomplete {
+        message: "--rebuild-index needs the history file to read".to_owned(),
+    })?;
+    if file.starts_with('-') {
+        return Err(CliError::Incomplete {
+            message: format!("--rebuild-index needs a file, and {file} is another flag"),
+        });
+    }
+    let mut database = None;
+    while let Some(argument) = rest.next() {
+        match argument.as_str() {
+            "--database" => {
+                let path = rest.next().ok_or_else(|| CliError::Incomplete {
+                    message: "--database needs the path to write".to_owned(),
+                })?;
+                if path.starts_with('-') {
+                    return Err(CliError::Incomplete {
+                        message: format!("--database needs a path, and {path} is another flag"),
+                    });
+                }
+                database = Some(PathBuf::from(path));
+            }
+            other => {
+                return Err(CliError::Unknown {
+                    argument: other.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(Mode::RebuildIndex {
+        file: PathBuf::from(file),
+        database,
+    })
+}
+
 /// The usage text, built from [`OPTIONS`].
 #[must_use]
 pub fn usage() -> String {
     let mut text = format!("usage: {} [OPTION]\n\noptions:\n", crate::NAME);
     for (option, explanation) in OPTIONS {
-        text.push_str(&format!("  {option:<10} {explanation}\n"));
+        text.push_str(&format!("  {option:<22} {explanation}\n"));
     }
+    text.push_str(&format!(
+        "  {:<22} {}\n",
+        "--rebuild-index FILE [--database PATH]", "rebuild, then exit 0 printing the node count"
+    ));
     text.push_str(&format!(
         "\nWith no option, {} starts: it serves the core over the IPC socket when\n\
          ANANSI_IPC_SOCKET and ANANSI_IPC_TOKEN are set, and otherwise prints\n\
@@ -126,7 +219,11 @@ pub fn usage() -> String {
          The engines above are the ones a user can browse with.  ANANSI_ENGINE=mock\n\
          drives the scripted double instead -- a page nothing renders, which reports\n\
          everything -- so that `maak demo` can run the whole pipeline before an engine\n\
-         adapter exists (M0-06).  It is never chosen for you.\n",
+         adapter exists (M0-06).  It is never chosen for you.\n\n\
+         --rebuild-index reads an (anansi-history (version 1) (node ...)) file and\n\
+         writes the session's derived SQLite index from it.  The index is derived, so\n\
+         this is how a deleted one comes back; nothing else in the host reads a history\n\
+         file (README.org, Section 4.5; M4-03).\n",
         crate::NAME
     ));
     text
@@ -330,15 +427,43 @@ pub fn render<T: Serialize>(value: &T) -> String {
 /// Run one of the printing modes and give the process its exit code.
 ///
 /// Each is a question with an answer, so each exits 0: a report that could fail is
-/// a report nobody would put in a script.
+/// a report nobody would put in a script.  A rebuild is the one mode that can fail,
+/// and it says so with the store's own sentence and a non-zero code -- a script that
+/// indexed nothing must not read as success.
 pub fn run(mode: Mode) -> ExitCode {
     match mode {
         Mode::Version => println!("{} {}", crate::NAME, crate::version()),
         Mode::Engines => println!("{}", render(&engines())),
         Mode::Doctor => println!("{}", render(&report())),
         Mode::Help => print!("{}", usage()),
+        Mode::RebuildIndex { file, database } => return rebuild(&file, database.as_deref()),
     }
     ExitCode::SUCCESS
+}
+
+/// Rebuild the index and print how many nodes it now holds.
+///
+/// The database is the one `--database` named, or the session's own -- which is the
+/// same resolution the running host uses, so a rebuild with no `--database` fills
+/// the index the next session reads.  The one line this prints is the count, because
+/// that is the number a script checks and what tells a person the file was
+/// understood.
+fn rebuild(file: &Path, database: Option<&Path>) -> ExitCode {
+    let database = database.map_or_else(crate::store::default_path, Path::to_path_buf);
+    match crate::store::rebuild(&database, file) {
+        Ok(nodes) => {
+            println!(
+                "indexed {nodes} nodes from {} into {}",
+                file.display(),
+                database.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}: the index was not rebuilt: {error}", crate::NAME);
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// A small helper so a caller can ask whether a capability is relied on.
@@ -349,4 +474,106 @@ pub fn run(mode: Mode) -> ExitCode {
 #[must_use]
 pub fn relies_on(capabilities: &anansi_view::BackendCapabilities, capability: Capability) -> bool {
     capabilities.supports(capability)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The parser as a value: what each shape of command line decodes to, and what a
+    //! mistaken one is told.  The end-to-end half -- that the binary exits 0, prints
+    //! its count and answers the same search after a rebuild -- lives beside the store,
+    //! where it can open the index the rebuild wrote (M4-03).
+
+    use std::path::PathBuf;
+
+    use super::{CliError, Mode, parse};
+
+    /// Parse a command line built from string literals.
+    fn parse_of(arguments: &[&str]) -> Result<Option<Mode>, CliError> {
+        parse(
+            &arguments
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn the_printing_modes_parse_as_they_did() {
+        assert_eq!(parse_of(&["--version"]), Ok(Some(Mode::Version)));
+        assert_eq!(parse_of(&["--engines"]), Ok(Some(Mode::Engines)));
+        assert_eq!(parse_of(&["--doctor"]), Ok(Some(Mode::Doctor)));
+        assert_eq!(parse_of(&["--help"]), Ok(Some(Mode::Help)));
+        assert_eq!(parse_of(&[]), Ok(None), "no argument means serve");
+    }
+
+    #[test]
+    fn a_rebuild_names_a_file_and_may_name_a_database() {
+        assert_eq!(
+            parse_of(&["--rebuild-index", "history.sexp"]),
+            Ok(Some(Mode::RebuildIndex {
+                file: PathBuf::from("history.sexp"),
+                database: None,
+            }))
+        );
+        assert_eq!(
+            parse_of(&[
+                "--rebuild-index",
+                "history.sexp",
+                "--database",
+                "index.sqlite"
+            ]),
+            Ok(Some(Mode::RebuildIndex {
+                file: PathBuf::from("history.sexp"),
+                database: Some(PathBuf::from("index.sqlite")),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_rebuild_without_its_file_says_which_option_needs_one() {
+        for (arguments, needle) in [
+            (
+                &["--rebuild-index"][..],
+                "--rebuild-index needs the history file",
+            ),
+            (
+                &["--rebuild-index", "--database", "index.sqlite"][..],
+                "is another flag",
+            ),
+            (
+                &["--rebuild-index", "history.sexp", "--database"][..],
+                "--database needs the path",
+            ),
+            (
+                &["--rebuild-index", "history.sexp", "--database", "--help"][..],
+                "is another flag",
+            ),
+            (
+                &["--rebuild-index", "history.sexp", "--force"][..],
+                "not an option this program knows",
+            ),
+        ] {
+            let error = parse_of(arguments).expect_err("this command line is not a mode");
+            assert!(
+                error.to_string().contains(needle),
+                "{arguments:?} must be refused with {needle:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_usage_mentions_every_option_including_the_rebuild() {
+        let text = super::usage();
+        for (option, explanation) in super::OPTIONS {
+            assert!(text.contains(option), "--help does not mention {option}");
+            assert!(
+                text.contains(explanation),
+                "--help does not explain {option}"
+            );
+        }
+        assert!(
+            text.contains("--rebuild-index FILE"),
+            "the usage shows how a rebuild is spelled:\n{text}"
+        );
+    }
 }

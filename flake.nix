@@ -33,6 +33,17 @@
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+
+      # The pinned siblings (README.org, Section 11, task M4-01; Section 18).
+      # `lenkesamler' and `araneola' are consumed from a checkout at these tags,
+      # never vendored; `siblings/pins.scm' is the truth and `maak siblings'
+      # compares this file, `manifest.scm' and `guix.scm' against it.  The
+      # checkouts themselves are `maak siblings-fetch', not a flake input: a dev
+      # shell should not download two more repositories to build the host.
+      siblingPins = {
+        lenkesamler = "v0.2.7";
+        araneola = "v0.2.20";
+      };
     in
     {
       devShells = forAllSystems (system:
@@ -79,6 +90,9 @@
               gnugrep
             ];
             shellHook = ''
+              # The sibling pins, printed so a shell knows what the core expects
+              # and `maak siblings' has something to disagree with.
+              echo "anansi siblings: lenkesamler ${siblingPins.lenkesamler}, araneola ${siblingPins.araneola}"
               # The editor's language server wants the standard library's
               # sources; Guix wraps its `rust-analyzer' with this, Nix does not.
               export RUST_SRC_PATH=${pkgs.rustPlatform.rustLibSrc}

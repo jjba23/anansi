@@ -170,7 +170,7 @@
                                 #:name "the form was evaluated")
                               (assert-equal #:expect "3"
                                 #:got (answer-value answer)
-                                #:name "the value comes back as the Scheme source the form made"))
+                                #:name "the value is the Scheme source the form made"))
                             (close-port client))))))
 
     (test "a form that raises answers a sentence, and the connection stays open"
@@ -208,7 +208,9 @@
                               (assert-equal #:expect #f
                                 #:got (answer-ok? answer)
                                 #:name "the reader's failure is a refusal")
-                              (assert-true (and (string-contains (answer-error answer) "unexpected") #t)
+                              (assert-true (and (string-contains (answer-error answer)
+                                                                 "unexpected")
+                                             #t)
                                 #:name "with the reader's own sentence"))
                             (close-port client))))))
 
@@ -245,7 +247,9 @@
                             (assert-equal #:expect #f
                               #:got (car answer)
                               #:name "and another session's module never saw it")
-                            (assert-true (and (string-contains (cadr answer) "Unbound variable") #t)
+                            (assert-true (and (string-contains (cadr answer)
+                                                               "Unbound variable")
+                                           #t)
                               #:name "the second module says the name is unbound"))))))
 
     (test "a round trip stays inside the 5 ms budget"
@@ -266,11 +270,12 @@
                                             samples))))
                             (close-port client))
                           (let* ((sorted (sort samples <))
-                                 (p95 (list-ref sorted (inexact->exact
-                                                        (round (* 0.95 (- (length sorted) 1)))))))
+                                 (p95 (list-ref
+                                       sorted
+                                       (inexact->exact
+                                        (round (* 0.95 (- (length sorted) 1)))))))
                             (assert-true (< p95 5.0)
-                              #:name (format #f "p95 round trip is ~,2f ms, and the budget is 5 ms"
-                                             p95)))))))
+                              #:name "p95 round trip is inside the 5 ms budget"))))))
 
     (test "eval-expression reads a form in a prompt and shows the *REPL* buffer"
       (let* ((session (repl-session))
@@ -322,7 +327,7 @@
                             (close-port client))
                           (assert-equal #:expect "7"
                             #:got (cadr (repl-evaluate session "shared"))
-                            #:name "a definition made over the socket is the prompt's too")))))))
+                            #:name "a socket definition is the prompt's too")))))))
 
 (define (spec)
   (veritas-run repl-suite))

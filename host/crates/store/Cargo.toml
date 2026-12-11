@@ -1,0 +1,25 @@
+# anansi-store -- the derived SQLite index of the browser's trees (M4-03).
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The derived SQLite index of anansi's visits, bookmarks and outlines, and its rebuild from the canonical s-expression"
+publish = false
+
+[lib]
+name = "anansi_store"
+path = "src/lib.rs"
+
+[dependencies]
+# The workspace names the version and the feature set once, in the root
+# `Cargo.toml`: bundled SQLite with FTS5, so the index is the same database on
+# every machine and a search never depends on a distribution's compile flags.
+rusqlite.workspace = true

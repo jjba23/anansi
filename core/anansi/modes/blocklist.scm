@@ -87,17 +87,17 @@ starts.  The mode is not enabled here: enabling is the configuration's decision
     (define-key keys "C-c B" 'blocklist-toggle)
     (define-key keys "C-c P" 'blocklist-prompt)
     (define-command (session-registry session) 'blocklist-toggle '()
-                    "Turn the blocklist mode on or off for the focused buffer."
-                    blocklist-toggle
-                    #:interactive '())
+      "Turn the blocklist mode on or off for the focused buffer."
+      blocklist-toggle
+      #:interactive '())
     (define-command (session-registry session) 'blocklist-prompt '()
-                    "Show the host patterns the blocklist refuses."
-                    open-blocklist-prompt
-                    #:interactive '())
+      "Show the host patterns the blocklist refuses."
+      open-blocklist-prompt
+      #:interactive '())
     (define-mode (session-modes session) 'blocklist
-                 "Refuse network requests whose host matches the blocklist row."
-                 #:keymap keys
-                 #:priority 20
-                 #:events '(view.load-changed)
-                 #:capabilities '(network)
-                 #:intercept blocklist-rules)))
+      "Refuse network requests whose host matches the blocklist row."
+      #:keymap keys
+      #:priority 20
+      #:events '(view.load-changed)
+      #:capabilities '(network)
+      #:intercept blocklist-rules)))

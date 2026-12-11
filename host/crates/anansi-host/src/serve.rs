@@ -36,6 +36,11 @@
 //! - `prompt.rank` belongs to [`crate::rank`], which scores the rows an inline
 //!   prompt source carried and answers the best ids and scores; it keeps no
 //!   prompt state between calls (M2-02).
+//! - `tree.subtree`, `tree.siblings`, `tree.search` and `tree.rebuild` belong to
+//!   [`crate::store`], which owns the derived SQLite index, and so does the
+//!   `tree.append` event: the core owns the trees, the host applies their deltas and
+//!   answers the questions that need an index (M4-03).  A store that fails answers
+//!   `store-failed` with its own sentence, never a panic.
 //! - an event the host cannot apply is not answered -- an event has no id to answer
 //!   -- so it ends the connection with its reason: a host that dropped a layout it
 //!   could not apply would go on drawing a frame nobody asked for.  An event sent in
@@ -94,6 +99,7 @@ use tokio::sync::oneshot;
 use crate::NAME;
 use crate::browser::{Browser, Engines};
 use crate::jobs::Jobs;
+use crate::store::Index;
 
 /// How long the core has to complete the handshake.
 ///
@@ -234,9 +240,13 @@ pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
         // coalescing bound.
         let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
         let jobs = Jobs::new();
+        // The derived index is opened by the first tree message and not before: a
+        // session that never visits or searches creates no database, and a directory
+        // that is not writable cannot stop the browser from serving (M4-03).
+        let index = Index::from_env();
         let pump = pump(&browser, &jobs, &reports, None);
         tokio::select! {
-            served = serve(accepted, &browser, &jobs, None, Some(report_events)) => served,
+            served = serve(accepted, &browser, &index, &jobs, None, Some(report_events)) => served,
             () = pump => unreachable!("the frame pump is an endless clock"),
         }
     }
@@ -300,11 +310,13 @@ pub async fn run_windowed(
         browser.set_command_sink(commands);
         let browser = RefCell::new(browser);
         let jobs = Jobs::new();
+        let index = Index::from_env();
         let ticker = pump(&browser, &jobs, &reports, Some(inputs));
         tokio::select! {
             served = serve(
                 accepted,
                 &browser,
+                &index,
                 &jobs,
                 Some(command_events),
                 Some(report_events),
@@ -462,6 +474,11 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         // A job's end is reliable: dropping it would leave a job on screen forever.
         // One per job, so it needs no coalescing key.
         EventName::JobFinished => None,
+        // `tree.append` is the core telling the host to write its index (M4-03).  It is
+        // the core's event and never this outbox's -- it has no view to draw and no
+        // window to show it -- but the name is in the schema's list, so the match says
+        // so rather than falling through.
+        EventName::TreeAppend => None,
     }
 }
 
@@ -521,6 +538,7 @@ async fn pump(
 async fn serve(
     accepted: Accepted,
     browser: &RefCell<Browser>,
+    index: &Index,
     jobs: &Jobs,
     commands: Option<tokio::sync::mpsc::UnboundedReceiver<Outgoing>>,
     reports: Option<tokio::sync::mpsc::Receiver<Outgoing>>,
@@ -536,9 +554,24 @@ async fn serve(
                 // whatever it had already queued: an error is not a reason to lose the
                 // events of the call that produced it.
                 events.append(outgoing);
-                answer(&mut browser.borrow_mut(), jobs, method, params, outgoing)
+                answer(
+                    &mut browser.borrow_mut(),
+                    index,
+                    jobs,
+                    method,
+                    params,
+                    outgoing,
+                )
             },
-            |name, payload| browser.borrow_mut().apply_event(name, &payload),
+            // Two addressees, and the name decides which: a node of one of the core's
+            // trees belongs to the derived index (M4-03), and everything else the core
+            // states -- its layout, focus, keymap, strip, prompt -- belongs to the
+            // browser.  An event neither can apply is still an error that ends the
+            // connection, which is why this returns the answer rather than dropping it.
+            |name, payload| match name {
+                EventName::TreeAppend => index.append(&payload),
+                other => browser.borrow_mut().apply_event(other, &payload),
+            },
             commands,
             reports,
         )
@@ -610,14 +643,17 @@ impl std::error::Error for HostError {
 }
 
 /// The host's policy: `quit` is a quit, the three view methods belong to the
-/// browser, and `prompt.rank` belongs to the ranker.
+/// browser, `prompt.rank` belongs to the ranker, and the tree methods belong to the
+/// derived index.
 ///
 /// This module still owns the *answer* and not the work: `Browser` ([`crate::browser`])
-/// owns the views and the engine, and this function is what turns its answer into the
-/// protocol's.  `quit` reads no parameters: a quit that carried them would still be a
-/// quit, and inventing an interface for them now is the guess this project refuses.
+/// owns the views and the engine, [`Index`] owns the database, and this function is
+/// what turns their answers into the protocol's.  `quit` reads no parameters: a quit
+/// that carried them would still be a quit, and inventing an interface for them now is
+/// the guess this project refuses.
 fn answer(
     browser: &mut Browser,
+    index: &Index,
     jobs: &Jobs,
     method: Method,
     params: Value,
@@ -629,6 +665,10 @@ fn answer(
         Method::ViewCommand => browser.command(&params, events),
         Method::ViewDestroy => browser.destroy(&params),
         Method::PromptRank => crate::rank::rank_prompt(&params),
+        Method::TreeSubtree => index.subtree(&params),
+        Method::TreeSiblings => index.siblings(&params),
+        Method::TreeSearch => index.search(&params),
+        Method::TreeRebuild => index.rebuild(&params),
         Method::JobStart => jobs.start(&params),
         Method::JobCancel => jobs.cancel(&params),
     }
@@ -657,6 +697,7 @@ mod tests {
     use super::{HANDSHAKE_TIMEOUT, OUTGOING_EVENTS, Outbox, pump, serve};
     use crate::browser::{Browser, Engines};
     use crate::jobs::Jobs;
+    use crate::store::Index;
     use anansi_chrome::{PageEvent, PageInput};
 
     fn socket_path() -> PathBuf {
@@ -670,6 +711,15 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    /// An index handle for a session whose tests never send a tree message.
+    ///
+    /// The store is opened by the first tree message and never before, so naming a
+    /// path here creates no file: these tests are about the view plane, and the index
+    /// is a parameter of the serving loop whether or not a test touches it.
+    fn unused_index() -> Index {
+        Index::new(std::env::temp_dir().join("anansi-serve-unused-index.sqlite"))
     }
 
     #[tokio::test]
@@ -694,7 +744,15 @@ mod tests {
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, &Jobs::new(), Some(command_events), None).await
+            serve(
+                accepted,
+                &browser,
+                &unused_index(),
+                &Jobs::new(),
+                Some(command_events),
+                None,
+            )
+            .await
         };
         let core = async {
             let mut connection = Connection::new(
@@ -833,6 +891,7 @@ mod tests {
             serve(
                 accepted,
                 &browser,
+                &unused_index(),
                 &jobs,
                 Some(command_events),
                 Some(report_events),
@@ -976,7 +1035,15 @@ mod tests {
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, &jobs, None, Some(report_events)).await
+            serve(
+                accepted,
+                &browser,
+                &unused_index(),
+                &jobs,
+                None,
+                Some(report_events),
+            )
+            .await
         };
         let core = async {
             let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
@@ -1046,6 +1113,174 @@ mod tests {
             matches!(served, Ok(Served::Quit)),
             "the host must end on quit, got {served:?}"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_tree_append_event_reaches_the_index_and_the_queries_answer_it() {
+        // The wiring M4-03 adds to the serving loop, at the layer that only a real
+        // socket can prove: an event the core sends is applied to the derived index
+        // (it has no id, so the *next* request is what shows it arrived), and the
+        // three queries answer from the rows it wrote.  The request must be answered
+        // after the event that filled it, which is why the two are sent in that order
+        // and read back in that order.
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let database = path.with_extension("sqlite");
+        let _ = std::fs::remove_file(&database);
+        let browser = RefCell::new(Browser::with_sink(
+            Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
+            None,
+            None,
+        ));
+        let index = Index::new(database.clone());
+        let jobs = Jobs::new();
+
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(accepted, &browser, &index, &jobs, None, None).await
+        };
+        let core = async {
+            let mut connection = Connection::new(
+                UnixStream::connect(&path)
+                    .await
+                    .expect("the test core must connect"),
+            );
+            connection
+                .send(&Message::Hello {
+                    protocol: PROTOCOL_VERSION,
+                    name: "anansi-core-test".to_owned(),
+                    version: "0.2.1".to_owned(),
+                    token: endpoint.token().to_owned(),
+                })
+                .await
+                .expect("the hello must be writable");
+            let ack = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("the host must answer the hello");
+            assert!(matches!(ack, Message::HelloAck { .. }));
+
+            connection
+                .send(&Message::Event {
+                    name: EventName::TreeAppend,
+                    payload: json!({
+                        "event": "tree.append",
+                        "tree": "visit",
+                        "nodes": [
+                            [1, null, "https://example.org/", null, "Example", 10, "chromium", 1],
+                            [2, 1, "https://example.org/lisp", null, "A Lisp browser", 11,
+                             "chromium", 1]
+                        ]
+                    }),
+                })
+                .await
+                .expect("the append must be writable");
+
+            connection
+                .send(&Message::Request {
+                    id: 1,
+                    method: Method::TreeSearch,
+                    params: json!({ "tree": "visit", "query": "lisp", "limit": 10 }),
+                })
+                .await
+                .expect("tree.search must be writable");
+            let search = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("tree.search must be answered");
+            match search {
+                Message::Response {
+                    id: 1,
+                    result: Ok(value),
+                } => {
+                    assert_eq!(
+                        value["rows"][0]["id"],
+                        json!(2),
+                        "the match is the Lisp page"
+                    );
+                    assert_eq!(value["rows"][0]["title"], json!("A Lisp browser"));
+                }
+                other => panic!("expected the search's answer, got {other:?}"),
+            }
+
+            connection
+                .send(&Message::Request {
+                    id: 2,
+                    method: Method::TreeSubtree,
+                    params: json!({ "tree": "visit", "id": 1 }),
+                })
+                .await
+                .expect("tree.subtree must be writable");
+            let subtree = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("tree.subtree must be answered");
+            match subtree {
+                Message::Response {
+                    id: 2,
+                    result: Ok(value),
+                } => {
+                    assert_eq!(
+                        value["nodes"],
+                        json!([
+                            [
+                                1,
+                                null,
+                                "https://example.org/",
+                                null,
+                                "Example",
+                                10,
+                                "chromium",
+                                1
+                            ],
+                            [
+                                2,
+                                1,
+                                "https://example.org/lisp",
+                                null,
+                                "A Lisp browser",
+                                11,
+                                "chromium",
+                                1
+                            ]
+                        ]),
+                        "the branch comes back as the tuples it was sent as"
+                    );
+                }
+                other => panic!("expected the subtree's answer, got {other:?}"),
+            }
+
+            connection
+                .send(&Message::Request {
+                    id: 3,
+                    method: Method::Quit,
+                    params: json!({}),
+                })
+                .await
+                .expect("quit must be writable");
+            let quit = connection
+                .recv(Deadline::after(HANDSHAKE_TIMEOUT))
+                .await
+                .expect("quit must be answered");
+            assert!(matches!(quit, Message::Response { id: 3, .. }));
+        };
+
+        let (served, ()) = tokio::join!(server, core);
+        assert!(
+            matches!(served, Ok(Served::Quit)),
+            "the host must end on quit, got {served:?}"
+        );
+        assert!(
+            database.is_file(),
+            "the event created the index it was applied to"
+        );
+        let _ = std::fs::remove_file(&database);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1427,7 +1662,15 @@ mod tests {
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, &jobs, None, Some(report_events)).await
+            serve(
+                accepted,
+                &browser,
+                &unused_index(),
+                &jobs,
+                None,
+                Some(report_events),
+            )
+            .await
         };
         let core = async {
             let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
@@ -1500,7 +1743,7 @@ mod tests {
                 .accept(HANDSHAKE_TIMEOUT)
                 .await
                 .expect("the core must connect");
-            serve(accepted, &browser, &jobs, None, None).await
+            serve(accepted, &browser, &unused_index(), &jobs, None, None).await
         };
         let core = async {
             let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)

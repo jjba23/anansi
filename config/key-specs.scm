@@ -56,7 +56,9 @@ config module is what interprets these values; a row only states them."
     (error "a key-spec's name is a symbol, not ~s" name))
   (unless (memq type '(closed-set integer duration boolean string string-list))
     (error
-     "a key-spec's type is closed-set, integer, duration, boolean, string or string-list, not ~s"
+     (string-append
+      "a key-spec's type is closed-set, integer, duration, boolean, string or "
+      "string-list, not ~s")
      type))
   (when (eq? type 'closed-set)
     (unless (and (list? choices) (pair? choices) (every symbol? choices))

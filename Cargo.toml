@@ -56,3 +56,15 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 # never by the codec, because a codec that needed entropy could not be tested
 # deterministically.
 getrandom = "0.3"
+
+# The derived index (M4-03) is SQLite, and the `bundled` feature is what makes it
+# *our* SQLite rather than whichever one a distribution happens to have installed:
+# the tree pins one version, compiles it from the vendored C amalgamation, and so
+# the index behaves the same on a machine with no `libsqlite3` at all -- which is
+# what the tests that delete a database and rebuild it can rely on.  `bundled`
+# builds libsqlite3-sys with the flag set that turns on FTS5, so the index's
+# `CREATE VIRTUAL TABLE ... USING fts5(...)` needs no dependency of its own; a
+# store test creates one, so a build that lost the flag fails a test instead of a
+# user's search.  `bundled-full` is deliberately *not* used: its extra modules
+# (session, serialize, vtab, load-extension) are surface this index does not have.
+rusqlite = { version = "0.44", features = ["bundled"] }

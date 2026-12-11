@@ -106,6 +106,10 @@ anansi-prompt-rank = { path = "../prompt-rank" }
 # budgets, and cancellation by signal.  The crate knows what a job is; the host
 # knows which program a kind runs.
 anansi-jobs = { path = "../jobs" }
+# M4-03's derived index: the SQLite store, its migrations, its s-expression reader
+# and every SQL string in the workspace.  The host holds the handle and answers the
+# protocol's tree messages; it never writes a query of its own.
+anansi-store = { path = "../store" }
 anansi-view = { path = "../view" }
 anansi-view-native = { path = "../view-native" }
 anansi-view-texture = { path = "../view-texture" }

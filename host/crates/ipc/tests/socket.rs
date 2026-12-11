@@ -74,6 +74,13 @@ fn echo_handler(_peer: &Peer, method: Method, params: Value) -> Result<Value, Er
         .with_reason("evaluate")),
         Method::ViewDestroy => Ok(json!({})),
         Method::PromptRank => Ok(json!({ "rows": [] })),
+        // The derived index is not served by this round-trip handler; the methods
+        // exist so the match is exhaustive, and a test of what they answer lives in
+        // the host's store module (M4-03).
+        Method::TreeSubtree => Ok(json!({ "nodes": [] })),
+        Method::TreeSiblings => Ok(json!({ "nodes": [] })),
+        Method::TreeSearch => Ok(json!({ "rows": [] })),
+        Method::TreeRebuild => Ok(json!({ "nodes": 0 })),
         Method::JobStart => Ok(json!({ "job": "j1" })),
         Method::JobCancel => Ok(json!({})),
         Method::Quit => Ok(Value::Null),

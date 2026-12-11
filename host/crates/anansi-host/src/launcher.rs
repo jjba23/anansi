@@ -88,7 +88,7 @@ use std::path::PathBuf;
 use std::process::{ExitCode, ExitStatus};
 use std::time::Duration;
 
-use crate::config_cli::{self, Action, CONFIG_ACTION_VARIABLE, CONFIG_VARIABLE};
+use crate::config_cli::{self, Action, CONFIG_ACTION_VARIABLE, CONFIG_VARIABLE, HISTORY_VARIABLE};
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use anansi_ipc::{Endpoint, EndpointError};
 use tokio::process::{Child, Command};
@@ -242,6 +242,8 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
             let runtime = runtime_dir(environment);
             crate::repl::run(&runtime.path.join(crate::repl::SOCKET_NAME))
         }
+        Action::ExportHistory(path) => run_history_action("export-history", path),
+        Action::ImportHistory(path) => run_history_action("import-history", Some(path)),
         Action::Run(path) => {
             let config = resolved_config(path);
             if let Some(path) = config.as_ref().filter(|path| !path.is_file()) {
@@ -350,18 +352,15 @@ fn run_policy_action(config: Option<PathBuf>) -> ExitCode {
 ///
 /// One place makes the command, so the interpreter, the two load paths and the
 /// variable that names the action cannot drift between the four flags.
-fn with_core_command<T>(
-    action: &str,
-    config: Option<PathBuf>,
-    answer: impl FnOnce(&mut std::process::Command) -> Result<T, String>,
-) -> T
-where
-    T: From<ExitCode>,
-{
+/// The command that runs the core for one non-session action.
+///
+/// The interpreter, the load path and the invocation are one place, so the
+/// configuration actions and the two history actions cannot disagree about how a
+/// socketless core is started.  Each caller adds the variables its action reads.
+fn core_command(action: &str, config: Option<PathBuf>) -> std::process::Command {
     let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
     let core_dir = environment(CORE_DIR_VARIABLE)
         .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
-    let shown = PathBuf::from(&guile);
     let mut command = std::process::Command::new(&guile);
     command
         .arg("-L")
@@ -374,6 +373,45 @@ where
     if let Some(path) = config {
         command.env(CONFIG_VARIABLE, path);
     }
+    command
+}
+
+/// Run `--export-history` or `--import-history` in the core and return its status.
+///
+/// Neither starts a host or reads a socket: the tree is a file, and the core is
+/// its one writer (Section 4.5, rule 3).  The file the action reads travels in
+/// `ANANSI_HISTORY_FILE`, the same variable a session reads, so the flag and the
+/// run cannot mean two different files.  An import writes the session's own
+/// history, which the core resolves when no target is named here.
+fn run_history_action(action: &str, source: Option<PathBuf>) -> ExitCode {
+    let guile = environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE));
+    let mut command = core_command(action, None);
+    if let Some(path) = source {
+        command.env(HISTORY_VARIABLE, path);
+    }
+    match command.status() {
+        Ok(status) => code_of(status),
+        Err(error) => {
+            eprintln!(
+                "{LAUNCHER}: could not run {action} with {}: {error}",
+                PathBuf::from(guile).display()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn with_core_command<T>(
+    action: &str,
+    config: Option<PathBuf>,
+    answer: impl FnOnce(&mut std::process::Command) -> Result<T, String>,
+) -> T
+where
+    T: From<ExitCode>,
+{
+    let shown =
+        PathBuf::from(environment(GUILE_VARIABLE).unwrap_or_else(|| OsString::from(DEFAULT_GUILE)));
+    let mut command = core_command(action, config);
     match answer(&mut command) {
         Ok(value) => value,
         Err(message) => {

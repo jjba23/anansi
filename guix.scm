@@ -35,6 +35,16 @@
              (gnu packages guile)
              (gnu packages pkg-config))
 
+;; The pinned siblings (README.org, Section 11, task M4-01; Section 18).
+;; `lenkesamler' and `araneola' are consumed from a checkout at these tags, not
+;; vendored; `siblings/pins.scm' is the truth, `maak siblings' compares the two,
+;; and this define is what makes the pins visible here rather than only in a
+;; comment.  They are not inputs of the package: the core loads them from the
+;; checkout a developer pinned, and M8-01 decides how a release ships them.
+(define %sibling-pins
+  '(("lenkesamler" . "v0.2.7")
+    ("araneola" . "v0.2.20")))
+
 (define %source-dir
   (dirname (current-filename)))
 

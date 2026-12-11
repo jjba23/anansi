@@ -1300,8 +1300,8 @@
              (script (make-prompt-script '()))
              (session (scripted-session recorded script)))
         (define-command (session-registry session) 'helper '(url)
-                        "Open URL, from the REPL only."
-                        echo-url)
+          "Open URL, from the REPL only."
+          echo-url)
         (assert-matches #:pattern (make-regexp "no command named")
           #:got (refusal-message (lambda () (call-interactively session 'frobnicate)))
           #:name "an unknown name is refused by name")
@@ -5319,11 +5319,11 @@
              (session (car pair))
              (sent (cdr pair)))
         (defface (session-faces session) 'two-paragraph
-                 (string-append "One line.\n\nSecond paragraph. "
-                                (make-string 4500 #\a))
-                 #:class "anansi-two-paragraph"
-                 #:light '((:foreground . "black"))
-                 #:dark '((:foreground . "white")))
+          (string-append "One line.\n\nSecond paragraph. "
+                         (make-string 4500 #\a))
+          #:class "anansi-two-paragraph"
+          #:light '((:foreground . "black"))
+          #:dark '((:foreground . "white")))
         (call-interactively session 'describe-face)
         (session-prompt-input! session "text" "two-paragraph")
         (session-submit-prompt! session)

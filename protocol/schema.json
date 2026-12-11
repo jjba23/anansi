@@ -75,14 +75,15 @@
       "enum": ["navigate", "reload", "stop", "zoom", "evaluate", "find"]
     },
     "errorKind": {
-      "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). A failure that is none of these is a schema change, made in this file first.",
+      "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). \"store-failed\": the derived index refused the request -- it could not be opened, the file a rebuild named is not the canonical shape, or SQLite said no -- with the store's own sentence in the message, because an index that failed silently would answer every later question from stale rows. A failure that is none of these is a schema change, made in this file first.",
       "type": "string",
       "enum": [
         "unknown-method",
         "malformed",
         "timeout",
         "unsupported-version",
-        "capability-missing"
+        "capability-missing",
+        "store-failed"
       ]
     },
     "error": {
@@ -102,13 +103,61 @@
         }
       }
     },
+    "tree": {
+      "description": "Which of the browser's trees a message is about: \"visit\" (the history of navigations), \"bookmark\" (the bookmark tree) or \"outline\" (a page a crawl found). docs/core.org Section 4.5 gives each one a table in the derived index, and tree.append is the delta path for all three. A query names the same tree, but this build's index answers tree.subtree, tree.siblings and tree.search for the visit tree alone: a bookmark's identity is its path and an outline node's is (store, node), so a question that carried one integer id would be about a different tree than the one it named, and the host answers those with capability-missing rather than guessing (M4-03).",
+      "type": "string",
+      "enum": ["visit", "bookmark", "outline"]
+    },
+    "visitNode": {
+      "description": "One node of the visit tree, as a tuple in that table's own column order: [id, parent, url, canonical, title, visited_at, engine, visits]. It is a positional array and not an object because a node is one row of docs/core.org Section 4.5's table, and host.org writes it that way: [[13,12,\"https://a\",\"https://a\",\"A\",1769260331,\"chromium\",1]]. parent is null for a root (a navigation with nothing before it), and canonical is null until M4-04's merge gives the core one, so the column is on the wire before it has a value. engine is the engine's name as a string rather than $defs.engine's closed list of *view* engines, because a visit records whichever engine rendered the page and the record is the core's. visits is how many times the page was reached through that node, as the core's merge counted it.",
+      "type": "array",
+      "minItems": 8,
+      "prefixItems": [
+        { "type": "integer", "minimum": 1 },
+        { "type": ["integer", "null"], "minimum": 1 },
+        { "$ref": "#/$defs/url" },
+        { "anyOf": [{ "$ref": "#/$defs/url" }, { "type": "null" }] },
+        { "type": "string" },
+        { "type": "integer" },
+        { "type": "string", "minLength": 1 },
+        { "type": "integer", "minimum": 1 }
+      ]
+    },
+    "bookmarkNode": {
+      "description": "One bookmark, as a tuple in the bookmark table's own column order: [path, name, url, added, tags, checked_at, status, moved_to]. The path is the bookmark's identity -- its folder chain and its own name -- which is why a re-append states the same row instead of adding a second bookmark. added is the date the bookmarks file writes (\"2026-02-11\"), tags is the sequence of tag names, and checked_at, status and moved_to are the dead-link check's own facts, null until a check has run or a move has been recorded (docs/core.org Section 4.5).",
+      "type": "array",
+      "minItems": 8,
+      "prefixItems": [
+        { "type": "string", "minLength": 1 },
+        { "type": "string" },
+        { "$ref": "#/$defs/url" },
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } },
+        { "type": ["integer", "null"] },
+        { "type": ["string", "null"] },
+        { "type": ["string", "null"] }
+      ]
+    },
+    "outlineNode": {
+      "description": "One page a crawl found, as a tuple in the outline table's own column order: [store, node, parent, url, title, depth]. The store is the crawl's name and the node is its id inside that crawl, because a node id only means something inside the store that minted it; parent is the node the crawl discovered it from, null for the crawl's root; depth is how far from that root it was found (docs/core.org Section 4.5).",
+      "type": "array",
+      "minItems": 6,
+      "prefixItems": [
+        { "type": "string", "minLength": 1 },
+        { "type": "integer", "minimum": 1 },
+        { "type": ["integer", "null"], "minimum": 1 },
+        { "$ref": "#/$defs/url" },
+        { "type": "string" },
+        { "type": "integer", "minimum": 0 }
+      ]
+    },
     "methodName": {
       "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with anansi_ipc::METHODS, so the three cannot drift.",
       "type": "string",
-      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "job.start", "job.cancel", "quit"]
+      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab and a supervised job's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The view reports, the job progress, the layout and the keymap are coalescible because only the newest value is meaningful; command, prompt.input and job.finished are reliable, because a dropped keystroke is a command or character the user gave, and a dropped job end leaves a job that never goes away. Ten travel host to core and eleven core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab and a supervised job's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job progress, the layout, the keymap and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job end leaves a job that never goes away, and a dropped node is history the index never had. Ten travel host to core and eleven core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -131,7 +180,8 @@
         "prompt",
         "prompt.close",
         "job.progress",
-        "job.finished"
+        "job.finished",
+        "tree.append"
       ]
     },
     "hello": {
@@ -234,6 +284,50 @@
         {
           "if": {
             "required": ["method"],
+            "properties": { "method": { "const": "tree.subtree" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/tree.subtree/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "tree.siblings" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/tree.siblings/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "tree.search" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/tree.search/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "tree.rebuild" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/tree.rebuild/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
             "properties": { "method": { "const": "job.start" } }
           },
           "then": {
@@ -323,7 +417,8 @@
         { "$ref": "#/$defs/events/prompt" },
         { "$ref": "#/$defs/events/prompt.close" },
         { "$ref": "#/$defs/events/job.progress" },
-        { "$ref": "#/$defs/events/job.finished" }
+        { "$ref": "#/$defs/events/job.finished" },
+        { "$ref": "#/$defs/events/tree.append" }
       ]
     },
     "methods": {
@@ -595,6 +690,153 @@
           "description": "The ranked rows, best first."
         }
       },
+      "tree.subtree": {
+        "description": "Ask the derived index for the subtree under one visit, in pre-order: the node, then each child's whole subtree, children in the order the index keeps them (when each was visited, with the node id breaking a tie). It is one query with one vector answer, not a message per node, because that is the whole reason the index exists beside a tree the core already holds (host.org, Section 5.3). The index is derived, so a node it does not have is an empty answer and not an error: the core's tree is the truth and the host's copy may be one append behind it, and a prompt that asked about a node the buffer has already left should show nothing rather than fail. depth bounds the walk below the root -- 0 is the node alone, 1 its children too, absent the whole subtree -- so a caller that wants one level does not pay for the branch. This build answers the visit tree; a bookmark or an outline question is capability-missing with the tree's own sentence in the reason, because those nodes are not keyed by one integer id (M4-03).",
+        "params": {
+          "type": "object",
+          "required": ["tree", "id"],
+          "properties": {
+            "tree": { "$ref": "#/$defs/tree" },
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The id of the visit to start the walk at."
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512,
+              "description": "How many edges below the root to answer; absent means the whole subtree. The bound is the index's own guard, because a recursive walk with no end would not stop on a tree whose parents loop."
+            }
+          },
+          "description": "The tree, the node to start at and how deep to go."
+        },
+        "result": {
+          "type": "object",
+          "required": ["nodes"],
+          "properties": {
+            "nodes": {
+              "type": "array",
+              "description": "The subtree in pre-order, each node in the tuple shape of the tree that was asked about ($defs.visitNode here, since only the visit tree is answered). A result schema cannot dispatch on the request's tree, so the shape is stated per tree in $defs and enforced by the reader that decodes these nodes.",
+              "items": { "type": "array" }
+            }
+          },
+          "description": "The subtree, first node first."
+        }
+      },
+      "tree.siblings": {
+        "description": "Ask the derived index for the other children of one visit's parent: the branch beside the page a person is on. It is the question a prompt's \"siblings\" source and a buffer's branch view ask, and it is answered from the parent column rather than by walking the whole tree (host.org, Section 5.3; docs/core.org Section 4.5). The node itself is not in the answer, and a node whose parent is nothing has the session's other roots as its siblings, because the first page of a session is a root and its branch is the one a person most often wants beside it. An id the index does not have is an empty answer for the same reason tree.subtree's is: the index is derived and may be behind. This build answers the visit tree; a bookmark or an outline question is capability-missing, naming the tree (M4-03).",
+        "params": {
+          "type": "object",
+          "required": ["tree", "id"],
+          "properties": {
+            "tree": { "$ref": "#/$defs/tree" },
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The id of the visit whose siblings to answer."
+            }
+          },
+          "description": "The tree and the node whose siblings are wanted."
+        },
+        "result": {
+          "type": "object",
+          "required": ["nodes"],
+          "properties": {
+            "nodes": {
+              "type": "array",
+              "description": "The siblings, in the order the index keeps siblings (visited_at, then id), each in the tree's own tuple shape.",
+              "items": { "type": "array" }
+            }
+          },
+          "description": "The other children of the node's parent."
+        }
+      },
+      "tree.search": {
+        "description": "Search one tree's titles and URLs for what a person typed, best match first, and answer the rows a prompt draws. This is the question prompt.rank's inline path cannot answer: a source larger than one line belongs to the host index rather than to a request that carries its rows (host.org, Section 5.3; M2-02, M4-03). The index searches with SQLite's FTS5 over the titles and the addresses, so a page is found by either; every word of the query is a prefix match and all of them must match, which is what makes a history prompt feel like typing. The order is the match's rank first -- the score, where a bigger number is a better match, comparable only within one answer as prompt.rank's are -- and then how often the page was visited and when, so two rebuilds of one file answer in one order and a search can be compared with itself. An empty query, or one with nothing in it to look for, is not a search: it answers no rows rather than every row. This build answers the visit tree; a bookmark or an outline question is capability-missing, naming the tree (M4-03).",
+        "params": {
+          "type": "object",
+          "required": ["tree", "query", "limit"],
+          "properties": {
+            "tree": { "$ref": "#/$defs/tree" },
+            "query": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "The text the person typed. It is never FTS5 syntax: the index quotes every word, so punctuation cannot make a query that fails to parse."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "The most rows the answer may contain; a prompt's own limit is normally much smaller."
+            }
+          },
+          "description": "The tree, the query and the top-N limit."
+        },
+        "result": {
+          "type": "object",
+          "required": ["rows"],
+          "properties": {
+            "rows": {
+              "type": "array",
+              "maxItems": 1000,
+              "description": "The matches in ranking order, at most limit of them.",
+              "items": {
+                "type": "object",
+                "required": ["id", "score", "title", "url"],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The id of the node that matched."
+                  },
+                  "score": {
+                    "type": "number",
+                    "description": "The match's strength: the negated FTS5 bm25 rank, so a bigger number is a better match. The values are comparable only within one answer, exactly like prompt.rank's integer scores."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "The matching page's title, as the index holds it, so a prompt can draw the row without a second query."
+                  },
+                  "url": {
+                    "$ref": "#/$defs/url",
+                    "description": "The matching page's address, so the core can jump to it without a lookup."
+                  }
+                }
+              }
+            }
+          },
+          "description": "The ranked matches, best first."
+        }
+      },
+      "tree.rebuild": {
+        "description": "Rebuild the derived index's visit tree from the canonical s-expression the core wrote, and answer how many nodes were written. It is the only method that writes the index from a file (README.org, Section 4.5 rule 3), and it exists for the case the index was deleted, is stale, or was never built -- losing a derived index must cost nothing, so the file the core owns must be able to fill it again in one call. The write is one transaction over a file that is read and validated first, so a file that is refused for any reason leaves the index exactly as it was: a half-applied rebuild would be an index that matches neither the file nor what it held. The path is a path on the host's filesystem and not a URL, because the file is the core's and both processes share the session's directories. The answer is the count and not the nodes: a ten-thousand-node history does not fit one line, and the core already holds the tree it just asked to be indexed. This build rebuilds the visit tree; a bookmark or an outline rebuild is capability-missing, naming the tree, because their files and readers belong to the tasks that produce them (M4-02, M6).",
+        "params": {
+          "type": "object",
+          "required": ["tree", "path"],
+          "properties": {
+            "tree": { "$ref": "#/$defs/tree" },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canonical file to read: an (anansi-history ...) form for the visit tree, at a path both processes can reach."
+            }
+          },
+          "description": "The tree and the file to rebuild it from."
+        },
+        "result": {
+          "type": "object",
+          "required": ["nodes"],
+          "properties": {
+            "nodes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many nodes the rebuild wrote. It is a count rather than the nodes themselves, because the file can hold more than a line can carry and the core is the tree's owner."
+            }
+          },
+          "description": "How many nodes the index now holds."
+        }
+      },
       "job.start": {
         "description": "Start a supervised background child: a crawl, a link check, a history import, or any other work that would block the core's loop if it ran there (README.org, Sections 4.3 and 5.2; M3-09). The host spawns the process, watches its standard output for progress lines, enforces the time and URL budgets the request carries, and reports with job.progress and job.finished. The child is unprivileged and has no access to the browser's profile; a job is a program the browser runs, not a second browser. The kind decides what is run -- the host's table maps a kind to a program and its arguments -- and a kind this host has no table entry for is refused with capability-missing naming it, never guessed at. The answer is the job id the host minted; every later progress and the one finished report carry it.",
         "params": {
@@ -678,7 +920,7 @@
       }
     },
     "events": {
-      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command and prompt.input are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command and prompt.input are reliable because a dropped keystroke is a command or character the user gave and the core never saw. A test asserts that these keys are exactly anansi_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
+      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command, prompt.input, job.finished and tree.append are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command, prompt.input, job.finished and tree.append are reliable because a dropped keystroke is a command or character the user gave and the core never saw, a dropped job end leaves a job that never goes away, and a dropped node is history the index never had. A test asserts that these keys are exactly anansi_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
       "view.load-changed": {
         "description": "The load state of a view changed. Coalescible: the host may drop an undelivered one for the same view when a newer one is ready, since only the latest state is meaningful and the walking skeleton's mode line shows exactly one. \"started\" arrives when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when it gave up; the event repeats the URL so that a core applying coalesced states out of order still knows which load it is looking at.",
         "direction": "host-to-core",
@@ -1141,6 +1383,58 @@
             "description": "One sentence about why it ended: the signal that stopped it, the budget that ran out, or the child's own last line of error output. Optional, because a clean exit has nothing to explain."
           }
         }
+      },
+      "tree.append": {
+        "description": "The core states what one of its trees gained, and the host writes it into the derived index (host.org, Section 5.3; docs/core.org Section 4.5; M4-03). This is the delta path: the core owns the tree and sends the nodes that changed -- one per navigation, per bookmark edit, per page a crawl found -- and the host applies each as an upsert keyed by the tree's own identity (a visit's id, a bookmark's path, an outline node's store and node), so a node sent twice states the same row instead of adding a second copy. Reliable and not coalescible: a node is a fact the index would otherwise lose, and two batches are two pieces of the tree rather than two values of one fact. The nodes are tuples in their tree's own column order ($defs.visitNode, $defs.bookmarkNode, $defs.outlineNode), because a node is one row of the table that tree has, and a tuple is the smallest thing that carries one. A batch is bounded by the one-mebibyte line and by an explicit 4,096-node count; a rebuild of a whole history is tree.rebuild's job and not a thousand appends.",
+        "direction": "core-to-host",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "tree", "nodes"],
+        "properties": {
+          "event": { "const": "tree.append" },
+          "tree": { "$ref": "#/$defs/tree" },
+          "nodes": {
+            "type": "array",
+            "maxItems": 4096,
+            "description": "The nodes to apply, each in the tuple shape of the tree the event names, dispatched below. An empty batch is a no-op and not an error: an event that says nothing happened is still a well-formed event. At most 4,096 of them, a count bound beside the line's byte bound, so a peer cannot ask the host to apply an unbounded array in a line that is otherwise legal.",
+            "items": { "type": "array" }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": ["tree"],
+              "properties": { "tree": { "const": "visit" } }
+            },
+            "then": {
+              "properties": {
+                "nodes": { "items": { "$ref": "#/$defs/visitNode" } }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["tree"],
+              "properties": { "tree": { "const": "bookmark" } }
+            },
+            "then": {
+              "properties": {
+                "nodes": { "items": { "$ref": "#/$defs/bookmarkNode" } }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["tree"],
+              "properties": { "tree": { "const": "outline" } }
+            },
+            "then": {
+              "properties": {
+                "nodes": { "items": { "$ref": "#/$defs/outlineNode" } }
+              }
+            }
+          }
+        ]
       }
     }
   }

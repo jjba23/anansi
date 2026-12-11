@@ -59,6 +59,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -241,6 +242,43 @@ fn decode_line(line: &str) -> Report {
 /// ticks costs memory in this queue and nothing else.
 type Lines = Arc<Mutex<VecDeque<String>>>;
 
+/// Read everything the child has printed since the last call, keeping only the
+/// newest report and remembering the last line it said.
+fn absorb(job: &mut Running) {
+    if let Ok(mut queued) = job.lines.lock() {
+        while let Some(line) = queued.pop_front() {
+            let report = decode_line(&line);
+            if let Some(urls) = report.urls {
+                job.urls = job.urls.max(urls);
+            }
+            if let Some(message) = &report.message {
+                job.last_message = Some(message.clone());
+            }
+            job.pending = Some(report);
+        }
+    }
+}
+
+/// Wait -- briefly -- for the child's readers to reach end of file, so the last
+/// line it wrote is part of the reason its end is reported with.
+///
+/// The wait is bounded because a grandchild can inherit the pipe and keep it open
+/// after the supervised child is gone; a browser that waited forever for a line
+/// that will never come would be a worse bug than a reason without it.
+fn settle(job: &mut Running) {
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        absorb(job);
+        if job.readers_done.load(Ordering::SeqCst) >= job.readers {
+            return;
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// One running job: its child, when it started, and what it has said.
 struct Running {
     id: String,
@@ -257,6 +295,12 @@ struct Running {
     urls: u64,
     /// The last line the child printed, for the finished report's reason.
     last_message: Option<String>,
+    /// How many reader threads this job has, and how many have reached end of
+    /// file.  A child can exit before its reader thread has pushed the last line
+    /// it wrote, so a finished report waits for these to agree -- bounded, because
+    /// a grandchild holding the pipe open must not wedge the browser.
+    readers: usize,
+    readers_done: Arc<AtomicUsize>,
 }
 
 /// The supervisor: the running jobs, and the events they have produced.
@@ -303,6 +347,8 @@ impl Supervisor {
             .stderr(Stdio::piped())
             .spawn()?;
         let lines: Lines = Arc::new(Mutex::new(VecDeque::new()));
+        let readers_done = Arc::new(AtomicUsize::new(0));
+        let mut readers = 0;
         for stream in [
             child
                 .stdout
@@ -316,7 +362,9 @@ impl Supervisor {
         .into_iter()
         .flatten()
         {
+            readers += 1;
             let sink = Arc::clone(&lines);
+            let done = Arc::clone(&readers_done);
             std::thread::spawn(move || {
                 for line in BufReader::new(stream).lines() {
                     match line {
@@ -328,6 +376,7 @@ impl Supervisor {
                         Err(_) => break,
                     }
                 }
+                done.fetch_add(1, Ordering::SeqCst);
             });
         }
         self.running.push(Running {
@@ -340,6 +389,8 @@ impl Supervisor {
             pending: None,
             urls: 0,
             last_message: None,
+            readers,
+            readers_done,
         });
         Ok(id)
     }
@@ -399,18 +450,7 @@ impl Supervisor {
         for (index, job) in self.running.iter_mut().enumerate() {
             // Read what the child printed since the last tick, keeping only the
             // newest report and counting the URLs it named.
-            if let Ok(mut queued) = job.lines.lock() {
-                while let Some(line) = queued.pop_front() {
-                    let report = decode_line(&line);
-                    if let Some(urls) = report.urls {
-                        job.urls = job.urls.max(urls);
-                    }
-                    if let Some(message) = &report.message {
-                        job.last_message = Some(message.clone());
-                    }
-                    job.pending = Some(report);
-                }
-            }
+            absorb(job);
             let elapsed = now.saturating_duration_since(job.started);
             let over_urls = job.urls > job.budget.urls;
             let over_time = elapsed > job.budget.time;
@@ -433,6 +473,12 @@ impl Supervisor {
             }
             match job.child.try_wait() {
                 Ok(Some(status)) => {
+                    // The child is gone, but the line that says why may still be
+                    // in the pipe: read to the end (bounded) before composing the
+                    // reason, because "it exited with status 3" without the
+                    // child's own sentence is the half of the answer a person
+                    // needs.
+                    settle(job);
                     let code = status.code();
                     let (overall, reason) = match code {
                         Some(0) => (Status::Exited, None),

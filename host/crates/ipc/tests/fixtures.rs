@@ -277,6 +277,71 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
 }
 
 #[test]
+fn the_m4_invalid_corpus_keeps_its_documented_reasons() {
+    let file = fixtures_dir().join("invalid-m4.jsonl");
+    let lines = fixture_lines(&file);
+    assert_eq!(
+        lines.len(),
+        11,
+        "{} must keep the eleven M4 rejections: an unknown tree, a short node tuple, a \
+         parent that is text, tags that are not a list, nodes that are not an array, a \
+         subtree with no id, a depth past the index's guard, a zero search limit, a \
+         query that is not text, a rebuild with no path, and a sibling id that is text",
+        file.display()
+    );
+
+    let unknown_tree: Value =
+        serde_json::from_str(&lines[0].1).expect("the unknown-tree line is JSON");
+    assert_eq!(unknown_tree["event"], "tree.append");
+    assert_eq!(
+        unknown_tree["tree"], "download",
+        "the first M4 rejection is still a tree outside $defs.tree"
+    );
+
+    let short_tuple: Value =
+        serde_json::from_str(&lines[1].1).expect("the short-tuple line is JSON");
+    assert_eq!(
+        short_tuple["nodes"][0].as_array().map(Vec::len),
+        Some(7),
+        "the second M4 rejection is still a visit tuple with no visits column"
+    );
+
+    let text_tags: Value = serde_json::from_str(&lines[3].1).expect("the text-tags line is JSON");
+    assert!(
+        text_tags["nodes"][0][4].is_string(),
+        "the fourth M4 rejection is still a tag list written as one string"
+    );
+
+    let nodes_object: Value =
+        serde_json::from_str(&lines[4].1).expect("the nodes-object line is JSON");
+    assert!(
+        nodes_object["nodes"].is_object(),
+        "the fifth M4 rejection is still a nodes field that is not an array"
+    );
+
+    let deep: Value = serde_json::from_str(&lines[6].1).expect("the deep line is JSON");
+    assert_eq!(deep["method"], "tree.subtree");
+    assert_eq!(
+        deep["params"]["depth"], 100_000,
+        "the seventh M4 rejection is still a depth past the index's own guard"
+    );
+
+    let zero_limit: Value = serde_json::from_str(&lines[7].1).expect("the zero-limit line is JSON");
+    assert_eq!(zero_limit["method"], "tree.search");
+    assert_eq!(
+        zero_limit["params"]["limit"], 0,
+        "the eighth M4 rejection is still a zero search limit"
+    );
+
+    let no_path: Value = serde_json::from_str(&lines[9].1).expect("the no-path line is JSON");
+    assert_eq!(no_path["method"], "tree.rebuild");
+    assert!(
+        no_path["params"]["path"].is_null(),
+        "the tenth M4 rejection is still a rebuild that names no file"
+    );
+}
+
+#[test]
 fn every_invalid_line_is_rejected_for_its_documented_reason() {
     // The list is in file order and is deliberately explicit: `protocol/fixtures/
     // README.org` documents one rejection per line, so the two are read side by

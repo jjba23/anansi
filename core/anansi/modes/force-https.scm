@@ -79,12 +79,12 @@ doing anything, so disabling the mode on one buffer is enough to quiet it there.
   (let ((keys (make-keymap 'force-https)))
     (define-key keys "C-c H" 'force-https-toggle)
     (define-command (session-registry session) 'force-https-toggle '()
-                    "Turn the force-HTTPS mode on or off for the focused buffer."
-                    force-https-toggle
-                    #:interactive '())
+      "Turn the force-HTTPS mode on or off for the focused buffer."
+      force-https-toggle
+      #:interactive '())
     (define-hook (session-hooks session) 'view.url-changed
-                 "Upgrade a page that ended on http:// to its https:// address."
-                 #:budget-ms 50)
+      "Upgrade a page that ended on http:// to its https:// address."
+      #:budget-ms 50)
     (add-hook-handler! (session-hooks session)
                        'view.url-changed
                        (lambda (session event)
@@ -97,9 +97,9 @@ doing anything, so disabling the mode on one buffer is enough to quiet it there.
                                              (buffer-modes buffer)))))
                              (upgrade-visit session event)))))
     (define-mode (session-modes session) 'force-https
-                 "Send every http:// request as https://, and upgrade a page that lands on http://."
-                 #:keymap keys
-                 #:priority 30
-                 #:events '(view.url-changed)
-                 #:capabilities '(network)
-                 #:intercept force-https-rules)))
+      "Send every http:// request as https://, and upgrade a page that lands on http://."
+      #:keymap keys
+      #:priority 30
+      #:events '(view.url-changed)
+      #:capabilities '(network)
+      #:intercept force-https-rules)))

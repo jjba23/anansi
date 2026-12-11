@@ -62,6 +62,7 @@
 (define-module (anansi core)
   #:declarative? #t
   #:use-module (anansi ipc)
+  #:use-module (ice-9 format)
   ;; The REPL's socket I/O runs in a thread of its own (M3-07).
   #:use-module (ice-9 threads)
   ;; The policy bundle is printed as JSON by `--dump-policy' (M3-06), so the
@@ -75,9 +76,20 @@
   ;; them here, because the transport's `ipc-close' is what ends this
   ;; conversation.
   #:use-module (anansi config)
+  ;; M4-02: the visit tree as a file.  `main' loads it before it connects and
+  ;; writes it back when the run ends, and the two flags `--export-history' and
+  ;; `--import-history' are the same reader and writer without a socket.
+  #:use-module ((anansi history) #:select (make-history))
+  #:use-module ((anansi history-file)
+                #:select (load-history-file read-history-file
+                                            write-history-file!
+                                            history-file-text
+                                            default-history-file))
   #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
+  #:use-module ((anansi tree) #:select (tree-node-count))
   #:use-module ((anansi session)
                 #:select (make-session call-interactively session-dispatch session-buffer
+                                       session-history
                                        session-buffer-for-view
                                        session-view-tab-unloaded?
                                        apply-buffer-zoom!
@@ -449,6 +461,7 @@
 ;; schema does not define.
 (define* (connection-session connection window?
                              #:key (config #f) (config-file #f)
+                             (history (make-history))
                              (theme (key-spec-default (key-spec-ref 'theme)))
                              (idle-seconds %default-idle-seconds)
                              (key-scheme
@@ -476,6 +489,10 @@
           ;; of their own (M3-05).
           #:config config
           #:config-file config-file
+          ;; M4-02: the visit tree this run loaded from its history file, so the
+          ;; session navigates the tree the person already had rather than a new
+          ;; one; `main' writes the same tree back when the run ends.
+          #:history history
           ;; M3-08: the modes the program ships are defined before the session is used,
           ;; so the configuration's `modes' row can enable one by name and the first
           ;; keymap the host is sent already carries the mode's keys.
@@ -1097,12 +1114,63 @@ before printing.  A timeout is normal: a page without a title has none to report
              0
              (throw key error)))))
 
+;; The history file a run reads and writes (M4-02): the one the launcher named,
+;; or the default when a session's own file already exists.  A run that has never
+;; had a history does not create one by being started -- a first `maak demo' should
+;; not leave a file in the user's state directory -- but a run that is given a
+;; file, or finds one, keeps it.
+(define %history-variable
+  "ANANSI_HISTORY_FILE")
+
+;; The file `--import-history' writes to when it is not the file it read.  The
+;; launcher sets it to the session's own history path, so importing another
+;; browser's tree does not overwrite the file it came from.
+(define %history-target-variable
+  "ANANSI_HISTORY_TARGET")
+
+(define (named-history-file)
+  "The history file this run was told to use, or #f when it was told nothing."
+  (let ((named (getenv %history-variable)))
+    (and named (not (string-null? named)) named)))
+
+(define (run-history-file)
+  "The history file this run owns, or #f when it has none.
+
+The variable wins; otherwise the XDG default is used only when it already exists.
+A named file that does not exist yet is the file this run will create, which is
+what @code{ANANSI_HISTORY_FILE=/tmp/history.scm anansi ...} means.
+"
+  (or (named-history-file)
+    (let ((default (default-history-file)))
+      (and default (file-exists? default) default))))
+
+(define (report-torn-history message)
+  "Report MESSAGE, the sentence for a history file that was ignored."
+  (format (current-error-port) "anansi: history: ~a~%" message))
+
+(define (save-history! path history)
+  "Write HISTORY to PATH, reporting a failure without ending the run.
+
+A session that ends cleanly has done what the person asked; a disk that filled up
+while saving the history is a sentence on standard error, not a non-zero status
+for a browser that closed normally.
+"
+  (when path
+    (catch #t
+           (lambda () (write-history-file! path history))
+           (lambda (key . arguments)
+             (format (current-error-port)
+                     "anansi: history: ~a could not be saved~%"
+                     path)))))
+
 (define (config-action)
   "The diagnostic action this run was asked for, #f for a session, or 'invalid."
   (let ((action (getenv %config-action-variable)))
     (cond
       [(not action) #f]
-      [(member action '("check" "print" "dump" "policy")) action]
+      [(member action '("check" "print" "dump" "policy"
+                        "export-history" "import-history"))
+       action]
       [else 'invalid])))
 
 ;; ====== The policy bundle, printed (M3-06) ======
@@ -1181,6 +1249,8 @@ it returned; the launcher is what turns the number into a process status."
   (let* ((action (config-action))
          (config-file (getenv %config-variable))
          (config (load-config-file config-file))
+         (history-path (run-history-file))
+         (history (load-history-file history-path #:on-torn report-torn-history))
          (socket-path (getenv %socket-variable))
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
@@ -1227,6 +1297,59 @@ it returned; the launcher is what turns the number into a process status."
                                       open-new-tab-policy
                                       (config-value config 'theme)))
            0])]
+      [(equal? action "export-history")
+       ;; The tree as the file it is.  A named file is read strictly, because a
+       ;; person asking to export something wants to hear that it is torn rather
+       ;; than receive an empty history as the answer.
+       (let ((source (or (named-history-file) (default-history-file))))
+         (cond
+           [(not source)
+            (stop-with
+             (format #f
+                     "no history file is named and no HOME is set, so there is ~
+                      nothing to export"))]
+           [else
+             (catch 'history-file-error
+                    (lambda ()
+                      (display (history-file-text (read-history-file source)))
+                      0)
+                    (lambda (key . arguments)
+                      (stop-with
+                       (if (and (>= (length arguments) 2) (string? (cadr arguments)))
+                         (apply format #f (cadr arguments) (caddr arguments))
+                         (format #f "~a could not be read" source)))))]))]
+      [(equal? action "import-history")
+       ;; Reading is strict and writing is the session's own file: an import that
+       ;; half-worked is a file the next run would refuse by digest.
+       (let ((source (named-history-file))
+             (target (or (let ((named (getenv %history-target-variable)))
+                           (and named (not (string-null? named)) named))
+                       (default-history-file))))
+         (cond
+           [(not source)
+            (stop-with
+             (format #f "--import-history needs a file to read, and ~a is unset"
+                     %history-variable))]
+           [(not target)
+            (stop-with
+             (format #f
+                     "no history file is named and no HOME is set, so there is ~
+                      nothing to write"))]
+           [else
+             (catch 'history-file-error
+                    (lambda ()
+                      (let ((imported (read-history-file source)))
+                        (write-history-file! target imported)
+                        (format #t "anansi: imported ~a visits from ~a into ~a~%"
+                                (tree-node-count imported)
+                                source
+                                target)
+                        0))
+                    (lambda (key . arguments)
+                      (stop-with
+                       (if (and (>= (length arguments) 2) (string? (cadr arguments)))
+                         (apply format #f (cadr arguments) (caddr arguments))
+                         (format #f "~a could not be imported" source)))))]))]
       [(equal? action "check")
        (display (config-diagnostics-text config))
        (if (config-ok? config) 0 1)]
@@ -1283,6 +1406,7 @@ it returned; the launcher is what turns the number into a process status."
                                                connection window?
                                                #:config config
                                                #:config-file config-file
+                                               #:history history
                                                #:theme (config-value config 'theme)
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys
@@ -1311,6 +1435,8 @@ it returned; the launcher is what turns the number into a process status."
                                                               window?
                                                               repl)))
                                              (when repl (repl-close repl))
+                                             (save-history! history-path
+                                                            (session-history session))
                                              code)))))
                                   (ipc-close connection)
                                   code))

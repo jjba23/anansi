@@ -43,6 +43,16 @@
              ((jointhefreeworld packages guile)
               #:select (guile-veritas)))
 
+;; The pinned siblings (README.org, Section 11, task M4-01; Section 18).
+;; `lenkesamler' and `araneola' are checkout pins, not manifest inputs: the core
+;; loads them from `siblings/checkouts/' at the tag named here, and `maak
+;; siblings' is the check that this file, `guix.scm' and `flake.nix' agree with
+;; `siblings/pins.scm'.  Keeping the datum here means a reader of the environment
+;; sees which release the core is tested against without opening another file.
+(define %sibling-pins
+  '(("lenkesamler" . "v0.2.7")
+    ("araneola" . "v0.2.20")))
+
 (packages->manifest
  (list ;; The Rust toolchain the host crates are built with.  `cargo' is its own
        ;; output, so it is named rather than assumed.

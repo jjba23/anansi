@@ -53,12 +53,12 @@
   (let ((keys (make-keymap 'dark)))
     (define-key keys "C-c D" 'dark-toggle)
     (define-command (session-registry session) 'dark-toggle '()
-                    "Turn the dark mode on or off for the focused buffer."
-                    dark-toggle
-                    #:interactive '())
+      "Turn the dark mode on or off for the focused buffer."
+      dark-toggle
+      #:interactive '())
     (define-mode (session-modes session) 'dark
-                 "Render pages with a dark colour scheme, whatever the site asked for."
-                 #:keymap keys
-                 #:priority 10
-                 #:capabilities '(network)
-                 #:content dark-rules)))
+      "Render pages with a dark colour scheme, whatever the site asked for."
+      #:keymap keys
+      #:priority 10
+      #:capabilities '(network)
+      #:content dark-rules)))

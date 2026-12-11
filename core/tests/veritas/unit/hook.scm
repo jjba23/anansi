@@ -87,8 +87,8 @@
 
     (test "a hook's defaults are a 50 ms budget and non-strict mode"
       (let ((hook (define-hook (make-hook-registry)
-                               'view.crashed
-                               "A renderer ended.")))
+                    'view.crashed
+                    "A renderer ended.")))
         (assert-equal #:expect 50
           #:got (hook-budget-ms hook)
           #:name "the default budget is the documented 50 ms")

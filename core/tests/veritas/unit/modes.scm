@@ -297,8 +297,7 @@
             #:name "a mode that is not enabled upgrades nothing"))))
 
     (test "the zoom mode steps the page and stops at the core's bounds"
-      (let* ((session (mode-session))
-             (registry (session-modes session)))
+      (let ((session (mode-session)))
         (enable-mode session 'zoom)
         (open-url session "https://example.org/")
         (session-dispatch session 'zoom-in '())
@@ -332,20 +331,20 @@
              (seen '()))
         (define-key keys "C-c p" 'probe-show)
         (define-command (session-registry session) 'probe-show '()
-                        "Show the probe's rows in a prompt."
-                        (lambda (session)
-                          (let ((prompt (make-prompt #:title "Probe" #:limit 5)))
-                            (prompt-add-source!
-                             prompt 'probe
-                             (lambda (query deliver)
-                               (list (make-prompt-row #:id "probe:1"
-                                                      #:title "the probe's row"))))
-                            (prompt-refresh! prompt)
-                            (session-show-prompt! session prompt)
-                            (prompt-rows (session-prompt-buffer session))))
-                        #:interactive '())
+          "Show the probe's rows in a prompt."
+          (lambda (session)
+            (let ((prompt (make-prompt #:title "Probe" #:limit 5)))
+              (prompt-add-source!
+               prompt 'probe
+               (lambda (query deliver)
+                 (list (make-prompt-row #:id "probe:1"
+                                        #:title "the probe's row"))))
+              (prompt-refresh! prompt)
+              (session-show-prompt! session prompt)
+              (prompt-rows (session-prompt-buffer session))))
+          #:interactive '())
         (define-hook (session-hooks session) 'view.load-changed
-                     "The probe watches a load.")
+          "The probe watches a load.")
         (add-hook-handler! (session-hooks session) 'view.load-changed
                            (lambda (session event)
                              (set! seen (assoc-ref event "state"))))
