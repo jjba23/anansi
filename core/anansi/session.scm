@@ -149,12 +149,44 @@
   #:use-module (anansi command)
   #:use-module ((anansi internal lenkesamler)
                 #:select (absolute-url? url-or-search))
+  ;; The bookmark tree and its two file ends (M4-05, M4-06).  The session owns one
+  ;; tree and the commands below are its only writer, which is what Section 4.5's
+  ;; rule 3 asks for; the file itself is `(anansi bookmark)'s.
+  #:use-module ((anansi bookmark)
+                #:select (make-bookmark-tree
+                          bookmark-tree?
+                          bookmark-tree-file
+                          bookmark-tree-attach!
+                          bookmark-tree-add!
+                          bookmark-tree-move!
+                          bookmark-tree-rename!
+                          bookmark-tree-delete!
+                          bookmark-tree-nodes
+                          bookmark-tree-links
+                          bookmark-path-parent
+                          bookmark-path-label
+                          make-bookmark-folder
+                          make-bookmark-link
+                          bookmark-folder?
+                          bookmark-folder-name
+                          bookmark-link-url
+                          bookmark-link-name
+                          bookmark-link-tags
+                          bookmark-file
+                          save-bookmarks))
+  #:use-module ((anansi bookmark-io)
+                #:select (bookmark-export-modes
+                          bookmark-export-mode?
+                          bookmark-import-file!
+                          bookmark-export-file))
   #:use-module ((anansi pages)
                 #:select (start-page-address
                           rows-page-url
                           start-page-url
                           error-page-url
                           crash-page-url))
+  #:use-module ((anansi tree)
+                #:select (tree-node-parent))
   #:use-module ((anansi history)
                 #:select (make-history
                           history-chrome
@@ -163,6 +195,10 @@
                           history-node-id
                           history-node-title
                           history-node-url
+                          history-node-canonical
+                          history-node-at
+                          history-node-engine
+                          history-node-visits
                           history-parent
                           history-roots
                           history-retitle!
@@ -199,6 +235,15 @@
             session-buffers
             session-add-bookmark!
             session-bookmarks
+            bookmark-add
+            bookmark-add-folder
+            bookmark-delete
+            bookmark-rename
+            bookmark-move
+            bookmark-list
+            bookmark-save
+            bookmark-import
+            bookmark-export
             session-echo
             clear-session-echo!
             session-echo-rows
@@ -434,10 +479,14 @@
   ;; cursor, so a second buffer continues the same history rather than starting
   ;; a private one.
   (history %session-history)
-  ;; Bookmark records, newest first, as `(url . title)' pairs.  The tree and the
-  ;; on-disk store are M2-07's and M4's; M2-03's jump command reads this small
-  ;; list so its prompt has a real source today, and `session-add-bookmark!' is
-  ;; the writer those tasks will call instead of inventing a second shape.
+  ;; The bookmark tree (M4-05): the one tree this session owns, in the lenkesamler
+  ;; shape, where a folder may sit under another and a link under a folder.  A
+  ;; session starts with an empty tree in memory and no path -- `make-session' must
+  ;; not read a person's disk to exist, and a test's session must touch nothing --
+  ;; so the first command that changes the tree attaches the default bookmarks file
+  ;; and reads what is already there (see `bookmark-tree-for-writing'), and every
+  ;; change after that writes it.  `session-add-bookmark!' adds to the root for a
+  ;; caller that has a page and no prompt.
   (bookmarks %session-bookmarks %set-session-bookmarks!)
   ;; The chrome's echo area: the rows the last command wrote for it, oldest
   ;; first, and empty when nothing has been said.  A renderer takes them and
@@ -547,6 +596,7 @@ apart: both ask this one place."
                        (engine %engine)
                        (config #f) (config-file #f)
                        (history (make-history))
+                       (bookmarks (make-bookmark-tree))
                        (install-modes #f)
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
@@ -609,6 +659,14 @@ finding and the start-up continues; a name it has is enabled through
 `enable-mode', so its callback runs and its keys are in the first keymap the host
 is sent.
 
+@var{bookmarks} is the bookmark tree the session owns (M4-05), and the default --
+an empty tree with no file -- is what a test wants and what a session that has not
+met its bookmarks file yet has.  Nothing is read from disk here: a browser must
+start without a data directory, and a session must not touch a person's files
+merely by existing.  The first bookmark command that changes the tree attaches the
+path `bookmark-file' answers and reads what is already there, and every change
+after that writes it (Section 4.5, rule 3: the file is the truth).
+
 @var{theme} is the theme the chrome draws with: @code{light}, @code{dark} or
 @code{system}.  It is the config row's value, and @code{system} is published as
 itself rather than guessed at -- the window is what knows which theme the system
@@ -661,6 +719,10 @@ is reachable through `session-workspace' and the policy through
     (refuse-session 'make-session
                     "the session's theme is light, dark or system, not ~s"
                     theme))
+  (unless (bookmark-tree? bookmarks)
+    (refuse-session 'make-session
+                    "the session's bookmarks are a bookmark tree, not ~s"
+                    bookmarks))
   (let* ((faces (define-default-faces! (make-face-registry)))
          (buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
@@ -669,7 +731,7 @@ is reachable through `session-workspace' and the policy through
          (session (%make-session request close prompt send
                                  (make-command-registry)
                                  (make-workspace #:frame frame)
-                                 history '() '() 2 '() open-new-tab-policy '()
+                                 history bookmarks '() 2 '() open-new-tab-policy '()
                                  idle-seconds #f '() '() #f #f
                                  ;; No find prompt: a session starts having
                                  ;; searched for nothing.  And no input prompt
@@ -938,41 +1000,156 @@ prompt is edited exactly as it was before M2-04."
                          (open-url session url))))))
        (history-nodes (session-history session))))
 
-;; Bookmark records are `(url . title)' pairs.  The command only jumps; adding,
-;; folders and the on-disk store belong to M2-07 and M4, and this is the writer
-;; those tasks call so the prompt source does not change under them.
-(define* (session-add-bookmark! session url #:key (title #f))
-  "Add URL to SESSION's bookmark list, with TITLE or URL as its label, and return SESSION.
+;; ====== Bookmarks (M4-05) ======
+;;
+;; The session owns one tree and these are its writers.  A bookmark is a path of
+;; folder names plus a link's address, because the file gives a link no id
+;; (`(anansi bookmark)' says why), and a row's detail is the folder the bookmark
+;; sits in, which is what a person searching a list of bookmarks actually knows.
 
-A later record with the same URL replaces the earlier one, so adding a page twice
-does not make two rows that jump to the same place."
+;; The address and buffer name of the *Bookmarks* page: the shape *Jobs* and the
+;; REPL use, so the page a person asks for is a named internal one.
+(define %bookmarks-address
+  "anansi:bookmarks")
+
+(define %bookmarks-buffer-name
+  "*Bookmarks*")
+
+;; Leave one sentence in the echo area and in *Messages*, and answer it.  A
+;; bookmark command reports what it did rather than returning a value no one reads:
+;; a window draws the echo area (M3-06), and a windowless run keeps the same
+;; sentence in *Messages*.
+(define (bookmark-say! session text)
+  (%set-session-echo! session (append (%session-echo session) (list text)))
+  (append-messages! session (list text))
+  text)
+
+;; The tree a bookmark command reads.  Reading never touches the disk: a session
+;; starts with the tree it was given, and `bookmark-jump' works in a session that
+;; has never named a bookmarks file.
+(define (session-bookmark-tree session)
+  (%session-bookmarks session))
+
+;; The tree a bookmark command changes, with a file attached.
+;;
+;; A session starts with an in-memory tree and no path on purpose (see the record's
+;; comment), so the first command that changes it attaches the default bookmarks
+;; file here -- and `bookmark-tree-attach!' reads what the file holds before that
+;; first write.  Reading before writing is the one order that cannot lose a
+;; bookmark, and a torn file is reported where the session's other findings go
+;; instead of stopping the start-up or the command.
+(define (bookmark-tree-for-writing session)
+  (let ((tree (session-bookmark-tree session)))
+    (unless (bookmark-tree-file tree)
+      (let ((file (bookmark-file)))
+        (unless file
+          (refuse-command
+           'bookmark-save
+           (string-append "no bookmarks file is named: set ANANSI_BOOKMARKS_FILE, "
+                          "XDG_DATA_HOME or HOME")))
+        (bookmark-tree-attach! tree
+                               file
+                               #:on-torn
+                               (lambda (message)
+                                 (append-messages! session
+                                                   (list (format #f "bookmarks: ~a"
+                                                                 message)))))))
+    tree))
+
+;; One prompt row per entry of ENTRIES -- `(path . node)' pairs from the tree --
+;; whose action is RECEIVE called with the node's path and the node.
+;;
+;; The id is the entry's position and not its path, so two entries can never share
+;; one: a bookmarks file a browser wrote may hold two folders of a name, and a
+;; prompt refuses a snapshot whose rows collide.  The title is the name a person
+;; recognises, the detail is the folder it sits in -- the prompt's filter searches
+;; both -- and the preview is where the row would take them.
+(define (bookmark-rows entries receive)
+  (map (lambda (entry index)
+         (let* ((path (car entry))
+                (node (cdr entry))
+                (folder? (bookmark-folder? node)))
+           (make-prompt-row
+            #:id (format #f "bookmark-~a" index)
+            #:title (if folder?
+                      (string-append (bookmark-folder-name node) "/")
+                      (bookmark-link-name node))
+            #:detail (bookmark-path-label (if folder?
+                                            path
+                                            (bookmark-path-parent path)))
+            #:preview (if folder? (bookmark-path-label path) (bookmark-link-url node))
+            #:attributes (list (cons 'kind (if folder? "folder" "link")))
+            #:action (lambda (row) (bookmark-action (lambda () (receive path node)))))))
+       entries
+       (iota (length entries))))
+
+;; The rows `bookmark-jump' shows and `bookmark-jump' alone: the links, opened as
+;; an ordinary navigation.
+(define (bookmark-choice-rows session)
+  (bookmark-rows (bookmark-tree-links (session-bookmark-tree session))
+                 (lambda (path link)
+                   (open-url session (bookmark-link-url link)))))
+
+;; Every folder and link, in file order, for the three commands that edit one.
+(define (bookmark-node-rows tree receive)
+  (bookmark-rows (bookmark-tree-nodes tree) receive))
+
+;; Run THUNK for an input prompt's Return.  An input prompt's action runs on the
+;; event loop's own path, where the catches are the loop's `ipc-error' and its outer
+;; `catch #t', which closes the connection and re-raises: a refusal raised inside an
+;; action would end the run rather than report a mistyped folder name.  So the
+;; sentence is left in the echo area and the prompt closes; the text a person typed
+;; is one question away from being typed again, which is cheaper than a browser.
+(define (bookmark-in-prompt session thunk)
+  (catch 'command-error
+         (lambda () (bookmark-action thunk))
+         (lambda (key procedure message arguments data)
+           (bookmark-say! session (apply format #f message arguments))
+           #f)))
+
+;; Run THUNK with the tree's and the file's own refusals -- `bookmark-error' --
+;; turned into the command layer's `command-error'.
+;;
+;; A row's action is run by `prompt-run!' inside `session-submit-prompt!', which
+;; catches `command-error' and reports it with the prompt still open; a
+;; `bookmark-error' would pass that catcher and reach the event loop, where nothing
+;; catches it.  One key for the whole path is what makes a mistyped destination a
+;; sentence instead of a dead core.
+(define (bookmark-action thunk)
+  (catch 'bookmark-error
+         thunk
+         (lambda (key procedure message arguments data)
+           (apply refuse-command procedure message arguments))))
+
+(define* (session-add-bookmark! session url #:key (title #f))
+  "Add URL to SESSION's bookmark tree and return SESSION.
+
+The link goes into the root of the tree, named TITLE -- or URL when there is no
+title -- because a bookmark that named itself nothing would be a row of blank
+space.  A link whose address the root already holds replaces that link where it
+stands, so bookmarking a page twice does not make two rows that jump to the same
+place.  The tree's file, when it has one, is written at once; a session whose tree
+is still in memory writes nothing, which is what a test's session does."
   (unless (and (string? url) (> (string-length url) 0))
     (refuse-session 'session-add-bookmark!
                     "a bookmark's URL is a non-empty string, not ~s" url))
   (unless (or (not title) (string? title))
     (refuse-session 'session-add-bookmark!
                     "a bookmark's title is a string or #f, not ~s" title))
-  (%set-session-bookmarks!
-   session
-   (cons (cons url (or title url))
-         (remove (lambda (bookmark) (equal? (car bookmark) url))
-                 (%session-bookmarks session))))
+  (bookmark-tree-add! (session-bookmark-tree session)
+                      '()
+                      (make-bookmark-link url #:name (or title url)))
   session)
 
 (define (session-bookmarks session)
-  "Return SESSION's bookmark records, newest first, as `(url . title)' pairs."
-  (list-copy (%session-bookmarks session)))
+  "Return the bookmark tree @var{session} owns.
 
-(define (bookmark-choice-rows session)
-  (map (lambda (bookmark)
-         (let ((url (car bookmark)))
-           (make-prompt-row
-            #:id (string-append "bookmark-" url)
-            #:title (cdr bookmark)
-            #:detail url
-            #:preview url
-            #:action (lambda (row) (open-url session url)))))
-       (%session-bookmarks session)))
+The tree is the session's own value: `session-bookmarks' is how a mode, a test or
+another command reads it, and the bookmark commands are how it is changed.  It
+replaced the `(url . title)' pairs M2-03 kept here, because M4-05 makes the tree
+the one place bookmarks live (Section 4.5, rules 1 and 3): a list beside a tree
+would be a second source of truth for the same rows."
+  (%session-bookmarks session))
 
 ;; The four M2-03 commands.  Each opens the session's one prompt and each row's
 ;; action is an ordinary command implementation; `session-submit-prompt!' is what
@@ -1026,12 +1203,273 @@ jump is an ordinary navigation and becomes a new child of the current visit."
 (define (bookmark-jump session)
   "Choose a bookmark and open it.
 
-This is the @code{bookmark-jump} command.  Its source is the session's small
-bookmark list; adding bookmarks, folders and the on-disk store are M2-07's and
-M4's, and this command does not invent a second place to keep them."
+This is the @code{bookmark-jump} command.  Its rows are every link in the session's
+bookmark tree, depth first, labelled with the name the link was given and detailed
+with the folder it sits in, so two bookmarks of the same page in two folders are
+two rows a person can tell apart.  Choosing a row runs @code{open-url}, so the jump
+is an ordinary navigation and becomes a new child of the current visit.  A tree
+with no link opens a prompt with nothing in it rather than refusing: M-x reaches
+this command whether or not anything has been bookmarked yet, and an empty list of
+bookmarks is not an error in the command somebody just typed."
   (show-command-prompt!
    session "Bookmark" 'bookmark
    (lambda (query) (bookmark-choice-rows session))))
+
+;; The prompt that lists every folder and link, for the commands that change one.
+;; A tree with nothing in it refuses by name: an empty prompt would be a question
+;; with no answers.
+(define (bookmark-choose-node session title procedure receive)
+  (let ((tree (bookmark-tree-for-writing session)))
+    (unless (pair? (bookmark-tree-nodes tree))
+      (refuse-command procedure "the bookmark tree is empty"))
+    (show-command-prompt! session title 'bookmark
+                          (lambda (query) (bookmark-node-rows tree receive)))))
+
+(define (bookmark-add session)
+  "Add the focused buffer's page to the root of the bookmark tree.
+
+This is the @code{bookmark-add} command.  The page's address is bookmarked under
+the title the engine reported, and the tree's file is written at once, because the
+file is the truth (Section 4.5, rule 3).  A page this browser composes itself --
+@code{anansi:start}, @code{anansi:jobs}, @code{anansi:bookmarks} -- is refused: a
+bookmark is a place to go back to, and a page the browser makes is not one."
+  (bookmark-action
+   (lambda ()
+     (let* ((buffer (session-buffer session))
+            (url (and buffer (buffer-url buffer))))
+       (unless (and (string? url) (not (string-null? url)))
+         (refuse-command 'bookmark-add "there is no page in this window to bookmark"))
+       (when (string-prefix? "anansi:" url)
+         (refuse-command 'bookmark-add
+                         "~a is a page this browser composes, not a page it can bookmark"
+                         url))
+       (session-add-bookmark! session url #:title (buffer-title buffer))
+       (bookmark-say! session (format #f "bookmarked ~a" url))))))
+
+;; The action `bookmark-add-folder' runs on Return: create the folder at the root
+;; and say so.  A blank or duplicate name is a refusal, and `bookmark-in-prompt'
+;; leaves it in the echo area with the text still in the prompt.
+(define (bookmark-create-folder! session text)
+  (let ((name (string-trim-both text)))
+    (when (string-null? name)
+      (refuse-command 'bookmark-add-folder "a new folder needs a name"))
+    (bookmark-tree-add! (bookmark-tree-for-writing session)
+                        '()
+                        (make-bookmark-folder name))
+    (bookmark-say! session (format #f "created the folder /~a" name))))
+
+(define (bookmark-add-folder session)
+  "Add an empty folder to the root of the bookmark tree.
+
+This is the @code{bookmark-add-folder} command: the name is typed into a one-line
+prompt (M3-07), the folder is created at the root and the tree's file is written at
+once.  The folder is a place in the tree, and `bookmark-move' is what puts a
+bookmark or another folder inside it -- which is also how a tree deeper than one
+folder is made."
+  (show-input-prompt! session
+                      "New folder name"
+                      (lambda (session text)
+                        (bookmark-in-prompt
+                         session
+                         (lambda () (bookmark-create-folder! session text))))))
+
+(define (bookmark-delete session)
+  "Delete a bookmark, or a folder and everything it holds.
+
+This is the @code{bookmark-delete} command.  Its rows are every folder and link in
+the tree, with each one's folder path beside it; deleting a folder deletes its whole
+subtree, which is what the file's own nesting means.  The tree's file is written at
+once."
+  (bookmark-choose-node
+   session
+   "Delete bookmark"
+   'bookmark-delete
+   (lambda (path node)
+     (bookmark-tree-delete! (bookmark-tree-for-writing session) path)
+     (bookmark-say! session (format #f "deleted ~a" (bookmark-path-label path))))))
+
+(define (bookmark-rename session)
+  "Rename a folder or a link, choosing it in a prompt and typing the new name.
+
+This is the @code{bookmark-rename} command.  Renaming a folder renames the path of
+everything it holds, because a path is the names that lead to it; renaming a link
+changes what its rows say and leaves its address, date and tags alone.  The new
+name is typed into a one-line prompt, and a refusal leaves it there to be
+corrected."
+  (bookmark-choose-node
+   session
+   "Rename bookmark"
+   'bookmark-rename
+   (lambda (path node)
+     (let ((tree (bookmark-tree-for-writing session)))
+       (show-input-prompt!
+        session
+        (format #f "New name for ~a" (bookmark-path-label path))
+        (lambda (session text)
+          (bookmark-in-prompt
+           session
+           (lambda ()
+             (let ((name (string-trim-both text)))
+               (bookmark-tree-rename! tree path name)
+               (bookmark-say!
+                session
+                (format #f "renamed ~a to ~a"
+                        (bookmark-path-label path)
+                        (bookmark-path-label
+                         (append (bookmark-path-parent path) (list name))))))))))))))
+
+(define (bookmark-move session)
+  "Move a bookmark into another folder of the tree, typing the destination.
+
+This is the @code{bookmark-move} command.  The node is chosen from a prompt and
+the destination is typed into a one-line prompt: @code{\"\"} or @code{\"/\"} is the
+root, and @code{\"Work/lisp\"} is the folder @code{lisp} inside @code{Work}.  A
+folder the tree does not hold is refused by name with the text still there, a
+folder moves with everything it holds, and moving a folder into itself is refused
+because the tree would stop being a tree.  The tree's file is written at once."
+  (bookmark-choose-node
+   session
+   "Move bookmark"
+   'bookmark-move
+   (lambda (path node)
+     (let ((tree (bookmark-tree-for-writing session)))
+       (show-input-prompt!
+        session
+        (format #f "Move ~a to: a folder path, or empty for the root"
+                (bookmark-path-label path))
+        (lambda (session text)
+          (bookmark-in-prompt
+           session
+           (lambda ()
+             (bookmark-tree-move! tree path (string-trim-both text))
+             (bookmark-say! session
+                            (format #f "moved ~a to ~a"
+                                    (bookmark-path-label path)
+                                    (bookmark-path-label
+                                     (string-trim-both text))))))))))))
+
+;; The lines the *Bookmarks* page holds, one per folder and link, indented by the
+;; folder depth.  A link's line is its address and then its name, with its tags
+;; after them, and a link whose name is its address says it once.
+(define (bookmark-list-rows tree)
+  (map (lambda (entry)
+         (let* ((path (car entry))
+                (node (cdr entry))
+                (indent (make-string (* 2 (length (bookmark-path-parent path)))
+                                     #\space)))
+           (if (bookmark-folder? node)
+             (string-append indent (bookmark-folder-name node) "/")
+             (let ((url (bookmark-link-url node))
+                   (name (bookmark-link-name node))
+                   (tags (bookmark-link-tags node)))
+               (string-append indent
+                              url
+                              (if (equal? name url) "" (string-append " -- " name))
+                              (if (pair? tags)
+                                (string-append "  ["
+                                               (string-join (map symbol->string tags)
+                                                            " ")
+                                               "]")
+                                ""))))))
+       (bookmark-tree-nodes tree)))
+
+(define (bookmark-list session)
+  "Show the *Bookmarks* buffer: the whole tree, a line per folder and link.
+
+This is the @code{bookmark-list} command.  The page is built from the tree the way
+the *Jobs* buffer is built from its registry, and it is a buffer of its own, so the
+page a person is reading stays a tab switch away instead of being replaced."
+  (let* ((rows (bookmark-list-rows (session-bookmark-tree session)))
+         (url (rows-page-url %bookmarks-buffer-name rows)))
+    (show-internal-page session %bookmarks-address %bookmarks-buffer-name url)))
+
+(define (bookmark-save session)
+  "Write the bookmark tree to its file.
+
+This is the @code{bookmark-save} command.  Every change writes the file already
+(Section 4.5, rule 3: the file is the truth), so this command is for a person who
+wants to know where it is and that it happened: it writes the file, answers its
+path and reports how many links are in it."
+  (bookmark-action
+   (lambda ()
+     (let* ((tree (bookmark-tree-for-writing session))
+            (file (save-bookmarks tree))
+            (links (length (bookmark-tree-links tree))))
+       (bookmark-say! session
+                      (format #f "saved ~a bookmark~a to ~a"
+                              links
+                              (if (= links 1) "" "s")
+                              file))))))
+
+(define (bookmark-import session)
+  "Import another browser's bookmarks file into the tree, typing its path in a prompt.
+
+This is the @code{bookmark-import} command.  The file is read by lenkesamler's own
+importer (M4-06), which chooses its reader by the file's content, so a Firefox HTML
+export and this project's JSON both arrive with their folders, dates and tags; the
+result is merged into the tree -- a folder of a name the tree already holds is
+filled, a link it already holds is replaced -- and written to the file at once.  A
+path that names no file is refused by name and the prompt keeps what was typed."
+  (show-input-prompt!
+   session
+   "Import bookmarks from: a file path"
+   (lambda (session text)
+     (bookmark-in-prompt
+      session
+      (lambda ()
+        (let ((path (string-trim-both text)))
+          (when (string-null? path)
+            (refuse-command 'bookmark-import "an import needs a file name"))
+          (let ((links (bookmark-import-file! (bookmark-tree-for-writing session)
+                                              path)))
+            (bookmark-say! session
+                           (format #f "imported ~a bookmark~a from ~a"
+                                   links
+                                   (if (= links 1) "" "s")
+                                   path)))))))))
+
+(define (bookmark-export session)
+  "Write the bookmark tree to a file in one of the export modes.
+
+This is the @code{bookmark-export} command.  It asks for the mode first -- scheme,
+html, xbel, org, markdown, csv or json -- and then for the destination path, so a
+mode the exporter does not have is refused before a path is typed.  The document is
+lenkesamler's renderer (M4-06), written atomically, and the path is reported."
+  (show-input-prompt!
+   session
+   (format #f "Export as one of: ~a"
+           (string-join (map symbol->string (bookmark-export-modes)) ", "))
+   (lambda (session text)
+     (bookmark-in-prompt
+      session
+      (lambda ()
+        (let ((name (string-downcase (string-trim-both text))))
+          (unless (bookmark-export-mode? (string->symbol name))
+            (refuse-command 'bookmark-export
+                            "~a is not an export mode; the modes are ~a"
+                            text
+                            (string-join (map symbol->string
+                                              (bookmark-export-modes))
+                                         ", ")))
+          (let ((mode (string->symbol name)))
+            (show-input-prompt!
+             session
+             (format #f "Write the ~a export to: a file path" mode)
+             (lambda (session text)
+               (bookmark-in-prompt
+                session
+                (lambda ()
+                  (let ((path (string-trim-both text)))
+                    (when (string-null? path)
+                      (refuse-command 'bookmark-export
+                                      "an export needs a file name"))
+                    (bookmark-export-file (session-bookmark-tree session)
+                                          path
+                                          mode)
+                    (bookmark-say! session
+                                   (format #f "exported the bookmarks as ~a to ~a"
+                                           mode
+                                           path))))))))))))))
 
 ;; Every command M-x can reach, as prompt rows.  A command whose interactive spec
 ;; asks for arguments is listed too, because hiding it would make M-x disagree
@@ -1251,6 +1689,46 @@ instead of asking for input the native core cannot collect yet."
                     "Recreate the focused buffer's views on another rendering engine."
                     switch-engine
                     #:interactive '(engine))
+    ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it
+    ;; needs in a prompt instead: a command with an argument is listed by `M-x' and
+    ;; cannot be run there, because this core has no argument prompt, and a
+    ;; bookmark command nobody can reach is a bookmark nobody can edit.
+    (define-command registry 'bookmark-add '()
+                    "Add the focused buffer's page to the bookmark tree."
+                    bookmark-add
+                    #:interactive '())
+    (define-command registry 'bookmark-add-folder '()
+                    "Add an empty folder to the root of the bookmark tree."
+                    bookmark-add-folder
+                    #:interactive '())
+    (define-command registry 'bookmark-delete '()
+                    "Delete a bookmark, or a folder and everything it holds."
+                    bookmark-delete
+                    #:interactive '())
+    (define-command registry 'bookmark-rename '()
+                    "Rename a folder or a link in the bookmark tree."
+                    bookmark-rename
+                    #:interactive '())
+    (define-command registry 'bookmark-move '()
+                    "Move a bookmark into another folder of the tree."
+                    bookmark-move
+                    #:interactive '())
+    (define-command registry 'bookmark-list '()
+                    "Show the *Bookmarks* buffer: the whole tree on one page."
+                    bookmark-list
+                    #:interactive '())
+    (define-command registry 'bookmark-save '()
+                    "Write the bookmark tree to its file."
+                    bookmark-save
+                    #:interactive '())
+    (define-command registry 'bookmark-import '()
+                    "Import another browser's bookmarks file into the tree."
+                    bookmark-import
+                    #:interactive '())
+    (define-command registry 'bookmark-export '()
+                    "Export the bookmark tree to a file in one of seven modes."
+                    bookmark-export
+                    #:interactive '())
     (define-command registry 'quit '()
                     "Ask the host to shut down and close the connection."
                     quit-session
@@ -2979,6 +3457,31 @@ buffer has a new row, so the strip's revision moves (M1-09)."
   (touch-buffer-tab! session buffer)
   buffer)
 
+;; The visit as the index's own tuple: Section 4.5's column order, with a title
+;; that has not arrived written as the empty string (the schema's visitNode says a
+;; title is a string) and a canonical URL the merge computed.
+(define (visit-message node)
+  (vector (history-node-id node)
+          (tree-node-parent node)
+          (history-node-url node)
+          (history-node-canonical node)
+          (or (history-node-title node) "")
+          (history-node-at node)
+          (symbol->string (history-node-engine node))
+          (history-node-visits node)))
+
+;; M4-03: tell the host's derived index what the visit tree gained.  The core owns
+;; the tree and the host owns the index (Section 4.5, rule 3), so a navigation is a
+;; delta and not a request: the host upserts the row by its id and answers nothing.
+;; A session with no `#:send` -- a test's -- keeps the tree and sends nothing.
+(define (publish-visit! session node)
+  (when (%session-send session)
+    (send-event! session 'command-error 'publish-visit "tree.append"
+                 (list (cons "event" "tree.append")
+                       (cons "tree" "visit")
+                       (cons "nodes" (vector (visit-message node))))))
+  node)
+
 (define (note-visit! session buffer url)
   (let* ((parent (buffer-visit-cursor buffer))
          (node (history-visit! (session-history session)
@@ -2987,6 +3490,7 @@ buffer has a new row, so the strip's revision moves (M1-09)."
                                #:title (buffer-title buffer)
                                #:engine (buffer-engine buffer))))
     (set-buffer-visit-cursor! buffer (history-node-id node))
+    (publish-visit! session node)
     node))
 
 (define (reload-buffer! session buffer)

@@ -394,7 +394,12 @@
              (let drain ()
                (let ((next (read-message port)))
                  (when next
-                   (answer next '())
+                   ;; A request has an id; an event does not, and answering an
+                   ;; event would be a response to nothing -- which is exactly the
+                   ;; protocol error the core reports.  The visit delta the core
+                   ;; sends now is one such event.
+                   (when (assoc-ref next "id")
+                     (answer next '()))
                    (drain))))
              (close-port port)]
             [else (loop)])))))
@@ -453,7 +458,8 @@
                      (let drain ()
                        (let ((next (read-message port)))
                          (when next
-                           (answer next '())
+                           (when (assoc-ref next "id")
+                             (answer next '()))
                            (drain))))
                      (close-port port))
                    (loop #t)))

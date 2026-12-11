@@ -66,6 +66,8 @@ pub enum Action {
     ExportHistory(Option<PathBuf>),
     /// Read a history file and write it to the session's own history (M4-02).
     ImportHistory(PathBuf),
+    /// Print the browser's version and the sibling pins it expects (M4-01).
+    Version,
     /// Print the usage and exit successfully.
     Help,
 }
@@ -79,6 +81,7 @@ usage: anansi [--config FILE]
        anansi --dump-policy [FILE]
        anansi --export-history [FILE]
        anansi --import-history FILE
+       anansi --version
        anansi repl
        anansi --help
 
@@ -89,6 +92,7 @@ usage: anansi [--config FILE]
   --dump-policy [FILE]   print the policy bundle the host executes
   --export-history [FILE]  print the visit tree in FILE (or the session's file)
   --import-history FILE    read FILE and write it as the session's history
+  --version                print the core's version and the pinned siblings
   repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
 ";
@@ -103,6 +107,7 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
     match arguments {
         [] => Ok(Action::Run(None)),
         [flag] if flag == "--help" => Ok(Action::Help),
+        [flag] if flag == "--version" => Ok(Action::Version),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
         [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
         [flag] if flag == "repl" => Ok(Action::Repl),

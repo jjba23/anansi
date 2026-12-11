@@ -881,7 +881,10 @@
 ;; ====== The suite ======
 
 (define session-suite
+  ;; Sequential: these tests start real processes, bind sockets and share the
+  ;; process environment, so a fiber's interleaving is not a test's business.
   (suite "a Scheme command opens a URL and quits, and the host sees exactly that"
+    #:concurrent? #f
     (test "open-url then quit is view.create, view.command/navigate, quit"
       (let* ((run (open-and-quit-run))
              (requests (assoc-ref run "requests")))
@@ -912,9 +915,10 @@
     (test "open-url tells the host where the view sits, and that it has focus"
       (let* ((run (open-and-quit-run))
              (events (assoc-ref run "events")))
-        (assert-length #:expect 3
+        (assert-length #:expect 4
           #:got events
-          #:name "one navigation sends a view.show, a view.focus and the changed strip")
+          #:name (string-append "one navigation sends a view.show, a view.focus, "
+                                "the visit delta and the changed strip"))
         (assert-equal #:expect "view.show"
           #:got (assoc-ref (car events) "event")
           #:name "the message is the event the core sends, not a request")
@@ -930,12 +934,18 @@
         (assert-equal #:expect #t
           #:got (assoc-ref (cadr events) "focused")
           #:name "the first view is the focused one, because its window is")
-        (assert-equal #:expect "tab.strip"
+        (assert-equal #:expect "tree.append"
           #:got (assoc-ref (caddr events) "event")
-          #:name "the URL change moved the one row, so the strip follows")
-        (assert-equal #:expect "https://example.org/"
-          #:got (assoc-ref (vector-ref (assoc-ref (caddr events) "tabs") 0) "title")
-          #:name "the row names the address before a title arrives")))
+          #:name "and the visit the index is built from")
+        (let ((strip (car (filter (lambda (message)
+                                    (equal? "tab.strip"
+                                            (assoc-ref message "event")))
+                                  events))))
+          (assert-true (and strip #t)
+            #:name "the URL change moved the one row, so the strip follows")
+          (assert-equal #:expect "https://example.org/"
+            #:got (assoc-ref (vector-ref (assoc-ref strip "tabs") 0) "title")
+            #:name "the row names the address before a title arrives"))))
     (test "the handle the host answered with is the window's, and the buffer is current"
       (let ((run (open-and-quit-run)))
         (assert-equal #:expect %view
@@ -1187,7 +1197,11 @@
                               tab-unload zoom
                               find-in-page find-next find-previous
                               find-toggle-case find-toggle-regex
-                              switch-engine quit
+                              switch-engine
+                              bookmark-add bookmark-add-folder bookmark-delete
+                              bookmark-rename bookmark-move bookmark-list
+                              bookmark-save bookmark-import bookmark-export
+                              quit
                               split-window-below split-window-right other-window
                               insert-mode normal-mode passthrough-mode escape)
           #:got (map command-name commands)
@@ -3874,8 +3888,7 @@
     (test "M-3 M-x lists every reachable command and runs a chosen one"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
-             (prompt (call-interactively session 'execute-extended-command))
-             (rows (prompt-rows prompt)))
+             (prompt (call-interactively session 'execute-extended-command)))
         (assert-equal #:expect "Execute command"
           #:got (prompt-title prompt)
           #:name "M-x opens the command palette")
@@ -3907,10 +3920,11 @@
                                           "argument prompt not available yet")
                          #t)
             #:name "an argument command is listed and marked, not hidden"))
+        (prompt-set-input! prompt "find-in-page")
         (assert-true (and (memq 'find-in-page
                                 (map (lambda (row)
                                        (string->symbol (prompt-row-title row)))
-                                     rows))
+                                     (prompt-rows prompt)))
                        #t)
           #:name "and the page search the core just gained is offered too")
         (prompt-set-input! prompt "open")

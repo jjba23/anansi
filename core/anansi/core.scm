@@ -62,6 +62,7 @@
 (define-module (anansi core)
   #:declarative? #t
   #:use-module (anansi ipc)
+  #:use-module ((anansi api) #:select (anansi-version))
   #:use-module (ice-9 format)
   ;; The REPL's socket I/O runs in a thread of its own (M3-07).
   #:use-module (ice-9 threads)
@@ -79,6 +80,8 @@
   ;; M4-02: the visit tree as a file.  `main' loads it before it connects and
   ;; writes it back when the run ends, and the two flags `--export-history' and
   ;; `--import-history' are the same reader and writer without a socket.
+  #:use-module ((anansi bookmark)
+                #:select (load-bookmarks make-bookmark-tree))
   #:use-module ((anansi history) #:select (make-history))
   #:use-module ((anansi history-file)
                 #:select (load-history-file read-history-file
@@ -462,6 +465,7 @@
 (define* (connection-session connection window?
                              #:key (config #f) (config-file #f)
                              (history (make-history))
+                             (bookmarks (make-bookmark-tree))
                              (theme (key-spec-default (key-spec-ref 'theme)))
                              (idle-seconds %default-idle-seconds)
                              (key-scheme
@@ -493,6 +497,10 @@
           ;; session navigates the tree the person already had rather than a new
           ;; one; `main' writes the same tree back when the run ends.
           #:history history
+          ;; M4-05: the bookmark tree this run loaded from its file.  The tree is
+          ;; the truth and its file is the tree's own serialisation; a mutation
+          ;; saves it, so a run that only reads never rewrites the file.
+          #:bookmarks bookmarks
           ;; M3-08: the modes the program ships are defined before the session is used,
           ;; so the configuration's `modes' row can enable one by name and the first
           ;; keymap the host is sent already carries the mode's keys.
@@ -1148,6 +1156,10 @@ what @code{ANANSI_HISTORY_FILE=/tmp/history.scm anansi ...} means.
   "Report MESSAGE, the sentence for a history file that was ignored."
   (format (current-error-port) "anansi: history: ~a~%" message))
 
+(define (report-torn-bookmarks message)
+  "Report MESSAGE, the sentence for a bookmarks file that was ignored."
+  (format (current-error-port) "anansi: bookmarks: ~a~%" message))
+
 (define (save-history! path history)
   "Write HISTORY to PATH, reporting a failure without ending the run.
 
@@ -1168,7 +1180,7 @@ for a browser that closed normally.
   (let ((action (getenv %config-action-variable)))
     (cond
       [(not action) #f]
-      [(member action '("check" "print" "dump" "policy"
+      [(member action '("check" "print" "dump" "policy" "version"
                         "export-history" "import-history"))
        action]
       [else 'invalid])))
@@ -1251,6 +1263,7 @@ it returned; the launcher is what turns the number into a process status."
          (config (load-config-file config-file))
          (history-path (run-history-file))
          (history (load-history-file history-path #:on-torn report-torn-history))
+         (bookmarks (load-bookmarks #:on-torn report-torn-bookmarks))
          (socket-path (getenv %socket-variable))
          (token (getenv %token-variable))
          (open-url (let ((given (getenv %open-url-variable)))
@@ -1263,8 +1276,29 @@ it returned; the launcher is what turns the number into a process status."
     (cond
       [(eq? action 'invalid)
        (stop-with
-        (format #f "~a is ~s, and the actions are check, print or dump"
+        (format #f
+                (string-append
+                 "~a is ~s, and the actions are check, print, dump, policy, "
+                 "version, export-history or import-history")
                 %config-action-variable (getenv %config-action-variable)))]
+      [(equal? action "version")
+       ;; The core's own name and the pins it was built against.  The siblings are
+       ;; Scheme, so the core is the half that can say which tags it expects; the
+       ;; launcher prints this, and a checkout with no pin file (a packaged run)
+       ;; says only what it is.
+       (display (string-append "anansi-core " (anansi-version)))
+       (newline)
+       (let ((pins (false-if-exception (resolve-module '(siblings pins) #t #f))))
+         (when pins
+           (for-each
+            (lambda (pin)
+              (display (string-append "  sibling "
+                                      ((module-ref pins 'pin-name) pin)
+                                      " "
+                                      ((module-ref pins 'pin-tag) pin)))
+              (newline))
+            ((module-ref pins 'sibling-pins)))))
+       0]
       [(equal? action "dump")
        (display (config-default-text))
        0]
@@ -1407,6 +1441,13 @@ it returned; the launcher is what turns the number into a process status."
                                                #:config config
                                                #:config-file config-file
                                                #:history history
+                                               ;; M4-05: the bookmark tree this run
+                                               ;; loaded from its file.  The tree is
+                                               ;; the truth and its file is the
+                                               ;; tree's own serialisation; a
+                                               ;; mutation saves it, so a run that
+                                               ;; only reads never rewrites the file.
+                                               #:bookmarks bookmarks
                                                #:theme (config-value config 'theme)
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys

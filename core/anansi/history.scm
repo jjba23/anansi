@@ -225,8 +225,13 @@ that wants every navigation as its own node passes @code{#:merge? #f}.
     ;; two one node.
     (let ((existing
            (and merge?
-             (find (lambda (node) (same-visit? node key))
-                   (visit-siblings history parent)))))
+             (or ;; The page already being looked at: navigating to the same page
+               ;; again (a reload, a re-typed address, a redirect back) is not a
+               ;; child of itself, so it counts as a visit of that node.
+               (let ((node (and parent (history-node history parent))))
+                 (and node (same-visit? node key) node))
+               (find (lambda (node) (same-visit? node key))
+                     (visit-siblings history parent))))))
       (if existing
         (begin
           (tree-set-field! existing 'visits

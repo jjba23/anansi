@@ -39,6 +39,14 @@ documentation map in the README says which file holds which section.
 | policy bundle diff | p95 <= 10 ms | core/host benchmark |
 | REPL round-trip | p95 <= 5 ms | core benchmark |
 
+Measured in =v0.7.0= (one machine, debug-build numbers in the crate's test
+output): a 10,000-node history rebuilds into the derived index in 200-234 ms,
+and a search answering 100 rows takes about 1 ms; 10,001 appends to the core's
+visit tree run inside the 5 s budget the suite asserts.  The 1M-node search row
+above is still a target, not a measurement: the largest fixture the store suite
+builds is 10,000 nodes.  The numbers live in the tests that produce them, so a
+change that loses them is a red build rather than a paragraph nobody rereads.
+
 Budgets are per tier and per view backend; =native= and =texture= are never
 compared with each other.
 

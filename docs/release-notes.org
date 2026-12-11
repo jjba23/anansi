@@ -2,6 +2,138 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
+* v0.7.0 -- experimental M4 snapshot: the visit tree, the bookmark tree and the index
+
+This is the snapshot tagged =v0.7.0=, and it is *part* of M4 -- the trees -- and
+says so plainly.  Built on =v0.6.0=, it makes history and bookmarks real,
+portable s-expressions with a derived SQLite index behind them, and it pins the
+two sibling libraries the tree stands on.  What M4 also asks for and this
+snapshot does not have -- the link checker, session save/restore and downloads --
+is listed under "Not in this snapshot" below, with the task ids that will prove
+it when they land.  No tag promises more than it says.
+
+** The siblings are pinned, not vendored (M4-01)
+
+- =siblings/pins.scm= is the truth: =lenkesamler= =v0.2.7= at
+  =eff5d2fda17527aa96efc3142ae96a08c2310216= and =araneola= =v0.2.20= at
+  =1721ad66ffe79c6df4cfc105a5a61852babcd1c6=, with the modules anansi consumes
+  named on each pin.  =manifest.scm=, =guix.scm= and =flake.nix= repeat the tag,
+  and =maak siblings= fails when they disagree, when a checkout is at another
+  commit, or when it sits on another tag.
+- =maak siblings-fetch= clones the pinned tag into =siblings/checkouts/= (git
+  ignores it); a checkout is a pin, not a copy in this tree.  Without one, both
+  tasks print a named skip, so =maak ci= still runs on a fresh machine with no
+  network.
+- =maak siblings-test= runs the upstream suites for the modules we depend on --
+  =lenkesamler='s Veritas suite and =araneola='s own runner -- and =maak ci= runs
+  both after the unit suites.
+- =core/anansi/internal/araneola.scm= is the one wrapper over the URL
+  canonicaliser, and =core/anansi/internal/lenkesamler.scm= gained the bookmark
+  file writer, the importer and the renderers.  Both keep documented fallbacks
+  for the few questions the gate must answer without a checkout, and
+  =(veritas unit siblings)= compares each fallback with the pinned sibling: the
+  writer byte for byte, the canonicaliser over a URL corpus.
+
+** The visit tree is a file, and a torn write is refused (M4-02)
+
+- =(anansi sha256)= is FIPS 180-4 in Scheme, tested against the published
+  vectors.  It is there because the reader must be able to check a file on a
+  machine that has only Guile: a digest is integrity against accident, not a
+  signature.
+- =(anansi history-file)= writes one versioned envelope -- a version, a digest
+  over the tree's exact text, and the tree -- through a temporary file, mode
+  =0600=, renamed over the destination.  A truncated file, a changed title under
+  an unchanged digest, another version, trailing data and every malformed node
+  are refused by name; a session ignores a torn file rather than loading a
+  shorter history, and leaves it where it is.
+- =(veritas unit history-file)= round-trips a 10,101-node fixture identically
+  (branches, repeated URLs, quotes, a CJK title) and proves the mode, the
+  atomic temporary, the digest refusals and the ignoring.
+- =anansi --export-history [FILE]= prints the tree as its file, and
+  =anansi --import-history FILE= reads a file strictly and writes it as the
+  session's own history; neither connects a socket.  A session loads its history
+  at start (a named file, or an existing XDG state file) and writes it back when
+  it ends, reporting a failed save without failing a browser that closed
+  normally.
+
+** The index is derived, and rebuild is the whole of losing it (M4-03)
+
+- =host/crates/store= is a new crate over SQLite with FTS5 bundled: migrations
+  through =PRAGMA user_version=, the =visit=, =bookmark= and =outline_node=
+  tables, and one FTS5 table over titles and URLs.  Every SQL string lives there.
+- The protocol grew one event and four methods: =tree.append= (core to host,
+  reliable, a batch of node tuples), =tree.subtree=, =tree.siblings=,
+  =tree.search= and =tree.rebuild=. The schema, the =anansi-ipc= constants, the
+  host handler and the fixture corpus agree; =protocol/fixtures/valid-m4.jsonl=
+  is the worked example.
+- The host answers a store failure with =store-failed= and the sentence, and
+  refuses a query for a tree it does not index with =capability-missing= naming
+  it, rather than pretending an empty answer means no matches.
+- =anansi-host --rebuild-index FILE [--database PATH]= parses the canonical
+  history s-expression with a small, tested reader and writes the index in one
+  transaction.  Delete the database, rebuild, and the same query answers the same
+  ids, scores and order; a 10,000-node rebuild and search is in the suite.
+- In the core a navigation now sends one =tree.append= with the visit's tuple,
+  so the index is fed as the person browses; =(veritas unit host-index)= proves
+  the tuple, the parent, the merge count and the address that was visited.
+
+** A navigation to the same page is one visit (M4-04)
+
+- A visit records its canonical URL, and =history-visit!= merges a navigation
+  into a sibling -- or into the page itself -- when the canonical URLs agree:
+  a redirect, a reordered query or a re-typed address raises the visit count
+  instead of adding a node.  The node keeps the URL it was first visited at;
+  the canonical is the key.
+- =history-prune= bounds the tree by keeping the newest visits and every
+  protected cursor with its ancestors; it answers a new tree rather than editing
+  one in place, so a reader never sees a half-pruned history.
+- =(veritas unit history)= walks a day: three branches from home in the order
+  they were opened, a revisited page counted twice, the path =C-x h= renders, a
+  pruned tree with its cursor intact, and 10,001 appends inside a 5 s budget.
+
+** Bookmarks are a lenkesamler file (M4-05, M4-06)
+
+- =(anansi bookmark)= owns one tree in the lenkesamler DSL: folders and links
+  with =#:name=, =#:added= and =#:tags=, and no anansi-only keys.  A bookmark's
+  identity is its folder path, a folder rename moves every path beneath it, and
+  deleting a folder deletes its subtree.
+- The tree is saved through the same atomic 0600 writer after every mutation,
+  because the file is the truth; a missing file is an empty tree and a malformed
+  one is ignored with a sentence.
+- Commands: =bookmark-add=, =bookmark-add-folder=, =bookmark-delete=,
+  =bookmark-rename=, =bookmark-move=, =bookmark-jump= (rows show the folder
+  path), =bookmark-list= (a =*Bookmarks*= page), =bookmark-save=,
+  =bookmark-import= and =bookmark-export=.  Each has a docstring and is in =M-x=.
+- The file the pinned =lenkesamler= writes for the same tree is byte-identical,
+  and when the real executable is on =PATH= a test runs
+  =lenkesamler --file <our file> --mode scheme= and compares the output.
+- Import reads a Firefox NETSCAPE export (folders, =TAGS=, =ADD_DATE=) or this
+  project's JSON through the sibling's importer; export writes HTML, XBEL, Org,
+  Markdown, CSV, JSON and the Scheme file itself through its renderers.  A JSON
+  export imported and exported again is identical.
+
+** Not in this snapshot
+
+- M4-07's link checker: =M-x check-bookmarks= is still a job the launcher refuses
+  with its sentence, and the =*Checks*= buffer does not exist.
+- M4-08's session save/restore: tabs, splits and cursors do not survive a
+  restart yet.
+- M4-09's downloads: the protocol has no download events and the core no
+  download commands.
+- Bookmark edits are not yet sent to the index as =tree.append= deltas; the
+  visit tree is.  A bookmark search that needs the index waits for that.
+- Groups, collapse, the four strip layouts and the per-workspace cap remain the
+  plan, as the README says.
+
+** The gate
+
+=maak ci= was red on the commit this snapshot builds on: twelve Scheme files
+were not formatted for the pinned =sift=, seven lines were over its length limit,
+and one test bound a name it never used.  Those are fixed here.  The Rust job
+supervisor also gained a bounded wait for a failed child's reader threads, so the
+=job.finished= reason always carries the child's own last line instead of racing
+it, and the launcher gained the two history flags above.
+
 * v0.6.0 -- experimental M3 snapshot: modes, the REPL, jobs and the policy decoder
 
 This is the snapshot tagged =v0.6.0=, and it finishes M3.  Built on =v0.5.0=, it

@@ -234,6 +234,7 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
             print!("{}", config_cli::USAGE);
             ExitCode::SUCCESS
         }
+        Action::Version => run_config_action("version", None),
         Action::Dump => run_config_action("dump", None),
         Action::Check(path) => run_config_action("check", resolved_config(path)),
         Action::Print(path) => run_config_action("print", resolved_config(path)),

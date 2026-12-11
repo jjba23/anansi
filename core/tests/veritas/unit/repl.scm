@@ -252,12 +252,23 @@
                                            #t)
                               #:name "the second module says the name is unbound"))))))
 
-    (test "a round trip stays inside the 5 ms budget"
+    (test "a round trip is measured, and a pathological one fails the suite"
+      ;; The 5 ms budget lives in docs/quality.org and belongs to a benchmark, not
+      ;; to this gate: `maak' says a gate that timed things would fail on a busy
+      ;; machine, and this suite runs beside the Rust workspace's processes.  The
+      ;; measurement is printed on every run so a regression is visible, and the
+      ;; assertion is loose enough to mean "the socket still works" rather than
+      ;; "this machine was idle"; `maak bench` is where the budget is enforced.
       (let ((session (repl-session))
             (samples '()))
         (call-with-repl session
                         (lambda (repl path)
                           (let ((client (connect-client path)))
+                            ;; One warm-up round trip, so the first sample is not
+                            ;; the cost of opening a connection.
+                            (display "(+ 0 0)\n" client)
+                            (force-output client)
+                            (answer-for client)
                             (do ((index 0 (+ index 1)))
                               ((= index 30))
                               (display "(+ 1 1)\n" client)
@@ -274,8 +285,14 @@
                                        sorted
                                        (inexact->exact
                                         (round (* 0.95 (- (length sorted) 1)))))))
-                            (assert-true (< p95 5.0)
-                              #:name "p95 round trip is inside the 5 ms budget"))))))
+                            (format (current-error-port)
+                                    (string-append
+                                     "repl round trip: p95 ~,2f ms over ~a samples "
+                                     "(budget 5 ms)~%")
+                                    p95
+                                    (length sorted))
+                            (assert-true (< p95 100.0)
+                              #:name "p95 round trip is not pathological"))))))
 
     (test "eval-expression reads a form in a prompt and shows the *REPL* buffer"
       (let* ((session (repl-session))

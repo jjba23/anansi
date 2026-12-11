@@ -938,6 +938,57 @@ section it does not know, so a newer core still loads.  =protocol/fixtures/polic
 is the same bytes for the default session, compared by the core's suite and decoded
 by the host's, which is what keeps the two halves of the gate reading one file.
 
+** Trees: history and bookmarks
+
+Two of the browser's trees are files, and each file is the truth.  The visit
+tree is one versioned s-expression written atomically with mode =0600= and a
+SHA-256 digest over its text; a file whose digest does not match is refused by
+name, and a session that finds one at start ignores it rather than loading a
+shorter history.  A run reads =$XDG_STATE_HOME/anansi/history.scm= (or
+=$HOME/.local/state/anansi/history.scm=) when it exists, or the file
+=ANANSI_HISTORY_FILE= names, and writes it back when the session ends.
+
+#+begin_src shell
+anansi --export-history                    # the session's history, as its file
+anansi --export-history /tmp/day.scm       # a named file
+anansi --import-history /tmp/day.scm       # read it strictly, write the session's
+#+end_src
+
+Neither connects a socket.  An import is strict: a torn file, another version or
+a malformed node is one sentence and a non-zero status, not an empty history.
+
+The host keeps a derived SQLite index of the visit tree (SQLite's FTS5 over
+titles and URLs) and is fed one =tree.append= delta per navigation.  Losing the
+index loses nothing: rebuild it from the file.
+
+#+begin_src shell
+anansi-host --rebuild-index ~/.local/state/anansi/history.scm
+#+end_src
+
+The bookmarks are the =lenkesamler= shape -- folders, links, tags and dates --
+in =$XDG_DATA_HOME/anansi/bookmarks.scm= (or
+=$HOME/.local/share/anansi/bookmarks.scm=, or the file =ANANSI_BOOKMARKS_FILE=
+names).  The real =lenkesamler= reads it; a test runs it and compares the output
+byte for byte.  The commands:
+
+| Command | What it does |
+|---------+--------------|
+| =bookmark-add= | bookmark the focused buffer's page |
+| =bookmark-add-folder= | add a folder, prompting for its name |
+| =bookmark-delete= | delete a link or a folder and its subtree, by prompt |
+| =bookmark-rename= | rename a link or a folder, by prompt |
+| =bookmark-move= | move a link or folder into another folder (empty for the root) |
+| =bookmark-jump= | choose a bookmark and open it; the rows show the folder path |
+| =bookmark-list= | open the =*Bookmarks*= page |
+| =bookmark-save= | write the file now |
+| =bookmark-import= | read a Firefox HTML or JSON export through the sibling importer |
+| =bookmark-export= | write HTML, XBEL, Org, Markdown, CSV, JSON or the Scheme file |
+
+Every mutation saves the file, because the file is the truth; a malformed file is
+ignored with a sentence and is not overwritten until the next save.  Bookmarks
+the import does not name are kept, and a link already present under the same
+folder is merged rather than duplicated.
+
 ** The REPL
 
 The core can listen for Scheme on its own socket, off by default:

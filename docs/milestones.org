@@ -672,6 +672,12 @@ budget; reload keeps the session inside 100 ms.
 Goal: the visit tree and the bookmark tree are real, portable s-expressions
 with a SQLite index behind them; the two sibling libraries are wired in.
 
+*Status (v0.7.0):* M4-01 to M4-06 are built and their "done when" criteria are
+tested.  M4-07 (link checking), M4-08 (sessions) and M4-09 (downloads) are not,
+and this milestone is not finished; the release notes say what the snapshot has
+and has not.  Bookmark edits do not yet feed the index as =tree.append= deltas,
+which is part of M4-03's delta path and is named there.
+
 1. *M4-01 Pinned siblings.*  =siblings/=, =manifest.scm=, =guix.scm=, the
    flake and =maak siblings=; =anansi/internal/lenkesamler.scm= and
    =araneola.scm= wrappers with a smoke test per consumed module.  Done when
@@ -997,6 +1003,7 @@ Exit criteria:
 | =0.4.0= | snapshot: M3 configuration, reload, faces and the policy bundle | no |
 | =0.5.0= | snapshot: M3-06's echo in the window, =maak cef-fetch=, GTK in the environment | no |
 | =0.6.0= | snapshot: M3 finished -- the bundle's decoder and =--dump-policy=, five modes, the REPL, jobs | no |
+| =0.7.0= | snapshot: half of M4 -- pinned siblings, the history file and its index, the bookmark tree, import and export | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |

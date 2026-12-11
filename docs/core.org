@@ -165,10 +165,12 @@ is an index of it.
   path in the tree; =C-x h= renders the subtree, and the prompt offers
   "subtree", "siblings", "path to root" and "visited from here".  M1-08 built
   the in-memory tree with the v0 fields =(url title at engine visits)= -- the
-  engine as a symbol, visits 1 until M4-04's merge -- the cursor on the buffer,
-  =back=/=forward= walking it, and =C-x h= composing the path and branch rows;
-  =canonical=, the prompt sources (M2-07), the file (M4-02) and the index
-  (M4-03) are the later tasks' additions to the same shape.
+  engine as a symbol -- the cursor on the buffer, =back=/=forward= walking it,
+  and =C-x h= composing the path and branch rows.  M4-04 added =canonical= and
+  the sibling merge that raises =visits= without adding a node; M4-02 added the
+  file with its digest, and M4-03 the index and the =tree.append= delta that
+  feeds it.  The prompt sources over the tree are still a later task's, and the
+  index answers search today while the prompt reads the live tree.
 - *Bookmark tree.*  A node is a folder or a link, exactly the =lenkesamler=
   model: =(dir "Name" (url "https://…" #:name "…" #:added "2026-02-11"
   #:tags '(lisp web)) …)=.  The file is the truth, and it is a bookmarks file
@@ -191,9 +193,11 @@ Rules that apply to all three:
    (=visit(id, parent, url, canonical, title, visited_at, engine, visits)=,
    =bookmark(path, name, url, added, tags, checked_at, status, moved_to)=,
    =outline_node(store, node, parent, url, title, depth)=) plus an FTS5 table
-   over titles and URLs.  =--rebuild-index= rebuilds it from the
-   s-expression; =--export-history= and =--export-bookmarks= write the
-   s-expression back out.
+   over titles and URLs.  =anansi-host --rebuild-index= rebuilds it from the
+   history s-expression; =anansi --export-history= writes that s-expression back
+   out, and =bookmark-export= writes the bookmarks as the lenkesamler file.  The
+   visit index is fed as the person browses (=tree.append=); bookmark deltas are
+   not sent yet.
 3. *One writer per tree.*  The core owns the tree and writes the
    s-expression.  The host owns the index and applies the node deltas it is
    sent over IPC.  A rebuild is the only path that writes the index from a

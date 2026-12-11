@@ -8,7 +8,7 @@
 #+attr_org: :width 200
 [[file:resources/anansi-small.jpeg]]
 
-[[https://img.shields.io/badge/version-0.6.0-blue.svg][version]]
+[[https://img.shields.io/badge/version-0.7.0-blue.svg][version]]
 [[https://img.shields.io/badge/license-MIT-green.svg][license]]
 [[https://img.shields.io/badge/Guile-3-ffcc00.svg][Guile 3]]
 [[https://img.shields.io/badge/Rust-2024%20edition-dea584.svg][Rust]]
@@ -66,23 +66,19 @@ settings page; people who think a browser should be a program, not an appliance.
 
 * Status: experimental, and honest about it
 
-The last tag, =v0.6.0=, is an experimental snapshot, and it finishes M3: the
-policy bundle has its host decoder and its =--dump-policy= flag, five modes ship
-as files (=blocklist=, =dark=, =force-HTTPS=, =user-css=, =zoom=), a live REPL
-listens on an opt-in socket with =anansi repl= and =C-x C-e=, and jobs are
-supervised children with budgets, cancellation and a =*Jobs*= buffer.  It carries
-=v0.5.0='s window work -- the core's echo and the faces sheet reaching the window,
-=maak cef-fetch=, and the GTK 4.18 the window builds against named in the
-requirements, the manual and the pinned environment -- and =v0.4.0='s M3
-configuration file, reload, faces and policy bundle, and with them M3-01's modes,
-M3-02's hooks and M3-03's key schemes and engine modes, on M2-01's prompt buffer,
-M2-02's host-side ranking, M2-03's prompt commands and M2-04's find in page, and
-M1-10's tabs, window and navigation.  It is not installable: no package includes the CEF
-distribution yet, and the window needs GTK 4.18 to build.  The tags were reset while the tree is still moving; the
-plan towards =1.0.0= lives in the
-[[file:docs/milestones.org][milestone list]], and
-[[file:docs/release-notes.org][the release notes]] say what each snapshot added and what it is still missing.
-No tag promises anything yet.
+The last tag, =v0.7.0=, is an experimental snapshot of M4 -- *trees* -- and it
+is honest about being a part of one: the visit tree and the bookmark tree are
+real, portable s-expressions, the two sibling libraries are pinned and consumed
+through their wrappers, and the derived SQLite index exists and rebuilds from the
+history file.  It carries =v0.6.0='s M3 work -- the policy bundle's decoder and
+=--dump-policy=, the five shipped modes, the REPL, and supervised jobs -- and
+with them M2's prompt buffer, host-side ranking, prompt commands and find in
+page, and M1's tabs, window and navigation.  It is not installable: no package
+includes the CEF distribution yet, and the window needs GTK 4.18 to build.  The
+tags are snapshots while the tree is still moving; the plan towards =1.0.0= lives
+in the [[file:docs/milestones.org][milestone list]], and
+[[file:docs/release-notes.org][the release notes]] say what each snapshot added
+and what it is still missing.  No tag promises anything yet.
 
 **What works today, verified by the tree's own tasks:**
 
@@ -130,7 +126,28 @@ No tag promises anything yet.
   walk it (=M-LEFT= and =M-RIGHT= in cua), =C-x h= (the emacs scheme) renders
   the path and the branch as echo rows (sent as =chrome.rows= for the window to
   draw below the page, and printed by a headless run, M3-06), and the whole tree
-  round-trips through its versioned s-expression (=M1-08=);
+  round-trips through its versioned s-expression (=M1-08=), and a navigation to
+  a page already reached in the branch is merged into that node with a visit
+  count, keyed by the canonical URL (=M4-04=);
+- *the visit tree on disk, with an index behind it*: the tree is one versioned
+  s-expression written atomically and mode =0600=, with a SHA-256 digest over its
+  text so a torn write is refused rather than loaded as a shorter history
+  (=M4-02=); =anansi --export-history [FILE]= and =--import-history FILE= read
+  and write it with no socket, and the host keeps a derived SQLite index (FTS5)
+  that =anansi-host --rebuild-index= reproduces exactly and that each navigation
+  feeds with a =tree.append= delta (=M4-03=);
+- *the bookmark tree*: bookmarks are the =lenkesamler= shape -- folders, links,
+  tags, dates, no anansi-only keys -- in one file that the real =lenkesamler=
+  reads back byte for byte; =bookmark-add=, =bookmark-add-folder=,
+  =bookmark-rename=, =bookmark-move=, =bookmark-delete=, =bookmark-jump=,
+  =bookmark-list= and =bookmark-save= are commands, and =bookmark-import= and
+  =bookmark-export= speak Firefox HTML, JSON, XBEL, Org, Markdown and CSV
+  through the pinned sibling (=M4-05=, =M4-06=);
+- *the siblings are pinned, not vendored*: =lenkesamler= =v0.2.7= and =araneola=
+  =v0.2.20= are pinned by tag and commit in =siblings/pins.scm=, repeated in
+  =manifest.scm=, =guix.scm= and =flake.nix=; =maak siblings= fails on a
+  mismatch, =maak siblings-fetch= fills the ignored checkout, and =maak ci= runs
+  both upstream suites (=M4-01=);
 - *tabs*: a tab owns a frame, so every tab keeps its own splits and scroll
   anchors across a switch; =tab-new=, =tab-close=, =tab-next=, =tab-previous=,
   =tab-move= and =tab-pin= are commands, =target=_blank= and popups open a
@@ -169,22 +186,23 @@ No tag promises anything yet.
   *window/buffer records* and the
   *event vocabulary* with unit tests at every layer.
 
-**What does not exist yet:** no mode ships yet -- M3-01 makes a mode a value and
-a buffer records the modes enabled on it, but the first real modes are M3-08 --
-and there is no bookmark tree or on-disk bookmark or history store; a mode's
-declared events are checked by the policy bundle (M3-06) but do not narrow
-forwarding yet, so a mode that wants one today adds a hook handler itself; the
-prompt commands filter in the core and do not call the host ranker yet.  A find's
-count is printed where the core's text goes -- the echo area, which a windowless
-session prints and a window draws from =chrome.rows= (M3-06) -- and a mode cannot
-yet offer a find of its own.  Tabs exist as a
-v0 tree with a lifecycle: =C-x t U= releases a tab's engine surfaces while
-keeping its page, layout, cursor and view handles, activation resumes and
-reloads them, and an idle policy releases hidden tabs after half an hour
-(=ANANSI_TAB_UNLOAD_IDLE=, =off= disables).  Groups, collapse, the four strip
-layouts and the per-workspace cap are still the plan.  Those are designed, not
-built; each has a task id in the [[file:docs/milestones.org][milestones]] and an
-exit criterion that will prove it.
+**What does not exist yet:** M4 is half a milestone, and this snapshot says which
+half.  The visit tree and the bookmark tree exist and persist; the index exists,
+rebuilds and is fed each navigation as a =tree.append= delta.  Not in this
+snapshot: bookmark edits are not yet sent to the index, the link checker
+(M4-07), session save/restore (M4-08) and downloads (M4-09) are not built, and
+the four strip layouts, groups and collapse remain the plan.  A mode's declared
+events are checked by the policy bundle (M3-06) but do not narrow forwarding yet,
+so a mode that wants one today adds a hook handler itself; the prompt commands
+filter in the core and do not call the host ranker yet.  A find's count is
+printed where the core's text goes -- the echo area, which a windowless session
+prints and a window draws from =chrome.rows= (M3-06) -- and a mode cannot yet
+offer a find of its own.  Tabs exist as a v0 tree with a lifecycle: =C-x t U=
+releases a tab's engine surfaces while keeping its page, layout, cursor and view
+handles, activation resumes and reloads them, and an idle policy releases hidden
+tabs after half an hour (=ANANSI_TAB_UNLOAD_IDLE=, =off= disables).  Those are
+designed, not built; each has a task id in the
+[[file:docs/milestones.org][milestones]] and an exit criterion that will prove it.
 If a sentence in these docs describes something you cannot run, it is the plan
 talking, and the milestone is where it gets its number.
 
