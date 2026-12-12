@@ -82,8 +82,9 @@
 //! focused, written through the one `Outbox` that module owns (ADR-045).  The window does
 //! not interpret any of it: no keymap, no mode, no command (invariant 3, ADR-048).
 //! Coordinates are the frame's own points -- the page area draws the frame without a
-//! scale, so they are the pixels a click landed on -- which is what makes a click land on
-//! the element the user sees under the pointer.
+//! scale, so subtracting [`Placement`]'s origin is the whole translation between the two
+//! spaces -- which is what makes a click land on the element the user sees under the
+//! pointer in a window of any size.
 //!
 //! # No browser policy
 //!
@@ -138,16 +139,63 @@ const PAGE_ARGUMENT: &str = "--page";
 
 /// How large the page area is, in logical points.
 ///
-/// It is the frame's default size (`core/anansi/frame.scm`: 1280 by 800), and it is a
-/// constant because the window cannot yet tell the core it was resized: the host has no
-/// message for a window-manager resize (the core's `resize-frame!` is the other
-/// direction), so a window that let itself be resized would draw panes at coordinates the
-/// core no longer means.  A fixed window is the honest one until that conversation
-/// exists, and M1's resize path is where it arrives.
+/// It is the frame's default size (`core/anansi/frame.scm`: 1280 by 800), and it is the
+/// size the page area asks for, so the window opens at the frame's size and a window
+/// manager that hands out less clips the frame rather than inventing a layout the core
+/// never made.  The window itself is resizable (see `NativeChrome::page_window`): a
+/// window that refused to be resized would be a fixed-size window, and a scrolling
+/// tiling compositor floats those instead of tiling them, which is the one thing a
+/// browser window must not ask for.  Extra room in a bigger window is
+/// [`Placement`]'s: the frame is drawn one point per point and centred in it.
 const PAGE_WIDTH: i32 = 1280;
 
 /// The page area's height, in logical points: the frame's default height.
 const PAGE_HEIGHT: i32 = 800;
+
+/// Where the core's frame sits in the page area.
+///
+/// The frame is the core's -- 1280 by 800 logical points, laid out by `(anansi frame)' --
+/// and the page area draws it one point per point, never scaled: the pixels are the
+/// engine's (invariant 1), and a host that stretched them would be the one place that
+/// decided how large a page's text is.  What the window decides is only where the frame's
+/// origin lands in the space it was given: centred when the window has room around it
+/// (a tiled window is usually taller or wider than the frame), and at the top left when it
+/// has less, in which case cairo clips the panes outside the area.
+///
+/// The same value is how a toolkit point becomes a frame point again, which is what keeps
+/// a click on the pixel the person saw under the pointer in a window of any size: the
+/// controllers hit-test in frame coordinates (ADR-045), and [`Placement::to_frame`] is the
+/// one subtraction between the two spaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Placement {
+    /// The frame's origin, in the page area's points.
+    x: i32,
+    y: i32,
+}
+
+impl Placement {
+    /// The placement of the frame in a page area of `width` by `height` points.
+    ///
+    /// An area smaller than the frame places the frame at `(0, 0)` and lets the drawing
+    /// clip it; an area larger than the frame centres it, so the room a compositor gave
+    /// the window is shared on both sides instead of being a margin at the bottom right.
+    pub(crate) fn new(width: i32, height: i32) -> Self {
+        Self {
+            x: (width - PAGE_WIDTH).max(0) / 2,
+            y: (height - PAGE_HEIGHT).max(0) / 2,
+        }
+    }
+
+    /// The frame's origin, in the page area's points.
+    pub(crate) fn origin(&self) -> (f64, f64) {
+        (f64::from(self.x), f64::from(self.y))
+    }
+
+    /// The frame point that `(x, y)` -- a point in the page area's points -- is over.
+    pub(crate) fn to_frame(&self, x: f64, y: f64) -> (f64, f64) {
+        (x - f64::from(self.x), y - f64::from(self.y))
+    }
+}
 
 /// How often the window looks for a new state, in milliseconds.
 ///
@@ -813,6 +861,11 @@ fn build(
     outbox: Rc<Outbox>,
 ) -> Option<Built> {
     let area = gtk::DrawingArea::new();
+    // The frame's size, asked for and not a fixed-size window: the request is what the
+    // window opens at and what a compositor that honours it will not shrink the page area
+    // below, while the window stays resizable so a tiling compositor tiles it (see
+    // `NativeChrome::page_window`).  Whatever room it ends up with, the frame is drawn
+    // one point per point inside it (`Placement`).
     area.set_size_request(PAGE_WIDTH, PAGE_HEIGHT);
     area.set_vexpand(true);
     area.set_hexpand(true);
@@ -882,8 +935,8 @@ mod tests {
     use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{
-        Pane, ReportGone, WindowLine, WindowState, WireState, page_directory, parse_line,
-        read_states,
+        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WindowLine, WindowState, WireState,
+        page_directory, parse_line, read_states,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -984,6 +1037,32 @@ mod tests {
             inbox.take().is_none(),
             "the reader must not read past a line it does not understand"
         );
+    }
+
+    #[test]
+    fn a_frame_is_centred_in_a_bigger_area_and_left_where_it_is_when_it_does_not_fit() {
+        // The area is exactly the frame: the picture is at 1:1 from the top left, which is
+        // the size the window opens at and the one the display-backed proof reads.
+        let exact = Placement::new(PAGE_WIDTH, PAGE_HEIGHT);
+        assert_eq!(exact.origin(), (0.0, 0.0));
+        assert_eq!(exact.to_frame(100.0, 50.0), (100.0, 50.0));
+
+        // A taller window -- a tile in a scrolling compositor -- has the room shared above
+        // and below, so the frame does not sit in the corner.
+        let taller = Placement::new(PAGE_WIDTH, PAGE_HEIGHT + 400);
+        assert_eq!(taller.origin(), (0.0, 200.0));
+        assert_eq!(
+            taller.to_frame(10.0, 250.0),
+            (10.0, 50.0),
+            "a point 250 down the area is 50 down the frame, so a click still lands on the \
+             pixel that was drawn under it"
+        );
+
+        // An area smaller than the frame places it at the top left and clips the rest: the
+        // window never invents a layout, and the visible panes keep their coordinates.
+        let smaller = Placement::new(640, 400);
+        assert_eq!(smaller.origin(), (0.0, 0.0));
+        assert_eq!(smaller.to_frame(12.0, 34.0), (12.0, 34.0));
     }
 
     #[test]

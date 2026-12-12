@@ -3918,9 +3918,9 @@
         (let ((open-url (prompt-selected-row prompt)))
           (assert-true (and open-url
                          (string-contains (prompt-row-detail open-url)
-                                          "argument prompt not available yet")
+                                          "type its URL after the name")
                          #t)
-            #:name "an argument command is listed and marked, not hidden"))
+            #:name "an argument command is listed and says what to type after it"))
         (prompt-set-input! prompt "find-in-page")
         (assert-true (and (memq 'find-in-page
                                 (map (lambda (row)
@@ -3940,10 +3940,10 @@
         (session-prompt-input! session "key" "RET")
         (assert-true (and (session-prompt-buffer session)
                        (string-contains (car (session-echo session))
-                                        "argument prompt")
+                                        "after its name")
                        #t)
-          #:name "choosing it refuses by name and keeps the palette open")
-        (assert-true (and (string-contains (car (session-echo session)) "(url)")
+          #:name "choosing it by name alone refuses and keeps the palette open")
+        (assert-true (and (string-contains (car (session-echo session)) "URL")
                        #t)
           #:name "and the refusal names the argument the command needs")
         (prompt-set-input! prompt "switch-buffer")
@@ -3962,6 +3962,65 @@
                #:name (string-append "M-x reaches " name " through its prompt"))))
          '("open" "switch-buffer" "history-search" "bookmark-jump")
          '("Open URL or search" "Switch buffer" "History" "Bookmark"))))
+
+    (test "M-3 M-x reads an argument-taking command's answers from its own line"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (prompt (call-interactively session 'execute-extended-command)))
+        (session-prompt-input! session "text" "tab-new")
+        (session-prompt-input! session "text" " https://example.org/")
+        (assert-length #:expect 1
+          #:got (prompt-rows prompt)
+          #:name "a name and its argument are one row, not a filter that matches nothing")
+        (assert-equal #:expect "tab-new https://example.org/"
+          #:got (prompt-row-title (prompt-selected-row prompt))
+          #:name "and the row is the line that will run, arguments and all")
+        (session-prompt-input! session "key" "RET")
+        (assert-false (session-prompt-buffer session)
+          #:name "RET runs the command and closes the palette")
+        (assert-equal #:expect 1
+          #:got (length (conversation-events conversation "view.show"))
+          #:name "the new tab's pane is placed, so tab-new ran with the argument typed")
+        (assert-equal #:expect "https://example.org/"
+          #:got (last-request-url conversation "view.command")
+          #:name "and the URL the engine was told to load is the argument typed")
+        (assert-equal #:expect 2
+          #:got (workspace-tab-count (session-workspace session))
+          #:name "the workspace holds the tab the command made")))
+
+    (test "M-3 M-x refuses an argument of the wrong count or the wrong kind"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (prompt (call-interactively session 'execute-extended-command)))
+        (session-prompt-input! session "text" "tab-move 1 2")
+        (session-prompt-input! session "key" "RET")
+        (assert-true (and (string-contains (car (session-echo session))
+                                           "asks for its Number after its name")
+                       #t)
+          #:name "two words for one argument is refused by name, with a line that works")
+        (prompt-set-input! prompt "switch-engine frobnicate")
+        (session-prompt-input! session "key" "RET")
+        (assert-true (and (string-contains (last (session-echo session))
+                                           "is not one")
+                       #t)
+          #:name "an answer of the wrong kind is refused before the command runs")
+        (assert-true (prompt-open? prompt)
+          #:name "and the palette stays open so the line can be corrected")
+        (assert-length #:expect 0
+          #:got (conversation-requests conversation)
+          #:name "neither refusal sent the host anything")))
+
+    (test "M-3 call-interactively runs a command with arguments a caller read"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (assert-equal #:expect "https://example.org/"
+          #:got (buffer-url (call-interactively session 'open-url
+                                                #:arguments
+                                                (list "https://example.org/")))
+          #:name "the arguments a caller already read are the command's arguments")
+        (assert-equal #:expect "https://example.org/"
+          #:got (last-request-url conversation "view.command")
+          #:name "and the host was asked to load the same URL")))
 
     (test "M-3 a refusing row keeps the prompt open and reports in the echo"
       (let* ((conversation (make-conversation))

@@ -28,7 +28,7 @@ use gtk4::cairo::{Context, Filter, Format, ImageSurface};
 use anansi_view::{FrameSerial, ViewId};
 
 use crate::page::{self, PageFrame};
-use crate::window::Pane;
+use crate::window::{Pane, Placement};
 
 /// The page frames this window has imported, one per view.
 ///
@@ -171,6 +171,12 @@ fn import(
 /// frame's border, brighter for the one that has the keyboard.  It draws no text: a
 /// pane's mode line belongs to the chrome bar, and the page area is where the engine's
 /// pixels go, so anything else here would be chrome drawn twice.
+///
+/// The whole frame moves by [`Placement`]: a page area larger than the core's frame
+/// centres it, and one that is smaller clips it, which is what a frame bigger than the
+/// window looks like.  Nothing is scaled: the rectangles are the core's points and the
+/// page area draws them at the same size, so what is on screen is what the engine
+/// painted, and `crate::input` finds the pane under the pointer by the same origin.
 pub(crate) fn draw_page(
     context: &Context,
     width: i32,
@@ -178,20 +184,25 @@ pub(crate) fn draw_page(
     panes: &[Pane],
     textures: &Textures,
 ) {
+    let placement = Placement::new(width, height);
     let (width, height) = (f64::from(width), f64::from(height));
     context.set_source_rgb(0.063, 0.067, 0.078);
     context.rectangle(0.0, 0.0, width, height);
     let _ = context.fill();
 
+    let (origin_x, origin_y) = placement.origin();
     for pane in panes {
-        let (x, y) = (f64::from(pane.rect().x), f64::from(pane.rect().y));
+        let (x, y) = (
+            origin_x + f64::from(pane.rect().x),
+            origin_y + f64::from(pane.rect().y),
+        );
         let (w, h) = (
             f64::from(pane.rect().width()),
             f64::from(pane.rect().height()),
         );
-        // Pane coordinates are the core's frame coordinates and the page area is the
-        // frame's default size, so no scaling is needed; a rectangle outside the area is
-        // clipped by cairo, which is what a frame larger than this window looks like.
+        // Pane coordinates are the core's frame coordinates, placed by the page area's
+        // `Placement`; a rectangle outside the area is clipped by cairo, which is what a
+        // frame larger than this window looks like.
         match textures.get(pane) {
             Some(surface) => {
                 let _ = context.save();

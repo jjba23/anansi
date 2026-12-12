@@ -42,8 +42,11 @@
 ;; that uses it: it looks the command up by name, asks for one answer per entry
 ;; of the command's interactive spec, checks each answer against its kind, and
 ;; dispatches with the answers as arguments.  The native core does not supply
-;; that procedure yet, so `M-x` marks argument commands and refuses them by
-;; name; a key-bound argument command refuses with the same sentence.
+;; that procedure, so nothing asks a question this way yet; what `M-x` does
+;; instead is read the answers from the line the person typed -- `M-x tab-new
+;; example.org` -- and hand them to the same `call-interactively', which dispatches
+;; them as they are.  A key-bound argument command still refuses with the
+;; sentence that names the argument it needs.
 ;;
 ;; *`quit-session', not `quit'.*  The command is named `quit' -- that is what
 ;; `M-x' lists and what a key binding stores -- but the procedure is called
@@ -93,8 +96,8 @@
 ;; is M2-01's `(anansi prompt)'; the session owns the one open prompt and the
 ;; bridge that publishes, ticks and closes it, while M1-02's `#:prompt'
 ;; capability remains how `call-interactively' asks when a caller supplies one;
-;; the native core does not, so argument commands refuse by name, and M2-03's
-;; commands open the buffer directly.
+;; the native core does not, so `M-x` reads an argument-taking command's answers
+;; from the same line as its name, and M2-03's commands open the buffer directly.
 ;; Nothing here is on a timer and
 ;; nothing here reads input: a command runs when somebody calls it, and
 ;; `open-url', `reload', `stop', `back', `forward', `switch-engine', the seven tab
@@ -1496,9 +1499,11 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
                                            path))))))))))))))
 
 ;; Every command M-x can reach, as prompt rows.  A command whose interactive spec
-;; asks for arguments is listed too, because hiding it would make M-x disagree
-;; with the registry and the manual; its row says so, and choosing it refuses by
-;; name until the native core supplies an argument prompt.
+;; asks for arguments is listed too, because hiding it would make M-x disagree with
+;; the registry and the manual; what a person types after its name is its arguments,
+;; so `M-x tab-new example.org' is one line and one row (see
+;; `command-arguments-from-text').
+;;
 ;; How well a command's NAME matches what a person typed into M-x, as a small number:
 ;; 0 for the name itself, 1 for a name that starts with the query, and 2 for one that
 ;; merely contains it.  It is what makes `M-x open RET` run `open` instead of the
@@ -1521,51 +1526,169 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
       [(> left-rank right-rank) #f]
       [else (string<? (prompt-row-title left) (prompt-row-title right))])))
 
+;; The two halves of what a person typed into M-x: the command's name and the text
+;; after it.  `tab-new example.org' is the command `tab-new' and the argument text
+;; `example.org'; a line with no space is all name and no argument text.  Splitting
+;; here rather than in the filter is what lets a name be matched exactly while its
+;; arguments stay free text -- a URL is not something a name match should cut up.
+(define (command-query-parts query)
+  (let* ((trimmed (string-trim-both query))
+         (space (string-index trimmed #\space)))
+    (if space
+      (cons (substring trimmed 0 space)
+            (string-trim-both (substring trimmed (+ space 1) (string-length trimmed))))
+      (cons trimmed ""))))
+
+;; The words that name what a command asks for, in the order it asks them: "URL" for
+;; one question and "Number and Engine" for two.  A row and a refusal both read it, so
+;; a person is told what to type next rather than which symbol is wrong.
+(define (command-argument-words command)
+  (string-join (map argument-kind-prompt (command-interactive-spec command)) " and "))
+
+;; An answer to a question of KIND that would be accepted, for the sentence that says
+;; where an argument goes.  A person typing an argument for the first time is shown one
+;; that works instead of a placeholder whose shape they have to guess.
+(define (argument-kind-example kind)
+  (case kind
+    [(url) "https://example.org/"]
+    [(number) "1.0"]
+    [(engine) "chromium"]
+    [else (refuse-command 'execute-extended-command
+                          "~s is not an argument kind; the kinds are ~s"
+                          kind
+                          (argument-kinds))]))
+
+;; The example answers TEXT would hold for COMMAND, one per argument it asks for.
+(define (command-argument-examples command)
+  (string-join (map argument-kind-example (command-interactive-spec command)) " "))
+
+;; The arguments TEXT spells for COMMAND, one per argument its interactive spec asks
+;; for and each checked against its kind.
+;;
+;; The answers are the words of TEXT, one per question, in the order the questions are
+;; asked, so a line with a word too many or too few is refused by name instead of one
+;; answer being quietly dropped or two being run together -- an address with a space in
+;; it is a malformed address, not a second question's answer.  A number arrives as text
+;; and is handed over as a number, because `tab-move 2' and `zoom 1.5' take a count and
+;; a factor, not a string.  Empty text is the refusal a person meets when they choose an
+;; argument-taking command by name alone: it names the arguments and shows a line that
+;; would work, which is the whole of what this core can say about a prompt it cannot
+;; open.
+(define (command-arguments-from-text command text)
+  (let* ((name (command-name command))
+         (kinds (command-interactive-spec command))
+         (words (string-tokenize (or text ""))))
+    (when (null? words)
+      (refuse-command
+       'execute-extended-command
+       (string-append "the command ~s asks for its " (command-argument-words command)
+                      " after its name, as in \"~s ~a\"")
+       name
+       name
+       (command-argument-examples command)))
+    (unless (= (length words) (length kinds))
+      (refuse-command
+       'execute-extended-command
+       (string-append "the command ~s asks for its " (command-argument-words command)
+                      " after its name, as in \"~s ~a\", and ~a were typed")
+       name
+       name
+       (command-argument-examples command)
+       (length words)))
+    (map (lambda (kind word)
+           (unless (argument-value-valid? kind word)
+             (refuse-command
+              'execute-extended-command
+              "the ~a read for the command ~a is not one: ~a"
+              (argument-kind-prompt kind)
+              name
+              word))
+           (if (eq? kind 'number) (string->number word) word))
+         kinds
+         words)))
+
+;; One prompt row for COMMAND in the palette's list, with no arguments typed: the
+;; name, and the first line of its docstring beside it.  A command that asks for
+;; arguments says what to type after its name here, because choosing the row by name
+;; alone cannot run it.
+(define (command-choice-row session command)
+  (let* ((name (command-name command))
+         (kinds (command-interactive-spec command))
+         (summary (command-documentation-summary (command-documentation command))))
+    (make-prompt-row
+     #:id (string-append "command-" (symbol->string name))
+     #:title (symbol->string name)
+     #:detail (if (pair? kinds)
+                (string-append summary
+                               " (type its "
+                               (command-argument-words command)
+                               " after the name)")
+                summary)
+     #:preview (command-documentation command)
+     #:action (if (pair? kinds)
+                (lambda (row)
+                  (call-interactively session name
+                                     #:arguments
+                                     (command-arguments-from-text command #f)))
+                (lambda (row) (call-interactively session name))))))
+
+;; The one row for a line that names a command and then spells its arguments:
+;; `tab-new example.org'.  The row's title is the line itself, for two reasons that
+;; are one: the prompt keeps only the rows whose title or detail holds what was
+;; typed, so a row titled `tab-new' would not survive the query `tab-new
+;; example.org'; and the line is what will run, so showing it is closer to the
+;; truth than showing a name alone.  The argument text is checked in the action,
+;; as it is for every row, so a wrong count or a wrong kind is a refusal in the
+;; echo area with the palette still open.
+(define (command-line-row session command query text)
+  (let ((name (command-name command)))
+    (make-prompt-row
+     #:id (string-append "command-line-" (symbol->string name))
+     #:title query
+     #:detail (command-documentation-summary (command-documentation command))
+     #:preview (command-documentation command)
+     #:action (lambda (row)
+                (call-interactively session name
+                                   #:arguments
+                                   (command-arguments-from-text command text))))))
+
 (define (command-choice-rows session query)
-  (let ((registry (session-registry session)))
-    (sort
-     (map (lambda (command)
-            (let* ((name (command-name command))
-                   (interactive (command-interactive-spec command))
-                   (arguments? (pair? interactive))
-                   (summary (command-documentation-summary
-                             (command-documentation command))))
-              (make-prompt-row
-               #:id (string-append "command-" (symbol->string name))
-               #:title (symbol->string name)
-               #:detail (if arguments?
-                          (string-append summary
-                                         " (argument prompt not available yet)")
-                          summary)
-               #:preview (command-documentation command)
-               #:action (if arguments?
-                          (lambda (row)
-                            (refuse-command
-                             'execute-extended-command
-                             (string-append
-                              "the command ~s asks for ~s, and this core does "
-                              "not provide an argument prompt yet")
-                             name interactive))
-                          (lambda (row) (call-interactively session name))))))
-          (filter (lambda (command)
-                    (and (command-interactive-spec command)
-                      (string-contains
-                       (string-downcase (symbol->string (command-name command)))
-                       (string-downcase query))))
-                  (command-registry-completions registry "")))
-     (lambda (left right) (command-choice-less? query left right)))))
+  (let* ((registry (session-registry session))
+         (parts (command-query-parts query))
+         (typed-name (car parts))
+         (argument-text (cdr parts))
+         (named (and (> (string-length typed-name) 0)
+                   (command-registry-ref registry (string->symbol typed-name)))))
+    ;; `M-x tab-new example.org' is one row: the name is a command that asks for
+    ;; arguments, so the rest of the line spells its answers.  Everything else is the
+    ;; list, filtered and ranked by the name part of what was typed, which keeps a
+    ;; trailing argument from emptying the palette while it is being typed.
+    (if (and named
+          (pair? (command-interactive-spec named))
+          (not (string-null? argument-text)))
+      (list (command-line-row session named query argument-text))
+      (sort (map (lambda (command) (command-choice-row session command))
+                 (filter (lambda (command)
+                           (and (command-interactive-spec command)
+                             (string-contains
+                              (string-downcase (symbol->string (command-name command)))
+                              (string-downcase typed-name))))
+                         (command-registry-completions registry "")))
+            (lambda (left right) (command-choice-less? typed-name left right))))))
 
 (define (execute-extended-command session)
-  "Read a command name and run the command the registry holds.
+  "Read a command name and its arguments, and run the command the registry holds.
 
 This is the @code{M-x} command.  It opens a prompt listing every command with an
-interactive spec, in alphabetical order and with the first line of each
-docstring beside its name.  It shows the prompt's first ten matches, and typing
-filters by command name, so an exact name sorts ahead of its longer prefixes and
-a command past the first ten is one prefix away.  Choosing a row runs the same
-@code{call-interactively} a key or M-x runs.  A command that takes arguments is
-listed but marked as needing an argument prompt, and choosing it refuses by name
-instead of asking for input the native core cannot collect yet."
+interactive spec, in alphabetical order and with the first line of each docstring
+beside its name.  It shows the prompt's first ten matches, and typing filters by
+command name, so an exact name sorts ahead of its longer prefixes and a command
+past the first ten is one prefix away.  A command that takes arguments is given
+them on the same line -- @code{tab-new example.org}, @code{switch-engine webkit}
+-- one word per argument after the name, and choosing the row runs it with them.
+Choosing an argument-taking command by name alone refuses by name and says what
+to type, which is as far as this core can go without an argument prompt.  Choose
+a row and it runs the same @code{call-interactively} a key or @code{M-x} runs."
   (show-command-prompt!
    session "Execute command" 'command
    (lambda (query) (command-choice-rows session query))
@@ -1582,7 +1705,8 @@ instead of asking for input the native core cannot collect yet."
 ;; their interactive specs say; they still carry `#:interactive '()` and not the
 ;; default, because the difference is whether `M-x' can offer them at all
 ;; (Section 4.9, item 4).  Commands whose specs take arguments are offered too,
-;; marked and refusing by name until an argument prompt exists.
+;; and their arguments are the words typed after their name: `M-x open-url
+;; example.org' is one line, one row and one command.
 (define (register-built-in-commands! session)
   (let ((registry (session-registry session)))
     (define-command registry 'open-url '(url)
@@ -1761,8 +1885,8 @@ instead of asking for input the native core cannot collect yet."
                     switch-engine
                     #:interactive '(engine))
     ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it
-    ;; needs in a prompt instead: a command with an argument is listed by `M-x' and
-    ;; cannot be run there, because this core has no argument prompt, and a
+    ;; needs in a prompt instead: a name, a folder or a path is chosen from a list
+    ;; the prompt can rank, which is a better question than a line of text, and a
     ;; bookmark command nobody can reach is a bookmark nobody can edit.
     (define-command registry 'bookmark-add '()
                     "Add the focused buffer's page to the bookmark tree."
@@ -3249,7 +3373,8 @@ silently ignored its arguments would be a command whose test proves nothing.
       (refuse-command
        'call-interactively
        (string-append "the command ~s asks for a ~a, and this core does not "
-                      "provide an argument prompt yet")
+                      "provide an argument prompt yet: give it after the "
+                      "command's name in M-x, or pass it as an argument")
        (command-name command)
        (argument-kind-prompt kind)))
     (let ((value (prompt name kind (argument-kind-prompt kind))))
@@ -3261,7 +3386,7 @@ silently ignored its arguments would be a command whose test proves nothing.
                         value))
       value)))
 
-(define (call-interactively session name)
+(define* (call-interactively session name #:key (arguments #f))
   "Run the command @var{session} knows as @var{name}, reading its arguments.
 
 This is `M-x`: give it a name -- what completion answered, what a key binding
@@ -3271,13 +3396,23 @@ asks one question through the session's @code{#:prompt} capability, checks that
 the answer is a URL, and runs `open-url' with it, so the command that runs is the
 one `session-dispatch' runs and the messages on the wire are the same ones.
 
-Three refusals, each naming what M-x cannot do:
+@var{arguments} is the other way M-x reads them: a list the caller has already
+read, which is what the palette passes when a person types the answers after the
+command's name (@code{M-x tab-new example.org}).  The list is dispatched as it is
+-- `session-dispatch' checks its length against the command's spec -- so there is
+one place that runs a command whether its answers came from a prompt or from a
+line.
+
+Four refusals, each naming what M-x cannot do:
 
 - an unknown name, which is completion's bug rather than the user's -- a name
   that never reached the registry cannot be described either;
 - a command with no interactive spec (@code{#f}), which was defined for the REPL
   or for another command and is not reachable from `M-x' at all;
-- a core with no prompt, for a command that has an argument to ask for.
+- arguments given to a command that asks none, or a count the command's spec does
+  not promise, which `session-dispatch' refuses by name;
+- a core with no prompt, for a command that has an argument to ask for and no
+  arguments were given.
 
 A command with an empty interactive spec -- @code{quit} -- asks nothing and runs
 at once, which is why the empty spec and @code{#f} are different values and not
@@ -3286,6 +3421,7 @@ both \"no spec\".
 @example
 (call-interactively session 'open-url)
 @result{} #<buffer b3>
+(call-interactively session 'tab-new #:arguments (list \"https://example.org/\"))
 @end example"
   (let ((command (session-command session name)))
     (unless command
@@ -3298,13 +3434,15 @@ both \"no spec\".
          (string-append "the command ~s is not interactive: it has no "
                         "interactive spec, so M-x cannot run it")
          name))
-      (let loop ((kinds interactive) (names spec) (answers '()))
-        (if (null? kinds)
-          (session-dispatch session name (reverse answers))
-          (loop (cdr kinds)
-                (cdr names)
-                (cons (ask-argument session command (car kinds) (car names))
-                      answers)))))))
+      (if arguments
+        (session-dispatch session name arguments)
+        (let loop ((kinds interactive) (names spec) (answers '()))
+          (if (null? kinds)
+            (session-dispatch session name (reverse answers))
+            (loop (cdr kinds)
+                  (cdr names)
+                  (cons (ask-argument session command (car kinds) (car names))
+                        answers))))))))
 
 ;; ====== Asking and telling ======
 

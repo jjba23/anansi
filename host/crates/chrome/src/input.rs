@@ -43,7 +43,7 @@ use anansi_view::{
 };
 
 use crate::page_input::{PageEvent, PageInput};
-use crate::window::Pane;
+use crate::window::{Pane, Placement};
 
 /// The prefix that makes a line on the window's output an input event.
 ///
@@ -179,7 +179,9 @@ pub(crate) fn connect_controllers(
         let motion_panes = Rc::clone(panes);
         let motion_outbox = Rc::clone(outbox);
         let over = Rc::clone(&hovered);
+        let motion_area = area.clone();
         motion.connect_motion(move |controller, x, y| {
+            let (x, y) = frame_point(&motion_area, x, y);
             let modifiers = page_modifiers(controller.current_event_state());
             let mut over = over.borrow_mut();
             match pane_at(&motion_panes.borrow(), x, y) {
@@ -271,7 +273,9 @@ pub(crate) fn connect_controllers(
         let click_panes = Rc::clone(&panes);
         let click_outbox = Rc::clone(&outbox);
         let held = Rc::clone(&pressed);
+        let press_area = area.clone();
         clicks.connect_pressed(move |gesture, _presses, x, y| {
+            let (x, y) = frame_point(&press_area, x, y);
             let Some(button) = pointer_button(gesture.current_button()) else {
                 return;
             };
@@ -287,7 +291,9 @@ pub(crate) fn connect_controllers(
         });
         let panes = Rc::clone(&panes);
         let outbox = Rc::clone(&outbox);
+        let release_area = area.clone();
         clicks.connect_released(move |gesture, _presses, x, y| {
+            let (x, y) = frame_point(&release_area, x, y);
             let Some(button) = pointer_button(gesture.current_button()) else {
                 return;
             };
@@ -404,10 +410,21 @@ fn scroll_event(
     }
 }
 
-/// The pane at `(x, y)` in the page area, and that point in the view's own coordinates.
+/// The point a toolkit event reported, in the frame's coordinates.
 ///
-/// The page area draws the frame's rectangles without a scale, so the toolkit's point is
-/// the frame's point: a pane's rectangle is its hit area and a click lands on the pixel
+/// The page area draws the core's frame at its own points, placed by
+/// `crate::window::Placement`: a window larger than the frame centres it and one smaller
+/// clips it, so the point the toolkit reports has to cross back into the frame's space
+/// before it is hit-tested.  That subtraction is the whole translation, which is what keeps
+/// a click on the pixel the person saw under the pointer whatever size the window is.
+fn frame_point(area: &gtk::DrawingArea, x: f64, y: f64) -> (f64, f64) {
+    Placement::new(area.width(), area.height()).to_frame(x, y)
+}
+
+/// The pane at `(x, y)` in the frame, and that point in the view's own coordinates.
+///
+/// The page area draws the frame's rectangles without a scale, so a frame point is a
+/// point on the page: a pane's rectangle is its hit area and a click lands on the pixel
 /// that was drawn under it (ADR-045).  The point is the view's own -- the pane's origin
 /// subtracted -- because that is the coordinate space the engine's input contract uses.
 fn pane_at(panes: &[Pane], x: f64, y: f64) -> Option<(ViewId, Point)> {

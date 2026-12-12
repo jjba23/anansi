@@ -1,50 +1,45 @@
 #+title: anansi
-#+subtitle: a keyboard-driven, hackable browser that lets a real engine render and keeps Lisp in charge
+#+subtitle: A keyboard-driven, hackable browser that lets a real engine render and keeps Lisp in charge
 #+author: Josep Bigorra <jjbigorra@gmail.com>
+#+language: en
 #+options: toc:2 num:nil
 #+startup: overview
 
+#+name: fig:logo
 #+attr_html: :width 200
 #+attr_org: :width 200
 [[file:resources/anansi-small.jpeg]]
 
-[[https://img.shields.io/badge/version-0.9.0-blue.svg][version]]
-[[https://img.shields.io/badge/license-MIT-green.svg][license]]
-[[https://img.shields.io/badge/Guile-3-ffcc00.svg][Guile 3]]
-[[https://img.shields.io/badge/Rust-2024%20edition-dea584.svg][Rust]]
-[[https://img.shields.io/badge/status-experimental-orange.svg][status]]
-[[https://img.shields.io/badge/gate-maak%20ci-success.svg][gate]]
+#+begin_quote
+/A browser you operate, not one you only point at./
 
-*A browser you operate, not one you point at.*  anansi puts a real rendering
-engine behind an Emacs-shaped command loop: Chromium renders the page, and Guile
-Scheme owns everything you can change — buffers, windows, tabs, commands, keys,
-history, bookmarks, and the session itself.
+anansi is the infinitely extensible web browser.
 
-> The engine renders.  Lisp decides.  Nothing in the frame loop waits on Lisp.
+It puts real rendering and a Lisp machine to the world wide web at your
+fingertips.
+#+end_quote
 
-**In a hurry?** Jump to the [[*Quick start][quick start]] below, or run
-=maak window= from the tree's own shell and watch Hacker News load in real
-Chromium, through the whole pipeline, in a window, in about a minute.
+[[./resources/badges/rust-edition-2021.svg]] [[./resources/badges/gtk4.svg]] [[./resources/badges/scheme-guile.svg]] [[./resources/badges/gnu-guix.svg]] [[./resources/badges/nix-flake.svg]]
+[[./resources/badges/maak.svg]] [[./resources/badges/i18n-gnu-gettext.svg]] [[./resources/badges/license-mit.svg]] [[./resources/badges/jointhefreeworld-org.svg]]
 
+/In a hurry to try it?/  Run =maak window= from the tree's own shell and watch
+Hacker News load in real Chromium — the whole pipeline, in a window, in about a
+minute.  The [[#quick-start][quick start]] has the other three commands.
+
+#+caption: anansi's window: the start page, the M-x palette, the config file, a child tab, a split, the visit tree, find in page, and a reload.
+#+name: fig:demo
 #+attr_html: :width 720
 #+attr_org: :width 720
-#+caption: anansi's window: the start page, the M-x palette, the config file, a child tab, a split, the visit tree, find in page, and a reload.
 [[file:resources/anansi-demo.gif]]
 
-The film is made by =maak gif= ([[file:scripts/demo-gif.scm][=scripts/demo-gif.scm=]]):
-the real window on a private Xvfb, a fixed scenario, the config in
-[[file:resources/demo/config.scm][=resources/demo/config.scm=]], and a SHA-256 and
-manifest beside the GIF that name the tools and inputs that made it.
-
 * What is anansi?
+:PROPERTIES:
+:CUSTOM_ID: about
+:END:
 
 *Anansi* is the West African trickster spider god, the master weaver of stories
 and webs — the one who bargained for the sky god's stories and spun a net to hold
-them.  The name is the division of labour: Chromium spins the silk, and the spider
-decides which strand to pull.
-
-Concretely, anansi is a keyboard-driven web browser with an unusual division of
-labour:
+them.
 
 - a *Rust host* owns the platform: the window, the embedded engine, input
   routing, sandboxing, the derived SQLite index, and the socket between the two
@@ -55,35 +50,36 @@ labour:
 - a *real engine* renders the web.  No HTML parser, no CSS engine, no text
   layout, no compositor of our own.
 
-The split is not decoration.  It means the core can be reloaded from source
-without the window disappearing, a mode is a file you can read and rewrite while
-the browser runs, and the fast paths — typing, scrolling, video, pointer input —
-never cross into Lisp at all.
+The core can be reloaded from source without the window disappearing, a mode is a file you can read and rewrite while the browser runs..
 
-**Who it is for:** people who live in Emacs or another Lisp and want the web to
+*Who it is for:* people who live in Emacs or another Lisp and want the web to
 obey them; people who want to *program* their browser instead of configuring a
 settings page; people who think a browser should be a program, not an appliance.
 
-* Status: experimental, and honest about it
+* Status
+:PROPERTIES:
+:CUSTOM_ID: status
+:END:
 
-The last tag, =v0.9.0=, finishes M4 -- *trees*: the visit tree and the bookmark
-tree are real, portable s-expressions, the two sibling libraries are pinned and
-consumed through their wrappers, the derived SQLite index exists and rebuilds
-from the history file, =M-x check-bookmarks= asks every bookmark's link where it
-leads now, a tab forest, its splits, pins and cursors survive a restart with only
-the page a person is looking at loaded, and a page that offers a file is written,
-reported, cancellable and openable with the name and directory the host chose.
-It carries =v0.6.0='s M3 work -- the policy bundle's decoder and
-=--dump-policy=, the five shipped modes, the REPL, and supervised jobs -- and
-with them M2's prompt buffer, host-side ranking, prompt commands and find in
-page, and M1's tabs, window and navigation.  It is not installable: no package
-includes the CEF distribution yet, and the window needs GTK 4.18 to build.  The
-tags are snapshots while the tree is still moving; the
-plan towards =1.0.0= lives in the [[file:docs/milestones.org][milestone list]],
-and [[file:docs/release-notes.org][the release notes]] say what each snapshot
-added and what it is still missing.  No tag promises anything yet.
+🧪 *Experimental.*  The last tag, =v0.9.0=, finishes M4— *trees*: the visit
+tree and the bookmark tree are real, portable s-expressions, the two sibling
+libraries are pinned and consumed through their wrappers, the derived SQLite
+index exists and rebuilds from the history file, =M-x check-bookmarks= asks
+every bookmark's link where it leads now, a tab forest, its splits, pins and
+cursors survive a restart with only the page a person is looking at loaded, and
+a page that offers a file is written, reported, cancellable and openable with
+the name and directory the host chose.  It carries =v0.6.0='s M3 work— the
+policy bundle's decoder and =--dump-policy=, the five shipped modes, the REPL,
+and supervised jobs— and with them M2's prompt buffer, host-side ranking,
+prompt commands and find in page, and M1's tabs, window and navigation.  It is
+not installable: no package includes the CEF distribution yet, and the window
+needs GTK 4.18 to build.  The tags are snapshots while the tree is still
+moving; the plan towards =1.0.0= lives in the
+[[file:docs/milestones.org][milestone list]], and
+[[file:docs/release-notes.org][the release notes]] say what each snapshot added
+and what it is still missing.  No tag promises anything yet.
 
-**What works today, verified by the tree's own tasks:**
+** What works today, verified by the tree's own tasks
 
 - the *whole pipeline* — launcher, Rust host, Guile core, IPC handshake,
   =view.create=, =navigate=, the =view.*= events, a mode line — runs with a
@@ -96,14 +92,14 @@ added and what it is still missing.  No tag promises anything yet.
   Chromium, and the core prints its mode line from what the page reported
   (=maak browse=);
 - a *real window*: =maak window= opens the browser's window with the frame the
-  core laid out -- the panes it stated and the one that has the keyboard -- with
+  core laid out— the panes it stated and the one that has the keyboard— with
   the tab strip above the page and the mode line below it, live from the core
   and the engine's events.  The
   window is a process of its own (ADR-043); closing it, or =C-x C-c= in it, ends
   the session cleanly.  Its page area shows the page itself: Chromium paints
   off-screen, the host puts each frame in a page surface, and the window
   composites it into the pane (ADR-034, ADR-044); and the page in it is a page you
-  can use -- clicks, the wheel or a trackpad, keys and typed text cross the
+  can use— clicks, the wheel or a trackpad, keys and typed text cross the
   window's own wire to that pane's engine, and a title the page changes while you
   type reaches the mode line (ADR-045); a window that stops reading cannot freeze
   the session, and a frame that arrives between a state and its read is skipped
@@ -139,8 +135,8 @@ added and what it is still missing.  No tag promises anything yet.
   and write it with no socket, and the host keeps a derived SQLite index (FTS5)
   that =anansi-host --rebuild-index= reproduces exactly and that each navigation
   feeds with a =tree.append= delta (=M4-03=);
-- *the bookmark tree*: bookmarks are the =lenkesamler= shape -- folders, links,
-  tags, dates, no anansi-only keys -- in one file that the real =lenkesamler=
+- *the bookmark tree*: bookmarks are the =lenkesamler= shape— folders, links,
+  tags, dates, no anansi-only keys— in one file that the real =lenkesamler=
   reads back byte for byte; =bookmark-add=, =bookmark-add-folder=,
   =bookmark-rename=, =bookmark-move=, =bookmark-delete=, =bookmark-jump=,
   =bookmark-list= and =bookmark-save= are commands, and =bookmark-import= and
@@ -159,10 +155,10 @@ added and what it is still missing.  No tag promises anything yet.
   and layouts in order, resumes only the active tab's page, and leaves every
   other tab unloaded with its cursor intact (=M4-08=);
 - *downloads*: a file a page offers is written by the engine under a name and a
-  directory the host chose -- separators, control characters and the Windows
-  device names rewritten, a taken name numbered instead of overwritten -- and
-  reported as coalesced =download.progress= and one =download.finished=.  =M-x
-  downloads= shows the =*Downloads*= buffer, =M-x download-cancel= stops a
+  directory the host chose— separators, control characters and the Windows
+  device names rewritten, a taken name numbered instead of overwritten— and
+  reported as coalesced =download.progress= and one =download.finished=.
+  =M-x downloads= shows the =*Downloads*= buffer, =M-x download-cancel= stops a
   running file, and =M-x download-open= and =M-x download-reveal= hand a whole
   one to the desktop's opener (=M4-09=);
 - *the siblings are pinned, not vendored*: =lenkesamler= =v0.2.7= and =araneola=
@@ -172,7 +168,7 @@ added and what it is still missing.  No tag promises anything yet.
   both upstream suites (=M4-01=);
 - *tabs*: a tab owns a frame, so every tab keeps its own splits and scroll
   anchors across a switch; =tab-new=, =tab-close=, =tab-next=, =tab-previous=,
-  =tab-move= and =tab-pin= are commands, =target=_blank= and popups open a
+  =tab-move= and =tab-pin= are commands, ~target=_blank~ and popups open a
   child tab under =open-new-tab-policy=, and the horizontal strip above the page
   redraws only when a rendered row changes (=M1-09=);
 - *windows, frames and splits as core state*: =C-x 2=, =C-x 3= and =C-x o= are
@@ -194,59 +190,64 @@ added and what it is still missing.  No tag promises anything yet.
 - *find in page*: =C-s= opens a prompt whose text is the search, the engine
   reports how many matches the page has and which one it is on, =M-n= and
   =C-r= walk the matches, =M-c= and =M-r= switch case and regular-expression
-  matching, and a scroll keeps the count.  The count is the engine's --
+  matching, and a scroll keeps the count.  The count is the engine's—
   Chromium's own find through the adapter, or a content script the host runs in
-  the page for a regular expression or an engine without native find -- and a
+  the page for a regular expression or an engine without native find— and a
   search nobody can do is a named =capability-missing= refusal (=M2-04=);
 - *hooks*: a mode defines a hook named for an event when its file loads and adds
   handlers in the order it wants them; the core runs them after applying the
   event, so a handler sees the state the event produced.  A raising handler is
   reported and the event's own work stands, and each hook has a per-second
   budget: over it, the hook is reported and, in strict mode, disabled (=M3-02=);
-- the *command registry*, the *key grammar* (three schemes -- emacs, cua and vi --
+- the *command registry*, the *key grammar* (three schemes— emacs, cua and vi—
   each one compiled snapshot the host routes without asking the core), the
   *window/buffer records* and the
   *event vocabulary* with unit tests at every layer.
 
-**What does not exist yet:** M4 is finished, and two of its promises are limits
-rather than features.  A download's rows are the host's memory for the session:
-the files survive a restart, the rows do not, and the derived index has no
-=download= table, so =--rebuild-index= has nothing to rescan.  A Chromium
-cancellation is applied on the engine's next download report, because CEF's cancel
-callback is valid only inside its own callback.  Bookmark edits are not yet sent
-to the index as =tree.append= deltas (visits are), and the four strip layouts,
-groups and collapse remain the plan -- a restored session therefore brings back
-the tabs and layouts the browser can hold, not groups it has never had.  A mode's declared
-events are checked by the policy bundle (M3-06) but do not narrow forwarding yet,
-so a mode that wants one today adds a hook handler itself; the prompt commands
-filter in the core and do not call the host ranker yet.  A find's count is
-printed where the core's text goes -- the echo area, which a windowless session
-prints and a window draws from =chrome.rows= (M3-06) -- and a mode cannot yet
-offer a find of its own.  Tabs exist as a v0 tree with a lifecycle: =C-x t U=
-releases a tab's engine surfaces while keeping its page, layout, cursor and view
-handles, activation resumes and reloads them, and an idle policy releases hidden
-tabs after half an hour (=ANANSI_TAB_UNLOAD_IDLE=, =off= disables).  Those are
-designed, not built; each has a task id in the
-[[file:docs/milestones.org][milestones]] and an exit criterion that will prove it.
-If a sentence in these docs describes something you cannot run, it is the plan
-talking, and the milestone is where it gets its number.
+** What does not exist yet
+
+M4 is finished, and two of its promises are limits rather than features.  A
+download's rows are the host's memory for the session: the files survive a
+restart, the rows do not, and the derived index has no =download= table, so
+=--rebuild-index= has nothing to rescan.  A Chromium cancellation is applied on
+the engine's next download report, because CEF's cancel callback is valid only
+inside its own callback.  Bookmark edits are not yet sent to the index as
+=tree.append= deltas (visits are), and the four strip layouts, groups and
+collapse remain the plan— a restored session therefore brings back the tabs
+and layouts the browser can hold, not groups it has never had.  A mode's
+declared events are checked by the policy bundle (M3-06) but do not narrow
+forwarding yet, so a mode that wants one today adds a hook handler itself; the
+prompt commands filter in the core and do not call the host ranker yet.  A
+find's count is printed where the core's text goes— the echo area, which a
+windowless session prints and a window draws from =chrome.rows= (M3-06)— and
+a mode cannot yet offer a find of its own.  Tabs exist as a v0 tree with a
+lifecycle: =C-x t U= releases a tab's engine surfaces while keeping its page,
+layout, cursor and view handles, activation resumes and reloads them, and an
+idle policy releases hidden tabs after half an hour (=ANANSI_TAB_UNLOAD_IDLE=,
+=off= disables).  Those are designed, not built; each has a task id in the
+[[file:docs/milestones.org][milestones]] and an exit criterion that will prove
+it.  If a sentence in these docs describes something you cannot run, it is the
+plan talking, and the milestone is where it gets its number.
 
 * Features
+:PROPERTIES:
+:CUSTOM_ID: features
+:END:
 
 ** Today
 
-- **Real engine, real page.**  Chromium through CEF, sandboxed, rendering into a
+- *Real engine, real page.*  Chromium through CEF, sandboxed, rendering into a
   windowless surface; the host never parses HTML.
-- **Lisp in charge.**  Commands, keymaps, buffers and windows are Scheme values
+- *Lisp in charge.*  Commands, keymaps, buffers and windows are Scheme values
   in a separate, restartable process.
-- **No Lisp in the fast path.**  Pointer, wheel, text, IME and unbound keys go
+- *No Lisp in the fast path.*  Pointer, wheel, text, IME and unbound keys go
   straight to the engine; the compiled keymap lives in Rust.
-- **Three key schemes, one compiled snapshot.**  =emacs= is the default; =cua=
+- *Three key schemes, one compiled snapshot.*  =emacs= is the default; =cua=
   and =vi= are the same commands spelled the way those users expect, chosen with
   =ANANSI_KEYS= until the settings file owns it.  The core compiles one map
   and the host routes every key against it, so a scheme never puts Scheme on the
   input path.
-- **Modes and hooks are values.**  A mode is a name, a docstring, an optional
+- *Modes and hooks are values.*  A mode is a name, a docstring, an optional
   keymap, a whole-number priority, declared events and capabilities, and
   enable/disable callbacks.  A buffer records the modes enabled on it; enabling
   composes the scheme with them, higher priority over lower, and =describe-mode=
@@ -255,24 +256,24 @@ talking, and the milestone is where it gets its number.
   strict flag; an event reaches them after the core applies it, a raising handler
   is reported and cannot abort the event, and strict mode disables a hook that
   goes over its budget.
-- **Capabilities, not guesses.**  Every engine and platform feature is reported
+- *Capabilities, not guesses.*  Every engine and platform feature is reported
   as =yes=, =negotiated= or =no= *with a reason*, and the tests assert the
   absence, not just the presence.
-- **One gate.**  =maak ci= formats, lints, documents, builds and tests — and
+- *One gate.*  =maak ci= formats, lints, documents, builds and tests — and
   fails on an undocumented command, an OS conditional outside its crate, or a
   docstring a user cannot read in one line.
-- **A command palette.**  =M-x= lists the interactive commands by name, filters
+- *A command palette.*  =M-x= lists the interactive commands by name, filters
   as you type, and runs the chosen one through the same =call-interactively= a
   key uses; commands that need an argument are marked and refuse by name until
   the argument prompt exists.
-- **Find in page, with the engine's count.**  =C-s= searches as you type,
+- *Find in page, with the engine's count.*  =C-s= searches as you type,
   =M-n=/=C-r= walk the matches, and =M-c=/=M-r= switch case and regular
   expressions.  The number is the engine's, so the count a page has is the count
   a person reads, and it survives a scroll.
-- **A spec that is a living document.**  This README plus =docs/= is the design;
+- *A spec that is a living document.*  This README plus =docs/= is the design;
   when code and spec disagree, both change in the same commit.
-- **Tabs as a tree (v0).**  A tab owns a frame, a workspace owns the tab forest,
-  and a =target=_blank= link opens a child tab by policy.  Switching tabs keeps
+- *Tabs as a tree (v0).*  A tab owns a frame, a workspace owns the tab forest,
+  and a ~target=_blank~ link opens a child tab by policy.  Switching tabs keeps
   each tab's split and scroll; =C-x t 0=, =C-x t o=, =C-x t O=, =C-x t p= and
   =C-x t U= are commands with docstrings and keys.  =tab-new= and =tab-move=
   take arguments: M-x lists and marks them until the argument prompt exists.
@@ -283,7 +284,7 @@ talking, and the milestone is where it gets its number.
   and keep its handle, so activation resumes it under the same id; a real 20-tab
   benchmark measured 2227 MiB released when nineteen were suspended.
 
-** Designed (milestone in brackets)**
+** Designed (milestone in brackets)
 
 - Prompt with fuzzy completion over history, bookmarks, buffers and engines
   (=M2=).
@@ -300,22 +301,29 @@ talking, and the milestone is where it gets its number.
 - A background crawl and link checker that never touch your pages (=M6=).
 
 * Requirements
+:PROPERTIES:
+:CUSTOM_ID: requirements
+:END:
 
-| Requirement | Why | Notes |
-|-------------+-----+-------|
-| Linux (tier 1) | the 1.0 platform | Wayland, or X11 with a performance caveat |
-| Rust 1.92+, edition 2024 | the host, the adapter, the tests | =rustup= or the Guix manifest |
-| Guile 3 with =guile-json= | the core | the gate picks an interpreter that can =(use-modules (json))= |
+| Requirement                                   | Why                                                                              | Notes                                                                                                                                                                            |
+|-----------------------------------------------+----------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Linux (tier 1)                                | the 1.0 platform                                                                 | Wayland, or X11 with a performance caveat                                                                                                                                        |
+| Rust 1.92+, edition 2024                      | the host, the adapter, the tests                                                 | =rustup= or the Guix manifest                                                                                                                                                    |
+| Guile 3 with =guile-json=                     | the core                                                                         | the gate picks an interpreter that can =(use-modules (json))=                                                                                                                    |
 | GTK 4.18 or newer, with its development files | the browser window, and the =anansi-chrome= crate every workspace build compiles | =gtk4-devel= on Void and Fedora, =libgtk-4-dev= on Debian, =gtk4= on Arch; 4.16 is too old for =gtk4-rs=' =v4_18= feature.  Build-time only — no display is needed to compile it |
-| A CEF distribution | only for the real engine | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below |
-| ~3.5 GB of disk | the pinned CEF runtime | not needed for =maak demo= or =maak ci= |
+| A CEF distribution                            | only for the real engine                                                         | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below                                                                                                         |
+| About 3.5 GB of disk                          | the pinned CEF runtime                                                           | not needed for =maak demo= or =maak ci=                                                                                                                                          |
 
-macOS and Windows are [[file:docs/architecture.org][planned ports]] (M10, M11); WebKit (M9) and Servo (M12)
-are post-1.0 engines.  No engine other than Chromium is required to build.
-An Emacs Lisp client of the core is post-1.0 too (M13): it drives a session from
-Emacs and renders nothing itself, so it needs no engine and no platform.
+macOS and Windows are [[file:docs/architecture.org][planned ports]] (M10, M11);
+WebKit (M9) and Servo (M12) are post-1.0 engines.  No engine other than
+Chromium is required to build.  An Emacs Lisp client of the core is post-1.0 too
+(M13): it drives a session from Emacs and renders nothing itself, so it needs
+no engine and no platform.
 
 * Install
+:PROPERTIES:
+:CUSTOM_ID: install
+:END:
 
 anansi is not packaged yet, so "install" means "get a checkout to build and
 run".  Two ways:
@@ -352,8 +360,8 @@ maak cef-fetch
 
 It fills the standard cache, =~/.cache/anansi/cef=.  The fetch itself is the
 =cef= crates' own build script: it reads =CEF_PATH=, asks the CEF index for the
-version =Cargo.lock= pins, downloads the archive (~340 MB compressed), verifies
-its SHA-1, unpacks it (~1.6 GB, unstripped) and writes the =archive.json= every
+version =Cargo.lock= pins, downloads the archive (about 340 MB compressed), verifies
+its SHA-1, unpacks it (about 1.6 GB, unstripped) and writes the =archive.json= every
 later build checks.  It also copies the runtime files beside the binaries, so a
 first fetch costs about 3.5 GB of disk; a second run over a complete cache
 downloads nothing and needs no network.
@@ -368,10 +376,13 @@ maak cef-fetch
 #+end_src
 
 Where that guarantee comes from, why it is not vendored, and what the sandbox
-needs are all in [[file:docs/adr/041-cef-distribution.md][ADR-041]].  =maak
-cef-stop= is the cheapest proof that what landed runs.
+needs are all in [[file:docs/adr/041-cef-distribution.md][ADR-041]].
+=maak cef-stop= is the cheapest proof that what landed runs.
 
 * Quick start
+:PROPERTIES:
+:CUSTOM_ID: quick-start
+:END:
 
 Four commands, in increasing order of "wow".  All of them are safe to run in a
 fresh checkout, and two of them want more than the toolchain: every command that
@@ -472,9 +483,12 @@ session's runtime directory), and the window composites it into the pane
 (ADR-034, ADR-044).  The file is what lets the page reach a window that is a
 process of its own without passing GPU handles across (ADR-043).  Without CEF
 the same window runs the scripted double, which has no pixels:
-=ANANSI_WINDOW=1 maak demo= shows the frame and the chrome, not a page.
+~ANANSI_WINDOW=1 maak demo~ shows the frame and the chrome, not a page.
 
 * Configuration
+:PROPERTIES:
+:CUSTOM_ID: configuration
+:END:
 
 Browser settings live in one Scheme file, validated against the key table in
 =config/key-specs.scm=.  The launcher resolves the path and the core reads the
@@ -515,26 +529,29 @@ and the default is used for that row.
 Everything else is an environment variable, set by the launcher for its children
 unless you override it:
 
-| Variable | Meaning | Default |
-|----------+---------+---------|
-| =ANANSI_ENGINE= | which engine the host drives | =chromium= (=mock= for the double) |
-| =ANANSI_OPEN_URL= | the page the core opens at start | unset: no page |
-| =ANANSI_CEF= | cache root the CEF bindings find the distribution in | unset: =~/.cache/anansi/cef=, else no Chromium |
-| =ANANSI_CACHE_DIR= | where the browser profile lives | a directory under the temp dir |
-| =ANANSI_GUILE= | interpreter that runs the core | =guile= |
-| =ANANSI_CORE_DIR= | the core's load path | =core= |
-| =ANANSI_HOST= | the host binary | the one beside the launcher |
-| =ANANSI_RUNTIME_DIR= | socket directory (0700) | =$XDG_RUNTIME_DIR/anansi= or a temp dir |
-| =ANANSI_IPC_SOCKET=, =ANANSI_IPC_TOKEN= | set by the launcher for the two children | — |
-| =ANANSI_URL= | the page =maak browse= or =maak window= visits | Hacker News |
-| =ANANSI_WINDOW= | =1= opens the browser window; the session then waits for it to close | unset: no window |
-| =ANANSI_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it (=off= disables) | =1800= |
-| =ANANSI_KEYS= | the key scheme when the file is silent: =emacs=, =cua= or =vi= | =emacs= |
+| Variable                                | Meaning                                                                            | Default                                        |
+|-----------------------------------------+------------------------------------------------------------------------------------+------------------------------------------------|
+| =ANANSI_CACHE_DIR=                      | where the browser profile lives                                                    | a directory under the temp dir                 |
+| =ANANSI_CEF=                            | cache root the CEF bindings find the distribution in                               | unset: =~/.cache/anansi/cef=, else no Chromium |
+| =ANANSI_CORE_DIR=                       | the core's load path                                                               | =core=                                         |
+| =ANANSI_ENGINE=                         | which engine the host drives                                                       | =chromium= (=mock= for the double)             |
+| =ANANSI_GUILE=                          | interpreter that runs the core                                                     | =guile=                                        |
+| =ANANSI_HOST=                           | the host binary                                                                    | the one beside the launcher                    |
+| =ANANSI_IPC_SOCKET=, =ANANSI_IPC_TOKEN= | set by the launcher for the two children                                           | —                                              |
+| =ANANSI_KEYS=                           | the key scheme when the file is silent: =emacs=, =cua= or =vi=                     | =emacs=                                        |
+| =ANANSI_OPEN_URL=                       | the page the core opens at start                                                   | unset: no page                                 |
+| =ANANSI_RUNTIME_DIR=                    | socket directory (0700)                                                            | =$XDG_RUNTIME_DIR/anansi= or a temp dir        |
+| =ANANSI_TAB_UNLOAD_IDLE=                | seconds a hidden tab stays live before the idle policy unloads it (=off= disables) | =1800=                                         |
+| =ANANSI_URL=                            | the page =maak browse= or =maak window= visits                                     | Hacker News                                    |
+| =ANANSI_WINDOW=                         | =1= opens the browser window; the session then waits for it to close               | unset: no window                               |
 
 An explicit row wins over its environment fallback; the environment is what a
 run with no file uses.
 
 * Using it from Scheme
+:PROPERTIES:
+:CUSTOM_ID: scheme-api
+:END:
 
 The core's public surface is =anansi/api= — one import, and everything else is
 internal and may move between minors.  The command registry is real today:
@@ -561,6 +578,9 @@ The full object model, modes, hooks, prompts, trees and the REPL are in
 [[file:docs/manual.org][manual]].
 
 * Architecture at a glance
+:PROPERTIES:
+:CUSTOM_ID: architecture
+:END:
 
 #+begin_example
 anansi                launcher: paths, env, engine probe, restart policy
@@ -587,35 +607,41 @@ Three planes, and every event belongs to exactly one of them: *render/input*
 (host + engine), *control* (host ↔ engine) and *operate* (core ↔ host).  Each can
 fail, restart or be replaced without taking the others down.
 
-The invariants that make this hold — fourteen of them, including *no Lisp in the
-frame loop* and *one writer per state* — are in
+The invariants that make this hold — fourteen of them, including
+*no Lisp in the frame loop* and *one writer per state* — are in
 [[file:docs/architecture.org][architecture and invariants]], along with the
 process model, the display backends, the chrome model, the platform tiers and the
 engine capability matrix.
 
 * Documentation map
+:PROPERTIES:
+:CUSTOM_ID: documentation
+:END:
 
 The spec is this README plus =docs/=; section numbers are stable, because the
 source tree cites them ("README.org, Section 5.3" means the IPC subsection,
 wherever it lives).  Start where your question is:
 
-| Section | File | Answers |
-|---------+------+---------|
-| 1 | [[file:docs/design.org][design.org]] | what we are building, for whom, non-goals, success criteria, engines |
-| 2–3 | [[file:docs/architecture.org][architecture.org]] | the fourteen invariants, planes, processes, display, chrome, tiers |
-| 4 | [[file:docs/core.org][core.org]] | the Guile core: object model, event loop, config, trees, tabs, REPL |
-| 5–6 | [[file:docs/host.org][host.org]] | the Rust host, IPC, key routing, and the engine layer |
-| 7–9 | [[file:docs/quality.org][quality.org]] | performance budgets, security and privacy, testing and CI |
-| 10 | [[file:docs/repository.org][repository.org]] | repository layout and the task runner |
-| 11 | [[file:docs/milestones.org][milestones.org]] | every task id, its module and its "done when" |
-| 12–14 | [[file:docs/decisions.org][decisions.org]] | risks, open questions, the decision log (ADRs) |
-| 15–18 | [[file:docs/background.org][background.org]] | prior art, the Rust+Scheme boundary, the sibling libraries, glossary |
-| — | [[file:docs/manual.org][manual.org]] | install, run, configure, troubleshoot |
-| — | [[file:docs/hacking.org][hacking.org]] | the gate, the conventions, your first patch |
-| — | [[file:docs/adr/][docs/adr]] | the decision records, one file each |
-| — | =scripts/=, =protocol/schema.json= | the gate's own tooling and the wire contract |
+| Section | File                                             | Answers                                                              |
+|---------+--------------------------------------------------+----------------------------------------------------------------------|
+| 1       | [[file:docs/design.org][design.org]]             | what we are building, for whom, non-goals, success criteria, engines |
+| 2–3     | [[file:docs/architecture.org][architecture.org]] | the fourteen invariants, planes, processes, display, chrome, tiers   |
+| 4       | [[file:docs/core.org][core.org]]                 | the Guile core: object model, event loop, config, trees, tabs, REPL  |
+| 5–6     | [[file:docs/host.org][host.org]]                 | the Rust host, IPC, key routing, and the engine layer                |
+| 7–9     | [[file:docs/quality.org][quality.org]]           | performance budgets, security and privacy, testing and CI            |
+| 10      | [[file:docs/repository.org][repository.org]]     | repository layout and the task runner                                |
+| 11      | [[file:docs/milestones.org][milestones.org]]     | every task id, its module and its "done when"                        |
+| 12–14   | [[file:docs/decisions.org][decisions.org]]       | risks, open questions, the decision log (ADRs)                       |
+| 15–18   | [[file:docs/background.org][background.org]]     | prior art, the Rust+Scheme boundary, the sibling libraries, glossary |
+| —       | [[file:docs/manual.org][manual.org]]             | install, run, configure, troubleshoot                                |
+| —       | [[file:docs/hacking.org][hacking.org]]           | the gate, the conventions, your first patch                          |
+| —       | [[file:docs/adr/][docs/adr]]                     | the decision records, one file each                                  |
+| —       | =scripts/=, =protocol/schema.json=               | the gate's own tooling and the wire contract                         |
 
 * Repository layout (abridged)
+:PROPERTIES:
+:CUSTOM_ID: layout
+:END:
 
 #+begin_example
 README.org            this entry point
@@ -633,6 +659,9 @@ The full tree, and what each directory is allowed to know, is in
 [[file:docs/repository.org][repository.org]].
 
 * Contributing
+:PROPERTIES:
+:CUSTOM_ID: contributing
+:END:
 
 You are welcome here, and the project is better with your eyes on it.  Small
 questions, half-formed ideas and "this confused me" reports are all useful —
@@ -663,7 +692,7 @@ wants.
 The engine conformance suite has two halves: =maak conformance= drives the
 scripted double with no engine at all, and =maak conformance-chromium= drives real
 Chromium through the adapter.  The Chromium job also runs the popup path as a real
-process tree: a page clicks a =target=_blank= link, CEF reports =on_before_popup=,
+process tree: a page clicks a ~target=_blank~ link, CEF reports =on_before_popup=,
 and the request crosses the host and the core into an active child tab.  CI runs
 =maak ci= and =maak conformance-chromium= as two jobs, so a change is green only
 when both the engine-free gate and the real engine's contract hold.
@@ -678,12 +707,15 @@ guess.
 
 ** Where things are discussed
 
-ADRs live in [[file:docs/adr/][docs/adr]]; the [[file:docs/decisions.org][decision log]]
-lists what is decided, what is proposed and what was retired.  When code and
-these documents disagree, the documents are wrong — fix them in the same pull
-request, and say why.
+ADRs live in [[file:docs/adr/][docs/adr]]; the
+[[file:docs/decisions.org][decision log]] lists what is decided, what is
+proposed and what was retired.  When code and these documents disagree, the
+documents are wrong — fix them in the same pull request, and say why.
 
 * License
+:PROPERTIES:
+:CUSTOM_ID: license
+:END:
 
 MIT, © 2026 Josep Bigorra.  The full text is in [[file:LICENSE][LICENSE]].
 

@@ -357,6 +357,20 @@ impl NativeChrome {
     /// caller keeps the returned bar to feed it [`ChromeState`]s; the page widget
     /// belongs to the window once this returns.
     ///
+    /// # The window is resizable, and that is a decision about the compositor
+    ///
+    /// A window that refuses to be resized is a window with a fixed size hint -- the
+    /// toolkit publishes a minimum and a maximum of the same numbers -- and a scrolling
+    /// tiling compositor opens those *floating*, by rule: niri floats a window whose size
+    /// is fixed, so a browser that asked for one would be the single window on a niri
+    /// desktop that never tiles beside anything.  So the window is resizable, and the
+    /// page area is what the core's frame is drawn into: `crate::window` draws the frame
+    /// one point per point, centred when the window has room around it and clipped when
+    /// it has less (the page area's `Placement`).  A compositor that gives the window
+    /// another size therefore moves the frame in the window and never invents a layout:
+    /// the rectangles are still the core's, and a frame that followed the window is the
+    /// core's resize path, which is where it belongs.
+    ///
     /// # Errors
     ///
     /// [`ChromeError::ToolkitUnavailable`] when GTK cannot initialise on this thread.
@@ -365,7 +379,6 @@ impl NativeChrome {
         let window = gtk::Window::new();
         window.set_title(Some(WINDOW_TITLE));
         window.add_css_class(WINDOW);
-        window.set_resizable(false);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.append(&bar.tabs);
         column.append(page);
