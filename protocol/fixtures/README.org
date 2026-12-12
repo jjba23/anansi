@@ -15,7 +15,12 @@ answers, and the two refusals a store makes.  The same file ends with the
 download table's traffic (M4-09): two =download.progress= reports, one
 =download.finished= for a completed file, the =download.open= and
 =download.reveal= requests and their answers, a second download's progress, a
-=download.cancel=, and the cancelled end it causes.
+=download.cancel=, and the cancelled end it causes.  =valid-m5.jsonl= is the two
+commands M5 adds to a view: the proxy command's two shapes (a SOCKS5 endpoint for
+one view and the direct route that clears it) and a site-data clear that answers
+its four counts.  =invalid-m5.jsonl= is those commands refused three ways: a
+proxy with no =kind=, a clear whose origin carries a path, and a clear with no
+origin.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message

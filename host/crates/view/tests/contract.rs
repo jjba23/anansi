@@ -20,8 +20,8 @@
 use anansi_view::{
     Attachments, BackendCapabilities, BackendError, Capability, Damage, Engine, EngineCapabilities,
     EngineCapability, EngineError, FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState,
-    Point, PointerEvent, Presented, RecordingSurface, Rect, Scale, ScrollEvent, Size, Support,
-    Surface, ViewEvent, ViewId, WheelEvent, device_size,
+    Point, PointerEvent, Presented, ProxyConfig, RecordingSurface, Rect, Scale, ScrollEvent, Size,
+    StorageReport, Support, Surface, ViewEvent, ViewId, WheelEvent, device_size,
 };
 
 /// The shortest reason that could plausibly name a missing thing.
@@ -133,6 +133,18 @@ impl Engine for TestEngine {
         Ok(())
     }
 
+    fn set_proxy(&mut self, _view: ViewId, _proxy: &ProxyConfig) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn clear_storage(
+        &mut self,
+        _view: ViewId,
+        _origin: &str,
+    ) -> Result<StorageReport, EngineError> {
+        Ok(StorageReport::empty())
+    }
+
     fn take_frame(&mut self, _view: ViewId) -> Result<Option<Frame>, EngineError> {
         Ok(None)
     }
@@ -165,6 +177,65 @@ impl Engine for TestEngine {
         let drained = self.events.len();
         out.append(&mut self.events);
         drained
+    }
+}
+
+#[test]
+fn a_storage_report_counts_what_the_clear_removed() {
+    let empty = StorageReport::empty();
+    assert!(empty.is_empty());
+    assert_eq!(empty.total(), 0);
+
+    let report = StorageReport::new(2, 3, 4, 5);
+    assert_eq!(report.cookies(), 2);
+    assert_eq!(report.local_storage(), 3);
+    assert_eq!(report.cache(), 4);
+    assert_eq!(report.service_workers(), 5);
+    assert_eq!(report.total(), 14);
+    assert!(!report.is_empty());
+}
+
+#[test]
+fn a_proxy_context_names_its_scheme_and_endpoint() {
+    let direct = ProxyConfig::direct();
+    assert!(direct.is_direct());
+    assert_eq!(direct.kind(), "direct");
+    assert_eq!(direct.host(), None);
+    assert_eq!(direct.port(), None);
+
+    for (proxy, kind, host, port) in [
+        (
+            ProxyConfig::Http {
+                host: "proxy.example".to_owned(),
+                port: 8080,
+            },
+            "http",
+            "proxy.example",
+            8080,
+        ),
+        (
+            ProxyConfig::Https {
+                host: "proxy.example".to_owned(),
+                port: 8443,
+            },
+            "https",
+            "proxy.example",
+            8443,
+        ),
+        (
+            ProxyConfig::Socks5 {
+                host: "127.0.0.1".to_owned(),
+                port: 9050,
+            },
+            "socks5",
+            "127.0.0.1",
+            9050,
+        ),
+    ] {
+        assert!(!proxy.is_direct());
+        assert_eq!(proxy.kind(), kind);
+        assert_eq!(proxy.host(), Some(host));
+        assert_eq!(proxy.port(), Some(port));
     }
 }
 

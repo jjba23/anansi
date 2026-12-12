@@ -206,6 +206,8 @@
   #:use-module (anansi job)
   #:use-module (anansi download)
   #:use-module (anansi privacy)
+  #:use-module (anansi password)
+  #:use-module (anansi proxy)
   #:use-module (anansi config)
   #:use-module (anansi session)
   #:use-module (anansi keys)
@@ -338,6 +340,62 @@
                certificate-exceptions
                certificate-exception-add
                certificate-exception-remove
+               ;; M5-03: the password manager's engine-neutral model -- a
+               ;; credential, a backend, the `pass` adapter and the two page
+               ;; scripts -- and the three session commands.  A mode gets the
+               ;; model without a socket; the secret is deliberately an accessor
+               ;; because the fill script is the one caller that needs it.
+               credential?
+               credential-origin
+               credential-username
+               credential-secret
+               credential-name
+               make-credential
+               credential-default-name
+               credential-same-origin?
+               password-backend?
+               password-backend-name
+               password-backend-list
+               password-backend-save
+               make-password-backend
+               make-pass-backend
+               make-keepassxc-backend
+               pass-entry-path
+               keepassxc-entry-path
+               pass-list-output->names
+               parse-pass-output
+               credential-fill-script
+               credential-extract-script
+               parse-form-extraction
+               session-password-backend
+               session-password-fill!
+               session-password-save!
+               password-fill
+               password-save
+               password-list
+               ;; M5-04: a proxy context as the core's value, and the three
+               ;; commands that change or report the focused page's route.  Tor
+               ;; is a kind of context, not a global switch: the model is what
+               ;; a mode reads, and the commands are what a person runs.
+               proxy-kinds
+               proxy-context?
+               proxy-context-kind
+               proxy-context-host
+               proxy-context-port
+               proxy-context-direct?
+               proxy-context-description
+               make-proxy-context
+               proxy-direct-context
+               proxy-tor-context
+               proxy-context-arguments
+               session-proxy-context
+               proxy-tor
+               proxy-direct
+               proxy-state
+               ;; M5-05: clear one origin's cookies, local storage, cache and
+               ;; service workers, and say what the engine removed.  An engine
+               ;; that cannot clear refuses by name.
+               clear-storage
                ;; M3-08: the command registry a mode file defines its commands
                ;; in.  A mode adds commands through `define-command', and this is
                ;; the registry the session dispatches against.
@@ -550,9 +608,21 @@
 ;;          certificate records, the origin canonicaliser, the store readers and
 ;;          writers, the digest-checked file, and the session's six commands.
 ;;          The engine adapter bridge is not part of this surface yet.
+;;   M5-04   the proxy contexts: a value the core owns (direct, HTTP, HTTPS,
+;;          SOCKS5 or Tor at a validated endpoint), the protocol spelling that
+;;          resolves Tor to a SOCKS5 endpoint, and three commands.  The engine
+;;          decides whether it can give a view its own request context; the
+;;          Chromium adapter reports the gap honestly instead of pretending.
+;;   M5-03   the password manager's engine-neutral half: the credential and
+;;          backend records, the pass and KeePassXC adapters, the fill and
+;;          extraction scripts, and the session's three password commands.  The
+;;          CEF page run is not part of this surface yet.
+;;   M5-05   clearing one origin's site data: the command, the engine's four
+;;          counts, and the sentence a person reads.  Download safety is a rule
+;;          in `(anansi download)', not a new public name.
 
 (define %version
-  "0.12.0")
+  "0.16.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -564,6 +634,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.10.0\"
+@result{} \"0.16.0\"
 @end example"
   %version)

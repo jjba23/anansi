@@ -24,9 +24,9 @@
 //! belong to the engine and are shared by both display arms.
 //!
 //! The capability matrix is the part of this report that *is* a verdict rather
-//! than a cost: the two backends answer the eight capabilities of README.org,
-//! Section 3.3 differently, and the differences (damage rectangles, GPU import,
-//! per-view scale) are what ADR-034's default is decided on.
+//! than a cost: the two backends answer the engine contract's twelve capabilities
+//! differently, and the differences (damage rectangles, GPU import, per-view
+//! scale) are what ADR-034's default is decided on.
 //!
 //! # What is never here
 //!

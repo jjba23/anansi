@@ -120,6 +120,59 @@
           #:got (refusal-message (lambda () (prompt-select! prompt 3)))
           #:name "an index past the visible rows is refused by name")))
 
+    (test "a window scrolls instead of hiding the rows past its edge"
+      (let* ((prompt (make-prompt #:title "Scroll" #:limit 3))
+             (rows-source (source (list (row "a" "Alpha")
+                                        (row "b" "Beta")
+                                        (row "c" "Gamma")
+                                        (row "d" "Delta")
+                                        (row "e" "Epsilon")))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (assert-equal #:expect '("a" "b" "c")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "the window starts at the first match")
+        (prompt-next! prompt)
+        (prompt-next! prompt)
+        (assert-equal #:expect '("a" "b" "c")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "moving inside the window does not scroll it")
+        (prompt-next! prompt)
+        (assert-equal #:expect '("b" "c" "d")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "the window follows the selection past its last row")
+        (assert-equal #:expect 2
+          #:got (prompt-selected-index prompt)
+          #:name "the selected row is still the window's last one")
+        (assert-equal #:expect 1
+          #:got (assoc-ref (prompt-event prompt) "offset")
+          #:name "the event says where the window starts in the match list")
+        (prompt-next! prompt)
+        (assert-equal #:expect '("c" "d" "e")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "the last match is reachable and the window stops there")
+        (assert-equal #:expect 5
+          #:got (prompt-total prompt)
+          #:name "the total is still every match, not the window")
+        (prompt-next! prompt)
+        (assert-equal #:expect '("a" "b" "c")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "wrapping to the first match scrolls back to the start")
+        (assert-equal #:expect 0
+          #:got (prompt-selected-index prompt)
+          #:name "the selection is the window's first row")
+        (prompt-previous! prompt)
+        (assert-equal #:expect '("c" "d" "e")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "wrapping back reaches the last match")
+        (assert-equal #:expect "Epsilon"
+          #:got (prompt-row-title (prompt-selected-row prompt))
+          #:name "and the selected row is the row that wrapped")
+        (prompt-select! prompt 0)
+        (assert-equal #:expect "c"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "select! names a row in the window")))
+
     (test "marks run every marked row's action in mark order"
       (let* ((prompt (make-prompt #:title "Act" #:limit 10))
              (rows-source (source (list (row "a" "Alpha"

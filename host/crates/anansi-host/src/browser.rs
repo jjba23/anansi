@@ -361,7 +361,9 @@ impl anansi_view::Engine for NoEngine {
                 | anansi_view::EngineCapability::ForwardedInput
                 | anansi_view::EngineCapability::Frames
                 | anansi_view::EngineCapability::Video
-                | anansi_view::EngineCapability::AccessibilityTree => {
+                | anansi_view::EngineCapability::AccessibilityTree
+                | anansi_view::EngineCapability::Proxy
+                | anansi_view::EngineCapability::Storage => {
                     "this host has no engine process to attach"
                 }
             },
@@ -425,6 +427,22 @@ impl anansi_view::Engine for NoEngine {
         view: ViewId,
         _request: &anansi_view::FindRequest,
     ) -> Result<(), anansi_view::EngineError> {
+        Err(anansi_view::EngineError::NoView { view })
+    }
+
+    fn set_proxy(
+        &mut self,
+        view: ViewId,
+        _proxy: &anansi_view::ProxyConfig,
+    ) -> Result<(), anansi_view::EngineError> {
+        Err(anansi_view::EngineError::NoView { view })
+    }
+
+    fn clear_storage(
+        &mut self,
+        view: ViewId,
+        _origin: &str,
+    ) -> Result<anansi_view::StorageReport, anansi_view::EngineError> {
         Err(anansi_view::EngineError::NoView { view })
     }
 
@@ -1151,8 +1169,8 @@ impl Browser {
         ));
     }
 
-    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom`, `evaluate` and `find`,
-    /// and the events a command drains immediately.
+    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom`, `evaluate`, `find`,
+    /// `proxy` and `clear-storage`, and the events a command drains immediately.
     ///
     /// The events this call gathers are returned rather than sent, because sending is
     /// the IPC server's job; a load's own events are not gathered here at all -- the
@@ -1295,7 +1313,7 @@ impl Browser {
             }
             "evaluate" => {
                 let script = text(&arguments, "script", "evaluate")?;
-                announce(&format!("view.command {handle} evaluate {script}"));
+                announce(&evaluate_announcement(&handle, &script));
                 let value = view
                     .engine
                     .evaluate(view.id, &script)
@@ -1391,10 +1409,49 @@ impl Browser {
                     .with_reason("find"))
                 }
             }
+            "proxy" => {
+                let proxy = proxy_config(&arguments)?;
+                announce(&format!(
+                    "view.command {handle} proxy {}{}",
+                    proxy.kind(),
+                    proxy
+                        .host()
+                        .map(|host| format!(
+                            " {host}:{}",
+                            proxy.port().expect("a proxy with a host has a port")
+                        ))
+                        .unwrap_or_default()
+                ));
+                let (id, engine) = (view.id, &mut view.engine);
+                engine
+                    .set_proxy(id, &proxy)
+                    .map_err(|error| refused_command(&handle, &error))?;
+                Ok(json!({}))
+            }
+            "clear-storage" => {
+                let origin = origin_argument(&arguments)?;
+                announce(&format!(
+                    "view.command {handle} clear-storage {origin}"
+                ));
+                let (id, engine) = (view.id, &mut view.engine);
+                let report = engine
+                    .clear_storage(id, &origin)
+                    .map_err(|error| refused_command(&handle, &error))?;
+                // The answer is what the engine removed, not merely that it accepted:
+                // a clear that said nothing left a person unable to tell an empty store
+                // from a store the engine never reached (M5-05).
+                Ok(json!({
+                    "origin": origin,
+                    "cookies": report.cookies(),
+                    "localStorage": report.local_storage(),
+                    "cache": report.cache(),
+                    "serviceWorkers": report.service_workers(),
+                }))
+            }
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate and find"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate, find, proxy and clear-storage"
                 ),
             )
             .with_reason("command")),
@@ -1476,7 +1533,7 @@ impl Browser {
     /// the opener cannot be started or refuses -- a machine with no opener is a missing
     /// platform capability, not a broken download.
     pub fn download_open(&mut self, params: &Value) -> Result<Value, ErrorBody> {
-        let path = self.downloads.target(params, "download.open")?;
+        let path = self.downloads.open_target(params)?;
         self.run_opener(&path, "download.open")?;
         announce(&format!("download.open {}", path.display()));
         Ok(json!({}))
@@ -1917,14 +1974,13 @@ impl Browser {
                 ),
             ));
         }
-        let mode_line: ModeLine =
-            serde_json::from_value(payload.clone()).map_err(|error| {
-                refusal(
-                    event,
-                    "spans",
-                    format!("could not be read as a row of spans: {error}"),
-                )
-            })?;
+        let mode_line: ModeLine = serde_json::from_value(payload.clone()).map_err(|error| {
+            refusal(
+                event,
+                "spans",
+                format!("could not be read as a row of spans: {error}"),
+            )
+        })?;
         if self.mode_line.as_ref() != Some(&mode_line) {
             announce(&format!(
                 "chrome.mode-line with {} span(s)",
@@ -2745,6 +2801,111 @@ fn key_produces_text(event: &KeyEvent) -> bool {
         && !event.modifiers.logo
 }
 
+/// A command's refusal, where a missing capability is reported as one, by name.
+///
+/// [`refused`] is for a call the engine answered badly; a command that asked for a
+/// capability the engine does not claim is a gap a core can act on, so the error's kind is
+/// `capability-missing` and its reason is the capability's own name (invariant 6).  Every
+/// other engine failure keeps the sentence and the `malformed` kind it had.
+/// The transcript line for an `evaluate`, without the script.
+///
+/// A script can carry anything a page is about to be given, and a password fill
+/// puts the secret in a form; a transcript that printed it would put that secret
+/// in the host's log.  The length is enough to tell two evaluates apart.
+fn evaluate_announcement(handle: &str, script: &str) -> String {
+    format!(
+        "view.command {handle} evaluate ({} characters)",
+        script.chars().count()
+    )
+}
+
+fn refused_command(handle: &str, error: &anansi_view::EngineError) -> ErrorBody {
+    match error {
+        anansi_view::EngineError::Unsupported { capability, .. } => ErrorBody::new(
+            ErrorKind::CapabilityMissing,
+            format!("{handle} could not do what was asked: {error}"),
+        )
+        .with_reason(capability.name()),
+        other => refused(handle, other),
+    }
+}
+
+/// The origin a `view.command clear-storage` names.
+///
+/// A canonical origin is a scheme and an authority and nothing else.  The core sends
+/// one from its own URL canonicaliser, and the host checks it again because a clear is
+/// destructive and must hit exactly the site the person saw: a path, query, fragment or
+/// user name would make the sentence name a URL where the engine expects an origin.
+fn origin_argument(arguments: &Value) -> Result<String, ErrorBody> {
+    let origin = text(arguments, "origin", "clear-storage")?;
+    let authority = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"));
+    let canonical = authority.is_some_and(|authority| {
+        !authority.is_empty()
+            && !authority.chars().any(|character| {
+                character.is_whitespace() || matches!(character, '/' | '?' | '#' | '@')
+            })
+    });
+    if !canonical {
+        return Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!(
+                "clear-storage needs a canonical origin -- http:// or https:// and a host, with no path, query, fragment or user name -- not {origin:?}"
+            ),
+        )
+        .with_reason("origin"));
+    }
+    Ok(origin)
+}
+
+/// The proxy context a `view.command proxy` asks for.
+///
+/// `kind` is required and decides which fields matter: `direct` has no endpoint, and the
+/// three proxy schemes need a host and a whole port.  The host is a bare name or address:
+/// the port has its own field, and a value with a slash or whitespace in it would be a URL
+/// the engine cannot put in its proxy setting.
+fn proxy_config(arguments: &Value) -> Result<anansi_view::ProxyConfig, ErrorBody> {
+    let kind = text(arguments, "kind", "proxy")?;
+    if kind == "direct" {
+        return Ok(anansi_view::ProxyConfig::direct());
+    }
+    if !matches!(kind.as_str(), "http" | "https" | "socks5") {
+        return Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("proxy's kind is direct, http, https or socks5, not {kind:?}"),
+        )
+        .with_reason("kind"));
+    }
+    let host = text(arguments, "host", "proxy")?;
+    if host
+        .chars()
+        .any(|character| character.is_whitespace() || character == '/' || character == ':')
+    {
+        return Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!(
+                "proxy's host is a bare name or address, not {host:?}; its port has its own field"
+            ),
+        )
+        .with_reason("host"));
+    }
+    let port = number(arguments, "port", "proxy")?;
+    if !port.is_finite() || port.fract() != 0.0 || !(1.0..=65535.0).contains(&port) {
+        return Err(ErrorBody::new(
+            ErrorKind::Malformed,
+            format!("proxy's port is a whole number from 1 to 65535, not {port}"),
+        )
+        .with_reason("port"));
+    }
+    let port = port as u16;
+    Ok(match kind.as_str() {
+        "http" => anansi_view::ProxyConfig::Http { host, port },
+        "https" => anansi_view::ProxyConfig::Https { host, port },
+        _ => anansi_view::ProxyConfig::Socks5 { host, port },
+    })
+}
+
 /// The refusal an engine gave, as the protocol's error body.
 fn refused(handle: &str, error: &anansi_view::EngineError) -> ErrorBody {
     ErrorBody::new(
@@ -2863,6 +3024,7 @@ pub(crate) fn announce(message: &str) {
 #[cfg(test)]
 mod tests {
     //! M1-01's host clauses, proved against the display backend and the engine the
+
     //! host really attached.
     //!
     //! Two views, two rectangles and two focus answers: the point of the task is that a
@@ -2871,6 +3033,17 @@ mod tests {
     //! depended on `ANANSI_ENGINE` would pass or fail depending on who ran it.
 
     use serde_json::json;
+
+    #[test]
+    fn an_evaluate_announcement_never_prints_the_script() {
+        let script = "set(user,'alice');set(pass,'s3cret');";
+        let line = super::evaluate_announcement("v7", script);
+        assert!(line.contains("v7"));
+        assert!(line.contains("evaluate"));
+        assert!(!line.contains("s3cret"), "the transcript leaked the script");
+        assert!(!line.contains("alice"));
+        assert!(line.ends_with("characters)"));
+    }
 
     use anansi_chrome::{PageEvent, PageInput};
     use anansi_engine_mock::{Input, MockEngine, Received, Script};

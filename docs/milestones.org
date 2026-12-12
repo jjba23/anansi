@@ -804,11 +804,49 @@ the dead ones; history search is instant at 1M nodes.
 3. *M5-03 Password manager.*  An external backend (pass/KeePassXC) plus
    autofill via a content script.  Done when fill and save go through the
    backend and a locked store fails with a reason, not a crash.
+   Delivered: =(anansi password)= holds an origin-keyed credential, a backend
+   protocol, the =pass= adapter and a =keepassxc-cli= adapter; the session owns
+   =password-fill=, =password-save= and =password-list=; fill and save are one
+   evaluate through the host's existing command, never a submit; a locked store,
+   a missing executable and a page without a form are named refusals.  The
+   KeePassXC adapter keeps the same =web/SCHEME/HOST[:PORT]= group, puts the
+   database password and the entry secret on standard input, and is tested with
+   a scripted runner, so no daemon or database is needed.  Not yet delivered: a
+   real CEF page run and a packaged content script.
 4. *M5-04 Proxy/Tor contexts* where the engine supports it, with an honest
    capability error elsewhere.  Done when a Chromium context is verified
    against an exit check and another engine reports the gap.
+   Delivered: =(anansi proxy)= holds a validated context (direct, HTTP, HTTPS,
+   SOCKS5 or Tor at =127.0.0.1:9050= by default); =view.command proxy= carries
+   the transport, with Tor resolved to SOCKS5; the engine contract has a
+   =proxy= capability and a per-view =set_proxy=; the mock engine accepts it and
+   the conformance suite checks that an engine without the capability refuses
+   with =proxy= named; the session stores the context in the buffer, applies it
+   to every view before its first navigation, and re-applies it across
+   =switch-engine=; =M-x proxy-tor=, =proxy-direct= and =proxy-state= are the
+   commands.  Not yet delivered: the CEF adapter gives every view Chromium's
+   default request context, so it declares =proxy= as =No= and refuses with a
+   sentence; no Chromium context has been run against a Tor exit check, and
+   that is M6-01 work.  The exit criterion "Tor works in Chromium" is therefore
+   still open.
 5. *M5-05 Blocklist UI, storage clearing, download safety.*  Done when rules
    round-trip through the policy bundle and clearing reports what it cleared.
+   Delivered: the blocklist mode's configured patterns become the bundle's
+   =intercept= rules, a session test serializes that section through the JSON
+   encoder, and the host's decoder test reads the same rules back with their
+   owner.  =M-x clear-storage= clears the focused page's canonical origin
+   through a new =storage= engine capability and =view.command clear-storage=;
+   the answer is four counts -- cookies, local storage, cache and service
+   workers -- and the core's sentence names what was removed, including an
+   empty store.  The scripted engine seeds and answers the counts, the
+   conformance suite checks acceptance and a second clear, and the Chromium
+   adapter refuses with =storage= named because it does not speak Chromium's
+   storage protocol (M6-01).  =M-x download-open= never offers an executable or
+   installer file, and the host refuses the same names at the opener, so a
+   client cannot bypass the rule; =M-x download-reveal= still shows the file.
+   Not yet delivered: the blocklist UI is the mode's prompt over the configured
+   patterns, and no engine adapter applies the rules to requests yet; that is
+   M6-01.
 
 Exit criteria: camera/mic/geolocation prompts work per origin; passwords fill
 and save through the backend; Tor works in Chromium and engines that cannot
@@ -1075,6 +1113,9 @@ Exit criteria:
 | =0.8.0= | snapshot: M4 but downloads -- link checks, sessions, and everything above | no |
 | =0.9.0= | snapshot: M4 finished -- downloads, and everything above | no |
 | =0.10.0= | snapshot: a tiling window, =M-x= arguments, and the core's mode line | no |
+| =0.15.0= | snapshot: the KeePassXC backend -- the same origin-keyed password protocol over =keepassxc-cli=, with the master password on stdin and tests that need no daemon | no |
+| =0.14.0= | snapshot: the third M5 slice -- proxy contexts the core owns, a =proxy= engine capability, and Tor through a view's own request context where the engine can give it one | no |
+| =0.13.0= | snapshot: the second M5 slice -- an origin-keyed password manager, a =pass= adapter, and fill, save and list through the page's evaluate command | no |
 | =0.12.0= | snapshot: the first M5 slice -- per-origin permissions and expiring certificate exceptions, with revoke and a persisted store | no |
 | =0.11.1= | the completion stack corrected: annotation search in =M-x=, strict field order, a linear id check, and a right-aligned margin | no |
 | =0.11.0= | snapshot: the completion stack -- orderless, annotations, a count and =consult= | no |

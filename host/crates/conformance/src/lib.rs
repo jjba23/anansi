@@ -69,8 +69,8 @@
 
 use anansi_view::{
     Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, LoadState, Modifiers,
-    Point, PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId,
-    WheelEvent, device_size,
+    Point, PointerButton, PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent, Size, ViewEvent,
+    ViewId, WheelEvent, device_size,
 };
 
 /// What one find should report on the scenario's page.
@@ -392,6 +392,14 @@ pub fn run(driver: &dyn Driver) -> Report {
         Check {
             name: "a find reports the page's match count, and a scroll keeps it",
             outcome: find(driver, &scenario),
+        },
+        Check {
+            name: "a view's proxy context is applied, or refused with the capability's name",
+            outcome: proxy(driver),
+        },
+        Check {
+            name: "a site-data clear answers what it removed, or is refused with the capability's name",
+            outcome: storage(driver),
         },
         Check {
             name: "a call about a view the engine does not have is refused, naming it",
@@ -1040,6 +1048,98 @@ fn find(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
                 "a repeated search of {:?} after a scroll left the engine on no match, with {matches} on the page",
                 want.query
             ));
+        }
+        engine
+            .destroy(id)
+            .map_err(|error| format!("destroying {id} failed: {}", describe(error)))?;
+        Ok(())
+    })())
+}
+
+/// A proxy context either reaches the engine or is refused as the capability it needs.
+///
+/// The check does not make a network request and does not look for a Tor exit: what a
+/// conformance run can prove without a network is that an engine claiming `proxy` accepts
+/// an endpoint for one view and a direct route to clear it, and that an engine which does
+/// not claim it refuses with `proxy` named.  A run against a real exit is a release
+/// check, not a suite check (M5-04).
+fn proxy(driver: &dyn Driver) -> Outcome {
+    let mut engine = driver.engine();
+    let claimed = driver.capabilities().supports(EngineCapability::Proxy);
+    settle((|| {
+        let id = attached(engine.as_mut(), 12)?;
+        let route = ProxyConfig::Socks5 {
+            host: "127.0.0.1".to_owned(),
+            port: 9050,
+        };
+        match engine.set_proxy(id, &route) {
+            Ok(()) if claimed => {}
+            Ok(()) => {
+                return Err(
+                    "the engine accepted a proxy context while its capability table says it has no proxy capability"
+                        .to_owned(),
+                );
+            }
+            Err(EngineError::Unsupported { capability, reason })
+                if !claimed && capability == EngineCapability::Proxy && !reason.is_empty() => {}
+            Err(other) => {
+                return Err(format!(
+                    "an engine that {} proxy refused a context as {other:?}; the contract names the capability and says why",
+                    if claimed { "claims" } else { "does not claim" }
+                ));
+            }
+        }
+        if claimed {
+            engine
+                .set_proxy(id, &ProxyConfig::direct())
+                .map_err(|error| format!("clearing a proxy context failed: {}", describe(error)))?;
+        }
+        engine
+            .destroy(id)
+            .map_err(|error| format!("destroying {id} failed: {}", describe(error)))?;
+        Ok(())
+    })())
+}
+
+/// A site-data clear is either answered with counts or refused as the capability it needs.
+///
+/// The check does not read a cookie jar: what a conformance run can prove without a
+/// profile is that an engine claiming `storage` accepts a canonical origin and tells the
+/// caller what it removed, that a second clear of the same origin removed nothing, and
+/// that an engine without the capability refuses with `storage` named.  A run against a
+/// real profile is M6-01's (M5-05).
+fn storage(driver: &dyn Driver) -> Outcome {
+    let mut engine = driver.engine();
+    let claimed = driver.capabilities().supports(EngineCapability::Storage);
+    settle((|| {
+        let id = attached(engine.as_mut(), 13)?;
+        match engine.clear_storage(id, "https://example.org") {
+            Ok(_) if claimed => {}
+            Ok(_) => {
+                return Err(
+                    "the engine accepted a site-data clear while its capability table says it has no storage capability"
+                        .to_owned(),
+                );
+            }
+            Err(EngineError::Unsupported { capability, reason })
+                if !claimed && capability == EngineCapability::Storage && !reason.is_empty() => {}
+            Err(other) => {
+                return Err(format!(
+                    "an engine that {} a site-data clear refused it as {other:?}; the contract names the capability and says why",
+                    if claimed { "claims" } else { "does not claim" }
+                ));
+            }
+        }
+        if claimed {
+            let again = engine
+                .clear_storage(id, "https://example.org")
+                .map_err(|error| format!("a second site-data clear failed: {}", describe(error)))?;
+            if !again.is_empty() {
+                return Err(format!(
+                    "a second clear of the same origin reported {} entries, but the first clear left nothing",
+                    again.total()
+                ));
+            }
         }
         engine
             .destroy(id)

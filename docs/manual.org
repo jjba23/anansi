@@ -612,11 +612,12 @@ site; a buffer shows its engine and mode count; a download shows its site; a
 face shows that it is a face.  A command with no key and no argument shows no
 annotation, and the margin stays empty rather than repeating the detail.
 
-The question line shows the count, =3/17=: the selected row's position over the
-number of rows that matched before the prompt's limit.  The window can draw only
-the rows the prompt sent -- ten for =M-x=, twenty for =consult= -- and the count
-is how a person knows the list is longer than the screen.  Moving the selection
-changes the position, not the total; typing changes both.
+The question line shows the count, =3/17=: the selected row's position in the
+whole match list over the number of rows that matched.  The prompt draws a
+window of them -- ten for =M-x=, twenty for =consult= -- and the window scrolls
+when the selection moves past its edge, so the arrow keys reach every match.
+The count says where the selected row is in the list, not only in the window.
+Typing a query changes the count and the total.
 
 ** What the stack does not do
 
@@ -1197,7 +1198,12 @@ stopping.  =M-x download-open= opens a prompt over the completed downloads and
 hands the chosen file to the desktop's opener (=ANANSI_OPENER=, default
 =xdg-open=); =M-x download-reveal= asks the opener for the file's directory
 instead.  A running, cancelled or failed download has no whole file, so the two
-commands refuse it by name.
+commands refuse it by name.  =download-open= also refuses an executable or
+installer file -- =exe=, =msi=, =deb=, =rpm=, =appimage=, =dmg=, =pkg=, =sh=,
+=bat=, =cmd=, =ps1=, =jar=, =apk=, =scr=, =com= and =vbs=, compared without case --
+because opening one would run a program the page chose.  The *Downloads* row
+says so, =download-reveal= still shows the file, and the host enforces the same
+rule at the opener, so a client that skips the core cannot start one either.
 
 Two limits are known and not hidden: a Chromium cancellation is applied on the
 engine's next download report -- the only object that can cancel a CEF download
@@ -1241,8 +1247,104 @@ no file keeps its decisions in memory and touches no disk.
 These commands are the engine-neutral policy.  The Chromium adapter does not yet
 route its own permission prompt or certificate error into them; that bridge is
 M6 work, and until it lands a page's Chromium prompt is still Chromium's.  The
-password backend, proxy/Tor contexts and the blocklist/storage-clearing rules
-are the rest of M5 and are not in this snapshot.
+blocklist mode's rules reach the policy bundle and its prompt lists the
+configured patterns, but no engine adapter applies them to requests yet; that is
+M6-01.  Storage clearing and download safety are documented below, with the
+password backend and the proxy contexts; their CEF runs are still open.
+
+** Passwords: fill, save and list
+
+A login belongs to the canonical origin of the page, the same =scheme://host=
+key permissions use.  The shipped backend is =pass=, with one entry per login at
+=web/SCHEME/HOST[:PORT]/USERNAME=.  Nothing in the core resolves the password-store directory:
+install =pass= and configure it as you already do, and anansi reads and writes the
+same entries you can read with =pass show web/SCHEME/HOST[:PORT]/USERNAME=.  A secret is
+written to =pass insert= on standard input; only the entry path is an argument.
+
+A KeePassXC database is the second backend.  Set
+=(anansi! 'keepassxc-database "/home/you/passwords.kdbx")= to select it; an
+empty path keeps =pass=.  The adapter uses =keepassxc-cli= and the same
+=web/SCHEME/HOST[:PORT]/USERNAME= group, so a login saved in one backend has the
+same origin key in the other; a new origin's group path is made with
+=keepassxc-cli mkdir= before the entry is added.  The database password is the first line printed
+by the executable named in =keepassxc-password-command=; the command runs with
+no shell and no arguments, so wrap =secret-tool=, =gpg=, =pass= or another
+unlock tool in a script.  An optional key file is =keepassxc-key-file=; a
+database with no password and no key file is opened with =--no-password=.  The
+database password and the entry secret go to standard input, never to an
+argument list.  =keepassxc-cli= must be installed; a missing executable, a
+locked database and a missing entry are named refusals.  The adapter does not
+use the KeePassXC browser daemon, so KeePassXC does not need to be running; it
+also does not read TOTP codes or attachments.
+
+=M-x password-fill= fills the focused page.  With one saved login it fills it at
+once; with several it opens a prompt over their user names.  =M-x password-save=
+reads the user name and password from the page's form and saves them through the
+backend.  =M-x password-list= lists the saved logins for the page: the user name,
+the origin and the backend's entry name, never the secret.  A page with no
+username and password pair is refused by name, and fill never submits the form --
+you decide when to sign in.
+
+The model and the =pass= adapter are in the public API, so a mode can test a
+backend without a page: a backend is a name, a list procedure and a save
+procedure, and a session made with no backend refuses the commands by name.  A
+locked store, a missing =pass= executable and a malformed entry are refusals with
+a sentence, not a crash.
+
+Two limits are known.  The page scripts run through the host's =evaluate=
+command, so an engine adapter without that command cannot fill or save; the CEF
+page run is M6-01 work.  And the selector is conservative -- the standard
+autocomplete tokens, an email input and the common name or id hints -- so a page
+that names its fields in another way answers =no-login-form= rather than filling
+a field that is not a login.
+
+** Proxy contexts: Tor and direct
+
+A page can take a network route of its own.  =M-x proxy-tor= routes the focused
+buffer through Tor at =127.0.0.1:9050=, where a Tor daemon listens by default;
+=M-x proxy-direct= returns it to the engine's own connection; and =M-x
+proxy-state= says which route is in force.  The context belongs to the buffer,
+so every pane showing it is told, and a new view (a split, or a new engine after
+=M-x switch-engine=) receives the route before its first navigation.  A refused
+context leaves the buffer on the route it had: a page is never quietly loaded
+directly after you asked for Tor.
+
+The model is in the public API.  A context is =direct=, =http=, =https=,
+=socks5= or =tor=, with a bare host and a whole port; =proxy-tor-context= can
+name another endpoint (a Tor Browser's =9150=, or a daemon on another machine)
+without a second kind.  Tor is sent to the engine as a SOCKS5 endpoint: the
+engine does not need to know why the proxy is there.
+
+The engine decides whether it can give one view its own request context.  The
+mock engine can, and the conformance suite checks both answers: an engine that
+claims =proxy= accepts the context, and one that does not refuses with =proxy=
+named.  The Chromium adapter in this snapshot gives every view Chromium's
+default request context, so it declares =proxy= as unavailable and =M-x
+proxy-tor= answers =capability-missing= with a sentence instead of pretending.
+No Chromium context has been verified against a Tor exit check yet; that is
+M6-01 work, and the exit criterion "Tor works in Chromium" is still open.  The
+commands do not configure Tor, do not start it, and do not claim that DNS is
+resolved remotely: run a daemon you trust and verify its exit yourself.
+
+** Clearing a site's data
+
+=M-x clear-storage= removes the focused page's cookies, local storage, the HTTP
+cache and its service workers.  It names one origin -- the canonical
+=scheme://host[:port]= of the page -- so a clear never reaches another site, and
+it names each store it removed with its count.  An empty store is reported as
+"cleared nothing", not as a failure.  An internal page has no origin, and a
+window with no view has no engine, so both refuse by name.
+
+The engine owns the data.  The mock engine can clear a view and answer the four
+counts; the Chromium adapter in this snapshot does not speak Chromium's storage
+protocol, so it declares =storage= as unavailable and =M-x clear-storage= answers
+=capability-missing= with a sentence.  The Chromium clear is M6-01 work, and this
+snapshot has no in-browser way to clear one site there.  To remove the data, quit
+anansi and delete its whole Chromium profile at =ANANSI_CACHE_DIR/chromium=
+(=/tmp/anansi-cef/chromium= by default); that clears every site and signs you out
+everywhere.  The command does not ask for confirmation: it is explicit, and it
+signs you out of the site.  History, bookmarks and saved passwords are not
+touched.
 
 ** Environment variables
 

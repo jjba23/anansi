@@ -18,7 +18,10 @@
 //! real engine's events take, and asserting a separate copy would prove nothing about
 //! that path.
 
-use anansi_view::{ImeEvent, KeyEvent, PointerEvent, Rect, Scale, ScrollEvent, ViewId, WheelEvent};
+use anansi_view::{
+    ImeEvent, KeyEvent, PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent, StorageReport, ViewId,
+    WheelEvent,
+};
 
 /// One input event the double received.
 ///
@@ -116,6 +119,22 @@ pub enum Received {
         /// The zoom factor, where `1.0` is the page's own size.
         factor: f64,
     },
+    /// The engine was asked to reach the network through a proxy for this view.
+    Proxied {
+        /// The view.
+        view: ViewId,
+        /// The route it was given.
+        proxy: ProxyConfig,
+    },
+    /// The engine was asked to clear one origin's site data for this view.
+    ClearedStorage {
+        /// The view.
+        view: ViewId,
+        /// The origin whose data was cleared.
+        origin: String,
+        /// What the clear removed.
+        cleared: StorageReport,
+    },
     /// The engine was asked to evaluate a script.
     Evaluated {
         /// The view.
@@ -160,6 +179,8 @@ impl Received {
             | Self::Reloaded { view }
             | Self::Stopped { view }
             | Self::Zoomed { view, .. }
+            | Self::Proxied { view, .. }
+            | Self::ClearedStorage { view, .. }
             | Self::Evaluated { view, .. }
             | Self::Found { view, .. }
             | Self::Input { view, .. } => *view,
@@ -207,6 +228,8 @@ impl Record {
             | Received::Reloaded { .. }
             | Received::Stopped { .. }
             | Received::Zoomed { .. }
+            | Received::Proxied { .. }
+            | Received::ClearedStorage { .. }
             | Received::Evaluated { .. }
             | Received::Found { .. } => None,
         })

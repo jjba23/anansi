@@ -9,9 +9,10 @@
 ;;
 ;; A prompt is a value the core composes and the chrome draws.  It owns no
 ;; socket, reads no key and knows no buffer: a command or a mode adds a source,
-;; the source answers rows, and the prompt keeps the best few of them.  Matching
-;; is orderless (`(anansi orderless)'): every word of the query must match in
-;; any order, and the title outranks the detail, which outranks the annotation.
+;; the source answers rows, and the prompt keeps the best few in a window that
+;; scrolls with the selection.  Matching is orderless (`(anansi orderless)'):
+;; every word of the query must match in any order, and the title outranks the
+;; detail, which outranks the annotation.
 ;; A row's annotation is Marginalia's contribution (`(anansi marginalia)'); the
 ;; total the prompt publishes beside the selected index is the vertical list's
 ;; count, the part of Vertico's display the core can own.
@@ -190,9 +191,10 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
   (fetch %source-fetch)
   (rows %source-rows %set-source-rows!))
 
-;; The prompt: the question, what has been typed, the rows from its sources,
-;; the selected index, the row ids marked for a multi-action, the selected row's
-;; preview, and the queue an asynchronous source writes from another thread.
+;; The prompt: the question, what has been typed, every row its sources offer
+;; for the query, the window of those rows it shows, the selected row, the row
+;; ids marked for a multi-action, the selected row's preview, and the queue an
+;; asynchronous source writes from another thread.
 ;;
 ;; The queue and its mutex are the only fields a thread other than the prompt's
 ;; owner writes.  The delivery procedure appends and returns; `prompt-tick!'
@@ -200,11 +202,13 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
 ;; reads rows, selection and marks, so a renderer never races a source.
 (define-record-type <prompt>
   (%make-prompt title limit query selected rows sources marks preview total
-                generation queue mutex open?)
+                generation queue mutex open? offset matches)
   prompt?
   (title prompt-title)
   (limit prompt-limit)
   (query prompt-input %set-prompt-query!)
+  ;; The selected row's index in `matches', not in the window: the window moves
+  ;; to hold it, so `offset' is where the visible rows start.
   (selected %prompt-selected %set-prompt-selected!)
   (rows %prompt-rows %set-prompt-rows!)
   (sources %prompt-sources %set-prompt-sources!)
@@ -214,37 +218,52 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
   (generation %prompt-generation %set-prompt-generation!)
   (queue %prompt-queue %set-prompt-queue!)
   (mutex %prompt-mutex)
-  (open? %prompt-open? %set-prompt-open?!))
+  (open? %prompt-open? %set-prompt-open?!)
+  ;; The index in `matches' of the first row `rows' holds.
+  (offset %prompt-offset %set-prompt-offset!)
+  ;; Every row the query matches, best first.  The prompt publishes a window of
+  ;; this list, so moving past the window's edge scrolls it without asking a
+  ;; source again.
+  (matches %prompt-matches %set-prompt-matches!))
 
 (define (prompt-selected-index prompt)
-  "Return the zero-based index of PROMPT's selected visible row."
-  (%prompt-selected prompt))
+  "Return the zero-based index of PROMPT's selected row in its visible rows.
+
+The index addresses `prompt-rows', not the whole match list; `prompt-event'
+carries the window's offset beside it, so a reader can name the row's place in
+the list."
+  (- (%prompt-selected prompt) (%prompt-offset prompt)))
 
 (define* (make-prompt #:key (title "Prompt") (limit 10))
   "Return an open prompt titled TITLE that shows at most LIMIT rows.
 
 LIMIT is a positive whole number.  The prompt starts with no source, no input,
 no row selected and no row marked; a caller adds sources with
-`prompt-add-source!' and starts them with `prompt-refresh!'."
+`prompt-add-source!' and starts them with `prompt-refresh!'.  Every match is
+kept in order and a window of at most LIMIT is shown; moving the selection past
+the window's edge scrolls it, so every match is reachable."
   (unless (and (string? title) (> (string-length title) 0))
     (refuse 'make-prompt "a prompt's title is a non-empty string, not ~s" title))
   (unless (and (integer? limit) (> limit 0))
     (refuse 'make-prompt "a prompt's limit is a positive whole number, not ~s" limit))
-  (%make-prompt title limit "" 0 '() '() '() #f 0 0 '() (make-mutex) #t))
+  (%make-prompt title limit "" 0 '() '() '() #f 0 0 '() (make-mutex) #t 0 '()))
 
-;; The visible rows of PROMPT, in source order, after the query filter and the
-;; top-N limit.  The limit is applied after the filter, because a prompt shows
-;; the first rows a person can see, not the first rows a source emitted.
+;; The window of rows PROMPT shows: after the query filter and ranking, at most
+;; the prompt's limit of them and starting at the window's offset.  The limit is
+;; applied after the filter, because a prompt shows the rows a person can see,
+;; not the first rows a source emitted; the selection moving past an edge moves
+;; the window.
 (define (prompt-rows prompt)
-  "Return the rows PROMPT shows now, best first and at most its limit."
+  "Return the window of rows PROMPT shows now, best first and at most its limit."
   (%prompt-rows prompt))
 
 (define (prompt-total prompt)
   "Return how many rows match PROMPT's input, before the limit.
 
-The visible rows are the first of these; a chrome draws `selected/total' from
-this and the selection, which is the count a vertical completion list shows even
-when it cannot fit every match on screen."
+The visible rows are a window of these; the window scrolls with the selection
+and a chrome draws `(offset + selected + 1)/total' from the event, which is the
+count a vertical completion list shows even when it cannot fit every match on
+screen."
   (%prompt-total prompt))
 
 ;; The three fields an orderless term searches, with the weight each earns.  A
@@ -288,15 +307,27 @@ when it cannot fit every match on screen."
                    [(< (list-ref left 1) (list-ref right 1)) #t]
                    [else #f]))))))
 
-;; The rows to show and the total that matched, as a pair.  An empty query is
-;; not a filter: every row is shown in source order, and the total is every row.
-;; A non-empty query is parsed once and every row scored with the same terms.
-(define (visible-rows prompt)
+;; Every row the prompt's input matches, best first.  An empty query is not a
+;; filter: every row is shown in source order.  A non-empty query is parsed once
+;; and every row scored with the same terms.  This is the whole list a window is
+;; cut from, and `prompt-total' is its length.
+(define (matching-rows prompt)
   (let* ((rows (append-map %source-rows (%prompt-sources prompt)))
-         (terms (orderless-parse (prompt-input prompt)))
-         (matching (if (null? terms) rows (rank-rows terms rows)))
-         (limit (min (prompt-limit prompt) (length matching))))
-    (cons (take matching limit) (length matching))))
+         (terms (orderless-parse (prompt-input prompt))))
+    (if (null? terms) rows (rank-rows terms rows))))
+
+;; The first index of the window that holds SELECTED, when CURRENT started the
+;; old window.  The window moves only when the selection would leave it, and
+;; then as little as it can: one row at an edge, or to the top or the bottom
+;; when the selection wrapped.  TOTAL is the match count and LIMIT the window's
+;; size.
+(define (window-start total limit selected current)
+  (let ((last (max 0 (- total limit))))
+    (cond
+      [(<= total limit) 0]
+      [(< selected current) (min selected last)]
+      [(>= selected (+ current limit)) (- selected (- limit 1))]
+      [else (min current last)])))
 
 ;; The preview a row states, or the result of its preview procedure.  It is
 ;; derived rather than stored by the source, and a procedure that throws leaves
@@ -326,36 +357,48 @@ when it cannot fit every match on screen."
 ;; a failure can never leave rows selected under a query they were not filtered
 ;; for, and never leaves an index the host would reject as out of range.
 (define (clear-visible! prompt)
+  (%set-prompt-matches! prompt '())
+  (%set-prompt-offset! prompt 0)
   (%set-prompt-rows! prompt '())
   (%set-prompt-selected! prompt 0)
   (%set-prompt-preview! prompt #f)
   (%set-prompt-total! prompt 0)
   prompt)
 
-;; Select INDEX, deriving its preview first.  A preview procedure that throws
-;; leaves the old selection and preview untouched rather than committing half a
-;; selection.  INDEX must name a visible row.
-(define (select-index! prompt index)
-  (let ((preview (preview-of-row (list-ref (prompt-rows prompt) index))))
+;; Publish the window that holds SELECTED, an index into the matching list, and
+;; derive the preview from it.  Everything is computed before any field changes,
+;; so a throwing preview procedure cannot leave new rows beside an old preview or
+;; a selection the window does not hold.  The selection is clamped when the
+;; matching list shrank under it.
+(define* (publish-window! prompt #:key (selected (%prompt-selected prompt)))
+  (let* ((matches (%prompt-matches prompt))
+         (total (length matches))
+         (limit (prompt-limit prompt))
+         (index (if (or (zero? total) (>= selected total)) 0 selected))
+         (start (window-start total limit index (%prompt-offset prompt)))
+         (count (min limit total))
+         (rows (take (drop matches start) count))
+         (preview (preview-of-row (and (pair? rows)
+                                    (list-ref rows (- index start))))))
+    (%set-prompt-offset! prompt start)
     (%set-prompt-selected! prompt index)
+    (%set-prompt-rows! prompt rows)
     (%set-prompt-preview! prompt preview)
+    (%set-prompt-total! prompt total)
     prompt))
 
-;; Publish the visible rows and derive the preview from the new selection.  The
-;; preview is computed before any state changes, so a throwing preview procedure
-;; cannot leave new rows beside an old preview.
+;; Recompute every row the input matches, then publish the window that holds the
+;; selection.  A refresh has already cleared the selection, and an asynchronous
+;; delivery keeps it when the new list still has such a row.
 (define (publish-rows! prompt)
-  (let* ((visible (visible-rows prompt))
-         (rows (car visible))
-         (index (if (or (null? rows) (>= (prompt-selected-index prompt) (length rows)))
-                  0
-                  (prompt-selected-index prompt)))
-         (preview (preview-of-row (and (pair? rows) (list-ref rows index)))))
-    (%set-prompt-rows! prompt rows)
-    (%set-prompt-selected! prompt index)
-    (%set-prompt-preview! prompt preview)
-    (%set-prompt-total! prompt (cdr visible))
-    prompt))
+  (%set-prompt-matches! prompt (matching-rows prompt))
+  (publish-window! prompt))
+
+;; Select the matching row at INDEX and publish the window that holds it.  A
+;; preview procedure that throws leaves the old selection, rows and preview
+;; untouched rather than committing half a selection.
+(define (select-index! prompt index)
+  (publish-window! prompt #:selected index))
 
 (define (prompt-preview prompt)
   "Return the selected row's preview string, or #f when it has none."
@@ -384,24 +427,30 @@ every index, because there is nothing to select."
       (refuse 'prompt-select!
               "the prompt has ~a visible row(s), and index ~s is not one of them"
               count index))
-    (select-index! prompt index)))
+    (select-index! prompt (+ (%prompt-offset prompt) index))))
 
-(define (wrap-selection prompt delta)
-  (let ((count (length (prompt-rows prompt))))
-    (when (> count 0)
+;; Move the selection DELTA rows through the whole matching list, wrapping at
+;; either end, and publish the window that holds the new row.  This is what
+;; makes a list longer than the window reachable: the window scrolls while the
+;; selection stays a visible row.
+(define (move-selection! prompt delta)
+  (let ((total (prompt-total prompt)))
+    (when (> total 0)
       (select-index! prompt
-                     (modulo (+ (prompt-selected-index prompt) delta) count))))
+                     (modulo (+ (%prompt-selected prompt) delta) total))))
   prompt)
 
 (define (prompt-next! prompt)
-  "Select the next visible row, wrapping from the last to the first."
+  "Select the next matching row, scrolling the window when the selection leaves
+it, and wrap from the last match to the first."
   (check-open 'prompt-next! prompt)
-  (wrap-selection prompt 1))
+  (move-selection! prompt 1))
 
 (define (prompt-previous! prompt)
-  "Select the previous visible row, wrapping from the first to the last."
+  "Select the previous matching row, scrolling the window when the selection
+leaves it, and wrap from the first match to the last."
   (check-open 'prompt-previous! prompt)
-  (wrap-selection prompt -1))
+  (move-selection! prompt -1))
 
 (define (check-source-name procedure value)
   (unless (symbol? value)
@@ -689,10 +738,11 @@ the session drops it from what the chrome draws.  Closing twice is a no-op."
   "Return PROMPT as the `prompt' event message, or refuse when it is closed.
 
 The message is an association list the transport can write as JSON: the title,
-input and selected index, one object per visible row with its marks and
-attributes, and the preview when there is one.  Keeping the wire shape here
-means a caller never has to spell it twice, and M2-03 can send the result with
-`ipc-send' unchanged."
+input, selected index, the window's offset in the match list, one object per
+visible row with its marks and attributes, and the preview when there is one.
+The offset lets a chrome say where the selected row sits in the whole list even
+when the window has scrolled.  Keeping the wire shape here means a caller never
+has to spell it twice, and M2-03 can send the result with `ipc-send' unchanged."
   (check-open 'prompt-event prompt)
   (let ((preview (prompt-preview prompt)))
     (append
@@ -700,6 +750,7 @@ means a caller never has to spell it twice, and M2-03 can send the result with
            (cons "title" (prompt-title prompt))
            (cons "input" (prompt-input prompt))
            (cons "selected" (prompt-selected-index prompt))
+           (cons "offset" (%prompt-offset prompt))
            (cons "total" (prompt-total prompt))
            ;; A vector is a JSON array; a list of alists would be read as one
            ;; object by `(json)' and the schema requires an array.

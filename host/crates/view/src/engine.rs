@@ -32,8 +32,8 @@
 //!
 //! The engine is a process plus an adapter (README.org, Section 6).  This trait is the
 //! seam the *view* layer needs and nothing more: navigating, reloading, stopping,
-//! zooming, evaluating script, finding text and reporting events are here because a view
-//! cannot be driven without them -- a find is a property of one page in one view, and its
+//! zooming, evaluating script, finding text, giving a view its own proxy context and
+//! reporting events are here because a view cannot be driven without them -- a find is a property of one page in one view, and its
 //! count is worthless without the view it was counted in (M2-04) -- while downloads,
 //! permissions, cookies, print and devtools belong to the control plane (Section 3.1) and
 //! the engine's own richer trait, which the engine adapters own (M0-06 onwards).
@@ -76,11 +76,15 @@ pub enum EngineCapability {
     Video,
     /// The engine can export the page's accessibility tree.
     AccessibilityTree,
+    /// The engine can reach the network through a proxy context for a view.
+    Proxy,
+    /// The engine can clear one origin's site data for a view.
+    Storage,
 }
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Navigate,
         Self::Reload,
         Self::Stop,
@@ -91,6 +95,8 @@ impl EngineCapability {
         Self::Frames,
         Self::Video,
         Self::AccessibilityTree,
+        Self::Proxy,
+        Self::Storage,
     ];
 
     /// The capability's name in a report, an error and a JSON field: kebab-case.
@@ -107,6 +113,8 @@ impl EngineCapability {
             Self::Frames => "frames",
             Self::Video => "video",
             Self::AccessibilityTree => "accessibility-tree",
+            Self::Proxy => "proxy",
+            Self::Storage => "storage",
         }
     }
 
@@ -123,6 +131,8 @@ impl EngineCapability {
             Self::Frames => 7,
             Self::Video => 8,
             Self::AccessibilityTree => 9,
+            Self::Proxy => 10,
+            Self::Storage => 11,
         }
     }
 }
@@ -371,6 +381,170 @@ impl FindRequest {
     #[must_use]
     pub fn is_clear(&self) -> bool {
         self.query.is_empty()
+    }
+}
+
+/// What clearing one origin's site data removed, as counts.
+///
+/// The counts are the engine's answer, not the host's guess.  A browser that said
+/// "cleared" without saying what it cleared would leave a person unable to tell a
+/// store that was already empty from a store the engine failed to reach.  Each count
+/// is the number of entries the engine removed -- cookies, local-storage keys, cache
+/// entries and service-worker registrations -- and zero is an answer, not a missing one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StorageReport {
+    cookies: u64,
+    local_storage: u64,
+    cache: u64,
+    service_workers: u64,
+}
+
+impl StorageReport {
+    /// A report with the four counts an engine answers.
+    #[must_use]
+    pub const fn new(cookies: u64, local_storage: u64, cache: u64, service_workers: u64) -> Self {
+        Self {
+            cookies,
+            local_storage,
+            cache,
+            service_workers,
+        }
+    }
+
+    /// A report of a clear that removed nothing.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self::new(0, 0, 0, 0)
+    }
+
+    /// How many cookies the clear removed.
+    #[must_use]
+    pub const fn cookies(&self) -> u64 {
+        self.cookies
+    }
+
+    /// How many local-storage keys the clear removed.
+    #[must_use]
+    pub const fn local_storage(&self) -> u64 {
+        self.local_storage
+    }
+
+    /// How many cache entries the clear removed.
+    #[must_use]
+    pub const fn cache(&self) -> u64 {
+        self.cache
+    }
+
+    /// How many service-worker registrations the clear removed.
+    #[must_use]
+    pub const fn service_workers(&self) -> u64 {
+        self.service_workers
+    }
+
+    /// Every count added together, saturating at a whole number's maximum.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.cookies
+            .saturating_add(self.local_storage)
+            .saturating_add(self.cache)
+            .saturating_add(self.service_workers)
+    }
+
+    /// Whether the clear removed nothing at all.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.total() == 0
+    }
+}
+
+/// How an engine should reach the network for one view.
+///
+/// A proxy context is a property of the view's request context, not of the page: the
+/// engine opens connections for this view through `proxy`, and a navigation after the
+/// call uses it.  `Direct` is the engine's default route, and setting it clears a
+/// proxy a view had.
+///
+/// The transport is all an engine needs to know.  Tor is a SOCKS5 endpoint at a known
+/// address, so the core resolves its Tor context to [`ProxyConfig::Socks5`] before it
+/// crosses this boundary: a rendering engine has no business knowing why a proxy is
+/// there (README.org, Section 3.6).  HTTP and HTTPS proxies are the other two schemes
+/// Chromium and WebKit accept.
+///
+/// The value does not validate its host: the host parses the wire's fields and
+/// refuses a bad one before it gets here, and an adapter that receives a value has
+/// already been given a well-formed endpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ProxyConfig {
+    /// No proxy: the engine's own route to the network.
+    Direct,
+    /// An HTTP proxy at `host:port`.
+    Http {
+        /// The proxy's host.
+        host: String,
+        /// The proxy's port.
+        port: u16,
+    },
+    /// An HTTPS proxy at `host:port`.
+    Https {
+        /// The proxy's host.
+        host: String,
+        /// The proxy's port.
+        port: u16,
+    },
+    /// A SOCKS5 proxy at `host:port`.
+    Socks5 {
+        /// The proxy's host.
+        host: String,
+        /// The proxy's port.
+        port: u16,
+    },
+}
+
+impl ProxyConfig {
+    /// The engine's direct route.
+    #[must_use]
+    pub const fn direct() -> Self {
+        Self::Direct
+    }
+
+    /// The proxy's scheme, as `protocol/schema.json` spells it: `direct`, `http`,
+    /// `https` or `socks5`.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Http { .. } => "http",
+            Self::Https { .. } => "https",
+            Self::Socks5 { .. } => "socks5",
+        }
+    }
+
+    /// The proxy's host, or `None` for a direct route.
+    #[must_use]
+    pub fn host(&self) -> Option<&str> {
+        match self {
+            Self::Direct => None,
+            Self::Http { host, .. } | Self::Https { host, .. } | Self::Socks5 { host, .. } => {
+                Some(host)
+            }
+        }
+    }
+
+    /// The proxy's port, or `None` for a direct route.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        match self {
+            Self::Direct => None,
+            Self::Http { port, .. } | Self::Https { port, .. } | Self::Socks5 { port, .. } => {
+                Some(*port)
+            }
+        }
+    }
+
+    /// Whether this is the engine's direct route.
+    #[must_use]
+    pub const fn is_direct(&self) -> bool {
+        matches!(self, Self::Direct)
     }
 }
 
@@ -652,6 +826,38 @@ pub trait Engine: fmt::Debug {
     /// searches with a content script when the engine can evaluate one, or reports the
     /// capability as missing (M2-04).
     fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError>;
+
+    /// Reach the network through `proxy` for `view`.
+    ///
+    /// The setting belongs to the view's own request context, so it applies to the
+    /// navigations and subresources that follow it and leaves every other view alone.
+    /// [`ProxyConfig::Direct`] restores the engine's route and is not an error when the
+    /// view was already direct.
+    ///
+    /// An engine that cannot give a view its own network context refuses with
+    /// [`EngineError::Unsupported`] naming [`EngineCapability::Proxy`]; it must not
+    /// answer `Ok` and silently keep the default route, because the person asking for
+    /// Tor would have no way to learn that the page went out directly.
+    fn set_proxy(&mut self, view: ViewId, proxy: &ProxyConfig) -> Result<(), EngineError>;
+
+    /// Clear `origin`'s site data for `view` and answer what was removed.
+    ///
+    /// `origin` is a canonical origin -- a scheme and an authority, with no path,
+    /// query or fragment -- because a browser's site data is keyed by one.  The clear
+    /// covers the four stores a person means by "clear this site's data": cookies,
+    /// local storage, the HTTP cache and service-worker registrations.
+    ///
+    /// The data belongs to the engine's profile, so a second view on the same origin
+    /// shares it; the view is still the call's subject because an engine may scope the
+    /// clear to the view's request context.  The answer is [`StorageReport`], never a
+    /// bare `Ok`: a clear that reported nothing would be indistinguishable from a clear
+    /// that did not happen.
+    ///
+    /// An engine that cannot clear refuses with [`EngineError::Unsupported`] naming
+    /// [`EngineCapability::Storage`].  It must not answer an empty report instead,
+    /// because that would tell a person their site data was cleared when the engine
+    /// cleared nothing by design.
+    fn clear_storage(&mut self, view: ViewId, origin: &str) -> Result<StorageReport, EngineError>;
 
     /// The next frame the engine produced for `view`, if it produced one.
     ///

@@ -79,10 +79,10 @@
       "enum": ["started", "finished", "failed"]
     },
     "viewCommand": {
-      "description": "A command addressed to one view. v0 declares the six the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page, and \"find\" searches the page for text and counts the matches. Every other engine operation (back, forward) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
+      "description": "A command addressed to one view. v0 declares the eight the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page, \"find\" searches the page for text and counts the matches, \"proxy\" gives the view its own network route, and \"clear-storage\" clears one origin's cookies, local storage, cache and service workers. Every other engine operation (back, forward) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
       "type": "string",
       "minLength": 1,
-      "enum": ["navigate", "reload", "stop", "zoom", "evaluate", "find"]
+      "enum": ["navigate", "reload", "stop", "zoom", "evaluate", "find", "proxy", "clear-storage"]
     },
     "errorKind": {
       "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). \"store-failed\": the derived index refused the request -- it could not be opened, the file a rebuild named is not the canonical shape, or SQLite said no -- with the store's own sentence in the message, because an index that failed silently would answer every later question from stale rows. A failure that is none of these is a schema change, made in this file first.",
@@ -493,7 +493,7 @@
         }
       },
       "view.command": {
-        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares six commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page and answers with its result, and \"find\" searches the page for text and reports its match count as a view.find-changed event.",
+        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares eight commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page and answers with its result, \"find\" searches the page for text and reports its match count as a view.find-changed event, \"proxy\" gives the view its own network route, or restores the engine's direct one, and \"clear-storage\" clears one origin's cookies, local storage, cache and service workers. An engine that cannot give a view its own request context answers capability-missing with proxy as the reason, and one that cannot clear answers it with storage as the reason.",
         "params": {
           "type": "object",
           "required": ["view", "command", "arguments"],
@@ -502,7 +502,7 @@
             "command": { "$ref": "#/$defs/viewCommand" },
             "arguments": {
               "type": "object",
-              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload and stop take {}, zoom takes {\"factor\": ...}, evaluate takes {\"script\": ...}, and find takes {\"query\": ...} with its optional orientation and match options. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
+              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload and stop take {}, zoom takes {\"factor\": ...}, evaluate takes {\"script\": ...}, find takes {\"query\": ...} with its optional orientation and match options, proxy takes {\"kind\": ...} with a host and port for a real proxy, and clear-storage takes {\"origin\": ...} as one canonical origin with no path or query. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
             }
           },
           "allOf": [
@@ -639,6 +639,62 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": ["command"],
+                "properties": { "command": { "const": "proxy" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["kind"],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": ["direct", "http", "https", "socks5"],
+                        "description": "The route the view's requests take. \"direct\" restores the engine's own route and needs no endpoint; the three proxy schemes need host and port. Tor is not a scheme on the wire: the core resolves its Tor context to a SOCKS5 endpoint at 127.0.0.1:9050 before it sends this command, because an engine does not need to know why a proxy is there."
+                      },
+                      "host": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "The proxy's bare host name or address, with no scheme, path or port. Required when kind is http, https or socks5; absent for direct."
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535,
+                        "description": "The proxy's TCP port. Required when kind is http, https or socks5; absent for direct."
+                      }
+                    },
+                    "description": "The arguments of proxy: the route's kind, and its endpoint when it is not direct. The route belongs to this view's request context, so a later navigation in this view uses it and other views keep theirs."
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": ["command"],
+                "properties": { "command": { "const": "clear-storage" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["origin"],
+                    "properties": {
+                      "origin": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "pattern": "^https?://[^/?#@\\s]+$",
+                        "description": "The canonical origin whose site data is cleared: http or https, a host and an optional port, and no path, query, fragment or user name. The answer carries the counts the engine removed, because a clear that reported nothing would be indistinguishable from one that did not happen (M5-05)."
+                      }
+                    },
+                    "description": "The arguments of clear-storage: the one origin to clear. Cookies, local storage, cache entries and service-worker registrations for that origin are removed, and the answer names how many of each."
+                  }
+                }
+              }
             }
           ]
         },
@@ -649,7 +705,7 @@
               "description": "For evaluate, the script's result when it can be represented as JSON; absent when the result was undefined, a function or otherwise not representable. The schema deliberately does not constrain this value: what a page returns is the page's business."
             }
           },
-          "description": "navigate, reload, stop, zoom and find answer with an empty object once the host has accepted the command.  A load's progress and final state travel as view.load-changed events on the host's own clock, not in the answer, so a stop can be handled while the load is still running.  stop returns as soon as the engine accepted the cancellation.  find returns as soon as the engine accepted the search for the same reason: an engine counts a page it is still searching, so the count arrives as a view.find-changed event and never as this answer.  evaluate answers with the script's result under \"value\"."
+          "description": "navigate, reload, stop, zoom, find and proxy answer with an empty object once the host has accepted the command.  A load's progress and final state travel as view.load-changed events on the host's own clock, not in the answer, so a stop can be handled while the load is still running.  stop returns as soon as the engine accepted the cancellation.  find returns as soon as the engine accepted the search for the same reason: an engine counts a page it is still searching, so the count arrives as a view.find-changed event and never as this answer.  evaluate answers with the script's result under \"value\", and clear-storage answers with the origin and the four counts it removed under \"cookies\", \"localStorage\", \"cache\" and \"serviceWorkers\"."
         }
       },
       "view.destroy": {
@@ -1395,6 +1451,11 @@
             "type": "integer",
             "minimum": 0,
             "description": "The zero-based index of the selected row in rows. The core normalises it to 0 when there is no row."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The zero-based index in the whole match list of the first row in rows. The core scrolls the window as the selection moves, so offset plus selected is the selected row's position in the list. Absent means 0, which is an older core that sends the first rows."
           },
           "rows": {
             "type": "array",

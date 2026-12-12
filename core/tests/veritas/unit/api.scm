@@ -216,6 +216,27 @@ the set, not the walk."
     session-certificate-exception-add! session-certificate-exception-remove!
     certificate-exceptions certificate-exception-add
     certificate-exception-remove
+    ;; M5-03: the password manager's model and its three commands.  A mode gets
+    ;; the credential record, the backend protocol, the pass adapter and the two
+    ;; page scripts, so autofill is not a private session trick.
+    credential? credential-origin credential-username credential-secret
+    credential-name make-credential credential-default-name
+    credential-same-origin? password-backend? password-backend-name
+    password-backend-list password-backend-save make-password-backend
+    make-pass-backend make-keepassxc-backend pass-entry-path keepassxc-entry-path
+    pass-list-output->names parse-pass-output
+    credential-fill-script credential-extract-script parse-form-extraction
+    session-password-backend session-password-fill! session-password-save!
+    password-fill password-save password-list
+    ;; M5-04: a proxy context as the core's value and the three commands that
+    ;; change or report a page's network route.  Tor is a kind of context, not a
+    ;; global switch; an engine that cannot give a view its own request context
+    ;; refuses by name.
+    proxy-kinds proxy-context? proxy-context-kind proxy-context-host
+    proxy-context-port proxy-context-direct? proxy-context-description
+    make-proxy-context proxy-direct-context proxy-tor-context
+    proxy-context-arguments session-proxy-context
+    proxy-tor proxy-direct proxy-state clear-storage
     ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
     ;; budget and strict mode -- the session owns its registry, and the two
     ;; writers add and remove a handler.  Dispatching stays internal: events run

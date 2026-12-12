@@ -69,6 +69,8 @@
   #:use-module (anansi face)
   #:use-module (anansi session)
   #:use-module (anansi privacy)
+  #:use-module (anansi password)
+  #:use-module (anansi proxy)
   #:use-module ((anansi failures) #:select (make-ipc-error))
   #:use-module (json)
   #:use-module (ice-9 rdelim)
@@ -696,6 +698,17 @@
   (let ((requests (find-requests conversation)))
     (and (pair? requests) (cdr (last requests)))))
 
+;; Every `view.command' the session sent for `proxy', oldest first, as
+;; `(view . arguments)' pairs (M5-04).  A proxy request is read by its arguments --
+;; the kind, and the endpoint when it is not direct -- so it is taken apart here.
+(define (proxy-requests conversation)
+  (filter-map (lambda (request)
+                (and (equal? "view.command" (car request))
+                  (equal? "proxy" (assoc-ref (cdr request) "command"))
+                  (cons (assoc-ref (cdr request) "view")
+                        (assoc-ref (cdr request) "arguments"))))
+              (conversation-requests conversation)))
+
 ;; How many visits HISTORY holds: the adjacency list is the kind, the version and
 ;; then one clause per visit, so the count is what follows the two.
 (define (visit-count history)
@@ -1198,11 +1211,13 @@
                               permission-decision permissions permission-revoke
                               certificate-exceptions certificate-exception-add
                               certificate-exception-remove
+                              password-fill password-save password-list
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
                               find-toggle-case find-toggle-regex
                               switch-engine
+                              proxy-tor proxy-direct proxy-state clear-storage
                               bookmark-add bookmark-add-folder bookmark-delete
                               bookmark-rename bookmark-move bookmark-list
                               bookmark-save bookmark-import bookmark-export
@@ -3316,6 +3331,21 @@
               #:got (conversation-events conversation "tab.strip")
               #:name "the resume publishes the row change once")))))
 
+    (test "a resumed Tor tab is routed again before it navigates"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'proxy-tor '())
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-previous '())
+        (forget-requests! conversation)
+        (session-dispatch session 'tab-unload '())
+        (session-dispatch session 'tab-previous '())
+        (assert-equal #:expect '(("v1" "proxy") ("v1" "navigate"))
+          #:got (filter (lambda (pair) (equal? (car pair) "v1"))
+                        (conversation-commands conversation))
+          #:name "the route is given before the page is loaded again")))
+
     (test "tab-unload refuses the last tab and a pinned tab"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
@@ -3938,10 +3968,10 @@
           #:got (prompt-limit prompt)
           #:name "and shows the ten rows its documentation promises")
         ;; Which commands open on screen follows the alphabet, not a list a person
-        ;; has in mind: the core now has thirty-one of them and the palette shows
-        ;; ten, so a command is reached by typing.  The asserts below filter to the
-        ;; two names rather than assuming they sort into the opening rows, because
-        ;; the ten a new command pushes out is not a promise the registry makes.
+        ;; has in mind: the core now has more than ten, and the palette shows a
+        ;; window of ten that scrolls.  The asserts below filter to the two names
+        ;; rather than assuming they sort into the opening rows, because the rows
+        ;; a new command pushes down are not a promise the registry makes.
         (prompt-set-input! prompt "history")
         (assert-true (and (find (lambda (row) (equal? (prompt-row-title row)
                                                       "history-search"))
@@ -3955,6 +3985,18 @@
                        #t)
           #:name "and the bookmark command is offered")
         (prompt-set-input! prompt "")
+        ;; The palette keeps every command and scrolls its window: ten steps down
+        ;; reach the row past the ten it first showed.
+        (assert-true (> (prompt-total prompt) 10)
+          #:name "the palette holds more commands than its window")
+        (do ((step 0 (+ step 1))) ((= step 10))
+          (session-prompt-input! session "key" "DOWN"))
+        (assert-equal #:expect 1
+          #:got (assoc-ref (prompt-event prompt) "offset")
+          #:name "ten steps down scroll the palette past its first window")
+        (assert-equal #:expect 9
+          #:got (prompt-selected-index prompt)
+          #:name "and the selection sits on the window's last row")
         (prompt-set-input! prompt "open-url")
         (let ((open-url (prompt-selected-row prompt)))
           (assert-true (and open-url
@@ -5212,6 +5254,118 @@
                #:got (session-idle-seconds session)
                #:name "the saved file's idle policy is the one in force"))))))
 
+    (test "proxy-tor sends the Tor endpoint as SOCKS5 and stores the context"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url))))
+        (forget-requests! conversation)
+        (let ((after (session-dispatch session 'proxy-tor '())))
+          (assert-true (eq? after buffer)
+            #:name "the command answers the buffer whose route it changed")
+          (assert-equal #:expect '(("v1" ("kind" . "socks5")
+                                    ("host" . "127.0.0.1")
+                                    ("port" . 9050)))
+            #:got (proxy-requests conversation)
+            #:name "the engine is told the endpoint, as a SOCKS5 route")
+          (assert-equal #:expect 'tor
+            #:got (proxy-context-kind (session-proxy-context session))
+            #:name "the buffer keeps Tor as the name of the route")
+          (assert-true (and (string? (car (session-echo session)))
+                         (string-contains (car (session-echo session)) "Tor")
+                         #t)
+            #:name "the echo names the route the page now uses"))))
+
+    (test "proxy-direct clears the context and proxy-state reports it"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (session-dispatch session 'proxy-tor '())
+        (forget-requests! conversation)
+        (session-dispatch session 'proxy-direct '())
+        (assert-equal #:expect '(("v1" ("kind" . "direct")))
+          #:got (proxy-requests conversation)
+          #:name "the engine is told the direct route, with no endpoint")
+        (assert-true (proxy-context-direct? (session-proxy-context session))
+          #:name "the buffer's context is direct")
+        (clear-session-echo! session)
+        (session-dispatch session 'proxy-state '())
+        (assert-true (and (string? (car (session-echo session)))
+                       (string-contains (car (session-echo session))
+                                        "direct connection")
+                       #t)
+          #:name "the state command reports the direct route")))
+
+    (test "a split's new view receives the buffer's route before it navigates"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (session-dispatch session 'proxy-tor '())
+        (forget-requests! conversation)
+        (session-dispatch session 'split-window-below '())
+        (let* ((commands (conversation-commands conversation))
+               (proxy-index (list-index (lambda (command)
+                                          (and (equal? (car command) "v2")
+                                            (equal? (cadr command) "proxy")))
+                                        commands))
+               (navigate-index (list-index (lambda (command)
+                                             (and (equal? (car command) "v2")
+                                               (equal? (cadr command) "navigate")))
+                                           commands)))
+          (assert-true (and proxy-index navigate-index
+                         (< proxy-index navigate-index)
+                         #t)
+            #:name "the new pane is given the route before its first page")
+          (assert-equal #:expect '(("kind" . "socks5")
+                                   ("host" . "127.0.0.1")
+                                   ("port" . 9050))
+            #:got (cdr (assoc "v2" (proxy-requests conversation)))
+            #:name "with the endpoint the buffer stored"))))
+
+    (test "proxy-state says no context is set before a route is chosen"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (clear-session-echo! session)
+        (session-dispatch session 'proxy-state '())
+        (assert-true (and (string? (car (session-echo session)))
+                       (string-contains (car (session-echo session))
+                                        "no proxy context is set")
+                       #t)
+          #:name "a page that never chose a route says so")))
+
+    (test "an engine without proxy refuses by name and the buffer stays direct"
+      (let* ((conversation (make-conversation))
+             (session (refusing-session
+                       conversation
+                       (lambda (method params)
+                         (and (equal? method "view.command")
+                           (equal? (assoc-ref params "command") "proxy"))))))
+        (session-dispatch session 'open-url (list %url))
+        (let ((sentence (refusal-message
+                         (lambda () (session-dispatch session 'proxy-tor '())))))
+          (assert-true (and (string? sentence)
+                         (string-contains sentence "could not use Tor")
+                         #t)
+            #:name "the refusal says which route the engine could not use")
+          (assert-true (proxy-context-direct? (session-proxy-context session))
+            #:name "the buffer keeps the direct route it had"))))
+
+    (test "the three proxy commands take no argument and are registered"
+      (let* ((session (quiet-session))
+             (commands (command-registry-commands (session-registry session))))
+        (assert-equal #:expect '(proxy-tor proxy-direct proxy-state)
+          #:got (filter-map (lambda (command)
+                              (and (memq (command-name command)
+                                         '(proxy-tor proxy-direct proxy-state))
+                                (command-name command)))
+                            commands)
+          #:name "every proxy command is registered")
+        (assert-equal #:expect '(() () ())
+          #:got (map (lambda (name)
+                       (command-arguments (session-command session name)))
+                     '(proxy-tor proxy-direct proxy-state))
+          #:name "and none asks an argument")))
+
     (test "M-3-02 hooks are session-wide, so enable and disable do not own a handler"
       (let* ((session (quiet-session))
              (hooks (session-hooks session))
@@ -5680,6 +5834,223 @@
                             commands)
           #:name "every privacy command is registered")))))
 
+;; ====== Passwords (M5-03) ======
+
+;; A recording session with a fake password backend and a page already open.
+;; EVALUATE is the answer `view.command evaluate' gives; every other request is
+;; the empty object the recording host gives, except `view.create'.  The session
+;; is returned with the requests it recorded, so a property can read the script.
+(define* (password-session #:key backend (evaluate "filled"))
+  (let ((recorded (make-requests)))
+    (cons
+     (make-session
+      #:request (lambda (method parameters)
+                  (vector-set! recorded 0
+                               (cons (cons method parameters) (vector-ref recorded 0)))
+                  (cond
+                    [(equal? "view.create" method) (list (cons "view" %view))]
+                    [(and (equal? "view.command" method)
+                       (equal? "evaluate" (assoc-ref parameters "command")))
+                     ;; The host wraps every `view.command' result in an object;
+                     ;; `evaluate`'s member is `value`.
+                     (list (cons "value" evaluate))]
+                    [else '()]))
+      #:close (lambda () #t)
+      #:prompt (scripted-prompt (make-prompt-script (list %url)))
+      #:send (lambda (message) #t)
+      #:password-backend backend)
+     recorded)))
+
+;; The newest `view.command' request's arguments alist.
+(define (last-command-arguments recorded)
+  (let ((request (last (recorded-requests recorded))))
+    (assoc-ref (cdr request) "arguments")))
+
+(define* (fake-backend credentials #:optional (save #f))
+  (make-password-backend #:name "fake"
+                         #:list (lambda (origin) credentials)
+                         #:save save))
+
+;; The JSON object the extraction script builds, as the host would deliver it.
+(define %form-json
+  "{\"username\":\"alice\",\"password\":\"s3cret\"}")
+
+(define password-suite
+  (suite
+    "the password commands (M5-03)"
+    (test "fill sends one evaluate with the credential and never echoes the secret"
+      (let* ((backend (fake-backend
+                       (list (make-credential #:origin "https://example.org/"
+                                              #:username "alice" #:secret "s3cret"))))
+             (pair (password-session #:backend backend))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (call-interactively session 'open-url)
+        (let ((filled (session-dispatch session 'password-fill '())))
+          (assert-equal #:expect "alice" #:got (credential-username filled)
+            #:name "the one saved login is filled")
+          (assert-equal #:expect %view
+            #:got (assoc-ref (cdr (last (recorded-requests recorded))) "view")
+            #:name "the script is addressed to the focused view")
+          (assert-equal #:expect "evaluate"
+            #:got (assoc-ref (cdr (last (recorded-requests recorded))) "command")
+            #:name "the host's evaluate command carries it")
+          (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+            (assert-true (and (string-contains script "s3cret") #t)
+              #:name "the secret reaches the page script")
+            (assert-false (string-contains script "form.submit")
+              #:name "and the script never submits the form"))
+          (assert-true (and (string-contains (car (session-echo session)) "alice") #t)
+            #:name "the echo names the user, not the secret")
+          (assert-false (string-contains (car (session-echo session)) "s3cret")
+            #:name "the secret is not in the echo"))))
+
+    (test "choosing one of several saved logins fills that login"
+      (let* ((backend (fake-backend
+                       (list (make-credential #:origin "https://example.org/"
+                                              #:username "alice" #:secret "alice-secret")
+                             (make-credential #:origin "https://example.org/"
+                                              #:username "bob" #:secret "bob-secret"))))
+             (pair (password-session #:backend backend))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (call-interactively session 'open-url)
+        (session-dispatch session 'password-fill '())
+        (let ((prompt (session-prompt-buffer session)))
+          (assert-true (and prompt (= 2 (length (prompt-rows prompt))))
+            #:name "both saved logins are offered")
+          (prompt-select! prompt 1)
+          (let ((results (prompt-run! prompt)))
+            (assert-equal #:expect '("bob")
+              #:got (map credential-username results)
+              #:name "the row that was run fills its own login")
+            (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+              (assert-true (and (string-contains script "bob-secret") #t)
+                #:name "the chosen secret reaches the page")
+              (assert-false (string-contains script "alice-secret")
+                #:name "and the other login's secret does not"))
+            (assert-true (and (string-contains (car (session-echo session)) "bob") #t)
+              #:name "the echo names the login that was filled")))))
+
+    (test "save reads the form, gives the credential to the backend, and echoes no secret"
+      (let* ((saved (vector '()))
+             (backend (fake-backend
+                       '()
+                       (lambda (credential)
+                         (vector-set! saved 0 (cons credential (vector-ref saved 0)))
+                         credential)))
+             (pair (password-session #:backend backend #:evaluate %form-json))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (call-interactively session 'open-url)
+        (let ((credential (session-dispatch session 'password-save '())))
+          (assert-equal #:expect "alice" #:got (credential-username credential)
+            #:name "the page's user name is the credential's")
+          (assert-equal #:expect "s3cret" #:got (credential-secret credential)
+            #:name "and its secret is the page's")
+          (assert-equal #:expect 1 #:got (length (vector-ref saved 0))
+            #:name "the backend was asked once")
+          (assert-equal #:expect "https://example.org"
+            #:got (credential-origin (car (vector-ref saved 0)))
+            #:name "the credential is for the page's origin")
+          (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+            (assert-true (and (string-contains script "querySelector") #t)
+              #:name "the extraction is the session's own script"))
+          (assert-false (string-contains (car (session-echo session)) "s3cret")
+            #:name "the echo does not repeat the secret"))))
+
+    (test "save refuses a page with no form before it calls the backend"
+      (let* ((saved (vector '()))
+             (backend (fake-backend
+                       '()
+                       (lambda (credential)
+                         (vector-set! saved 0 (cons credential (vector-ref saved 0)))
+                         credential)))
+             (pair (password-session
+                    #:backend backend
+                    #:evaluate "{\"error\":\"no-login-form\"}"))
+             (session (car pair)))
+        (call-interactively session 'open-url)
+        (let ((sentence (refusal-message
+                         (lambda () (session-dispatch session 'password-save '())))))
+          (assert-true (and (string? sentence)
+                         (string-contains sentence "no username and password form")
+                         #t)
+            #:name "the refusal is the page's missing form")
+          (assert-false (string-contains sentence "password store refused")
+            #:name "and it is not blamed on the password store")
+          (assert-equal #:expect 0 #:got (length (vector-ref saved 0))
+            #:name "the backend was not asked to save nothing"))))
+
+    (test "a credential for another origin cannot fill this page"
+      (let* ((pair (password-session
+                    #:backend (fake-backend '())))
+             (session (car pair)))
+        (call-interactively session 'open-url)
+        (let ((sentence
+               (refusal-message
+                (lambda ()
+                  (session-password-fill!
+                   session
+                   (make-credential #:origin "https://other.example/"
+                                    #:username "alice" #:secret "s3cret"))))))
+          (assert-true (and (string? sentence)
+                         (string-contains sentence "not https://example.org")
+                         #t)
+            #:name "the refusal names the page's origin")
+          (assert-false (string-contains sentence "s3cret")
+            #:name "and does not repeat the secret"))))
+
+    (test "a locked store is a named refusal that the dispatcher can report"
+      (let* ((backend (make-password-backend
+                       #:name "locked"
+                       #:list (lambda (origin)
+                                (throw 'password-error 'fake
+                                       "the password store is locked" '() #f))))
+             (pair (password-session #:backend backend))
+             (session (car pair)))
+        (call-interactively session 'open-url)
+        (let ((sentence (refusal-message
+                         (lambda () (session-dispatch session 'password-fill '())))))
+          (assert-true (and (string? sentence)
+                         (string-contains sentence "password store is locked")
+                         #t)
+            #:name "the command error keeps the backend's sentence")
+          (assert-true (and (string? sentence)
+                         (string-contains sentence "password-fill")
+                         #t)
+            #:name "and names the command that was refused"))))
+
+    (test "a session with no backend refuses the command by name"
+      (let* ((pair (password-session #:backend #f))
+             (session (car pair)))
+        (call-interactively session 'open-url)
+        (assert-equal #:expect #f
+          #:got (session-password-backend session)
+          #:name "the accessor says the session has no backend")
+        (let ((sentence (refusal-message
+                         (lambda () (session-dispatch session 'password-fill '())))))
+          (assert-true (and (string? sentence)
+                         (string-contains sentence "#:password-backend")
+                         #t)
+            #:name "the sentence says what to pass where"))))
+
+    (test "the three password commands take no argument and are registered"
+      (let* ((session (quiet-session))
+             (commands (command-registry-commands (session-registry session))))
+        (assert-equal #:expect '(password-fill password-save password-list)
+          #:got (filter-map (lambda (command)
+                              (and (memq (command-name command)
+                                         '(password-fill password-save password-list))
+                                (command-name command)))
+                            commands)
+          #:name "every password command is registered")
+        (assert-equal #:expect '(() () ())
+          #:got (map (lambda (name)
+                       (command-arguments (session-command session name)))
+                     '(password-fill password-save password-list))
+          #:name "and none asks an argument")))))
+
 (define (spec)
-  (veritas-run session-suite privacy-suite faces-suite chrome-rows-suite policy-reload-suite
-    mode-line-suite))
+  (veritas-run session-suite privacy-suite password-suite faces-suite
+    chrome-rows-suite policy-reload-suite mode-line-suite))

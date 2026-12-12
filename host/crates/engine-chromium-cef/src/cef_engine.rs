@@ -22,12 +22,20 @@ use cef::*;
 use anansi_view::{
     DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
     FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState,
-    Modifiers, PointerAction, PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, Support,
-    TabDisposition, ViewEvent, ViewId, WheelEvent, device_size, download_directory, safe_file_name,
-    unique_download_path,
+    Modifiers, PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent,
+    Size, StorageReport, Support, TabDisposition, ViewEvent, ViewId, WheelEvent, device_size,
+    download_directory, safe_file_name, unique_download_path,
 };
 
 use crate::Bitmap;
+
+/// Why this adapter refuses a per-view proxy until M6-01.
+const PROXY_UNSUPPORTED: &str = "this adapter gives every view Chromium's default request context, so a proxy would have to \
+     apply to the whole process (M6-01)";
+
+/// Why this adapter refuses to clear site data until M6-01.
+const STORAGE_UNSUPPORTED: &str = "this adapter does not speak Chromium's storage protocol, so it cannot clear cookies, local \
+     storage, cache and service workers for one origin (M6-01)";
 
 /// The engine's name, as [`Engine::name`], `--doctor` and the protocol spell it.
 pub const NAME: &str = "chromium";
@@ -1008,6 +1016,12 @@ impl Engine for ChromiumEngine {
             EngineCapability::AccessibilityTree => Support::No {
                 reason: "this adapter does not export the page's accessibility tree yet",
             },
+            EngineCapability::Proxy => Support::No {
+                reason: PROXY_UNSUPPORTED,
+            },
+            EngineCapability::Storage => Support::No {
+                reason: STORAGE_UNSUPPORTED,
+            },
         })
     }
 
@@ -1295,6 +1309,24 @@ impl Engine for ChromiumEngine {
             i32::from(repeated),
         );
         Ok(())
+    }
+
+    fn set_proxy(&mut self, _view: ViewId, _proxy: &ProxyConfig) -> Result<(), EngineError> {
+        Err(EngineError::Unsupported {
+            capability: EngineCapability::Proxy,
+            reason: PROXY_UNSUPPORTED,
+        })
+    }
+
+    fn clear_storage(
+        &mut self,
+        _view: ViewId,
+        _origin: &str,
+    ) -> Result<StorageReport, EngineError> {
+        Err(EngineError::Unsupported {
+            capability: EngineCapability::Storage,
+            reason: STORAGE_UNSUPPORTED,
+        })
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {

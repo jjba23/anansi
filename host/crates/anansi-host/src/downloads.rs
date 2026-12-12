@@ -66,6 +66,35 @@ pub struct Downloads {
     opener: PathBuf,
 }
 
+/// The extensions anansi never hands to the desktop's opener.
+///
+/// The list is executable and installer formats, not every file a person might not
+/// want: a browser that refused a PDF would be a browser that could not open its own
+/// downloads.  The check is on the name the host already made safe, and it is a
+/// defence beside the core's (M5-05), because a clear sentence in the core is not a
+/// lock on the opener.
+pub const EXECUTABLE_EXTENSIONS: [&str; 16] = [
+    "apk", "appimage", "bat", "cmd", "com", "deb", "dmg", "exe", "jar", "msi", "pkg", "ps1", "rpm",
+    "scr", "sh", "vbs",
+];
+
+/// Whether `name` ends in an executable or installer extension.
+///
+/// The comparison is ASCII-case-insensitive, because a file system that ignores case
+/// would run `SETUP.EXE` exactly as it runs `setup.exe`.  A trailing dot or space is
+/// trimmed first, for the same reason: Windows ignores both.  A leading dot is a
+/// hidden file's name and not an extension, so `.bashrc` does not become `bashrc`.
+#[must_use]
+pub fn is_executable_name(name: &str) -> bool {
+    let trimmed = name.trim_end_matches(['.', ' ']);
+    match trimmed.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => EXECUTABLE_EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known)),
+        _ => false,
+    }
+}
+
 impl Downloads {
     /// An empty table whose opener is the environment's.
     #[must_use]
@@ -205,6 +234,34 @@ impl Downloads {
             .with_reason("download"));
         }
         Ok(path.to_path_buf())
+    }
+
+    /// Check a `download.open` request and answer the file to open.
+    ///
+    /// It is [`Downloads::target`] plus the one rule opening needs and revealing does
+    /// not: an executable or installer file is never handed to the desktop's opener.
+    /// The download still exists, and `download.reveal` can show it in the file
+    /// manager, where the person decides what to do with it (M5-05).
+    ///
+    /// # Errors
+    ///
+    /// What [`Downloads::target`] answers, and [`ErrorKind::Malformed`] with
+    /// `download` as the reason for an executable file.
+    pub fn open_target(&self, params: &Value) -> Result<PathBuf, ErrorBody> {
+        let path = self.target(params, "download.open")?;
+        if let Some(name) = path.file_name().and_then(|name| name.to_str())
+            && is_executable_name(name)
+        {
+            return Err(ErrorBody::new(
+                ErrorKind::Malformed,
+                format!(
+                    "{} is an executable file, and anansi does not start one from a download; use download.reveal to show it in the file manager",
+                    path.display()
+                ),
+            )
+            .with_reason("download"));
+        }
+        Ok(path)
     }
 
     /// Open `path` with the table's opener, waiting for the opener to exit.
@@ -389,7 +446,9 @@ fn run_opener(program: &Path, path: &Path) -> Result<(), OpenError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Downloads, OpenError, finished_event, no_such_download, progress_event};
+    use super::{
+        Downloads, OpenError, finished_event, is_executable_name, no_such_download, progress_event,
+    };
     use anansi_ipc::{ErrorKind, EventName};
     use anansi_view::{DownloadStatus, DownloadUpdate};
     use serde_json::{Value, json};
@@ -579,6 +638,48 @@ mod tests {
             downloads
                 .target(&json!({ "download": "d4" }), "download.open")
                 .expect("a completed download with its file has something to open"),
+            file
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_executable_download_is_never_handed_to_the_opener() {
+        assert!(is_executable_name("setup.exe"));
+        assert!(is_executable_name("Setup.EXE"));
+        assert!(is_executable_name("anansi.AppImage"));
+        assert!(is_executable_name("install.sh "));
+        assert!(is_executable_name("package.deb."));
+        assert!(!is_executable_name("report.pdf"));
+        assert!(!is_executable_name("archive.tar.gz"));
+        assert!(
+            !is_executable_name(".bashrc"),
+            "a leading dot is a hidden file's name, not an extension"
+        );
+        assert!(!is_executable_name("README"));
+
+        let directory = std::env::temp_dir().join(format!(
+            "anansi-host-executable-{}-{}",
+            std::process::id(),
+            std::line!()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the test directory is creatable");
+        let file = directory.join("install.sh");
+        std::fs::write(&file, b"#!/bin/sh\n").expect("the file is writable");
+        let mut downloads = Downloads::with_opener("/bin/true");
+        downloads.note(
+            DownloadUpdate::new("d1", "install.sh", &file).with_status(DownloadStatus::Completed),
+        );
+        let refusal = downloads
+            .open_target(&json!({ "download": "d1" }))
+            .expect_err("an executable download is not opened");
+        assert!(refusal.message.contains("executable file"));
+        assert_eq!(refusal.reason.as_deref(), Some("download"));
+        assert_eq!(
+            downloads
+                .target(&json!({ "download": "d1" }), "download.reveal")
+                .expect("revealing the file is still allowed"),
             file
         );
         let _ = std::fs::remove_dir_all(&directory);

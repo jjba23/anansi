@@ -61,16 +61,28 @@ settings page; people who think a browser should be a program, not an appliance.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag, =v0.12.0=, is the first slice of M5: the core
-remembers a permission answer per origin and kind (=once=, =session= or
-=always=), lists and revokes it, and stores an expiring certificate exception
-for one https origin with no global bypass.  Six commands and the privacy
-model are in the public API; persistence is an atomic, digest-checked mode-0600
-file under the XDG state directory.  The Chromium adapter does not yet route its
-own prompt or certificate error into the store, and the password backend,
-proxy/Tor and blocklist rules remain open work.
+🧪 *Experimental.*  The last tag is =v0.16.0=, the fourth M5 slice.  The core
+remembers a permission answer per origin and kind (=once=, =session= or =always=), lists and
+revokes it, and stores an expiring certificate exception for one https origin
+with no global bypass.  It also keeps one login per canonical origin: =M-x password-fill=, =password-save= and =password-list= read
+and write a =pass= store or a KeePassXC database at
+=web/SCHEME/HOST[:PORT]/USERNAME=, with the secret on standard input and no
+automatic submit.  The KeePassXC adapter uses =keepassxc-cli=, so it needs no
+running daemon; the database password comes from a configured unlock command and
+never from an argument list.  A page can take a proxy context of
+its own: =M-x proxy-tor= routes it through Tor at =127.0.0.1:9050=,
+=M-x proxy-direct= returns it to the engine's route, and =M-x proxy-state=
+reports which one is in force.  =M-x clear-storage= removes one site's cookies,
+local storage, cache and service workers, names each store it removed with its
+count, and =M-x download-open= never starts an executable or installer file.
+Thirteen commands and the privacy, password and proxy models are in the public
+API; privacy persistence is an atomic, digest-checked mode-0600 file under the
+XDG state directory.  The Chromium adapter does not yet route its own prompt or
+certificate error into the store, fill a real CEF page, give a view its own
+request context, or clear site data, so it refuses a proxy and a clear by name;
+the Chromium proxy context and blocklist rules remain open work.
 
-Under it is =v0.11.1=, the completion stack: the prompt
+Under =v0.12.0= is =v0.11.1=, the completion stack: the prompt
 matches words in any order (orderless), every row carries a short annotation
 drawn at the row's end (marginalia), the list shows the selected position over
 the total (a vertico count), and =M-x consult= searches buffers, bookmarks,

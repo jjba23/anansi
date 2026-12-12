@@ -79,12 +79,32 @@
   ;; nobody can predict from the file they wrote.
   (fatal config-fatal?))
 
-;; One load at a time: the core is single-threaded at start-up, and a reload is
-;; a new dynamic extent rather than a second writer.
-(define %explicit '())
-(define %findings '())
-(define %files '())
-(define %fatal #f)
+;; One load's state: the settings the file named, what was wrong with it, and
+;; the files it reached.  A load owns its state through a parameter rather than a
+;; module variable, because two loads can be in progress at once.  Veritas runs a
+;; suite's tests in parallel fibers, and the scheduler preempts a fiber at safe
+;; points, so one test can be suspended inside `load-config-file' while another
+;; loads a different file.  A parameter is fiber-local, so each load reads and
+;; writes only the state it made; with module variables, the interrupted load
+;; wrote its findings into the other load's config and lost its own settings.
+(define-record-type <load-state>
+  (make-load-state explicit findings files fatal)
+  load-state?
+  (explicit load-state-explicit set-load-state-explicit!)
+  (findings load-state-findings set-load-state-findings!)
+  (files load-state-files set-load-state-files!)
+  ;; Whether the file could not be read whole (M3-05).  A fatal load keeps no
+  ;; settings, so a reload that saw one applies none of its forms.
+  (fatal load-state-fatal? set-load-state-fatal!))
+
+(define (mark-load-state-fatal! state)
+  "Record that STATE's file could not be read whole."
+  (set-load-state-fatal! state #t))
+
+;; The state a call outside `load-config-file' writes into, such as `anansi!' at
+;; a REPL.  No load returns it: it exists so such a call has a state to write
+;; rather than failing on a parameter with no value.  Every load binds its own.
+(define %load-state (make-parameter (make-load-state '() '() '() #f)))
 (define %current-file (make-parameter #f))
 ;; The line the form being read or evaluated starts on.  It is a parameter for the
 ;; same reason the file is: an include nests inside the parent's load, and a
@@ -93,23 +113,21 @@
 (define %include-stack (make-parameter '()))
 (define %maximum-include-depth 32)
 
-(define (reset-load!)
-  "Forget the previous file's settings, findings, file list and outcome."
-  (set! %explicit '())
-  (set! %findings '())
-  (set! %files '())
-  (set! %fatal #f))
-
 (define (add-finding! kind message)
-  "Record one diagnostic against the file and line being read."
-  (set! %findings
-        (append %findings
-                (list (make-finding kind message (%current-file) (%current-line))))))
+  "Record one diagnostic in the load in progress, against the file and line
+being read."
+  (let ((state (%load-state)))
+    (set-load-state-findings!
+     state
+     (append (load-state-findings state)
+             (list (make-finding kind message (%current-file) (%current-line)))))))
 
 (define (remember-file! path)
-  "Remember PATH in the order the load first reached it."
-  (unless (member path %files)
-    (set! %files (append %files (list path)))))
+  "Remember PATH in the order the load in progress first reached it."
+  (let ((state (%load-state)))
+    (unless (member path (load-state-files state))
+      (set-load-state-files! state
+                             (append (load-state-files state) (list path))))))
 
 (define (setting-key key)
   "Return KEY as a setting symbol, accepting `'name' or `#:name'."
@@ -205,8 +223,11 @@ the same choice; the accepted value is always the symbol in the table."
                  (add-finding! 'invalid-value
                                (format #f "invalid value ~s for ~a: ~a"
                                        value (key-spec-name spec) bounds))
-                 (set! %explicit
-                       (assq-set! %explicit (key-spec-name spec) normalised))))
+                 (let ((state (%load-state)))
+                   (set-load-state-explicit!
+                    state
+                    (assq-set! (load-state-explicit state)
+                               (key-spec-name spec) normalised)))))
              (add-finding! 'invalid-value
                            (format #f "invalid value ~s for ~a: ~a"
                                    value (key-spec-name spec)
@@ -320,7 +341,7 @@ remain findings rather than errors.  Repeated calls overlay the earlier ones."
     (catch #t
            (lambda () (eval form module) #t)
            (lambda (key . arguments)
-             (set! %fatal #t)
+             (mark-load-state-fatal! (%load-state))
              (add-finding! 'failed-form
                            (format #f "line ~a: ~a: ~a"
                                    (or line 0)
@@ -335,14 +356,14 @@ A reader failure is fatal like a raising form: a file with an unclosed
 parenthesis has no form to evaluate there, and the load stops where the reader
 did (M3-05)."
   (let loop ()
-    (unless %fatal
+    (unless (load-state-fatal? (%load-state))
       (let* ((before (port-line port))
              (failed? #f)
              (form (catch #t
                           (lambda () (read port))
                           (lambda (key . arguments)
                             (set! failed? #t)
-                            (set! %fatal #t)
+                            (mark-load-state-fatal! (%load-state))
                             (%current-line (+ 1 before))
                             (add-finding!
                              'failed-form
@@ -396,7 +417,7 @@ did (M3-05)."
                  ;; reason a failed form is, and it names the file rather than a
                  ;; line because there may be no line to name.
                  (lambda (key . arguments)
-                   (set! %fatal #t)
+                   (mark-load-state-fatal! (%load-state))
                    (add-finding! 'unreadable
                                  (format #f "cannot read ~a: ~a"
                                          canonical
@@ -424,13 +445,25 @@ finding, so this always returns a configuration the session can start with.
 A file that could not be read whole -- an unclosed form, or a form that raised --
 is *fatal*: it is reported with the line and the form, and none of its settings
 are kept, so the answer is the table's defaults.  A caller that already has a
-configuration (a reload, M3-05) keeps it instead of starting on a half-read file."
-  (reset-load!)
-  (when path
-    (load-one-file path '()))
-  (when %fatal
-    (set! %explicit '()))
-  (make-config %explicit %findings %files %fatal))
+configuration (a reload, M3-05) keeps it instead of starting on a half-read file.
+
+The load owns its settings, findings, file list and outcome for its dynamic
+extent.  A second load started inside this one -- by a form, or by another fiber
+while this one was suspended -- gets its own state and cannot change this
+answer."
+  (parameterize ((%load-state (make-load-state '() '() '() #f))
+                 (%current-file #f)
+                 (%current-line #f)
+                 (%include-stack '()))
+    (when path
+      (load-one-file path '()))
+    (let ((state (%load-state)))
+      (make-config (if (load-state-fatal? state)
+                     '()
+                     (load-state-explicit state))
+                   (load-state-findings state)
+                   (load-state-files state)
+                   (load-state-fatal? state)))))
 
 (define (config-file-stamp path)
   "Return a value that changes when the file at PATH changes, or @code{#f}.

@@ -181,7 +181,30 @@ config module is what interprets these values; a row only states them."
     #:default 'off
     #:choices '(off on)
     #:documentation
-    "Whether the core listens for `anansi repl` on its own socket: on or off.")))
+    "Whether the core listens for `anansi repl` on its own socket: on or off.")
+   ;; M5-03's KeePassXC adapter.  An empty database keeps the shipped `pass`
+   ;; backend; a path selects KeePassXC.  The password command is an executable
+   ;; that prints the database password on its first stdout line, run with no
+   ;; shell and no arguments; empty means the database has no password (or only
+   ;; a key file).
+   (make-key-spec
+    #:name 'keepassxc-database
+    #:type 'string
+    #:default ""
+    #:documentation
+    "The KeePassXC .kdbx database to use; empty keeps the pass backend.")
+   (make-key-spec
+    #:name 'keepassxc-key-file
+    #:type 'string
+    #:default ""
+    #:documentation
+    "The optional KeePassXC key file; empty means no key file.")
+   (make-key-spec
+    #:name 'keepassxc-password-command
+    #:type 'string
+    #:default ""
+    #:documentation
+    "An executable that prints the database password on its first line; empty means none.")))
 
 (define (key-spec-ref name)
   "Return the key-spec named NAME, or @code{#f} when the inventory has none."

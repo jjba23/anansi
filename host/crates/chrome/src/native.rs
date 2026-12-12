@@ -202,9 +202,9 @@ fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
 
 /// The prompt's title, with Vertico's count when the core sent a total.
 ///
-/// The count is the selected position over every match before the core's
-/// limit; a core that sends no total keeps its plain title, which is how an
-/// older snapshot stays drawable.
+/// The count is the selected row's position in the whole match list over every
+/// match, so it keeps climbing when the window scrolls.  A core that sends no
+/// total keeps its plain title, which is how an older snapshot stays drawable.
 fn prompt_title_text(prompt: &Prompt) -> String {
     if prompt.total() == 0 {
         return prompt.title().to_string();
@@ -212,7 +212,7 @@ fn prompt_title_text(prompt: &Prompt) -> String {
     let position = if prompt.rows().is_empty() {
         0
     } else {
-        (prompt.selected() + 1).min(prompt.rows().len())
+        (prompt.offset() + prompt.selected() + 1).min(prompt.total())
     };
     format!("{} — {position}/{}", prompt.title(), prompt.total())
 }
@@ -780,6 +780,13 @@ mod tests {
         ];
         let prompt = Prompt::new("Open URL", "x", 2, rows).with_total(17);
         assert_eq!(prompt_title_text(&prompt), "Open URL — 3/17");
+
+        // A scrolled window: the count names the selected row's place in the
+        // whole list, not its place in the ten rows the window holds.
+        let scrolled = Prompt::new("Open URL", "x", 1, vec![PromptRow::new("11", "Eleven")])
+            .with_total(57)
+            .with_offset(10);
+        assert_eq!(prompt_title_text(&scrolled), "Open URL — 12/57");
     }
 
     #[test]

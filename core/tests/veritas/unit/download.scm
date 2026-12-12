@@ -366,7 +366,63 @@
         (session-submit-prompt! session)
         (assert-equal #:expect "d1"
           #:got (assoc-ref (request-with pair "download.reveal") "download")
-          #:name "and reveal asks the host to show its directory")))))
+          #:name "and reveal asks the host to show its directory")))
+
+    (test "a finished executable download is not safe to open, and its row says why"
+      (let ((pdf (make-download #:id "d1" #:name "report.pdf"
+                                #:path "/home/joe/Downloads/report.pdf"))
+            (exe (make-download #:id "d2" #:name "Setup.EXE"
+                                #:path "/home/joe/Downloads/Setup.EXE"))
+            (running (make-download #:id "d3" #:name "report.pdf"
+                                    #:path "/home/joe/Downloads/r.pdf"))
+            (archive (make-download #:id "d4" #:name "notes.tar.gz"
+                                    #:path "/home/joe/Downloads/notes.tar.gz")))
+        (download-finish pdf #:status 'completed)
+        (download-finish exe #:status 'completed)
+        (download-finish archive #:status 'completed)
+        (assert-true (download-safe-to-open? pdf)
+          #:name "a completed PDF is openable")
+        (assert-equal #:expect #f #:got (download-safe-to-open? exe)
+          #:name "an executable's extension is compared without case")
+        (assert-equal #:expect #f #:got (download-safe-to-open? running)
+          #:name "a running download is not finished, so it is not openable")
+        (assert-true (download-safe-to-open? archive)
+          #:name "the last extension decides, so a .tar.gz is not executable")
+        (assert-true (and (member "exe" (download-unsafe-extensions)) #t)
+          #:name "the rule's own list names the extension")
+        (assert-true (and (string-contains (download-summary exe) "executable file") #t)
+          #:name "the row a person reads says why it will not open")
+        (assert-equal #:expect #f
+          #:got (string-contains (download-summary pdf) "executable")
+          #:name "and an ordinary file's row says nothing about executables")))
+
+    (test "download-open never offers an executable file to the opener"
+      (let* ((pair (download-session))
+             (session (car pair)))
+        (progress session "d1"
+                  #:name "install.sh"
+                  #:path "/home/joe/Downloads/install.sh"
+                  #:url "https://example.org/install.sh")
+        (finished session "d1" "completed")
+        (assert-matches #:pattern (make-regexp "install.sh is an executable file")
+          #:got (command-refusal (lambda () (session-dispatch session 'download-open '())))
+          #:name "the only finished download is named as one anansi will not open")
+        (assert-equal #:expect #f
+          #:got (request-with pair "download.open")
+          #:name "and no opener request was sent")
+        (progress session "d2"
+                  #:name "report.pdf"
+                  #:path "/home/joe/Downloads/report.pdf"
+                  #:url "https://example.org/report.pdf")
+        (finished session "d2" "completed")
+        (session-dispatch session 'download-open '())
+        (assert-equal #:expect '("d2")
+          #:got (map prompt-row-id (prompt-rows (session-prompt-buffer session)))
+          #:name "a safe download beside the executable is the one offered")
+        (session-submit-prompt! session)
+        (assert-equal #:expect "d2"
+          #:got (assoc-ref (request-with pair "download.open") "download")
+          #:name "and choosing it asks the host to open the safe file")))))
 
 (define (spec)
   (veritas-run download-suite))

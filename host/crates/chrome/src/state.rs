@@ -608,6 +608,10 @@ pub struct Prompt {
     title: String,
     input: String,
     selected: usize,
+    /// The index in the whole match list of the first row in `rows`.  A core
+    /// that renders only the first matches sends none, which is 0.
+    #[serde(default)]
+    offset: usize,
     rows: Vec<PromptRow>,
     /// How many rows matched before the core applied its limit.  Zero is an
     /// older core that does not send the count.
@@ -630,6 +634,7 @@ impl Prompt {
             title: title.into(),
             input: input.into(),
             selected,
+            offset: 0,
             rows,
             total: 0,
             preview: None,
@@ -640,6 +645,13 @@ impl Prompt {
     #[must_use]
     pub fn with_total(mut self, total: usize) -> Self {
         self.total = total;
+        self
+    }
+
+    /// The prompt whose window starts at OFFSET in the whole match list.
+    #[must_use]
+    pub fn with_offset(mut self, offset: usize) -> Self {
+        self.offset = offset;
         self
     }
 
@@ -666,6 +678,16 @@ impl Prompt {
     #[must_use]
     pub const fn selected(&self) -> usize {
         self.selected
+    }
+
+    /// The index in the whole match list of the first row in [`Prompt::rows`].
+    ///
+    /// The core scrolls the window as the selection moves, so
+    /// `offset + selected` is the selected row's position in the list, and
+    /// `total` is how many rows matched.
+    #[must_use]
+    pub const fn offset(&self) -> usize {
+        self.offset
     }
 
     /// The rows the core rendered, in display order.

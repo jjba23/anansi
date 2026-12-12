@@ -1,0 +1,3 @@
+{"id":92,"method":"view.command","params":{"view":"v9","command":"proxy","arguments":{"host":"127.0.0.1","port":9050}}}
+{"id":93,"method":"view.command","params":{"view":"v9","command":"clear-storage","arguments":{"origin":"https://example.org/login"}}}
+{"id":94,"method":"view.command","params":{"view":"v9","command":"clear-storage","arguments":{}}}

@@ -31,6 +31,8 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:export (download-statuses
+            download-unsafe-extensions
+            download-safe-to-open?
             make-download
             download?
             download-id
@@ -70,6 +72,39 @@ The three are separate because a person's next action differs for each: only
 
 (define (refuse procedure message . arguments)
   (apply scm-error 'download-error procedure message arguments (list #f)))
+
+;; The executable and installer extensions anansi never opens a download with.  It is a
+;; closed list on purpose: a pattern or a MIME guess would make the rule depend on what a
+;; server claimed, and a page's `Content-Type` is the page's to choose.  The list holds
+;; the formats a desktop would start as a program, not every file a person might dislike;
+;; a browser that refused a PDF would be a browser that could not open its own downloads.
+(define %unsafe-extensions
+  '("apk" "appimage" "bat" "cmd" "com" "deb" "dmg" "exe" "jar" "msi" "pkg" "ps1"
+    "rpm" "scr" "sh" "vbs"))
+
+(define (download-unsafe-extensions)
+  "Return the file extensions anansi never opens from a download.
+
+They are executable and installer formats, compared case-insensitively against the last
+extension of the safe name the host reported.  The list is what a mode may show and what
+a release note can cite; it is not a configuration row, because a browser whose safety
+rule a page could turn off would not have one."
+  %unsafe-extensions)
+
+;; Whether NAME ends in one of `download-unsafe-extensions'.  A trailing dot or space
+;; is removed first, because a file system that ignores them would run `setup.exe.`
+;; exactly as it runs `setup.exe`.  A leading dot is a hidden file's name
+;; (`~/.bashrc`), not an extension, so a stem of nothing is not a match.
+(define (download-unsafe-name? name)
+  (let* ((trimmed (string-trim-right name
+                                     (lambda (character)
+                                       (or (char=? character #\.)
+                                         (char=? character #\space)))))
+         (dot (string-rindex trimmed #\.)))
+    (and dot
+      (> dot 0)
+      (member (string-downcase (substring trimmed (+ dot 1))) %unsafe-extensions)
+      #t)))
 
 ;; ====== One download ======
 
@@ -136,6 +171,20 @@ reported and not a number this module invented."
     (and total
       (> total 0)
       (min 1 (max 0 (/ (download-received download) total))))))
+
+;; Whether DOWNLOAD is finished and not an executable or installer file.
+(define (download-safe-to-open? download)
+  "Return @code{#t} when @var{download} is finished and not an executable file.
+
+A running download is not openable yet, and a cancelled or failed one is a partial file
+whose name promises more than it holds, so only a completed one is a candidate.  The name
+is the safe name the host reported, and the rule is the extension list: an executable or
+installer is never handed to the desktop's opener, because opening it would run a file a
+page chose.  \"Reveal\" still shows it in the file manager, where the person decides."
+  (unless (download? download)
+    (refuse 'download-safe-to-open? "a download is asked, not ~s" download))
+  (and (eq? (download-status download) 'completed)
+    (not (download-unsafe-name? (download-name download)))))
 
 ;; Record one progress report: the byte counts the newest one carried, and the name, path
 ;; and URL when it carried them.  A report is coalesced by the time it reaches the core,
@@ -218,6 +267,10 @@ differently."
       (string-append
        (format #f "~a ~a -- ~a, ~a" id name (download-status download) size)
        (format #f " (~a)" (download-path download))
+       (if (and (eq? (download-status download) 'completed)
+             (download-unsafe-name? name))
+         "; an executable file, which anansi does not open"
+         "")
        (if reason (string-append ": " reason) "")))))
 
 ;; The row a chrome that lists downloads would draw, for a window that lists them.

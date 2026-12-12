@@ -1,3 +1,266 @@
+* v0.16.0 -- the fourth M5 slice: clearing site data, safe downloads
+
+This is =v0.16.0=.  It also publishes the three M5 slices that followed
+=v0.12.0=: the password manager, the KeePassXC backend and proxy contexts.  It
+adds =M-x clear-storage=, which removes one origin's cookies, local storage,
+cache and service workers and says how
+many of each the engine removed, and it makes =M-x download-open= refuse an
+executable or installer file at both the core and the opener.  The blocklist's
+rules now have a serialization test through the policy bundle.  Chromium still
+refuses a clear by name, because this adapter does not speak Chromium's storage
+protocol; that is M6-01 work.  The host's transcript now names an =evaluate= by
+its length, not its script, because a password fill puts the secret in that
+script.
+
+** A clear names one origin and answers counts
+
+=(anansi privacy)'s canonical origin is the key, exactly as it is for a
+permission.  =view.command clear-storage= carries that one origin; the host
+refuses a path, query, fragment or user name, so a clear cannot reach a second
+site by accident.  The answer is four counts -- cookies, local storage, cache
+entries and service-worker registrations -- and zero is an answer.  The core's
+sentence names every non-zero store, or says "cleared nothing" for an empty
+one, so a failed clear cannot look like an empty store.  An internal page has no
+origin and a window with no view has no engine; both refuse by name.
+
+The engine contract grows =EngineCapability::Storage= and
+=Engine::clear_storage(view, origin)=.  The scripted double seeds site data with
+=MockEngine::with_site_data=, answers the counts, records the origin and answers
+zero on a second clear; the conformance suite checks both the accepted and the
+refused answer.  The CEF adapter declares =storage= as unavailable with a
+sentence and refuses with =storage= named: Chromium's storage protocol is M6-01
+work, and the manual and milestones say so.
+
+** An executable download is never opened
+
+=(anansi download)= has a closed list of executable and installer extensions --
+=exe=, =msi=, =deb=, =rpm=, =appimage=, =dmg=, =pkg=, =sh=, =bat=, =cmd=, =ps1=,
+=jar=, =apk=, =scr=, =com= and =vbs= -- compared without case after trailing
+dots and spaces are trimmed.  =M-x download-open= offers only safe completed
+files and names the executable ones when that is all it has; the *Downloads*
+row says why.  The host applies the same rule in =Downloads::open_target=, so a
+client that calls =download.open= directly cannot start one either.  =M-x
+download-reveal= still shows the file in the file manager, where the person
+decides.
+
+** The blocklist's rules have a serializer test
+
+The blocklist mode already compiled its configured patterns into the bundle's
+=intercept= section; a session test now serializes that section through the
+JSON encoder and asserts the action, the pattern and the owning mode, beside
+the host's decoder test that reads them back.  No engine adapter applies the
+rules to requests yet: the blocklist's UI is its prompt over the configured
+patterns, and the request path is M6-01 work.  The release notes say that
+instead of implying a blocklist that blocks nothing.
+
+** What is not here
+
+Chromium does not clear site data (M6-01), the blocklist's rules are not applied
+by any engine, and a Tor exit check remains open.  M5-05's blocklist UI is the
+mode's prompt, not an editor for the list; editing the list is still the
+configuration file's job.
+
+** Version
+
+The tree is =0.16.0=, and this is its tag.  The public API grows by
+=clear-storage=.
+
+Verified: 39 core Veritas files (45 suites, 618 tests, 2,877 assertions), the
+view contract, the mock's storage tests, the host's =m5_05= tests, the download
+table's executable test, the protocol fixture gate and the conformance suite.
+The CEF adapter was compiled but not run: there is no CEF distribution and no
+display here, so no Chromium clear was observed.
+
+* v0.15.0 (in v0.16.0) -- the KeePassXC backend: the same password protocol, no daemon
+
+This slice is published in =v0.16.0=.  It adds a second password backend:
+=make-keepassxc-backend= reads and writes a KeePassXC =.kdbx= database through
+=keepassxc-cli=, behind the same =list= and =save= protocol the =pass= adapter
+uses.  The tests use a scripted runner, so they need no daemon, no database and
+no =keepassxc-cli= installation.  The CEF page run remains M6-01 work.
+
+** The same origin-keyed layout
+
+An entry lives under the group =web/SCHEME/HOST[:PORT]=, exactly where the
+=pass= adapter puts it, and the entry title is the user name with a slash, a
+backslash and a control character replaced by =-=.  The =UserName= attribute
+keeps the exact login, so cleaning the title never changes what is filled.  The
+scheme and a non-default port stay in the group, so an http login and an https
+login on one host cannot overwrite each other.
+
+** The CLI is stateless, and the master password is on stdin
+
+=keepassxc-cli= opens the database for every command.  The adapter asks
+=ls -R -f -q= for the entry paths, =show -q -s -a UserName -a Password= for one
+entry's two attributes, and =show -q -a Title= to test whether an entry exists.
+A save uses =edit= for an existing entry and =add= for a new one, with =-u=,
+=--url= and =-p=; a new origin's group path is made one level at a time with
+=mkdir -q=, because =add= does not create groups.  The database password is never an argument: a read sends it
+on standard input, and =add=/=edit= send it as the first line and the entry
+secret as the second.  A key file is =-k PATH=; a database with no password
+uses =--no-password=.  A missing executable is status 127, and a locked database
+or a missing entry is a refusal with a sentence.
+
+** The program selects it by configuration
+
+=keepassxc-database= is the =.kdbx= path; an empty path keeps the shipped
+=pass= backend.  =keepassxc-key-file= is the optional key file.
+=keepassxc-password-command= is an executable that prints the database password
+on its first stdout line; it runs with no shell and no arguments, so a person
+can wrap =secret-tool=, =gpg= or =pass= in a script.  A command that fails or
+prints nothing is a refusal, not an empty password.  The master password is a
+string in the core's memory while a command runs and travels through a pipe; it
+is never written to the privacy file, history, a message or an argument list.
+
+** Version
+
+The public API grows by =make-keepassxc-backend= and =keepassxc-entry-path=.
+
+* v0.14.0 (in v0.16.0) -- the third M5 slice: proxy contexts, and Tor where the engine can take it
+
+This slice is published in =v0.16.0=.  It adds the core half of M5-04: a validated
+proxy context, a =proxy= engine capability, a per-view =set_proxy=, and three
+commands.  Tor is a SOCKS5 endpoint the core resolves before the wire, so an
+engine never has to know why a proxy is there.  The mock engine accepts the
+context and the conformance suite checks both the accepted and the refused
+answer.  The Chromium adapter still gives every view its default request
+context, so it refuses by name; no Chromium context has been verified against a
+Tor exit check, and that remains M6-01 work.
+
+** A context, not a global switch
+
+=(anansi proxy)= holds a context as a kind, a bare host and a whole port:
+=direct=, =http=, =https=, =socks5= or =tor=.  =direct= has no endpoint; Tor
+defaults to =127.0.0.1:9050= and can name another endpoint without a second
+kind.  The constructor refuses a host with a scheme, path or colon, a port that
+is not a whole number from 1 to 65535, and an unknown kind.  The model is in the
+public API, so a mode can build and inspect a context without a session.
+
+** The wire carries the transport
+
+=view.command proxy= takes =kind=, =host= and =port=.  A Tor context crosses as
+=socks5= with its endpoint: Tor is not a scheme an engine implements, and the
+engine does not need to know why the proxy is there.  =direct= clears a context.
+The engine contract grows =EngineCapability::Proxy= and
+=Engine::set_proxy(view, &ProxyConfig)=.  An engine that cannot give one view its
+own request context returns =Unsupported= naming =proxy=; the host answers
+=capability-missing= with =proxy= as the reason, and the core reports the
+engine's sentence.
+
+** The buffer keeps the route
+
+=M-x proxy-tor= routes the focused buffer through Tor, =M-x proxy-direct=
+returns it to the engine's connection, and =M-x proxy-state= reports which is in
+force.  Every view showing the buffer is told, and the context is stored only
+after every engine accepted.  A new view receives it before its first
+navigation, and =switch-engine= applies it during preparation, so a refusal
+rolls the switch back.  A page is never quietly loaded directly after the person
+asked for Tor.
+
+** The Chromium gap is named
+
+The CEF adapter gives every view Chromium's default request context, so it
+declares =proxy= as =No= with a sentence and refuses =set_proxy= with the same
+sentence.  The mock engine accepts a context and records it, and the
+conformance suite checks that an engine claiming =proxy= accepts one and an
+engine without it refuses with =proxy= named.  The Chromium request context and
+the Tor exit check are M6-01 work; the exit criterion "Tor works in Chromium" is
+still open.
+
+** Version
+
+The public API grows by the proxy model, =session-proxy-context= and the three
+commands.
+
+* v0.13.0 (in v0.16.0) -- the second M5 slice: the password manager, engine-neutral
+
+This slice is published in =v0.16.0=.  It adds the core half of M5-03: one
+credential keyed by canonical origin, a backend protocol, a shipped =pass=
+adapter, and three commands that fill, save and list a login for the focused
+page.  The fill and save scripts run through the existing =view.command
+evaluate= path; the core does not parse HTML.  The engine adapter still has to
+be exercised against a real CEF page, and a KeePassXC adapter is not here.
+
+** A credential and a backend
+
+=(anansi password)= holds a credential as origin, user name, secret and the
+backend's entry name.  The origin is the same canonical =scheme://host[:port]=
+that permissions use, so a path or query never makes a second login.  The user
+name and secret are one non-empty line each: =pass= stores the first line as the
+password, and a newline would split one entry into two.
+
+A backend is a value with a name, a =list= procedure and a =save= procedure, not
+a global.  A session made without one refuses the password commands by name; a
+test hands over a closure, and =main= hands over the =pass= adapter.  A
+backend's refusal is a =password-error= with a sentence, which the session turns
+into the command's own error, so a locked store is a reason a person can read
+rather than a core that stops.
+
+** The pass adapter
+
+The shipped adapter uses the store tree =web/SCHEME/HOST[:PORT]/USERNAME=.  The
+scheme and a non-default port are part of the namespace, so an http login and an
+https login on one host, or two ports, cannot overwrite each other.  It asks
+=pass ls web/SCHEME/HOST[:PORT]= for the names, =pass show= for each entry,
+and =pass insert -m -f PATH= to save; the secret goes to standard input and only the entry path is
+an argument.  A missing =pass= executable is status 127, the same refusal as a
+locked store.  The adapter does not resolve =PASSWORD_STORE_DIR= or any other
+password-store path: =pass= does, exactly as it does outside anansi.  Entries
+written here are readable with =pass show web/SCHEME/HOST[:PORT]/USERNAME=.
+
+** Fill, save and list
+
+=M-x password-fill= fills the focused page's login form.  One saved credential
+is filled immediately; several open a prompt over their user names; none says so.
+=M-x password-save= reads the form's two values and gives them to the backend;
+the secret is never repeated in =*Messages*= or a prompt row.  =M-x
+password-list= shows the saved logins for the focused page with the entry name,
+never the secret.
+
+The page scripts set the inputs through the native setter, dispatch =input= and
+=change= so a framework sees the change, and stop there.  Fill never submits the
+form: the person signs in.  The two values travel into the script as JSON string
+literals, so a quote in a user name cannot change the code.  A page with no
+username and password pair answers =no-login-form=, which is a refusal by name.
+
+** A load owns its state
+
+The loader kept its settings, findings and file list in module variables, so
+two loads in one process shared them.  Veritas runs a suite's tests in
+parallel fibers, and the scheduler preempts a fiber at safe points; the config
+suite then sometimes saw another test's findings, or lost a setting to one.  A
+load now binds its own state for its dynamic extent, so a nested or concurrent
+load cannot change the outer one.
+
+** A prompt scrolls
+
+The =M-x= palette stopped at its tenth row: the prompt drew ten rows and the
+selection wrapped inside them, so an eleventh command was reachable only by
+typing part of its name.  The prompt now keeps every match and draws a window of
+them; moving the selection past the window's edge scrolls it, and the count in
+the question line adds the window's offset, so it reads =12/57= after scrolling.
+The event carries the offset and the schema documents it, so the host and the
+chrome agree on the position without reading the prompt's rows again.  The same
+window applies to every prompt, not only =M-x=.
+
+** A pass login may start with - or +
+
+`pass ls` draws its tree with `-`, `+` and box-drawing characters, and the reader
+treated every one of them as decoration, so a saved login named =-alice= or
+=+bob= lost its first character.  Decoration is now matched as whole tokens: the
+dashes and box-drawing characters in front of a name are the tree, and a =-= or
+=+= after them belongs to the name.
+
+** What is not here**
+
+M5-03's engine bridge is not finished: the scripts use the existing evaluate
+command, but no CEF page has been filled in this checkout's test environment, and
+the "content script" is an injected expression rather than a browser extension.
+A KeePassXC backend, multiple stores and a password generator are not in this
+snapshot.  M5-04's proxy/Tor contexts and M5-05's blocklist, storage-clearing and
+download-safety rules remain open.  ADR-054 records why the backend is injected
+and why the core keeps only the origin-keyed model.
+
 * v0.12.0 -- the first M5 slice: permissions and certificate exceptions
 
 This is the snapshot tagged =v0.12.0=.  It opens M5 with the engine-neutral

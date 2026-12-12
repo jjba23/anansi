@@ -37,16 +37,15 @@
       from-environment
       "/tmp")))
 
-(define %directories 0)
-
 (define (fresh-directory)
-  "Create a directory no other test in this process will use."
-  (set! %directories (+ %directories 1))
-  (let* ((now (gettimeofday))
-         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
-         (directory (format #f "~a/anansi-config-~a-~a-~a"
-                            (temporary-directory) (getpid) nanoseconds
-                            %directories)))
+  "Create a directory no other test in this process will use.
+
+The name has no counter to read and write.  Veritas runs a suite's tests in
+parallel fibers, so a `set!' and `+ 1' can interleave and hand two tests the
+same name; `gensym' answers a name no other caller gets, in any fiber or
+thread, and the process id keeps two processes apart."
+  (let ((directory (format #f "~a/anansi-config-~a-~a"
+                           (temporary-directory) (getpid) (gensym))))
     (mkdir directory)
     directory))
 
@@ -97,7 +96,9 @@
     (test "the key-spec table is the one home of every default"
       (assert-equal #:expect '(key-scheme tab-unload-idle open-new-tab-policy
                                           strip-position strip-width theme
-                                          modes blocklist user-css repl)
+                                          modes blocklist user-css repl
+                                          keepassxc-database keepassxc-key-file
+                                          keepassxc-password-command)
         #:got (map key-spec-name key-specs)
         #:name "the inventory is the documented row order")
       (assert-equal #:expect (length key-specs)
@@ -256,6 +257,41 @@
              (assert-equal #:expect 2
                #:got (length (config-files config))
                #:name "each file in the chain is visited once"))))))
+
+    ;; A load can be suspended while another one runs: Veritas runs a suite's
+    ;; tests in parallel fibers, and the scheduler preempts a fiber at safe
+    ;; points.  This starts the second load from a form, which is the same
+    ;; overlap with a fixed order, so it fails the same way every time when the
+    ;; loader keeps its state in module variables instead of in the load.
+    (test "a load started inside a load keeps its own settings and findings"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((inner (in-vicinity directory "inner.scm"))
+               (outer (in-vicinity directory "outer.scm")))
+           (write-text inner "(anansi! 'no-such-setting 1)\n")
+           (write-text outer
+                       (string-append
+                        "(anansi! 'key-scheme 'vi)\n"
+                        "(anansi! 'modes\n"
+                        "         (list (if (null? ((@@ (anansi config) config-findings)\n"
+                        "                           ((@@ (anansi config) load-config-file)\n"
+                        "                            \"" inner "\")))\n"
+                        "                     \"clean\" \"dirty\")))\n"))
+           (let ((config (load-config-file outer)))
+             (assert-equal #:expect #f
+               #:got (find (lambda (finding)
+                             (eq? (config-finding-kind finding) 'unknown-key))
+                           (config-findings config))
+               #:name "the nested file's finding stays with the nested load")
+             (assert-equal #:expect 'vi
+               #:got (config-value config 'key-scheme)
+               #:name "the outer file's earlier setting survives the nested load")
+             (assert-equal #:expect '("dirty")
+               #:got (config-value config 'modes)
+               #:name "the nested load's answer reaches the form that asked")
+             (assert-equal #:expect '("outer.scm")
+               #:got (map basename (config-files config))
+               #:name "the file list names the files this load reached"))))))
 
     (test "'dark and \"dark\" name the same closed-set value"
       (call-with-config-directory

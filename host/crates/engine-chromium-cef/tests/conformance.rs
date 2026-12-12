@@ -39,7 +39,8 @@ use anansi_conformance::{Driver, Scenario, run};
 use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
 use anansi_view::{
     Engine, EngineCapabilities, EngineError, FindRequest, Frame, ImeEvent, KeyEvent, LoadState,
-    PointerEvent, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent, device_size,
+    PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent, Size, ViewEvent, ViewId, WheelEvent,
+    device_size,
 };
 
 /// The page the suite loads: a `data:` URL, so a run needs no network, no server and
@@ -396,6 +397,18 @@ impl Engine for SettlingEngine {
 
     fn set_zoom(&mut self, view: ViewId, factor: f64) -> Result<(), EngineError> {
         self.inner.set_zoom(view, factor)
+    }
+
+    fn set_proxy(&mut self, view: ViewId, proxy: &ProxyConfig) -> Result<(), EngineError> {
+        self.inner.set_proxy(view, proxy)
+    }
+
+    fn clear_storage(
+        &mut self,
+        view: ViewId,
+        origin: &str,
+    ) -> Result<anansi_view::StorageReport, EngineError> {
+        self.inner.clear_storage(view, origin)
     }
 
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {

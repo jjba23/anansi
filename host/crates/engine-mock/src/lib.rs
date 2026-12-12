@@ -38,7 +38,8 @@
 //! # Its capability set
 //!
 //! The double navigates, reloads, stops, zooms, evaluates, finds text in its page,
-//! accepts forwarded input and produces frames, so those are `yes`.  It plays no video and
+//! accepts forwarded input, produces frames, gives a view its own proxy context and
+//! clears a view's site data, so those are `yes`.  It plays no video and
 //! exports no accessibility tree, because it renders nothing and has no page to describe:
 //! reporting those as `yes` would let a test believe
 //! a negotiation had happened when it had not.  [`without`] takes one capability away, so
@@ -66,8 +67,9 @@ use std::rc::Rc;
 
 use anansi_view::{
     DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
-    FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState, PointerEvent, Rect, Scale,
-    ScrollEvent, Support, ViewEvent, ViewId, WheelEvent, device_size, safe_file_name,
+    FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState, PointerEvent, ProxyConfig,
+    Rect, Scale, ScrollEvent, StorageReport, Support, ViewEvent, ViewId, WheelEvent, device_size,
+    safe_file_name,
 };
 
 pub use record::{Input, Received, Record};
@@ -107,6 +109,16 @@ struct KnownView {
     /// that is scrolled keeps the count and the active match it reported
     /// ([`ViewEvent::FindChanged`]).
     find: Option<Search>,
+    /// The network route this view would use, which [`Engine::set_proxy`] changes.  It
+    /// starts direct, as a real engine's request context does, and the double records
+    /// every change so a test can prove the host asked for the route it meant (M5-04).
+    proxy: ProxyConfig,
+    /// The site data this view's profile holds for any origin, which
+    /// [`Engine::clear_storage`] empties and answers (M5-05).  The double has no cookie
+    /// jar, so this is a scripted number a test seeds with
+    /// [`MockEngine::with_site_data`]; zero is an honest answer for a double that never
+    /// stored anything.
+    storage: StorageReport,
 }
 
 /// One view's current find, as the double remembers it.
@@ -144,6 +156,10 @@ struct State {
     download_reports: Vec<DownloadUpdate>,
     /// The number the next download id is minted from.
     next_download: u64,
+    /// The site data a newly attached view starts with.  A real engine's profile is
+    /// shared by its views; the double copies this count into each view so that a clear
+    /// is observable per view without a shared profile the test cannot see.
+    site_data: StorageReport,
 }
 
 impl State {
@@ -299,8 +315,20 @@ impl MockEngine {
                 downloads: Vec::new(),
                 download_reports: Vec::new(),
                 next_download: 0,
+                site_data: StorageReport::empty(),
             })),
         }
+    }
+
+    /// A double whose views start with `site_data` for every origin.
+    ///
+    /// It is the scripted stand-in for an engine profile that has something to clear:
+    /// a real adapter reads its cookie jar and local storage, and the double cannot, so
+    /// a test names the counts it wants the clear to answer (M5-05).
+    #[must_use]
+    pub fn with_site_data(self, site_data: StorageReport) -> Self {
+        self.state.borrow_mut().site_data = site_data;
+        self
     }
 
     /// Everything the double has been asked to do, in order, as a snapshot.
@@ -616,6 +644,7 @@ impl Engine for MockEngine {
         if state.views.iter().any(|known| known.id == view) {
             return Err(EngineError::AlreadyAttached { view });
         }
+        let site_data = state.site_data;
         state.views.push(KnownView {
             id: view,
             rect,
@@ -626,6 +655,8 @@ impl Engine for MockEngine {
             hold: false,
             serial: FrameSerial::new(0),
             find: None,
+            proxy: ProxyConfig::direct(),
+            storage: site_data,
         });
         state.record.push(Received::Attached { view, rect, scale });
         // A view that is attached has a surface, so it has a first frame even before
@@ -784,6 +815,39 @@ impl Engine for MockEngine {
         Ok(())
     }
 
+    fn set_proxy(&mut self, view: ViewId, proxy: &ProxyConfig) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Proxy)?;
+        state.require(view)?;
+        state.view_mut(view)?.proxy = proxy.clone();
+        state.record.push(Received::Proxied {
+            view,
+            proxy: proxy.clone(),
+        });
+        Ok(())
+    }
+
+    fn clear_storage(&mut self, view: ViewId, origin: &str) -> Result<StorageReport, EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Storage)?;
+        state.require(view)?;
+        if origin.is_empty() {
+            return Err(EngineError::Refused {
+                reason: "the double needs an origin to clear, and this request named none"
+                    .to_owned(),
+            });
+        }
+        let known = state.view_mut(view)?;
+        let cleared = known.storage;
+        known.storage = StorageReport::empty();
+        state.record.push(Received::ClearedStorage {
+            view,
+            origin: origin.to_owned(),
+            cleared,
+        });
+        Ok(cleared)
+    }
+
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
         let mut state = self.state.borrow_mut();
         state.require(view)?;
@@ -857,6 +921,8 @@ pub fn capability(capability: EngineCapability) -> Support {
         EngineCapability::AccessibilityTree => Support::No {
             reason: ACCESSIBILITY_TREE,
         },
+        EngineCapability::Proxy => Support::Yes,
+        EngineCapability::Storage => Support::Yes,
     }
 }
 

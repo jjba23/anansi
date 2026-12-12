@@ -125,6 +125,8 @@
   #:use-module (srfi srfi-13)
   #:use-module (anansi buffer)
   #:use-module (anansi privacy)
+  #:use-module (anansi password)
+  #:use-module (anansi proxy)
   #:use-module ((anansi engines) #:select (engine-name?))
   #:use-module ((anansi failures)
                 #:select (ipc-error?
@@ -305,6 +307,17 @@
             certificate-exceptions
             certificate-exception-add
             certificate-exception-remove
+            session-password-backend
+            session-password-fill!
+            session-password-save!
+            password-fill
+            password-save
+            password-list
+            session-proxy-context
+            proxy-tor
+            proxy-direct
+            proxy-state
+            clear-storage
             check-bookmarks
             checks
             apply-buffer-zoom!
@@ -510,7 +523,12 @@
                  ;; `#f` when the session keeps them in memory only), and whether
                  ;; that file has been read.  The file is a value a caller gives;
                  ;; the session never resolves a path of its own.
-                 privacy privacy-file privacy-loaded)
+                 privacy privacy-file privacy-loaded
+                 ;; Password manager (M5-03): the backend the fill and save
+                 ;; commands ask.  `#f` means this session has none, and the
+                 ;; commands refuse by name instead of reading a file of their
+                 ;; own or inventing a secret.
+                 password-backend)
   %session?
   (request %session-request)
   (close %session-close)
@@ -625,7 +643,8 @@
   (mode-line-sent %session-mode-line-sent %set-session-mode-line-sent!)
   (privacy %session-privacy %set-session-privacy!)
   (privacy-file %session-privacy-file %set-session-privacy-file!)
-  (privacy-loaded %session-privacy-loaded? %set-session-privacy-loaded?!))
+  (privacy-loaded %session-privacy-loaded? %set-session-privacy-loaded?!)
+  (password-backend %session-password-backend %set-session-password-backend!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -663,6 +682,7 @@ apart: both ask this one place."
                        (history (make-history))
                        (bookmarks (make-bookmark-tree))
                        (privacy (make-privacy-store)) (privacy-file #f)
+                       (password-backend #f)
                        (install-modes #f)
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
@@ -797,6 +817,11 @@ is reachable through `session-workspace' and the policy through
     (refuse-session 'make-session
                     "the session's privacy file is a file name or #f, not ~s"
                     privacy-file))
+  (when password-backend
+    (unless (password-backend? password-backend)
+      (refuse-session 'make-session
+                      "the session's password backend is a password backend or #f, not ~s"
+                      password-backend)))
   (let* ((faces (define-default-faces! (make-face-registry)))
          (buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
@@ -821,7 +846,8 @@ is reachable through `session-workspace' and the policy through
                                  (make-download-registry)
                                  config config-file '() 'unseen #f
                                  faces theme #f '() #f
-                                 privacy privacy-file #f)))
+                                 privacy privacy-file #f
+                                 password-backend)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1249,6 +1275,479 @@ sentence."
                              session
                              (certificate-exception-origin exception)))))
               rows))))))
+
+;; ====== Passwords: fill and save (M5-03) ======
+
+;; The backend the session was made with, or #f.  The accessor is public because
+;; a mode may want to know which store a command will ask; the secret is not.
+(define (session-password-backend session)
+  "Return the password backend SESSION asks, or @code{#f} when it has none.
+
+The backend is a value the caller passed to @code{make-session}; this session
+never reads the password store itself.  A mode can inspect the backend without
+touching a credential.
+"
+  (%session-password-backend session))
+
+(define (require-password-backend session procedure)
+  (or (%session-password-backend session)
+    (refuse-command
+     procedure
+     (string-append "no password backend is configured: "
+                    "pass #:password-backend to make-session"))))
+
+;; A backend refusal is a named sentence, turned into the command's own error so
+;; the dispatcher can keep serving.  A missing `pass' is status 127 from the
+;; runner and reaches here as the same kind.
+(define (password-backend-call procedure thunk)
+  (catch 'password-error
+         thunk
+         (lambda (key subroutine message arguments data)
+           (refuse-command procedure "~a: the password store refused: ~a"
+                           procedure
+                           (apply format #f message arguments)))))
+
+;; A page-script refusal is the page's, not the store's: `parse-form-extraction`
+;; raises `password-error`, but wrapping it in `password-backend-call` would tell a
+;; person the password store refused when the page had no form.
+(define (password-form-call thunk)
+  (catch 'password-error
+         thunk
+         (lambda (key subroutine message arguments data)
+           (apply refuse-command subroutine message arguments))))
+
+(define (password-credentials session procedure origin)
+  (let* ((backend (require-password-backend session procedure))
+         (list (password-backend-list backend)))
+    (unless (procedure? list)
+      (refuse-command procedure "the password backend ~a cannot list entries"
+                      (password-backend-name backend)))
+    (password-backend-call procedure (lambda () (list origin)))))
+
+(define (session-page-view session procedure)
+  (let* ((window (session-window session))
+         (view (and window (window-view window))))
+    (or view
+      (refuse-command procedure "the focused window has no page view"))))
+
+;; One page script.  A host that refuses evaluate is a command refusal; a closed
+;; socket is the host leaving, and it is re-raised rather than reported as a
+;; password failure.
+(define (session-evaluate! session procedure view script)
+  (let ((answer
+         (catch 'ipc-error
+                (lambda ()
+                  (ask session
+                       %view-command
+                       (list (cons "view" view)
+                             (cons "command" "evaluate")
+                             (cons "arguments" (list (cons "script" script))))))
+                (lambda (key error)
+                  (if (eq? (ipc-error-kind error) 'closed)
+                    (throw key error)
+                    (refuse-command procedure
+                                    "the page could not run the password script: ~a"
+                                    (ipc-error-message error)))))))
+    ;; The host answers `{"value": VALUE}', not VALUE: the evaluate command is
+    ;; one member of `view.command', and every member's result is an object.
+    (let ((value (and (list? answer) (assoc-ref answer "value"))))
+      (unless (string? value)
+        (refuse-command procedure
+                        "the page answered the password script without a string: ~s"
+                        answer))
+      value)))
+
+(define (password-row credential action)
+  (make-prompt-row
+   #:id (format #f "~a|~a" (credential-origin credential)
+                (credential-username credential))
+   #:title (credential-username credential)
+   #:detail (credential-origin credential)
+   #:annotation (credential-name credential)
+   #:action action))
+
+(define (session-password-fill! session credential)
+  "Fill CREDENTIAL's login form in SESSION's focused page and return the result.
+
+The form is found by the conservative selector in `(anansi password)'; the
+username and secret travel into the page as JSON literals.  A page with no form,
+and a host that cannot evaluate a script, are refusals by name.  The form is not
+submitted: the person signs in.
+"
+  (unless (credential? credential)
+    (refuse-command 'session-password-fill!
+                    "a credential is expected here, not ~s" credential))
+  (let ((origin (session-require-page-origin 'session-password-fill! session)))
+    (unless (credential-same-origin? credential origin)
+      (refuse-command 'session-password-fill!
+                      "the credential ~a is for ~a, not ~a"
+                      (credential-username credential)
+                      (credential-origin credential)
+                      origin))
+    (let ((view (session-page-view session 'session-password-fill!)))
+      (let ((result (session-evaluate! session 'session-password-fill! view
+                                       (credential-fill-script credential))))
+        (cond
+          [(equal? result "filled")
+           (session-say! session
+                         (format #f "filled the login for ~a at ~a"
+                                 (credential-username credential)
+                                 (credential-origin credential)))
+           credential]
+          [(equal? result "no-login-form")
+           (refuse-command 'session-password-fill!
+                           "the page has no username and password form to fill")]
+          [else
+            (refuse-command 'session-password-fill!
+                            "the page answered the fill script with ~s" result)])))))
+
+(define (session-password-save! session)
+  "Read the focused page's login form, save it through the backend, and return the credential.
+
+The page is read with one evaluate; the two values are parsed as the JSON object
+the script builds.  An empty or missing value is refused before the backend is
+called, and the secret is never put in an echo row, a prompt row or a message.
+"
+  (let* ((origin (session-require-page-origin 'password-save session))
+         (view (session-page-view session 'password-save))
+         (backend (require-password-backend session 'password-save))
+         (text (session-evaluate! session 'password-save view
+                                  (credential-extract-script)))
+         (pair (password-form-call (lambda () (parse-form-extraction text))))
+         (credential (make-credential #:origin origin
+                                      #:username (car pair)
+                                      #:secret (cdr pair)))
+         (save (password-backend-save backend)))
+    (unless (procedure? save)
+      (refuse-command 'password-save "the password backend ~a is read-only"
+                      (password-backend-name backend)))
+    (let ((saved (password-backend-call 'password-save
+                                        (lambda () (save credential)))))
+      (session-say! session
+                    (format #f "saved the login for ~a at ~a"
+                            (credential-username credential) origin))
+      (or saved credential))))
+
+(define (password-fill session)
+  "Fill a saved login for the focused page (M5-03).
+
+This is the `password-fill` command.  With one saved credential it fills it
+immediately; with several it opens a prompt over their user names.  With none it
+says so.  A missing backend, a locked store and a page without a login form are
+refused by name.
+
+@example
+(password-fill session)
+@end example"
+  (let* ((origin (session-require-page-origin 'password-fill session))
+         (credentials (password-credentials session 'password-fill origin)))
+    (cond
+      [(null? credentials)
+       (session-say! session (format #f "no saved login for ~a" origin))]
+      [(null? (cdr credentials))
+       (session-password-fill! session (car credentials))]
+      [else
+        (show-command-prompt!
+         session
+         (format #f "Login for ~a" origin)
+         'password
+         (lambda (query)
+           (map (lambda (credential)
+                  (password-row
+                   credential
+                   (lambda (row) (session-password-fill! session credential))))
+                credentials)))])))
+
+(define (password-save session)
+  "Save the focused page's login through the password backend (M5-03).
+
+This is the `password-save` command.  It reads the username and password values
+from the page's form and gives them to the backend.  An http page is allowed:
+passwords belong to the site, and a password form on http is a page the person
+chose to use.  The secret is not echoed.
+"
+  (session-password-save! session))
+
+(define (password-list session)
+  "Show the saved logins for the focused page (M5-03).
+
+This is the `password-list` command.  The rows show the user name and the
+backend's entry name, never the secret.  A locked store and a missing backend
+are refused by name.
+"
+  (let* ((origin (session-require-page-origin 'password-list session))
+         (credentials (password-credentials session 'password-list origin)))
+    (if (null? credentials)
+      (session-say! session (format #f "no saved login for ~a" origin))
+      (show-command-prompt!
+       session
+       (format #f "Logins for ~a" origin)
+       'password
+       (lambda (query) (map (lambda (credential)
+                              (password-row credential (lambda (row) #t)))
+                            credentials))))))
+
+;; ====== Proxy contexts (M5-04) ======
+
+;; The buffer-variable a buffer's network route lives under, beside `zoom' and
+;; `find'.  It is a variable and not a slot on the buffer record because a proxy
+;; is a property of the page's network context and not of the buffer's identity:
+;; a mode can read it, and the session carries it across a buffer's views.
+(define %proxy-variable 'proxy)
+
+(define (buffer-proxy-context buffer)
+  "Return the proxy context @var{buffer}'s page is set to use, or @code{#f}.
+
+@code{#f} means the buffer has no context of its own: its views use the engine's
+direct route, and the session does not send a proxy command for them.  It is
+different from a stored direct context, which is what a person chose after using
+a proxy, and which a report can name."
+  (let ((entry (assq %proxy-variable (buffer-variables buffer))))
+    (and entry (cdr entry))))
+
+(define (set-buffer-proxy-context! buffer context)
+  "Set @var{buffer}'s proxy context to @var{context} and return @var{buffer}.
+
+The whole variable list is replaced, as `set-buffer-zoom!' does: one writer per
+state, and nothing has to know whether the old list was shared."
+  (unless (proxy-context? context)
+    (refuse-session 'set-buffer-proxy-context!
+                    "a buffer's proxy context is what make-proxy-context answers, not ~s"
+                    context))
+  (set-buffer-variables!
+   buffer
+   (cons (cons %proxy-variable context)
+         (filter (lambda (entry) (not (eq? (car entry) %proxy-variable)))
+                 (buffer-variables buffer))))
+  buffer)
+
+(define (session-proxy-context session)
+  "Return the proxy context the focused buffer uses.
+
+A buffer with no stored context answers a direct context, because that is the
+route its engine is on: a caller never has to test for @code{#f} before naming
+the route.  A session whose focused window does not show a buffer also answers a
+direct context; there is no page whose route could be anything else."
+  (let ((buffer (session-buffer session)))
+    (if buffer
+      (or (buffer-proxy-context buffer) (proxy-direct-context))
+      (proxy-direct-context))))
+
+;; Send one proxy context to one view.
+;;
+;; A host that refuses the context answers `capability-missing' with `proxy' as
+;; its reason; that refusal is raised as this command's own `command-error' and
+;; names the engine's sentence, so a person learns why the page did not take the
+;; route.  A *closed* socket is not a refusal: it is the host going away, and it
+;; is re-raised because a core that carried on would be pretending a host was
+;; there.
+(define (proxy-send! session procedure view context)
+  (catch 'ipc-error
+         (lambda ()
+           (ask session
+                %view-command
+                (list (cons "view" view)
+                      (cons "command" "proxy")
+                      (cons "arguments" (proxy-context-arguments context)))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (refuse-command procedure
+                             "the engine could not use ~a: ~a"
+                             (proxy-context-description context)
+                             (ipc-error-message error))))))
+
+;; Give a new view its buffer's stored route.  A buffer with no stored context
+;; sends nothing: the view's request context starts direct, which is the route
+;; the buffer is on.  A refusal propagates, because a view that quietly went
+;; direct under a Tor buffer would be the one failure this feature must not hide.
+(define (apply-buffer-proxy! session procedure buffer view)
+  (let ((context (buffer-proxy-context buffer)))
+    (when context
+      (proxy-send! session procedure view context))
+    context))
+
+(define (proxy-apply! session procedure context)
+  ;; Every view of the buffer is told, for the same reason zoom tells every view:
+  ;; a buffer can be in two panes, and a page in one pane on Tor and the other
+  ;; direct would be two answers to one question.  The contexts are stored only
+  ;; after every engine accepted, so a refusal leaves the buffer where it was.
+  (let ((buffer (session-buffer session)))
+    (unless buffer
+      (refuse-command procedure
+                      (string-append "the focused window is not showing a page, "
+                                     "so there is no network route to change")))
+    (let ((views (views-showing session buffer))
+          (previous (buffer-proxy-context buffer))
+          (told '()))
+      (when (null? views)
+        (refuse-command procedure
+                        "the focused buffer has no view, so there is no engine to tell"))
+      (catch 'command-error
+             (lambda ()
+               (for-each (lambda (view)
+                           (proxy-send! session procedure view context)
+                           (set! told (cons view told)))
+                         views))
+             (lambda (key . arguments)
+               ;; Put the views already told back on the route the buffer reports.
+               ;; A rollback that fails is not allowed to hide the first refusal.
+               (for-each (lambda (view)
+                           (catch 'command-error
+                                  (lambda ()
+                                    (proxy-send! session procedure view
+                                                 (or previous (proxy-direct-context))))
+                                  (lambda ignored #f)))
+                         told)
+               (apply throw key arguments)))
+      (set-buffer-proxy-context! buffer context)
+      (session-say! session
+                    (format #f "the page now uses ~a"
+                            (proxy-context-description context)))
+      buffer)))
+
+(define (proxy-tor session)
+  "Route the focused buffer's page through Tor (M5-04).
+
+This is the `proxy-tor` command.  Tor is reached through the SOCKS5 endpoint
+@code{127.0.0.1:9050}, where a Tor daemon listens by default; the route is a
+context stored in the buffer and given to every view showing it, so a split does
+not leave one pane going out directly.
+
+The engine must be able to give the view its own request context.  An engine that
+cannot refuses by name, naming @code{proxy}, and the buffer keeps the route it
+had: a page is never quietly loaded outside Tor after the person asked for it.
+
+@example
+(proxy-tor session)
+@end example"
+  (proxy-apply! session 'proxy-tor (proxy-tor-context)))
+
+(define (proxy-direct session)
+  "Return the focused buffer's page to the engine's direct connection (M5-04).
+
+This is the `proxy-direct` command.  Every view showing the buffer is told to
+clear its proxy context, and the buffer stores the direct context, so a later
+split starts direct too.  A buffer that was already direct is told again rather
+than treated as an error: asking for the route it is already on is a request the
+engine can accept."
+  (proxy-apply! session 'proxy-direct (proxy-direct-context)))
+
+(define (proxy-state session)
+  "Say which network route the focused buffer's page uses (M5-04).
+
+This is the `proxy-state` command.  It reports the stored context, or says that
+no context is set and the engine's direct connection is in use.  It sends
+nothing to the engine and opens no socket."
+  (let ((buffer (session-buffer session)))
+    (unless buffer
+      (refuse-command 'proxy-state
+                      "the focused window is not showing a page, so it has no route to report"))
+    (let ((context (buffer-proxy-context buffer)))
+      (session-say! session
+                    (if context
+                      (format #f "the page uses ~a"
+                              (proxy-context-description context))
+                      (string-append "the page uses the engine's direct connection; "
+                                     "no proxy context is set"))))))
+
+;; ====== Clearing site data (M5-05) ======
+
+;; The protocol's command name, spelled once: the host answers an unknown command with
+;; `malformed`, which is a slow way to find out that a string was misspelled.
+(define %clear-storage
+  "clear-storage")
+
+;; One count with its noun, in the form a person reads: `1 cookie`, `2 cookies`.
+(define (storage-count count singular plural)
+  (format #f "~a ~a" count (if (= count 1) singular plural)))
+
+;; A count from the host's report, or a refusal naming the field.  A missing or negative
+;; count is not zero: a report the core cannot read is a report it must not print as a
+;; clear that removed nothing.
+(define (clear-storage-count report field)
+  (let ((value (and (list? report) (assoc-ref report field))))
+    (if (and (integer? value) (exact? value) (>= value 0))
+      value
+      (refuse-command 'clear-storage
+                      "the host answered ~s, which is not a site-data report with a ~a count"
+                      report
+                      field))))
+
+;; The one sentence a clear leaves in the echo area and *Messages*.  Each non-zero
+;; store is named with its count; all four zero is one sentence, because "cleared
+;; nothing" and "cleared two cookies" are different facts and a person deciding
+;; whether to sign in again needs the right one.
+(define (clear-storage-sentence origin report)
+  (let ((cookies (clear-storage-count report "cookies"))
+        (local (clear-storage-count report "localStorage"))
+        (cache (clear-storage-count report "cache"))
+        (workers (clear-storage-count report "serviceWorkers")))
+    (if (and (zero? cookies) (zero? local) (zero? cache) (zero? workers))
+      (format #f
+              (string-append "cleared nothing for ~a: the engine had no cookies, "
+                             "local storage, cache or service workers for it")
+              origin)
+      (format #f "cleared ~a for ~a"
+              (string-join
+               (append
+                (if (> cookies 0)
+                  (list (storage-count cookies "cookie" "cookies"))
+                  '())
+                (if (> local 0)
+                  (list (storage-count local "local storage entry" "local storage entries"))
+                  '())
+                (if (> cache 0)
+                  (list (storage-count cache "cache entry" "cache entries"))
+                  '())
+                (if (> workers 0)
+                  (list (storage-count workers "service worker" "service workers"))
+                  '()))
+               ", ")
+              origin))))
+
+;; Send one clear to one view, and answer the host's report.  The error handling is the
+;; proxy path's: a closed socket is the host going away and is re-raised, while a host
+;; refusal becomes this command's own sentence, so a person reads why the engine could not
+;; clear instead of a stack of layers.
+(define (clear-storage-send! session procedure view origin)
+  (catch 'ipc-error
+         (lambda ()
+           (ask session
+                %view-command
+                (list (cons "view" view)
+                      (cons "command" %clear-storage)
+                      (cons "arguments" (list (cons "origin" origin))))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (refuse-command procedure
+                             "the engine could not clear ~a: ~a"
+                             origin
+                             (ipc-error-message error))))))
+
+(define (clear-storage session)
+  "Clear the focused page's cookies, local storage, cache and service workers (M5-05).
+
+This is the `clear-storage` command.  It names one origin -- the focused page's,
+canonicalised by `(anansi privacy)` -- and asks the window's view to remove the four
+stores a person means by clearing the site.  The answer names each store it
+removed and gives its count, so an empty store is readable as empty and not as a
+failure.  It signs the person out of the site, and it does not ask for
+confirmation: the command is explicit.
+
+The engine must claim the `storage` capability.  Chromium in this snapshot does not,
+and refuses by name instead of answering a report it did not produce (M6-01).  An
+internal page has no origin, so there is nothing to clear; a window with no view has no
+engine to ask.
+
+@example
+(clear-storage session)
+@end example"
+  (let* ((origin (session-require-page-origin 'clear-storage session))
+         (view (session-page-view session 'clear-storage))
+         (report (clear-storage-send! session 'clear-storage view origin)))
+    (session-say! session (clear-storage-sentence origin report))))
 
 ;; ====== Prompt commands (M2-03) ======
 
@@ -2126,9 +2625,10 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
 
 This is the @code{M-x} command.  It opens a prompt listing every command with an
 interactive spec, in alphabetical order and with the first line of each docstring
-beside its name.  It shows the prompt's first ten matches, and typing filters by
-command name, so an exact name sorts ahead of its longer prefixes and a command
-past the first ten is one prefix away.  A command that takes arguments is given
+beside its name.  It shows ten matches at a time; the list scrolls as the
+selection moves, so every command is reachable with the arrow keys.  Typing
+filters by command name, so an exact name sorts ahead of its longer prefixes.  A
+command that takes arguments is given
 them on the same line -- @code{tab-new example.org}, @code{switch-engine webkit}
 -- one word per argument after the name, and choosing the row runs it with them.
 Choosing an argument-taking command by name alone refuses by name and says what
@@ -2350,6 +2850,21 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
                     "Choose a certificate exception and remove it."
                     certificate-exception-remove
                     #:interactive '())
+    ;; The password manager (M5-03): one command to fill a saved login, one to
+    ;; save the page's form, and one to list what the backend has.  All three
+    ;; take no argument, so `M-x' reaches them.
+    (define-command registry 'password-fill '()
+                    "Fill a saved login for the focused page."
+                    password-fill
+                    #:interactive '())
+    (define-command registry 'password-save '()
+                    "Save the focused page's username and password through the backend."
+                    password-save
+                    #:interactive '())
+    (define-command registry 'password-list '()
+                    "Show the saved logins for the focused page."
+                    password-list
+                    #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
                     tab-new
@@ -2409,6 +2924,27 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
                     "Recreate the focused buffer's views on another rendering engine."
                     switch-engine
                     #:interactive '(engine))
+    ;; The proxy contexts (M5-04).  The commands take no argument because the
+    ;; endpoint is the model's default; a caller that needs another one builds a
+    ;; context with `proxy-tor-context' and applies it from Scheme.
+    (define-command registry 'proxy-tor '()
+                    "Route the focused page through Tor at 127.0.0.1:9050."
+                    proxy-tor
+                    #:interactive '())
+    (define-command registry 'proxy-direct '()
+                    "Return the focused page to the engine's direct connection."
+                    proxy-direct
+                    #:interactive '())
+    (define-command registry 'proxy-state '()
+                    "Say which network route the focused page uses."
+                    proxy-state
+                    #:interactive '())
+    ;; Clearing site data (M5-05).  It acts on the focused origin and reports the counts
+    ;; the engine removed; an engine without the capability refuses by name.
+    (define-command registry 'clear-storage '()
+                    "Clear cookies, local storage, cache and service workers for this page."
+                    clear-storage
+                    #:interactive '())
     ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it
     ;; needs in a prompt instead: a name, a folder or a path is chosen from a list
     ;; the prompt can rank, which is a better question than a line of text, and a
@@ -3379,8 +3915,9 @@ downloaded nothing gets one sentence rather than an empty page.
 
 ;; The prompt rows for every download in STATUS, each one running ACTION on the row's
 ;; download.  The status is the command's policy: cancelling is for the running ones,
-;; and opening or showing is for the completed ones.
-(define (download-choice-rows session status action)
+;; and opening or showing is for the completed ones.  ELIGIBLE is the command's second
+;; rule, which opening uses to leave an executable file out of the prompt.
+(define* (download-choice-rows session status action #:key (eligible (lambda (download) #t)))
   (map (lambda (download)
          (make-prompt-row
           #:id (download-id download)
@@ -3388,7 +3925,9 @@ downloaded nothing gets one sentence rather than an empty page.
           #:detail (format #f "~a" (download-status download))
           #:annotation (marginalia-domain (or (download-url download) ""))
           #:action (lambda (row) (action session (download-id download)))))
-       (filter (lambda (download) (eq? (download-status download) status))
+       (filter (lambda (download)
+                 (and (eq? (download-status download) status)
+                   (eligible download)))
                (download-registry-downloads (%session-downloads session)))))
 
 ;; Ask the host to do METHOD to download ID, and leave the command's own sentence in
@@ -3444,24 +3983,45 @@ as a `download.finished` event and is left in *Messages*.
 (define (download-open session)
   "Choose a finished download and open it with the desktop's own program.
 
-This is the `download-open` command: it opens a prompt over the downloads that completed,
-and the chosen row asks the host to open the file.  A session with no finished download
-says so by name, and the core never names a program or a path itself: opening is the
-host's (invariant 12).
+This is the `download-open` command: it opens a prompt over the downloads that completed
+*and* are not executable or installer files, and the chosen row asks the host to open the
+file.  An executable file is never offered, because opening one would run a program the
+page chose; `download-reveal` still shows it in the file manager, where the person
+decides.  A session with nothing openable says so by name -- naming the executable
+downloads when that is what it has -- and the core never names a program or a path
+itself: opening is the host's (invariant 12).
 
 @example
 (download-open session)
 @end example"
   (require-send session 'command-error 'download-open %download-open)
-  (unless (pair? (completed-downloads session))
-    (refuse-command 'download-open "there is no finished download to open"))
-  (let ((prompt (make-prompt #:title "Open which download?" #:limit 10)))
-    (prompt-add-source! prompt 'downloads
-                        (lambda (query deliver)
-                          (download-choice-rows session 'completed download-open-one)))
-    (prompt-refresh! prompt)
-    (session-show-prompt! session prompt)
-    prompt))
+  (let* ((finished (completed-downloads session))
+         (openable (filter download-safe-to-open? finished)))
+    (unless (pair? openable)
+      (refuse-command 'download-open
+                      (if (pair? finished)
+                        (if (= 1 (length finished))
+                          (format #f
+                                  (string-append
+                                   "the finished download ~a is an executable file, "
+                                   "and anansi does not open one; use download-reveal "
+                                   "to show it in the file manager")
+                                  (download-name (car finished)))
+                          (format #f
+                                  (string-append
+                                   "the finished downloads ~a are executable files, "
+                                   "and anansi does not open one; use download-reveal "
+                                   "to show them in the file manager")
+                                  (string-join (map download-name finished) ", ")))
+                        "there is no finished download to open")))
+    (let ((prompt (make-prompt #:title "Open which download?" #:limit 10)))
+      (prompt-add-source! prompt 'downloads
+                          (lambda (query deliver)
+                            (download-choice-rows session 'completed download-open-one
+                                                  #:eligible download-safe-to-open?)))
+      (prompt-refresh! prompt)
+      (session-show-prompt! session prompt)
+      prompt)))
 
 (define (download-reveal session)
   "Choose a finished download and show it in the desktop's file manager.
@@ -4732,9 +5292,26 @@ it."
                       value))
     view))
 
+(define (create-view-with-proxy! session procedure buffer)
+  ;; Create one view for BUFFER and give it the buffer's route before anyone can
+  ;; navigate it.  A refusal destroys the view nobody saw and propagates, because
+  ;; a view that went direct under a proxy buffer would hide the one failure this
+  ;; feature must not hide.
+  (let ((view (create-view! session procedure buffer (buffer-engine buffer))))
+    (catch 'command-error
+           (lambda ()
+             (apply-buffer-proxy! session procedure buffer view)
+             view)
+           (lambda (key . arguments)
+             (catch 'ipc-error
+                    (lambda ()
+                      (ask session %view-destroy (list (cons "view" view))))
+                    (lambda ignored #f))
+             (apply throw key arguments)))))
+
 (define (ensure-window-view! session procedure window buffer)
   (or (window-view window)
-    (let ((view (create-view! session procedure buffer (buffer-engine buffer))))
+    (let ((view (create-view-with-proxy! session procedure buffer)))
       (set-window-view! window view)
       view)))
 
@@ -6143,6 +6720,11 @@ the transport failure it is and ends the session."
                                      'switch-engine
                                      pane
                                      (window-focus? pane))
+                      ;; The new engine must take the buffer's route before the
+                      ;; page is navigated, or the first load would go out on the
+                      ;; route the person did not choose.  A refusal is part of the
+                      ;; preparation and rolls the whole switch back.
+                      (apply-buffer-proxy! session 'switch-engine buffer view)
                       (when (buffer-address buffer)
                         (navigate-view! session buffer view (buffer-address buffer)))))
                   swapped)
@@ -6556,9 +7138,13 @@ policy answers @code{'()} and reads nothing."
                 (let ((buffer (window-buffer window)))
                   (when buffer
                     (if (window-view window)
-                      (resume-view! session (window-view window))
-                      (let ((view (create-view! session 'tab-switch buffer
-                                                (buffer-engine buffer))))
+                      (let ((view (window-view window)))
+                        (resume-view! session view)
+                        ;; The resume rebuilt the surface; the buffer's route is
+                        ;; given again before the navigation below, so a Tor tab
+                        ;; does not come back on the engine's direct route.
+                        (apply-buffer-proxy! session 'tab-switch buffer view))
+                      (let ((view (create-view-with-proxy! session 'tab-switch buffer)))
                         (set-window-view! window view)
                         (set! created (cons view created)))))))
               (frame-windows (tab-frame tab)))
@@ -7013,7 +7599,7 @@ event loop to report."
        command))
     ;; Create the view before the split: `split!' mutates the frame, and a host
     ;; refusal from `view.create' must not leave a second pane with no page in it.
-    (let ((view (create-view! session command buffer (buffer-engine buffer))))
+    (let ((view (create-view-with-proxy! session command buffer)))
       (let ((new (split! frame)))
         (set-window-view! new view)
         (for-each (lambda (leaf) (show-window! session 'command-error command leaf))

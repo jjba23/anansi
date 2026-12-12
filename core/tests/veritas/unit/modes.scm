@@ -24,6 +24,7 @@
   #:use-module (anansi config)
   #:use-module (anansi modes)
   #:use-module (anansi policy)
+  #:use-module (json)
   #:use-module ((anansi session)
                 #:select (session-dispatch-hooks!
                           session-policy
@@ -208,6 +209,22 @@
         (assert-equal #:expect '()
           #:got (policy-diff (session-policy session) (session-policy session))
           #:name "two compiles of one session are the same bundle")))
+
+    (test "the blocklist's rules survive the policy bundle's JSON encoding"
+      ;; The milestone's done-when: a rule does not merely sit in a Scheme vector,
+      ;; it reaches the encoder the host decodes.
+      (let* ((config (config-with
+                      (string-append
+                       "(anansi! 'blocklist '(\"ads.example.com\"))\n"
+                       "(anansi! 'modes '(\"blocklist\"))\n")))
+             (session (mode-session #:config config))
+             (json (scm->json-string (policy->alist (session-policy session)))))
+        (assert-true (and (string-contains json "\"pattern\":\"ads.example.com\"") #t)
+          #:name "the configured pattern is in the bundle's JSON")
+        (assert-true (and (string-contains json "\"action\":\"block\"") #t)
+          #:name "with the action the host executes")
+        (assert-true (and (string-contains json "\"mode\":\"blocklist\"") #t)
+          #:name "and the mode that asked for it")))
 
     (test "the blocklist compiles nothing when its row is empty"
       (let ((session (mode-session)))

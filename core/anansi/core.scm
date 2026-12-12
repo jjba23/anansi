@@ -64,6 +64,8 @@
   #:use-module (anansi ipc)
   #:use-module ((anansi api) #:select (anansi-version))
   #:use-module (ice-9 format)
+  #:use-module (ice-9 popen)
+  #:use-module (ice-9 textual-ports)
   ;; The REPL's socket I/O runs in a thread of its own (M3-07).
   #:use-module (ice-9 threads)
   ;; The policy bundle is printed as JSON by `--dump-policy' (M3-06), so the
@@ -90,6 +92,8 @@
                 #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
   #:use-module ((anansi privacy) #:select (default-privacy-file))
+  #:use-module ((anansi password)
+                #:select (make-pass-backend make-keepassxc-backend))
   #:use-module ((anansi session-file)
                 #:select (load-session-file write-session-file!
                                             default-session-file))
@@ -491,11 +495,76 @@
 ;; without an engine both expect.  `make-session' checks the name against the
 ;; protocol's vocabulary, so a host cannot make the core record an engine the
 ;; schema does not define.
+;; Run one `pass` command for the password backend.  `open-pipe*' takes an
+;; argument vector and no shell, so a host name or a user name cannot become a
+;; command; a secret goes to `pass insert' on standard input.  A missing `pass'
+;; is status 127, which the backend reports as a refused store rather than a
+;; crash.  The runner is the only place the core names the external program.
+(define* (program-runner mode arguments stdin executable)
+  (catch 'system-error
+         (lambda ()
+           (let ((port (apply open-pipe*
+                              (if (eq? mode 'write) OPEN_WRITE OPEN_READ)
+                              executable
+                              arguments)))
+             (if (eq? mode 'write)
+               (begin
+                 (when stdin
+                   (display stdin port)
+                   (force-output port))
+                 (let ((status (status:exit-val (close-pipe port))))
+                   (cons (or status 1) "")))
+               (let ((output (get-string-all port))
+                     (status (status:exit-val (close-pipe port))))
+                 (cons (or status 1) output)))))
+         (lambda (key . arguments)
+           (cons 127 ""))))
+
+(define* (pass-runner mode arguments stdin #:optional (executable "pass"))
+  (program-runner mode arguments stdin executable))
+
+;; The KeePassXC adapter is stateless like `pass': every command opens the
+;; database, reads its password from standard input and exits.  The runner is
+;; the only place the core names `keepassxc-cli'.
+(define* (keepassxc-runner mode arguments stdin
+                           #:optional (executable "keepassxc-cli"))
+  (program-runner mode arguments stdin executable))
+
+;; The configured password backend.  A KeePassXC database path selects the
+;; KeePassXC adapter; without one the shipped `pass` adapter is used.  The
+;; password command is run with no shell and no arguments, and its first stdout
+;; line is the database password.  A command that fails or prints nothing
+;; answers #f, which the adapter reports as a refusal instead of starting a
+;; command with an empty password.
+(define (password-command-password command)
+  (and (string? command) (not (string-null? command))
+    (lambda ()
+      (catch 'system-error
+             (lambda ()
+               (let* ((port (open-pipe* OPEN_READ command))
+                      (line (get-line port))
+                      (status (status:exit-val (close-pipe port))))
+                 (and (zero? (or status 1)) line)))
+             (lambda (key . arguments) #f)))))
+
+(define (configured-password-backend config)
+  (let ((database (config-value config 'keepassxc-database)))
+    (if (and (string? database) (not (string-null? database)))
+      (let ((key-file (config-value config 'keepassxc-key-file)))
+        (make-keepassxc-backend
+         keepassxc-runner database
+         #:password (password-command-password
+                     (config-value config 'keepassxc-password-command))
+         #:key-file (and (string? key-file) (not (string-null? key-file))
+                      key-file)))
+      (make-pass-backend pass-runner))))
+
 (define* (connection-session connection window?
                              #:key (config #f) (config-file #f)
                              (history (make-history))
                              (bookmarks (make-bookmark-tree))
                              (privacy-file #f)
+                             (password-backend #f)
                              (session-datum #f)
                              (theme (key-spec-default (key-spec-ref 'theme)))
                              (idle-seconds %default-idle-seconds)
@@ -535,6 +604,10 @@
           ;; M5: the privacy file this run reads and writes.  `main` names the
           ;; XDG state file; a caller that names none keeps decisions in memory.
           #:privacy-file privacy-file
+          ;; M5-03: the password backend this run asks.  `main` supplies the
+          ;; shipped `pass` adapter; a caller that names none has no password
+          ;; commands that can run, and they say so.
+          #:password-backend password-backend
           ;; M3-08: the modes the program ships are defined before the session is used,
           ;; so the configuration's `modes' row can enable one by name and the first
           ;; keymap the host is sent already carries the mode's keys.
@@ -1628,6 +1701,8 @@ it returned; the launcher is what turns the number into a process status."
                                                ;; only reads never rewrites the file.
                                                #:bookmarks bookmarks
                                                #:privacy-file (default-privacy-file)
+                                               #:password-backend
+                                               (configured-password-backend config)
                                                #:theme (config-value config 'theme)
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys
