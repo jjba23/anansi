@@ -113,6 +113,11 @@
                                        show-error-page show-crash-page
                                        session-echo session-publish-echo!
                                        clear-session-echo!
+                                       ;; ADR-051: the mode line is the core's, so
+                                       ;; the loop publishes it after every event
+                                       ;; and the handshake sends the first one.
+                                       session-publish-mode-line!
+                                       session-mode-line-message
                                        ;; M3-05: the file the session reads its
                                        ;; settings from, and the tick that decides
                                        ;; a save has settled.  The loop watches and
@@ -921,6 +926,13 @@
 (define (apply-event! session event)
   (let ((settled (apply-event-body! session event)))
     (session-dispatch-hooks! session event)
+    ;; The mode line is the core's, so it is published after whatever an event
+    ;; did rather than by each writer: a title, an address, a load state, a focus
+    ;; change, a tab switch and a mode enabled or disabled are all the effect of an
+    ;; event or of a command, and one publication point is what keeps a new writer
+    ;; from having to remember to publish (ADR-051).  An event that changed nothing
+    ;; visible costs one comparison and no message.
+    (session-publish-mode-line! session)
     settled))
 
 ;; Give the host the grammar it routes keys with.  The snapshot is the session's
@@ -984,6 +996,18 @@
 (define (send-faces! connection session)
   (catch 'ipc-error
          (lambda () (send-faces connection session))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
+
+;; Give the host the mode line the window draws, as spans (ADR-051).  It follows
+;; the faces because the window needs both before it is worth looking at: the
+;; stylesheet says what the text looks like and the row says what it says.  The
+;; keymap routes a key, the faces paint it, and the mode line is what the person
+;; reads while nothing happens.
+(define (send-mode-line! connection session)
+  (catch 'ipc-error
+         (lambda () (ipc-send connection (session-mode-line-message session)))
          (lambda (key error)
            (unless (eq? (ipc-error-kind error) 'closed)
              (throw key error)))))
@@ -1605,6 +1629,7 @@ it returned; the launcher is what turns the number into a process status."
                                                open-new-tab-policy)))
                                          (send-keymap! connection session)
                                          (send-faces! connection session)
+                                         (send-mode-line! connection session)
                                          (cond
                                            [open-url
                                              (trace "opening ~a" open-url)

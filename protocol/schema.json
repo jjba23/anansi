@@ -167,7 +167,7 @@
       "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fourteen travel host to core and twelve core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fourteen travel host to core and thirteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -181,6 +181,7 @@
         "view.focus",
         "keymap.changed",
         "faces.changed",
+        "chrome.mode-line",
         "chrome.rows",
         "view.new-tab-request",
         "view.hide",
@@ -453,6 +454,7 @@
         { "$ref": "#/$defs/events/view.focus" },
         { "$ref": "#/$defs/events/keymap.changed" },
         { "$ref": "#/$defs/events/faces.changed" },
+        { "$ref": "#/$defs/events/chrome.mode-line" },
         { "$ref": "#/$defs/events/chrome.rows" },
         { "$ref": "#/$defs/events/view.new-tab-request" },
         { "$ref": "#/$defs/events/view.hide" },
@@ -1237,6 +1239,37 @@
           "dark": {
             "type": "string",
             "description": "The stylesheet the dark theme draws with, as CSS text."
+          }
+        }
+      },
+      "chrome.mode-line": {
+        "description": "The mode line of the buffer the window is showing, as a row of spans. The mode line is core state: which facts it carries, in which order, and what the buffer is called are the core's decisions, so the core sends the spans and the window draws them without composing anything. A span's role is the drawing vocabulary and never a second statement of meaning: mode for the buffer's name and the modes enabled on it, load for the engine's load state, title for the page's title, url for the buffer's address. An empty text is a span of length zero, not a missing span, so replacing a title with an empty one is a change and not an absence. Sent once when the session starts, after faces.changed, and again only when a rendered span differs from the last one the core sent -- a title, an address, a load state, a focus change, a tab switch, or a mode enabled or disabled. Coalescible: only the newest mode line is one a window can show (ADR-051).",
+        "direction": "core-to-host",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "spans"],
+        "properties": {
+          "event": { "const": "chrome.mode-line" },
+          "spans": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "The row's spans, in drawing order. An empty array is a window with no buffer to describe, which is a legitimate state and not an error.",
+            "items": {
+              "type": "object",
+              "required": ["role", "text"],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": ["mode", "url", "title", "load"],
+                  "description": "What the span is for, which is what a backend styles it by."
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 4000,
+                  "description": "The text itself, verbatim: a span is not trimmed, elided or quoted by the core, because those are drawing decisions."
+                }
+              }
+            }
           }
         }
       },

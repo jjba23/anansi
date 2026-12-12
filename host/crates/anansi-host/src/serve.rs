@@ -449,6 +449,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         | EventName::ViewFocus
         | EventName::KeymapChanged
         | EventName::FacesChanged
+        | EventName::ChromeModeLine
         | EventName::ChromeRows
         | EventName::TabStrip
         | EventName::Prompt

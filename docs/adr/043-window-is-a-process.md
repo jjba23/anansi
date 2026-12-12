@@ -94,12 +94,15 @@ the texture backend will composite when it arrives.
 - **One more process, one more wire.** The state is serialized once per change, and
   the window binary has to be built beside the host — `maak demo`, `maak browse` and
   `maak window` build both binaries for that reason.
-- **The window is fixed at the frame's default size** (1280 by 800 logical points)
-  until the host has a message for a window-manager resize; a resizable window would
-  draw panes at coordinates the core no longer means (M1's resize path owns that).
-- **The mode line's authority is still the host's M0 shortcut.** The window shows what
-  the host composed from the engine's events; when the core sends chrome rows (M1/M3)
-  the same state crosses, and only its author changes.
+- **The window is placed at the frame's default size** (1280 by 800 logical points)
+  and is resizable: a compositor that hands it another size centres the frame in the
+  page area or clips it, and the layout is still the core's (ADR-050 supersedes the
+  fixed-size consequence this ADR shipped with; M1's resize path is what lets the
+  frame follow the window).
+- **The mode line's authority was the host's M0 shortcut, and ADR-051 closes it.** The
+  window shows what it is sent: `chrome.mode-line` carries the row as spans, so the
+  buffer's name, its modes, its load state, its title and its address are the core's
+  decisions and the window only styles them.
 - **No page input.** The window forwards `C-x C-c` through the chord recogniser and
   stops there; the page's input path arrives with the composited surface.
 - **ADR-042's last speculative bullet is superseded.** It suggested a future native

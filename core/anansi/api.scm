@@ -48,7 +48,8 @@
 ;;          (`make-frame', `frame-record?', `frame-size', `frame-windows', `frame-focus',
 ;;          `frame-focus-window!', `frame-other-window!', `frame-split-below!',
 ;;          `frame-split-right!', `set-frame-size!', `frame-layout',
-;;          `frame-mode-line'), the pane's own view handle (`window-view',
+;;          `frame-mode-line-spans', `frame-mode-line'), the pane's own view handle
+;;          (`window-view',
 ;;          `set-window-view!'), the session's frame (`session-frame'), the three
 ;;          layout commands (`split-window-below', `split-window-right',
 ;;          `other-window') and `resize-frame!', which is what the host's window
@@ -106,9 +107,10 @@
 ;;          `prompt-marked?', `prompt-run!'), and `prompt-close!'.  A source may
 ;;          answer now or from another thread; the prompt never waits for the
 ;;          slow one.  M2-03's commands open a prompt from the registry and the
-;;          host routes its keys; `call-interactively' still reads arguments
-;;          through the session's prompt *capability*, which the native core
-;;          does not supply, so M-x argument commands remain API-only.
+;;          host routes its keys; `call-interactively' reads arguments either
+;;          through the session's prompt *capability*, which the native core does
+;;          not supply, or from the answers `M-x' reads after a command's name,
+;;          which is how an argument command is reached in the window.
 ;;   M2-04  the page search as a value a mode reads: `make-find-state' and its
 ;;          readers (`find-state?', `find-query', `find-match-case?',
 ;;          `find-regex?', `find-matches', `find-active', `find-open?'), and
@@ -161,7 +163,8 @@
 ;; values a mode may read and the commands it may run.
 ;; `call-interactively' on a fresh session still refuses by name instead of
 ;; pretending a question was asked, because connecting the prompt buffer to
-;; interactive invocation is M2-03's, not this module's.
+;; interactive invocation is M2-03's, not this module's; what the window does
+;; instead is read a command's answers from the `M-x' line that named it.
 ;;
 ;; One deliberate omission, and one deliberate exception.  There are no *buffer*
 ;; setters in the surface: the core owns browser state and writes it (invariant 4,
@@ -239,6 +242,7 @@
                frame-split-right!
                set-frame-size!
                frame-layout
+               frame-mode-line-spans
                frame-mode-line
                define-command
                command?
@@ -475,18 +479,18 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.9.0")
+  "0.10.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
 
 The result is a semantic version, @code{\"MAJOR.MINOR.PATCH\"}, such as
-@code{\"0.9.0\"}.  It names the tree the running core was read from and it is
+@code{\"0.10.0\"}.  It names the tree the running core was read from and it is
 the string the host reports, so a user filing a report and a developer reading
 the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.9.0\"
+@result{} \"0.10.0\"
 @end example"
   %version)

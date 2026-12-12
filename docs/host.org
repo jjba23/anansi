@@ -297,8 +297,9 @@ is sent back to the core as a reliable command event:
 
 =sequence= is the chord as it was typed, for a diagnostic; =command= is the name
 the core runs through the same interactively-called path =M-x= uses.  The host
-sends no arguments: a no-argument command runs, while a command that needs an
-argument refuses by name because the native core has no argument prompt yet.  The
+sends no arguments, because a chord carries none: a no-argument command runs,
+while a command that needs an argument refuses by name and says to give it after
+the command's name in =M-x=.  The
 press and its release and text are consumed for a bound chord, so the page never
 sees a =g= that reloaded; everything the snapshot does not claim takes the
 direct-to-engine path above.  A prefix alone is held, not sent.
@@ -333,6 +334,27 @@ a browser binding there would take a letter a person is typing.
 
 This is how an Emacs-like single-key browser stays fast: typing, scrolling
 and video never cross into Lisp, while the command grammar stays in Lisp.
+
+The chrome the core owns crosses the same way.  =chrome.mode-line= carries the
+mode line as a row of spans, and the window draws them without composing
+anything:
+
+#+begin_example
+{"event":"chrome.mode-line",
+ "spans":[{"role":"mode","text":"b2"},
+          {"role":"mode","text":"reader"},
+          {"role":"load","text":"finished"},
+          {"role":"title","text":"Example Domain"},
+          {"role":"url","text":"https://example.org/"}]}
+#+end_example
+
+=role= is the drawing vocabulary -- =mode=, =load=, =title=, =url= -- so the
+window styles a span without deciding what it means, and an empty =text= is a
+fact of length zero rather than a missing fact.  The event is sent once after
+the handshake, after =keymap.changed= and =faces.changed=, and again only when a
+rendered span changes: a title, an address, a load state, a focus change, a tab
+switch, or a mode enabled or disabled (ADR-051).  The echo area travels the same
+way as =chrome.rows=, one string per row, and the host writes neither.
 
 * 6. The engine layer
 

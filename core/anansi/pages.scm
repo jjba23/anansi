@@ -125,7 +125,7 @@ no file and no new engine scheme."
      (p (@ (class "lede"))
         "A keyboard-driven browser whose policy is Guile Scheme.")
      (h2 "Keys")
-     (dl (dt (kbd "M-x")) (dd "Choose a command by name (argument commands are marked)")
+     (dl (dt (kbd "M-x")) (dd "Choose a command by name, with its arguments after it")
          (dt (kbd "C-x C-f")) (dd "Open a URL or search")
          (dt (kbd "g") " / " (kbd "F5")) (dd "Reload the page")
          (dt (kbd "C-g")) (dd "Stop the load in progress")

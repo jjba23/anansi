@@ -99,10 +99,11 @@ the set, not the walk."
     make-window window? window-buffer window-focus? window-scroll
     window-view set-window-view!
     ;; M1-01: the layout -- the frame, the windows it arranges, its focus, its
-    ;; two splits, its rectangles and the mode line of one pane.
+    ;; two splits, its rectangles and the mode line of one pane, as text and as
+    ;; the row of spans a window draws (ADR-051).
     make-frame frame-record? frame-size frame-windows frame-focus frame-focus-window!
     frame-other-window! frame-split-below! frame-split-right! set-frame-size!
-    frame-layout frame-mode-line
+    frame-layout frame-mode-line frame-mode-line-spans
     ;; M0-07: how a user-visible behaviour is named, described and reached.
     define-command command? command-name command-arguments command-documentation
     command-registry? command-registry-ref command-registry-commands

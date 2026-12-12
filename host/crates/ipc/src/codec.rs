@@ -209,6 +209,8 @@ pub enum EventName {
     KeymapChanged,
     /// `faces.changed`: the core published the stylesheet its faces render to.
     FacesChanged,
+    /// `chrome.mode-line`: the core's mode line, as the spans a window draws.
+    ChromeModeLine,
     /// `chrome.rows`: the core's echo area holds rows for the window to draw.
     ChromeRows,
     /// `view.new-tab-request`: the engine asked for a new tab.
@@ -281,7 +283,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -293,6 +295,7 @@ impl EventName {
         Self::ViewFocus,
         Self::KeymapChanged,
         Self::FacesChanged,
+        Self::ChromeModeLine,
         Self::ChromeRows,
         Self::ViewNewTabRequest,
         Self::ViewHide,
@@ -323,6 +326,7 @@ impl EventName {
             Self::ViewFocus => "view.focus",
             Self::KeymapChanged => "keymap.changed",
             Self::FacesChanged => "faces.changed",
+            Self::ChromeModeLine => "chrome.mode-line",
             Self::ChromeRows => "chrome.rows",
             Self::ViewNewTabRequest => "view.new-tab-request",
             Self::ViewHide => "view.hide",
@@ -359,6 +363,7 @@ impl EventName {
             | Self::ViewFocus
             | Self::KeymapChanged
             | Self::FacesChanged
+            | Self::ChromeModeLine
             | Self::ChromeRows
             | Self::ViewHide
             | Self::ViewSuspend

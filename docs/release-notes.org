@@ -2,6 +2,76 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
+* v0.10.0 -- the window that tiles, M-x arguments, and the core's mode line
+
+This is the snapshot tagged =v0.10.0=.  It carries =v0.9.0='s trees, downloads
+and sessions, and changes three things a person meets in the first minute of
+using it: the window tiles, =M-x= takes an argument on the same line, and the
+mode line is the core's.
+
+** A window that tiles, on niri and everywhere else (ADR-050)
+
+The browser window was created with =set_resizable(false)=, and a window that
+refuses to be resized publishes a *fixed size hint* — a minimum and a maximum of
+the same numbers, which is the only way Wayland's =xdg_toplevel= can say "not
+resizable".  A scrolling tiling compositor floats exactly those windows: niri
+floats a window whose size is fixed, so anansi was the one window on a niri
+desktop that never tiled beside anything, and no setting on the browser's side
+could change it.
+
+The window is resizable now, and the page area *places* the core's frame instead
+of assuming the window is the frame: the frame is still drawn one point per point
+(no scaling — the pixels are the engine's), centred when the window has room
+around it and clipped when it does not, and the pointer is mapped back through
+the same origin, so a click lands on the pixel the person saw under the pointer
+in a window of any size.  A frame that follows the window is the core's resize
+path, which is still a task; this is the window refusing to lie about its size.
+
+** =M-x= reads a command's arguments from its own line
+
+The palette listed the commands that take arguments and refused them by name,
+because the core had no argument prompt.  It reads them now: =M-x tab-new
+example.org= is one row, and Return runs =tab-new= with that address.  The
+answers are the words after the name, one per argument the command asks for,
+each checked against the kind of question — a =zoom= factor must be a number, an
+engine must be one of the schema's names — and a line with too many or too few
+words is refused with one that would work.  Choosing an argument-taking command by
+name alone still refuses, and says what to type after it.
+
+That is the path =switch-engine=, =zoom= and =tab-move= were missing, and
+=call-interactively= grew the =#:arguments= keyword so a palette row and a prompt
+answer reach a command through one entry point.
+
+** The mode line is the core's (ADR-051)
+
+The window's mode line used to be composed in the host from the three facts the
+engine reports — the URL, the title and the load state.  That was ADR-043's M0
+shortcut, and it cost more than it saved: the host cannot know the modes enabled
+on a buffer, the engine mode the keyboard is in, or what the core calls the
+buffer, so a mode-enabled buffer, a tab switch and an =insert= session in the vi
+scheme were invisible in the one row a person looks at.
+
+A new core-to-host event, =chrome.mode-line=, carries the row as spans with roles
+(=mode=, =load=, =title=, =url=).  =(anansi frame)= composes it —
+=frame-mode-line-spans=, from which the printed line =frame-mode-line= is
+derived, so a windowless run and a window cannot disagree — the session adds the
+key mode when it is not =normal=, and the core's event loop publishes it after
+every event and only when a rendered span changed.  The window draws the spans it
+is sent and composes nothing; the host's own composition survives only as what a
+window shows before a core has connected.  The protocol is one event larger:
+twenty-five names, fourteen host to core and thirteen core to host.
+
+** Everything else
+
+- Every command that takes an argument is now reachable from =M-x=, which is the
+  rest of the registry the palette used to refuse.
+- The rows for argument commands say what to type ("type its URL after the
+  name") instead of "argument prompt not available yet".
+- The start page says =M-x= takes its arguments on the same line; the manual, the
+  host document and ADRs 043 and 050 say what the code does.
+- =frame-mode-line= keeps the facts it always carried and joins them from the row
+  the window draws, rather than spelling them twice.
+
 * v0.9.0 -- M4 finished: downloads
 
 This is the snapshot tagged =v0.9.0=, and it finishes M4.  It carries

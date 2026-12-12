@@ -458,8 +458,8 @@ closes one, `C-x t o' and `C-x t O' walk the strip, `C-x t m' moves the active
 tab and `C-x t p' pins it.  `C-g' stops the load in progress,
 the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
 is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
-spelled as Emacs spells text scale; it is compiled, but its factor needs an
-argument prompt the native core does not supply yet, so it refuses by name.
+spelled as Emacs spells text scale; it is compiled, but a chord carries no factor,
+so it refuses by name -- `M-x zoom 1.5' is the way to give it one.
 `C-z' is passed through to the page, so a site that binds it keeps it --
 Section 5.4's `passthrough' row.  M2-04 adds the page search with the chords
 Emacs itself uses for an incremental search and for its match toggles: `C-s'

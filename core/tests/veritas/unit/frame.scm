@@ -248,9 +248,9 @@
              (window (frame-focus frame))
              (line (frame-mode-line frame window)))
         (assert-equal
-          #:expect "b1  [Example Domain]  https://example.org/  finished  chromium"
+          #:expect "b1  finished  Example Domain  https://example.org/  chromium"
           #:got line
-          #:name "the line carries the id, title, URL, state and engine, in that order")
+          #:name "the line carries the id, state, title, URL and engine, in that order")
         (assert-equal #:expect #f
           #:got (let ((empty (make-frame)))
                   (frame-mode-line empty (frame-focus empty)))
@@ -262,9 +262,37 @@
       (let* ((frame (frame-showing))
              (window (frame-focus frame)))
         (set-buffer-title! (window-buffer window) #f)
-        (assert-equal #:expect "b1  []  https://example.org/  finished  chromium"
+        (assert-equal #:expect "b1  finished    https://example.org/  chromium"
           #:got (frame-mode-line frame window)
-          #:name "a buffer with no title yet keeps an empty field, not a #f")))))
+          #:name "a buffer with no title yet keeps an empty field, not a #f")))
+
+    (test "the mode line as spans is the row a window draws"
+      (let* ((frame (frame-showing))
+             (window (frame-focus frame)))
+        (assert-equal
+          #:expect (list (cons 'mode "b1")
+                         (cons 'load "finished")
+                         (cons 'title "Example Domain")
+                         (cons 'url "https://example.org/"))
+          #:got (frame-mode-line-spans frame window)
+          #:name "the buffer's name, load state, title and address, in drawing order")
+        (set-buffer-modes! (window-buffer window) '(reader other))
+        (assert-equal #:expect (list (cons 'mode "b1")
+                                     (cons 'mode "reader")
+                                     (cons 'mode "other")
+                                     (cons 'load "finished")
+                                     (cons 'title "Example Domain")
+                                     (cons 'url "https://example.org/"))
+          #:got (frame-mode-line-spans frame window)
+          #:name "each mode enabled on the buffer is a span of its own, after its name")
+        (assert-equal #:expect '()
+          #:got (let ((empty (make-frame)))
+                  (frame-mode-line-spans empty (frame-focus empty)))
+          #:name "and a pane with no buffer has no row, not a row of empty spans")
+        (assert-matches #:pattern (make-regexp "not a window of this frame")
+          #:got (refusal-message
+                 (lambda () (frame-mode-line-spans frame (make-window))))
+          #:name "a pane this frame does not draw is refused, as the line is")))))
 
 (define (spec)
   (veritas-run frame-suite))

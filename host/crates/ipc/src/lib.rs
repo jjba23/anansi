@@ -137,7 +137,7 @@ pub const METHODS: &[&str] = &[
 /// keystroke is a command or a character the user gave and the core never saw, a
 /// dropped job or download end leaves a row that never goes away, and a dropped node is history
 /// the derived index never had.
-/// Fourteen travel host to core and twelve core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// Fourteen travel host to core and thirteen core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -151,6 +151,7 @@ pub const EVENTS: &[&str] = &[
     "view.focus",
     "keymap.changed",
     "faces.changed",
+    "chrome.mode-line",
     "chrome.rows",
     "view.new-tab-request",
     "view.hide",

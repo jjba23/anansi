@@ -44,6 +44,7 @@
   #:declarative? #t
   #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
   #:use-module (anansi buffer)
   #:use-module (anansi window)
   #:export (make-frame
@@ -59,6 +60,7 @@
             frame-layout
             frame->sexp
             sexp->frame
+            frame-mode-line-spans
             frame-mode-line))
 
 ;; Raise a `frame-error' naming the refusing procedure, the sentence a human reads
@@ -470,33 +472,61 @@ size that is not two positive whole numbers are refused by name.
 
 ;; ====== The mode line of one pane ======
 
-(define (frame-mode-line frame window)
-  "Return the mode line of @var{window} in @var{frame}, or @code{#f}.
+(define (frame-mode-line-spans frame window)
+  "Return the mode line of @var{window} in @var{frame}, as a row of pairs.
 
-The line is built from what the buffer knows: its id, its title in brackets, its
-URL, its load state and its engine -- the same five facts the walking skeleton
-printed, in the same order, so a reader who has watched `maak demo` recognises it:
+Each pair is a role and the text it carries, in drawing order, and the roles are
+the chrome's own vocabulary: @code{mode} for the buffer's name and for each mode
+enabled on it, @code{load} for the load state the engine reported, @code{title}
+for the page's title and @code{url} for the buffer's address.  The row is the
+value the window draws, so *which* facts a mode line carries and in which order is
+decided here, in Scheme, and the window styles the spans it is sent without
+composing anything (ADR-051).
+
+An empty title or URL is an empty string and not a missing pair: the field is
+there and nothing has filled it, which is a different fact from a mode line that
+has no title field at all, so a title that becomes empty is a change.  A pane
+showing no buffer has no row to draw and answers the empty list; @var{window} has
+to belong to @var{frame}, because a mode line for a pane this frame does not draw
+is a bug in the caller.
+
+`frame-mode-line' is the same row as the one line a windowless run prints, so the
+two cannot say different things about the same buffer."
+  (check-frame 'frame-mode-line-spans frame)
+  (unless (memq window (frame-windows frame))
+    (refuse 'frame-mode-line-spans "~s is not a window of this frame" window))
+  (let ((buffer (window-buffer window)))
+    (if buffer
+      (append
+       (list (cons 'mode (buffer-id buffer)))
+       (map (lambda (name) (cons 'mode (symbol->string name)))
+            (buffer-modes buffer))
+       (list (cons 'load (symbol->string (buffer-load-state buffer)))
+             (cons 'title (or (buffer-title buffer) ""))
+             (cons 'url (or (buffer-url buffer) ""))))
+      '())))
+
+(define (frame-mode-line frame window)
+  "Return the mode line of @var{window} in @var{frame}, as one line of text, or @code{#f}.
+
+The line is `frame-mode-line-spans' joined left to right, with the buffer's
+engine appended: the same facts the walking skeleton printed, so a reader who has
+watched `maak demo` recognises it:
 
 @example
-b1  [Example Domain]  https://example.org/  finished  chromium
+b1  finished  Example Domain  https://example.org/  chromium
 @end example
 
-A title or a URL the core does not have yet is the empty string rather than
-@code{#f}: the field is there and nothing has filled it, which is different from a
-pane with no buffer at all -- that one answers @code{#f}, because there is no line
-to draw.  @var{window} has to belong to @var{frame}; anything else is refused,
-because a mode line for a pane this frame does not draw is a bug in the caller.
-
-The line is text and not chrome: M0-08 draws it with a font, and this is the
-sentence it draws."
+It is what a run with no window prints.  A window draws the row itself, one span
+per fact, because a terminal has one colour and a mode line has roles
+(`frame-mode-line-spans').  A pane showing no buffer answers @code{#f}, because
+there is no line to draw, and a @var{window} this frame does not draw is refused."
   (check-frame 'frame-mode-line frame)
   (unless (memq window (frame-windows frame))
     (refuse 'frame-mode-line "~s is not a window of this frame" window))
   (let ((buffer (window-buffer window)))
     (and buffer
-      (format #f "~a  [~a]  ~a  ~a  ~a"
-              (buffer-id buffer)
-              (or (buffer-title buffer) "")
-              (or (buffer-url buffer) "")
-              (buffer-load-state buffer)
-              (buffer-engine buffer)))))
+      (string-append
+       (string-join (map cdr (frame-mode-line-spans frame window)) "  ")
+       "  "
+       (buffer-engine buffer)))))

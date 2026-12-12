@@ -190,8 +190,10 @@ ANANSI_URL=https://example.org maak window
 #+end_src
 
 The same page, in a window: the frame the core laid out -- the pane it placed and
-the focus it stated -- and the chrome bar under it, whose mode line is the
-engine's live report.  With no URL to open, the window starts on the browser's own
+the focus it stated -- and the chrome bar under it, whose mode line is the core's
+own row: the buffer's name, the modes enabled on it, the load state, the title and
+the address, styled one span per role (ADR-051).  With no URL to open, the window
+starts on the browser's own
 start page, which the core renders from SXML into a data URL, so the first thing
 you see names the keys rather than showing an empty pane.  Close the window or
 type =C-x C-c= in it, and the session
@@ -238,7 +240,7 @@ page changes while you type shows up in the mode line at once.
 
 | Key (emacs) | Key (cua) | Command | What it does |
 |-------------+-----------+---------+--------------|
-| =M-x= | =M-x= | =execute-extended-command= | choose a command by name; argument commands are marked unavailable |
+| =M-x= | =M-x= | =execute-extended-command= | choose a command by name, giving its arguments on the same line |
 | =C-x C-f= | =C-o= | =open= | ask for a URL or search and open it in the focused pane |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =R= | =R= | =restart= | restart the focused page after its renderer crashed |
@@ -246,13 +248,17 @@ page changes while you type shows up in the mode line at once.
 | =H= | =M-LEFT= | =back= | go to the visit before this page |
 | =L= | =M-RIGHT= | =forward= | go to the newest visit from this page |
 | =C-x h= | =—= | =visit-tree= | show this page's branch of the visit tree |
-| =C-x C-+= | =C-+= | =zoom= | set the page's zoom factor (argument prompt not wired yet) |
+| =C-x C-+= | =C-+= | =zoom= | set the page's zoom factor (type the factor after the name in =M-x=) |
 
 =M-x= opens the command palette over every command with an interactive spec.  It
 shows ten matches, filters by command name as you type, and runs the chosen row
 through the same =call-interactively= a key uses.  A command that needs an
-argument is listed and marked; choosing it refuses by name because the native
-core does not supply an argument prompt yet.
+argument is given it on the same line: =M-x tab-new example.org= is one row, and
+Return runs =tab-new= with that address.  The answers are the words after the
+name, one per argument the command asks for, and each is checked against the kind
+of question -- a =zoom= factor must be a number, an engine must be one of the
+schema's names.  Choosing an argument-taking command by name alone refuses and
+says what to type, because this core opens no argument prompt of its own.
 
 The tab commands live under =C-x t= in the emacs scheme; the table and what each
 one does are in [[*Tabs][Tabs]].
@@ -284,8 +290,8 @@ no load state.
 focused buffer on that engine.  The name is one of =chromium=, =webkit=,
 =servo= and =mock=, the schema's engine vocabulary; any other name is refused
 before a request is written, because a =view.create= naming it would not be a
-valid message.  A Scheme caller can run it today; =M-x= lists it but marks it as
-needing an argument prompt, which the native core does not supply yet.  The
+valid message.  =M-x switch-engine webkit= gives it that name, and the row's
+documentation is the same text =C-h k= shows.  The
 buffer is the same buffer -- same id, URL, title, load state, page and variables
 (where zoom and, later, modes live), and the same visit cursor -- and only its
 engine and its panes' view handles change; every new view is created before any
@@ -328,8 +334,9 @@ The live window routes these bindings through the compiled keymap (ADR-048), so
 stops a load.  =C-x C-f= and =C-x C-+= are compiled too: =open= runs as it does
 from =M-x= and opens the prompt, and the host routes typing, =RET=, =ESC=,
 =BS= and the arrows into it, so the prompt is usable from the native window.
-=zoom= is compiled too, but its factor is an argument prompt the native core
-does not supply yet, so it refuses by name until that path is wired.  The
+=zoom= is compiled too, and its factor is read from the =M-x= line that names it
+(=M-x zoom 1.5=) rather than from a prompt the native core does not supply; a key
+binding alone still refuses by name, because a key carries no answer.  The
 no-argument bindings -- the splits, =other-window=, =stop=, =restart=, =back=,
 =forward=, =visit-tree= and =quit= -- run as they do from the core.
 

@@ -919,7 +919,13 @@
                   (let drain ()
                     (let ((next (read-message port)))
                       (when next
-                        (answer next '())
+                        ;; A request has an id and an event does not: answering an
+                        ;; event would be a response to nothing, which the core
+                        ;; reports as a protocol error -- and the events the core
+                        ;; sends after the quit (its mode line, its strip) arrive
+                        ;; in exactly this window.
+                        (when (assoc-ref next "id")
+                          (answer next '()))
                         (drain))))
                   (close-port port)]
                  [else (loop)]))]
@@ -1120,7 +1126,13 @@
                   (let drain ()
                     (let ((next (read-message port)))
                       (when next
-                        (answer next '())
+                        ;; A request has an id and an event does not: answering an
+                        ;; event would be a response to nothing, which the core
+                        ;; reports as a protocol error -- and the events the core
+                        ;; sends after the quit (its mode line, its strip) arrive
+                        ;; in exactly this window.
+                        (when (assoc-ref next "id")
+                          (answer next '()))
                         (drain))))
                   (close-port port)]
                  [else (loop)]))]

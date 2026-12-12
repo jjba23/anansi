@@ -261,10 +261,10 @@
                                 "open-url (url)\n\n"
                                 "Open URL in the current buffer, creating its buffer"
                                 " and view.\n\n"
-                                "Interactively it asks for URL (url); this core does "
-                                "not provide an argument prompt yet.\n")
+                                "Interactively it asks for URL (url); M-x reads it "
+                                "after the command's name.\n")
           #:got (describe-command registry 'open-url)
-          #:name "a command with an argument says what it asks for and its limit")
+          #:name "a command with an argument says what it asks for and where M-x reads it")
         (assert-equal #:expect (string-append
                                 "quit\n\n"
                                 "Ask the host to shut down.\n\n"

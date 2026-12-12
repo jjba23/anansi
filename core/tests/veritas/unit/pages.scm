@@ -70,8 +70,8 @@
         (assert-true (contains? (page->html page) "M-x")
           #:name "and the command palette")
         (assert-true (contains? (page->html page)
-                                "argument commands are marked")
-          #:name "and says that argument commands are marked, not runnable")
+                                "with its arguments after it")
+          #:name "and says that a command's arguments go on the same line")
         (assert-true (contains? (page->html page) "<title>anansi</title>")
           #:name "and its title is the name the mode line shows")
         (assert-equal #:expect "anansi:start"

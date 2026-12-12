@@ -255,6 +255,9 @@
             clear-session-echo!
             session-echo-rows
             session-echo-message
+            session-mode-line
+            session-mode-line-message
+            session-publish-mode-line!
             session-publish-echo!
             session-config
             session-config-file
@@ -478,7 +481,11 @@
                  ;; The echo rows the host was last sent, so a command that says
                  ;; the same thing twice does not redraw the window, and an empty
                  ;; echo area is never sent as a clear.
-                 echo-sent)
+                 echo-sent
+                 ;; The mode line the host was last sent (ADR-051), so an event
+                 ;; that changed nothing visible sends nothing, and the
+                 ;; handshake's copy is not repeated by the first event after it.
+                 mode-line-sent)
   %session?
   (request %session-request)
   (close %session-close)
@@ -586,7 +593,11 @@
   (faces %session-faces)
   (theme %session-theme %set-session-theme!)
   (faces-sent %session-faces-sent %set-session-faces-sent!)
-  (echo-sent %session-echo-sent %set-session-echo-sent!))
+  (echo-sent %session-echo-sent %set-session-echo-sent!)
+  ;; The mode line the host was last sent (ADR-051), so an event that changed
+  ;; nothing visible sends nothing, and the handshake's copy is not repeated by
+  ;; the first event after it.
+  (mode-line-sent %session-mode-line-sent %set-session-mode-line-sent!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -772,7 +783,7 @@ is reachable through `session-workspace' and the policy through
                                  (make-hook-registry) (make-job-registry)
                                  (make-download-registry)
                                  config config-file '() 'unseen #f
-                                 faces theme #f '())))
+                                 faces theme #f '() #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -800,6 +811,10 @@ is reachable through `session-workspace' and the policy through
     ;; start with an unchanged file send nothing, instead of a second copy of the
     ;; sheet the handshake already carried.
     (%set-session-faces-sent! session (session-faces-message session))
+    ;; The mode line is the third write after the handshake, for the same reason:
+    ;; the window draws a row from the first moment it is on screen, and recording
+    ;; it here is what keeps the first event after the handshake from repeating it.
+    (%set-session-mode-line-sent! session (session-mode-line-message session))
     session))
 
 ;; ====== What the configuration asks to be enabled (M3-08) ======
@@ -2070,6 +2085,12 @@ of on every repaint: the echo area holds a message, not a log."
 (define %chrome-rows
   "chrome.rows")
 
+;; The event a window's mode line is drawn from (ADR-051).  It carries the row as
+;; spans, because which facts a mode line says and in which order is the core's
+;; decision and styling them is the window's.
+(define %chrome-mode-line
+  "chrome.mode-line")
+
 ;; The longest row the schema accepts.  A row that would break a peer's line is
 ;; shortened here, where the row is still text a person can read, and not by the
 ;; transport, which would have to drop the whole message.
@@ -2105,6 +2126,64 @@ shortened rather than refused, because one long URL must not close a window."
                      "~a more rows not shown; a windowless session prints all of them"
                      hidden))
        '()))))
+
+(define (session-mode-line session)
+  "Return @var{session}'s mode line, as a row of @code{(role . text)} pairs.
+
+The row is the focused buffer's, from `frame-mode-line-spans' -- its name, the
+modes enabled on it, its load state, its title and its address -- with the key
+mode in front when it is not @code{normal}: that one span is the session's and not
+the buffer's, because the engine mode belongs to the keyboard a session has, and
+in the vi scheme it is how a person sees that @code{i} put them in insert mode.
+A session whose frame has no buffer answers the empty row, which is a window with
+nothing to describe."
+  (let* ((window (session-window session))
+         (frame (session-frame session))
+         ;; A window the frame does not draw has no row to describe: a session
+         ;; between two layouts can name one, and publishing the mode line must
+         ;; never be the thing that refuses -- it runs after every event.
+         (spans (if (and window (memq window (frame-windows frame)))
+                  (frame-mode-line-spans frame window)
+                  '()))
+         (key-mode (%session-key-mode session)))
+    (if (or (null? spans) (eq? key-mode 'normal))
+      spans
+      (cons (cons 'mode (symbol->string key-mode)) spans))))
+
+(define (session-mode-line-message session)
+  "Return @var{session}'s mode line as the `chrome.mode-line' message.
+
+The spans travel as objects of a role and a text, because that is what the schema
+declares and what the window's chrome state is: a role is the drawing vocabulary,
+so the window styles a span without deciding what the span means (ADR-051)."
+  (list (cons "event" %chrome-mode-line)
+        (cons "spans"
+              (list->vector
+               (map (lambda (span)
+                      (list (cons "role" (symbol->string (car span)))
+                            (cons "text" (cdr span))))
+                    (session-mode-line session))))))
+
+(define (session-publish-mode-line! session)
+  "Publish @var{session}'s mode line when it differs from the last one sent.
+
+This is how the window learns what its mode line says, and it is the same rule as
+the echo area's and the strip's: the row is a value, so it is compared and sent
+only when a rendered span changed, and a session with no @code{#:send} keeps the
+value and sends nothing.  The caller is the core's event loop, which publishes
+after every event -- a title, an address, a load state, a focus change, a tab
+switch or a mode enabled or disabled is always the effect of an event or a
+command -- so no writer has to remember to publish, and an event that changed
+nothing costs one comparison."
+  (let ((message (session-mode-line-message session))
+        (sent (%session-mode-line-sent session)))
+    (unless (equal? message sent)
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-mode-line!
+                     %chrome-mode-line
+                     message))
+      (%set-session-mode-line-sent! session message)))
+  session)
 
 (define (session-echo-message session)
   "Return @var{session}'s echo area as the `chrome.rows' message.

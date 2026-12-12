@@ -112,6 +112,14 @@ const PENDING_EVENTS: usize = 64;
 /// window has room for.
 const ECHO_ROWS_MAX: usize = 20;
 
+/// The most spans a `chrome.mode-line` event may carry, as the schema says.
+///
+/// A mode line is a handful of facts -- the buffer's name, the modes on it, the
+/// load state, the title and the address -- so a peer that sent more would be one
+/// the schema and the code agree to refuse, by name, rather than draw a row no
+/// window has room for (ADR-051).
+const MODE_LINE_SPANS_MAX: usize = 16;
+
 /// The variable that names the engine this host drives.
 ///
 /// `chromium` (the default) is what a user asked for and what this build cannot yet
@@ -604,6 +612,12 @@ pub struct Browser {
     /// the window draws them below the page, and this host never writes a row of
     /// its own into the echo while the core has one.
     echo_rows: Vec<String>,
+    /// The mode line the core sent (ADR-051), or `None` before it has said what its
+    /// mode line says.  The row is the core's -- which facts it carries, in which
+    /// order, and what the buffer is called -- so this host draws the spans it was
+    /// sent and composes nothing; `None` is the window that exists before a core has
+    /// connected, and `window_state` falls back to the engine facts it has.
+    mode_line: Option<ModeLine>,
     /// The downloads this host is writing (M4-09).  It is the browser's for the same
     /// reason the views are: the engine's reports arrive on the frame tick, the
     /// events leave on the same tick, and one owner is what keeps a download out of
@@ -686,6 +700,7 @@ impl Browser {
             prompt: None,
             faces: Faces::default(),
             echo_rows: Vec::new(),
+            mode_line: None,
             downloads: Downloads::new(),
         };
         browser.refresh_window();
@@ -747,8 +762,14 @@ impl Browser {
             .filter(|open| open.visible)
             .find(|open| open.focused)
             .or_else(|| self.views.iter().find(|open| open.visible));
-        let mode_line = match shown {
-            Some(open) => match open.load {
+        // The core's row when it has sent one, and the engine's facts only when it
+        // has not: a window exists before a core connects, and until then the host's
+        // own picture is the only one there is.  Once `chrome.mode-line` arrives, the
+        // core's row is what draws -- which facts a mode line carries and what the
+        // buffer is called are its decisions (ADR-051).
+        let mode_line = match (&self.mode_line, shown) {
+            (Some(sent), _) => sent.clone(),
+            (None, Some(open)) => match open.load {
                 Some(load) => ModeLine::from_facts(
                     open.display
                         .as_deref()
@@ -759,7 +780,7 @@ impl Browser {
                 ),
                 None => ModeLine::empty(),
             },
-            None => ModeLine::empty(),
+            (None, None) => ModeLine::empty(),
         };
         WindowState::new(
             ChromeState::from_parts(mode_line, echo)
@@ -1536,6 +1557,7 @@ impl Browser {
             EventName::ViewResume => self.resume(payload),
             EventName::TabStrip => self.set_strip(payload),
             EventName::FacesChanged => self.set_faces(payload),
+            EventName::ChromeModeLine => self.set_mode_line(payload),
             EventName::ChromeRows => self.set_echo_rows(payload),
             EventName::Prompt => self.set_prompt(payload),
             EventName::PromptClose => self.close_prompt(),
@@ -1544,7 +1566,7 @@ impl Browser {
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, installs its palette with faces.changed, states its tab strip with tab.strip, its echo area with chrome.rows, its open prompt with prompt and its closed prompt with prompt.close, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, installs its palette with faces.changed, states its mode line with chrome.mode-line, its tab strip with tab.strip, its echo area with chrome.rows, its open prompt with prompt and its closed prompt with prompt.close, and {other} is one the host reports"
                 ),
             )),
         }
@@ -1858,6 +1880,57 @@ impl Browser {
         if rows != self.echo_rows {
             announce(&format!("chrome.rows with {} row(s)", rows.len()));
             self.echo_rows = rows;
+            self.refresh_window();
+        }
+        Ok(())
+    }
+
+    /// Apply the mode line the core sent (ADR-051).
+    ///
+    /// The row is the core's whole mode line: which facts it carries, in which
+    /// order, and what the buffer is called are decisions the core makes, so this
+    /// host replaces what it draws with the spans it was given and composes
+    /// nothing.  The schema bounds a row at `MODE_LINE_SPANS_MAX` spans; `serde`
+    /// does not enforce a schema, so an over-long row is refused here by name -- a
+    /// row the core did not promise would be a chrome the two sides disagree
+    /// about.  A mode line with no spans is a window with no buffer to describe,
+    /// which is a legitimate state and not an error.
+    fn set_mode_line(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ChromeModeLine;
+        let listed = payload
+            .get("spans")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                refusal(
+                    event,
+                    "spans",
+                    "is missing or is not an array; a mode line is a row of spans",
+                )
+            })?;
+        if listed.len() > MODE_LINE_SPANS_MAX {
+            return Err(refusal(
+                event,
+                "spans",
+                format!(
+                    "has {} spans; a mode line holds at most {MODE_LINE_SPANS_MAX}",
+                    listed.len()
+                ),
+            ));
+        }
+        let mode_line: ModeLine =
+            serde_json::from_value(payload.clone()).map_err(|error| {
+                refusal(
+                    event,
+                    "spans",
+                    format!("could not be read as a row of spans: {error}"),
+                )
+            })?;
+        if self.mode_line.as_ref() != Some(&mode_line) {
+            announce(&format!(
+                "chrome.mode-line with {} span(s)",
+                mode_line.spans().len()
+            ));
+            self.mode_line = Some(mode_line);
             self.refresh_window();
         }
         Ok(())
@@ -2807,7 +2880,7 @@ mod tests {
         TabDisposition, ViewId, WheelEvent,
     };
 
-    use super::{Browser, ENGINE_NAMES, Engines, set_engine_url, window_rect};
+    use super::{Browser, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX, set_engine_url, window_rect};
 
     /// The double this host drives, as a handle a test can read beside the browser.
     fn double() -> MockEngine {
@@ -3105,6 +3178,96 @@ mod tests {
             last.chrome().echo().text(),
             "no page yet",
             "an empty core echo leaves the host's own sentence when there is no page"
+        );
+    }
+
+    #[test]
+    fn the_core_s_mode_line_is_what_the_window_draws() {
+        // ADR-051: the mode line is the core's.  The window draws the spans it is
+        // sent -- which facts a mode line carries, in which order, and what the
+        // buffer is called are the core's decisions -- so a host that composed one
+        // of its own from the engine's events would be a second writer.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<anansi_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({
+                    "event": "chrome.mode-line",
+                    "spans": [
+                        { "role": "mode", "text": "b2" },
+                        { "role": "mode", "text": "reader" },
+                        { "role": "load", "text": "finished" },
+                        { "role": "title", "text": "Example Domain" },
+                        { "role": "url", "text": "https://example.org/" }
+                    ]
+                }),
+            )
+            .expect("a well-formed chrome.mode-line is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the row sent a state to the window");
+        let spans: Vec<(String, String)> = last
+            .chrome()
+            .mode_line_spans()
+            .iter()
+            .map(|span| (span.role().name().to_owned(), span.text().to_owned()))
+            .collect();
+        assert_eq!(
+            spans,
+            vec![
+                ("mode".to_owned(), "b2".to_owned()),
+                ("mode".to_owned(), "reader".to_owned()),
+                ("load".to_owned(), "finished".to_owned()),
+                ("title".to_owned(), "Example Domain".to_owned()),
+                ("url".to_owned(), "https://example.org/".to_owned()),
+            ],
+            "the row is the core's own, span for span and in its order"
+        );
+
+        // A row the schema does not allow is refused by name rather than drawn.
+        let too_many: Vec<serde_json::Value> = (0..=MODE_LINE_SPANS_MAX)
+            .map(|index| json!({ "role": "mode", "text": format!("m{index}") }))
+            .collect();
+        let refusal = browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({ "event": "chrome.mode-line", "spans": too_many }),
+            )
+            .expect_err("a row past the schema's bound is refused");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("at most"),
+            "the refusal names the bound, got {:?}",
+            refusal.message
+        );
+
+        // An empty row is a window with no buffer to describe, not an error.
+        browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({ "event": "chrome.mode-line", "spans": [] }),
+            )
+            .expect("an empty row is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the empty row sent a state");
+        assert!(
+            last.chrome().mode_line_spans().is_empty(),
+            "and it clears the line the window was drawing"
         );
     }
 

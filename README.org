@@ -61,7 +61,11 @@ settings page; people who think a browser should be a program, not an appliance.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag, =v0.9.0=, finishes M4— *trees*: the visit
+🧪 *Experimental.*  The last tag, =v0.10.0=, is a polish snapshot between M4 and
+M5: the window tiles instead of asking a compositor to float it, =M-x= takes a
+command's arguments on its own line, and the mode line the window draws is the
+core's row of spans rather than the host's guess.  Under it is =v0.9.0=, which
+finishes M4— *trees*: the visit
 tree and the bookmark tree are real, portable s-expressions, the two sibling
 libraries are pinned and consumed through their wrappers, the derived SQLite
 index exists and rebuilds from the history file, =M-x check-bookmarks= asks
@@ -93,8 +97,10 @@ and what it is still missing.  No tag promises anything yet.
   (=maak browse=);
 - a *real window*: =maak window= opens the browser's window with the frame the
   core laid out— the panes it stated and the one that has the keyboard— with
-  the tab strip above the page and the mode line below it, live from the core
-  and the engine's events.  The
+  the tab strip above the page and the mode line below it, live from the core:
+  the row is the core's own spans — the buffer's name, the modes enabled on it,
+  the load state, the title and the address — and the window styles them without
+  composing anything (ADR-051).  The
   window is a process of its own (ADR-043); closing it, or =C-x C-c= in it, ends
   the session cleanly.  Its page area shows the page itself: Chromium paints
   off-screen, the host puts each frame in a page surface, and the window
@@ -264,8 +270,9 @@ plan talking, and the milestone is where it gets its number.
   docstring a user cannot read in one line.
 - *A command palette.*  =M-x= lists the interactive commands by name, filters
   as you type, and runs the chosen one through the same =call-interactively= a
-  key uses; commands that need an argument are marked and refuse by name until
-  the argument prompt exists.
+  key uses; a command that needs an argument is given it on the same line --
+  =M-x tab-new example.org= -- one word per argument after the name, and
+  choosing the name alone refuses with a line that would work.
 - *Find in page, with the engine's count.*  =C-s= searches as you type,
   =M-n=/=C-r= walk the matches, and =M-c=/=M-r= switch case and regular
   expressions.  The number is the engine's, so the count a page has is the count
@@ -276,7 +283,7 @@ plan talking, and the milestone is where it gets its number.
   and a ~target=_blank~ link opens a child tab by policy.  Switching tabs keeps
   each tab's split and scroll; =C-x t 0=, =C-x t o=, =C-x t O=, =C-x t p= and
   =C-x t U= are commands with docstrings and keys.  =tab-new= and =tab-move=
-  take arguments: M-x lists and marks them until the argument prompt exists.
+  take arguments, which =M-x= reads after the command's name.
   Every tab is =live=, =unloaded= or =crashed=, and the strip says so.  The strip
   is a value that changes revision only when a row can have changed, and the host
   draws it from one =tab.strip= snapshot per change without deciding which tab

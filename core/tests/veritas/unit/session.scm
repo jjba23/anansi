@@ -5450,5 +5450,84 @@
                               "policy changed: chrome")
              #:name "a reload that changed nothing adds no policy row")))))))
 
+;; The `chrome.mode-line' events SENT recorded, oldest first.
+(define (sent-mode-lines sent)
+  (filter (lambda (message)
+            (equal? (assoc-ref message "event") "chrome.mode-line"))
+          (sent-events sent)))
+
+;; A mode line message's spans, as `(role text)` lists, in drawing order.
+(define (mode-line-row message)
+  (map (lambda (span)
+         (list (assoc-ref span "role") (assoc-ref span "text")))
+       (vector->list (assoc-ref message "spans"))))
+
+(define mode-line-suite
+  (suite
+    "the window's mode line is the core's (ADR-051)"
+
+        (test "a session publishes its mode line once, and only when a span changed"
+          (let* ((recorder (sending-session))
+                 (session (car recorder))
+                 (sent (cdr recorder)))
+            (assert-equal #:expect '(("mode" "b1") ("load" "unloaded")
+                                     ("title" "") ("url" "anansi:start"))
+              #:got (mode-line-row (session-mode-line-message session))
+              #:name "the row is the buffer's name, load state, title and address")
+            (session-publish-mode-line! session)
+            (assert-length #:expect 0
+              #:got (sent-mode-lines sent)
+              #:name "a row the handshake already carried is not sent again")
+            (note-title! session (session-buffer session) "Example Domain")
+            (session-publish-mode-line! session)
+            (assert-length #:expect 1
+              #:got (sent-mode-lines sent)
+              #:name "a title the page reported is one message")
+            (assert-equal #:expect '(("mode" "b1") ("load" "unloaded")
+                                     ("title" "Example Domain") ("url" "anansi:start"))
+              #:got (mode-line-row (car (sent-mode-lines sent)))
+              #:name "and the span that changed is the title's")
+            (session-publish-mode-line! session)
+            (assert-length #:expect 1
+              #:got (sent-mode-lines sent)
+              #:name "publishing the same row again sends nothing")
+            (session-dispatch session 'insert-mode '())
+            (session-publish-mode-line! session)
+            (assert-length #:expect 2
+              #:got (sent-mode-lines sent)
+                        #:name "and the key mode is a change a window is told about")))
+
+    (test "the key mode is a span of the session's, and normal is the one it hides"
+      (let ((session (quiet-session)))
+        (assert-equal #:expect '(mode load title url)
+          #:got (map car (session-mode-line session))
+          #:name "a normal session's row starts with the buffer, not with a key mode")
+        (session-dispatch session 'insert-mode '())
+        (assert-equal #:expect '(mode mode load title url)
+          #:got (map car (session-mode-line session))
+          #:name "an insert session says so in front of the buffer's own spans")
+        (assert-equal #:expect '(mode . "insert")
+          #:got (car (session-mode-line session))
+          #:name "with the mode the keyboard is in, by name")
+        (session-dispatch session 'normal-mode '())
+        (assert-equal #:expect '(mode . "b1")
+          #:got (car (session-mode-line session))
+          #:name "and normal is the one mode a row does not need to say")))
+
+    (test "an event that changed nothing visible publishes nothing"
+      (let* ((recorder (sending-session))
+             (session (car recorder))
+             (sent (cdr recorder)))
+        (session-publish-mode-line! session)
+        (let ((before (length (sent-mode-lines sent))))
+          ;; The prompt's input is the event that reaches the loop most often while
+          ;; nothing visible changed; it may not redraw the line.
+          (session-prompt-input! session "text" "x")
+          (session-publish-mode-line! session)
+          (assert-equal #:expect before
+            #:got (length (sent-mode-lines sent))
+            #:name "typing into no prompt leaves the mode line where it was"))))))
+
 (define (spec)
-  (veritas-run session-suite faces-suite chrome-rows-suite policy-reload-suite))
+  (veritas-run session-suite faces-suite chrome-rows-suite policy-reload-suite
+               mode-line-suite))
