@@ -224,8 +224,9 @@ tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
 (=--check-config=, =--dump-default-config=, =--print-config=); the tree round
 trip and index rebuild; the job fixture suite (crawl, robots, link check)
 against a local site; engine conformance against the scripted double and real
-Chromium (=maak conformance-chromium=), including the real popup request through
-the host and core, on Linux (macOS from M10, Windows from M11); e2e WebKit from M9;
+Chromium where a distribution is pinned (=maak conformance-chromium=; it names
+its skip otherwise), including the real popup request through the host and core,
+on Linux (macOS from M10, Windows from M11); e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
 platform conformance per tier; chrome backends against the same state; policy
 golden files and hot-swap tests; tab golden images for all four strip layouts

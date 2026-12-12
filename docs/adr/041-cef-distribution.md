@@ -202,13 +202,13 @@ The open item above is closed.  `engine-chromium-cef/tests/conformance.rs` is th
 it.  The suite crate stays engine-neutral -- an adapter adds a driver, not a case
 -- and the engine-free half already runs in `maak ci`.
 
-A runner without a distribution has no Chromium half, so that task fails with a
+A runner without a distribution has no Chromium half, so that task failed with a
 sentence naming what is missing rather than skipping: a CI job must not be green
 without the engine.  A direct run of the test binary still prints the named skip
-described above.  The adapter's own failures found while adding the driver (a
-failed load ending in a misleading `finished`, a page's exception read as a
-timeout, a subframe's error read as the page's) are fixed in the adapter, not in
-this decision.
+described above.  The 2026-12-12 update below changes the task's answer.  The
+adapter's own failures found while adding the driver (a failed load ending in a
+misleading `finished`, a page's exception read as a timeout, a subframe's error
+read as the page's) are fixed in the adapter, not in this decision.
 
 ## Update 2026-12-09: the standard cache is a root, and `maak cef-fetch` fills it
 
@@ -246,3 +246,16 @@ the sandbox is still never disabled, and nothing is vendored.  What it does mean
 that the "standard cache" this record and the manual already pointed at is now the
 thing the code does, and that fetching it is a task with a name instead of a
 side effect.
+
+## Update 2026-12-12: a browserless runner skips, and says so
+
+`maak conformance-chromium` failed when neither `ANANSI_CEF` nor the standard
+cache named a distribution, so a CI daemon without CEF went red on every push.
+It now prints the same sentence as a skip and succeeds: the job log names the
+missing distribution, and a green run without that line is the one that means
+the engine ran.  The engine-free half (`maak conformance`) is still part of
+`maak ci`, so the contract's shape is gated on every change; only the
+real-engine proof is allowed to be absent.  A named root still runs rather than
+skipping, even an empty one: naming a root is a claim that there is a
+distribution to fetch or use.  An existing standard cache directory gets the same
+treatment, so the skip means no root at all.

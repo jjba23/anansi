@@ -749,8 +749,9 @@ scripted double with no engine at all, and =maak conformance-chromium= drives re
 Chromium through the adapter.  The Chromium job also runs the popup path as a real
 process tree: a page clicks a ~target=_blank~ link, CEF reports =on_before_popup=,
 and the request crosses the host and the core into an active child tab.  CI runs
-=maak ci= and =maak conformance-chromium= as two jobs, so a change is green only
-when both the engine-free gate and the real engine's contract hold.
+=maak ci= and =maak conformance-chromium= as two jobs.  The Chromium job runs the
+engine when its runner has the pinned distribution and prints a named skip when
+it has none, so the log says whether the engine ran; the skip is never silent.
 
 ** Good first tasks
 

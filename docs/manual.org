@@ -88,7 +88,7 @@ The policy behind this — checksum pins, no vendoring, no sandbox escape hatch 
 | =maak window= | the same visit, with the browser window, until you close it | yes | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
-| =maak conformance-chromium= | the same suite against real Chromium | yes | yes (or =xvfb-run=) |
+| =maak conformance-chromium= | the same suite against real Chromium | optional (skips) | yes (or =xvfb-run=) |
 | =maak fmt= | writes the formatting the gate checks for | no | no |
 | =maak lint= | clippy, sift, and the portability lint | no | no |
 | =maak docs= | the docs gate: every command, every public export | no | no |
@@ -167,10 +167,12 @@ and the named refusals for an unknown view and a missing capability.  It also ru
 the whole popup path as its own process tree: a page clicks a =target=_blank=
 link, real CEF reports =on_before_popup=, and the host and core turn it into an
 active child tab.
-Without a pinned distribution the task fails with the named sentence, because a
-green run of it must mean the browser ran; =maak conformance= is the half that needs
-none.  On a headless machine it runs under =xvfb-run= when that is available,
-because CEF initialises an ozone platform even for an off-screen view.
+Without a pinned distribution the task prints a named skip and passes, so a
+runner with no browser does not fail every push.  The skip names the missing
+distribution, and a green run without it means the browser ran; =maak
+conformance= is the half that needs none.  On a headless machine it runs under
+=xvfb-run= when that is available, because CEF initialises an ozone platform
+even for an off-screen view.
 
 ** =maak browse= — a page of your choosing
 

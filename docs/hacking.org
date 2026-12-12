@@ -61,10 +61,10 @@ machine with no browser, no display and no network.
 
 The engine conformance suite has two halves and two tasks: =maak conformance=
 drives the scripted double (engine-free, and already part of =maak unit=), and
-=maak conformance-chromium= drives real Chromium through the adapter, failing
-with the named sentence when no pinned distribution is available (a direct run
-of its binary still skips).  Its crash check is the M1-07 end-to-end test: after
-the scenario checks it loads a page, kills the renderer processes that are left
+=maak conformance-chromium= drives real Chromium through the adapter, printing
+the named sentence as a skip when no pinned distribution is available (a direct
+run of its binary does the same).  Its crash check is the M1-07 end-to-end
+test: after the scenario checks it loads a page, kills the renderer processes left
 under the test's own =/proc= subtree, waits for =view.crashed= and reloads the
 same view; on a platform without that kill it prints a named skip.  The same
 job also runs =host/crates/anansi-host/tests/cef_popup.rs=: a real page clicks
@@ -72,8 +72,8 @@ a =target=_blank= link, CEF's =on_before_popup= request crosses the host and the
 core, and the core's default =child= policy creates and activates the second tab.
 It is a separate process tree, not a conformance scenario, because the host and
 core are what the popup has to cross.  CI runs =maak ci= and =maak conformance-chromium=
-as two jobs, because the first must pass anywhere and the second must not pass
-without a browser.
+as two jobs, because the first must pass anywhere and the second runs the engine
+where one is installed and names its skip where none is.
 
 The GTK tab strip has its own display-backed check in
 =host/crates/chrome/tests/tabs.rs=.  It packs the real bar around a page, asks GTK

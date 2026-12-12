@@ -12,10 +12,11 @@
 # scripted double passes, driven through the Chromium adapter.
 #
 # They are separate jobs because they need different machines: the gate must
-# run anywhere, while the conformance job needs the pinned CEF distribution
-# (ANANSI_CEF, or the standard cache ADR-041 names) and a display.  A
-# conformance run that cannot find a distribution fails with the named reason
-# rather than passing quietly, so this job cannot go green without the engine.
+# run anywhere, while the conformance job runs the real engine where the pinned
+# CEF distribution (ANANSI_CEF, or the standard cache ADR-041 names) and a
+# display are present.  Without a distribution the task prints a named skip and
+# passes, so a browserless runner does not fail every push; the skip is in the
+# log, and a green run without it means the engine ran.
 
 name: ci
 
@@ -61,10 +62,10 @@ jobs:
       # The repository is public, so the HTTPS clone needs no credentials; the
       # bridge hands the daemon no GitHub token either way.
       clone-url: https://github.com/jjba23/anansi.git
-      # The daemon this runs on must name a CEF distribution, or keep the pinned
-      # one in the standard cache, and must have a display or `xvfb-run';
-      # otherwise the task fails with the named sentence, so this job cannot pass
-      # without running the engine.
+      # The daemon runs the real engine when it names a CEF distribution or
+      # keeps the pinned one in the standard cache, and has a display or
+      # `xvfb-run'.  Without a distribution the task prints a named skip and
+      # passes; the log then says no browser ran.
       tasks: maak-conformance-chromium
       poll-limit: "900"
       timeout-minutes: 120

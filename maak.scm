@@ -511,22 +511,20 @@ The same browser is then driven through the whole process tree by
 @code{host/crates/anansi-host/tests/cef_popup.rs}: the core opens a page that
 clicks a real @code{target=_blank} link, the host carries
 @code{view.new-tab-request} to the core, and the core's default @code{child} policy
-hides the parent, shows and focuses the child, and settles its mode line.  That test
-names its skip when run directly without a distribution, but this task fails first
-when no distribution is named.
+hides the parent, shows and focuses the child, and settles its mode line.
 
 @env{ANANSI_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset,
 because @code{cef-root} falls back to it (a cache @code{cef-fetch} can fill).
-Without a named root and without a cache, the task fails with a sentence naming
-what is missing instead of skipping: this is the task a CI job runs to prove the
-engine, and a green job that never started a browser would prove nothing.
-@code{maak conformance} is the half that needs no browser at all, and a direct run
-of the test binary still prints its named skip (README.org, Section 9)."
+Without a named root and without a cache, the task prints a named skip and
+succeeds: a CI runner may have no browser, and a red job has to mean the engine
+started and failed, not that the runner never had one.  The skip names what is
+missing and how to fill it, so a green log with the skip says no browser ran;
+@code{maak conformance} is the half that needs no browser at all.  A direct run
+of the test binary prints the same skip (README.org, Section 9)."
   (let ((root (cef-root)))
     (if (not root)
-        (task-error "no pinned CEF distribution is named, so the Chromium conformance suite cannot run"
-                    #:hint "Set ANANSI_CEF to the cache root the bindings find their distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `maak conformance` for the engine-free half.  A green run of this task must mean the browser ran.")
+        (log-info "skipped: no pinned CEF distribution is named and the standard cache root does not exist, so the Chromium conformance suite cannot run (ADR-041; `maak cef-fetch' fills the standard cache)~%")
         (begin
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
