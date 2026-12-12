@@ -1,5 +1,5 @@
 #+title: anansi
-#+subtitle: A keyboard-driven, hackable browser that lets a real engine render and keeps Lisp in charge
+#+subtitle: The infinitely extensible web browser, keyboard-driven, hackable
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+language: en
 #+options: toc:2 num:nil
@@ -11,11 +11,11 @@
 [[file:resources/anansi-small.jpeg]]
 
 #+begin_quote
-/A browser you operate, not one you only point at./
-
 anansi is the infinitely extensible web browser.
 
-It puts real rendering and a Lisp machine to the world wide web at your
+/A browser you control, extend and operate, not one you only point at./
+
+It puts  a Lisp machine to the world wide web at your
 fingertips.
 #+end_quote
 
