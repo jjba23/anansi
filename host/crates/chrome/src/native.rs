@@ -180,8 +180,9 @@ fn tab_row_text(row: &TabRow) -> String {
 ///
 /// `>` marks the selected row and `[x]` a marked one, in text rather than only
 /// a stylesheet class, because this crate ships no theme and a class alone would
-/// be invisible.  The detail follows the title after an em dash, the only
-/// joining punctuation here.
+/// be invisible.  The detail follows the title after an em dash; the annotation
+/// follows it after two spaces, as a text stand-in for the right margin a
+/// graphical backend draws it in.
 fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
     let mut text = String::new();
     text.push_str(if selected { "> " } else { "  " });
@@ -190,6 +191,10 @@ fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
     if !row.detail().is_empty() {
         text.push_str(" — ");
         text.push_str(row.detail());
+    }
+    if !row.annotation().is_empty() {
+        text.push_str("  ");
+        text.push_str(row.annotation());
     }
     text
 }
@@ -456,7 +461,23 @@ impl NativeChrome {
             return;
         };
         self.prompt.set_visible(true);
-        self.prompt_title.set_text(prompt.title());
+        // Vertico's count: the selected position over the total number of
+        // matches, before the core's limit.  A core that sends no total keeps its
+        // plain title, which is how an older snapshot stays drawable.
+        if prompt.total() > 0 {
+            let position = if prompt.rows().is_empty() {
+                0
+            } else {
+                (prompt.selected() + 1).min(prompt.rows().len())
+            };
+            self.prompt_title.set_text(&format!(
+                "{} — {position}/{}",
+                prompt.title(),
+                prompt.total()
+            ));
+        } else {
+            self.prompt_title.set_text(prompt.title());
+        }
         self.prompt_input.set_text(&format!("> {}", prompt.input()));
         for (index, row) in prompt.rows().iter().enumerate() {
             let label = match self.prompt_rows.get(index).cloned() {
@@ -704,6 +725,17 @@ mod tests {
         assert_eq!(
             prompt_row_text(&row.clone().with_marked(true), false),
             "  [x] Codeberg — a forge"
+        );
+    }
+
+    #[test]
+    fn a_prompt_row_draws_its_annotation_after_the_detail() {
+        let row = PromptRow::new("1", "Open URL")
+            .with_annotation("C-x C-f")
+            .with_detail("a command");
+        assert_eq!(
+            prompt_row_text(&row, false),
+            "      Open URL — a command  C-x C-f"
         );
     }
 

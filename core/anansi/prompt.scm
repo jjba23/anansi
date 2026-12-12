@@ -9,8 +9,12 @@
 ;;
 ;; A prompt is a value the core composes and the chrome draws.  It owns no
 ;; socket, reads no key and knows no buffer: a command or a mode adds a source,
-;; the source answers rows, and the prompt keeps the top few of them in source
-;; order.  Ranking is M2-02's; this module deliberately does not score a row.
+;; the source answers rows, and the prompt keeps the best few of them.  Matching
+;; is orderless (`(anansi orderless)'): every word of the query must match in
+;; any order, and the title outranks the detail, which outranks the annotation.
+;; A row's annotation is Marginalia's contribution (`(anansi marginalia)'); the
+;; total the prompt publishes beside the selected index is the vertical list's
+;; count, the part of Vertico's display the core can own.
 ;;
 ;; *Why sources are named and the prompt keeps their rows apart.*  A source may
 ;; answer synchronously or from another thread, and a slow one must not hold up
@@ -28,12 +32,14 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (ice-9 threads)
+  #:use-module (anansi orderless)
   #:export (make-prompt
             prompt?
             prompt-title
             prompt-input
             prompt-set-input!
             prompt-limit
+            prompt-total
             prompt-selected-index
             prompt-select!
             prompt-next!
@@ -58,6 +64,9 @@
             prompt-row-title
             prompt-row-detail
             prompt-row-attributes
+            prompt-row-annotation
+            prompt-row-with-annotation
+            prompt-row-with-id
             prompt-row-action
             prompt-row-preview))
 
@@ -91,33 +100,41 @@
   value)
 
 ;; One row a source offers.  The id is the row's identity across a refresh and
-;; across a mark; the title and detail are what the user reads and what the
-;; filter searches.  Attributes are a source's tags (not another title), and the
-;; action and preview are optional: a source that only lists places is useful
-;; before the command that acts on one exists.
+;; across a mark; the title, detail and annotation are what the user reads and
+;; what the orderless filter searches.  Attributes are a source's tags (not
+;; another title), and the action and preview are optional: a source that only
+;; lists places is useful before the command that acts on one exists.
+;;
+;; The annotation is Marginalia's margin: a short fact the command knows about
+;; the row and the title does not say -- a command's key, a visit's site, a
+;; download's size.  It is a string and never part of the title, so a renderer
+;; can place it apart and the filter can still find it.
 (define-record-type <prompt-row>
-  (%make-prompt-row id title detail attributes action preview)
+  (%make-prompt-row id title detail attributes annotation action preview)
   prompt-row?
   (id prompt-row-id)
   (title prompt-row-title)
   (detail prompt-row-detail)
   (attributes prompt-row-attributes)
+  (annotation prompt-row-annotation)
   (action prompt-row-action)
   (preview prompt-row-preview))
 
 (define* (make-prompt-row #:key (id "") (title "") (detail "")
-                          (attributes '()) (action #f) (preview #f))
-  "Return a prompt row with ID, TITLE, DETAIL, ATTRIBUTES, ACTION and PREVIEW.
+                          (attributes '()) (annotation "")
+                          (action #f) (preview #f))
+  "Return a prompt row with ID, TITLE, DETAIL, ATTRIBUTES, ANNOTATION and PREVIEW.
 
-ID is a non-empty string and is the row's identity; TITLE and DETAIL are text
-the filter searches; ATTRIBUTES is an alist of symbols to strings.  ACTION is a
-procedure of the row run when it is chosen, and PREVIEW is a string or a
-procedure of the row that returns one.  Both may be #f, which means the row is
-shown but cannot be acted on or previewed."
+ID is a non-empty string and is the row's identity; TITLE, DETAIL and
+ANNOTATION are text the filter searches; ATTRIBUTES is an alist of symbols to
+strings.  ACTION is a procedure of the row run when it is chosen, and PREVIEW is
+a string or a procedure of the row that returns one.  Both may be #f, which
+means the row is shown but cannot be acted on or previewed."
   (%make-prompt-row (check-row-id 'make-prompt-row id)
                     (check-text 'make-prompt-row "title" title)
                     (check-text 'make-prompt-row "detail" detail)
                     (check-attributes 'make-prompt-row attributes)
+                    (check-text 'make-prompt-row "annotation" annotation)
                     (if action
                       (begin
                         (unless (procedure? action)
@@ -131,6 +148,37 @@ shown but cannot be acted on or previewed."
                       (refuse 'make-prompt-row
                               "a prompt row's preview is a string, a procedure or #f, not ~s"
                               preview))))
+
+(define (prompt-row-with-id row id)
+  "Return ROW with ID as its identity, and everything else unchanged.
+
+A caller combining rows from several sources uses this to keep their ids from
+colliding: a prompt's ids are its identity across a refresh and a mark, and two
+sources that both call a row `1' would make the combined snapshot ambiguous."
+  (unless (prompt-row? row)
+    (refuse 'prompt-row-with-id "a row is a prompt row, not ~s" row))
+  (%make-prompt-row (check-row-id 'prompt-row-with-id id)
+                    (prompt-row-title row)
+                    (prompt-row-detail row)
+                    (prompt-row-attributes row)
+                    (prompt-row-annotation row)
+                    (prompt-row-action row)
+                    (prompt-row-preview row)))
+
+(define (prompt-row-with-annotation row annotation)
+  "Return ROW with ANNOTATION as its margin text, and everything else unchanged.
+
+A command that composes a row from another source uses this to add the fact its
+own vocabulary supplies without rebuilding the row and risking a lost action."
+  (unless (prompt-row? row)
+    (refuse 'prompt-row-with-annotation "a row is a prompt row, not ~s" row))
+  (%make-prompt-row (prompt-row-id row)
+                    (prompt-row-title row)
+                    (prompt-row-detail row)
+                    (prompt-row-attributes row)
+                    (check-text 'prompt-row-with-annotation "annotation" annotation)
+                    (prompt-row-action row)
+                    (prompt-row-preview row)))
 
 ;; A source's current rows.  A source is named so that a delivery from an older
 ;; query can be matched to the source that sent it; the prompt keeps the rows
@@ -151,7 +199,7 @@ shown but cannot be acted on or previewed."
 ;; swaps the queue under the same mutex and applies what it took.  The owner
 ;; reads rows, selection and marks, so a renderer never races a source.
 (define-record-type <prompt>
-  (%make-prompt title limit query selected rows sources marks preview
+  (%make-prompt title limit query selected rows sources marks preview total
                 generation queue mutex open?)
   prompt?
   (title prompt-title)
@@ -162,6 +210,7 @@ shown but cannot be acted on or previewed."
   (sources %prompt-sources %set-prompt-sources!)
   (marks %prompt-marks %set-prompt-marks!)
   (preview %prompt-preview %set-prompt-preview!)
+  (total %prompt-total %set-prompt-total!)
   (generation %prompt-generation %set-prompt-generation!)
   (queue %prompt-queue %set-prompt-queue!)
   (mutex %prompt-mutex)
@@ -181,28 +230,70 @@ no row selected and no row marked; a caller adds sources with
     (refuse 'make-prompt "a prompt's title is a non-empty string, not ~s" title))
   (unless (and (integer? limit) (> limit 0))
     (refuse 'make-prompt "a prompt's limit is a positive whole number, not ~s" limit))
-  (%make-prompt title limit "" 0 '() '() '() #f 0 '() (make-mutex) #t))
+  (%make-prompt title limit "" 0 '() '() '() #f 0 0 '() (make-mutex) #t))
 
 ;; The visible rows of PROMPT, in source order, after the query filter and the
 ;; top-N limit.  The limit is applied after the filter, because a prompt shows
 ;; the first rows a person can see, not the first rows a source emitted.
 (define (prompt-rows prompt)
-  "Return the rows PROMPT shows now, in source order and at most its limit."
+  "Return the rows PROMPT shows now, best first and at most its limit."
   (%prompt-rows prompt))
 
-(define (document-contains? document query)
-  (or (string=? query "")
-    (string-contains (string-downcase document) (string-downcase query))))
+(define (prompt-total prompt)
+  "Return how many rows match PROMPT's input, before the limit.
 
-(define (row-matches? row query)
-  (or (document-contains? (prompt-row-title row) query)
-    (document-contains? (prompt-row-detail row) query)))
+The visible rows are the first of these; a chrome draws `selected/total' from
+this and the selection, which is the count a vertical completion list shows even
+when it cannot fit every match on screen."
+  (%prompt-total prompt))
 
+;; The three fields an orderless term searches, with the weight each earns.  A
+;; title match is the strongest claim on a row, a detail match is what the row is
+;; about, and an annotation match is a fact beside it -- Marginalia's margin is
+;; searchable, but it does not outrank the row itself.
+(define (row-fields row)
+  (list (cons 30 (prompt-row-title row))
+        (cons 12 (prompt-row-detail row))
+        (cons 6 (prompt-row-annotation row))))
+
+;; Every row whose score is not #f, as `(score index row)' triples.  The index is
+;; the row's place in source order, and the only tie-break: two equally good rows
+;; stay in the order their sources offered them.
+(define (scored-rows terms rows)
+  (let loop ((remaining rows) (index 0) (scored '()))
+    (cond
+      [(null? remaining) (reverse scored)]
+      [else
+       (let ((score (orderless-score terms (row-fields (car remaining)))))
+         (loop (cdr remaining)
+               (+ index 1)
+               (if score
+                 (cons (list score index (car remaining)) scored)
+                 scored)))])))
+
+;; The matching rows, best first.  A score sorts descending, and an index sorts
+;; ascending when two scores are equal, so the order is stable and predictable.
+(define (rank-rows terms rows)
+  (map (lambda (entry) (list-ref entry 2))
+       (sort (scored-rows terms rows)
+             (lambda (left right)
+               (let ((left-score (list-ref left 0))
+                     (right-score (list-ref right 0)))
+                 (cond
+                   [(> left-score right-score) #t]
+                   [(< left-score right-score) #f]
+                   [(< (list-ref left 1) (list-ref right 1)) #t]
+                   [else #f]))))))
+
+;; The rows to show and the total that matched, as a pair.  An empty query is
+;; not a filter: every row is shown in source order, and the total is every row.
+;; A non-empty query is parsed once and every row scored with the same terms.
 (define (visible-rows prompt)
-  (let* ((query (prompt-input prompt))
-         (matches (filter (lambda (row) (row-matches? row query))
-                          (append-map %source-rows (%prompt-sources prompt)))))
-    (take matches (min (prompt-limit prompt) (length matches)))))
+  (let* ((rows (append-map %source-rows (%prompt-sources prompt)))
+         (terms (orderless-parse (prompt-input prompt)))
+         (matching (if (null? terms) rows (rank-rows terms rows)))
+         (limit (min (prompt-limit prompt) (length matching))))
+    (cons (take matching limit) (length matching))))
 
 ;; The preview a row states, or the result of its preview procedure.  It is
 ;; derived rather than stored by the source, and a procedure that throws leaves
@@ -235,6 +326,7 @@ no row selected and no row marked; a caller adds sources with
   (%set-prompt-rows! prompt '())
   (%set-prompt-selected! prompt 0)
   (%set-prompt-preview! prompt #f)
+  (%set-prompt-total! prompt 0)
   prompt)
 
 ;; Select INDEX, deriving its preview first.  A preview procedure that throws
@@ -250,7 +342,8 @@ no row selected and no row marked; a caller adds sources with
 ;; preview is computed before any state changes, so a throwing preview procedure
 ;; cannot leave new rows beside an old preview.
 (define (publish-rows! prompt)
-  (let* ((rows (visible-rows prompt))
+  (let* ((visible (visible-rows prompt))
+         (rows (car visible))
          (index (if (or (null? rows) (>= (prompt-selected-index prompt) (length rows)))
                   0
                   (prompt-selected-index prompt)))
@@ -258,6 +351,7 @@ no row selected and no row marked; a caller adds sources with
     (%set-prompt-rows! prompt rows)
     (%set-prompt-selected! prompt index)
     (%set-prompt-preview! prompt preview)
+    (%set-prompt-total! prompt (cdr visible))
     prompt))
 
 (define (prompt-preview prompt)
@@ -265,7 +359,7 @@ no row selected and no row marked; a caller adds sources with
   (%prompt-preview prompt))
 
 (define (prompt-set-input! prompt query)
-  "Set PROMPT's filter query to QUERY, refresh its sources and return it.
+  "Set PROMPT's orderless query to QUERY, refresh its sources and return it.
 
 QUERY is a string.  The selection returns to the first visible row, because the
 row that was selected may no longer be in the filtered list."
@@ -575,6 +669,7 @@ the session drops it from what the chrome draws.  Closing twice is a no-op."
   (list (cons "id" (prompt-row-id row))
         (cons "title" (prompt-row-title row))
         (cons "detail" (prompt-row-detail row))
+        (cons "annotation" (prompt-row-annotation row))
         (cons "marked" (prompt-marked? prompt row))
         (cons "attributes" (map (lambda (attribute)
                                   (cons (symbol->string (car attribute))
@@ -596,6 +691,7 @@ means a caller never has to spell it twice, and M2-03 can send the result with
            (cons "title" (prompt-title prompt))
            (cons "input" (prompt-input prompt))
            (cons "selected" (prompt-selected-index prompt))
+           (cons "total" (prompt-total prompt))
            ;; A vector is a JSON array; a list of alists would be read as one
            ;; object by `(json)' and the schema requires an array.
            (cons "rows" (list->vector

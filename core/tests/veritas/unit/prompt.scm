@@ -4,10 +4,12 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The properties M2-01 is done when it proves: a source's rows are filtered by
-;; what the user typed, the top few are shown in source order, selection and
-;; marks name the rows they say, actions run only what was chosen, and a slow
-;; source updates the prompt later without blocking the keystroke that started
-;; it.
+;; what the user typed, the top few are shown, selection and marks name the rows
+;; they say, actions run only what was chosen, and a slow source updates the
+;; prompt later without blocking the keystroke that started it.  The completion
+;; stack adds three claims of its own here: words match in any order (orderless),
+;; the total is counted before the limit (the vertical list's count), and an
+;; annotation is searched and carried on the wire (marginalia).
 ;;
 ;; The asynchronous case uses a real second thread, not a stub: the source
 ;; returns #f, its thread sleeps and then calls the delivery procedure, and the
@@ -31,8 +33,10 @@
 
 ;; A row with the fields these properties usually need.  The id is required;
 ;; everything else has the prompt's own defaults.
-(define* (row id title #:key (detail "") (action #f) (preview #f))
+(define* (row id title #:key (detail "") (annotation "")
+                               (action #f) (preview #f))
   (make-prompt-row #:id id #:title title #:detail detail
+                   #:annotation annotation
                    #:action action #:preview preview))
 
 ;; A synchronous source that offers ROWS for every query.
@@ -154,6 +158,84 @@
         (assert-equal #:expect #f
           #:got (prompt-open? prompt)
           #:name "close! closes the prompt")))
+
+    (test "orderless words match in any order and the title outranks the detail"
+      (let* ((prompt (make-prompt #:title "Orderless" #:limit 10))
+             (rows-source
+              (source (list (row "a" "Alpha Beta")
+                            (row "b" "Gamma" #:detail "alpha beta")
+                            (row "c" "Beta" #:detail "alpha")))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (prompt-set-input! prompt "alpha beta")
+        (assert-equal #:expect '("a" "c" "b")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "both words must match, and a title match comes first")
+        (assert-equal #:expect 3
+          #:got (prompt-total prompt)
+          #:name "the total is every match, not only the visible rows")
+        (prompt-set-input! prompt "alpha missing")
+        (assert-equal #:expect '()
+          #:got (row-ids (prompt-rows prompt))
+          #:name "a word that matches nothing empties the list")
+        (assert-equal #:expect 0
+          #:got (prompt-total prompt)
+          #:name "and the total is zero")))
+
+    (test "the total is counted before the limit, and ties keep source order"
+      (let* ((prompt (make-prompt #:title "Count" #:limit 2))
+             (rows-source (source (list (row "a" "Match" #:detail "one")
+                                        (row "b" "Match" #:detail "two")
+                                        (row "c" "Match" #:detail "three")))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (assert-equal #:expect '("a" "b")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "the limit keeps the first rows of the source's order")
+        (assert-equal #:expect 3
+          #:got (prompt-total prompt)
+          #:name "the total counts the row the limit hid")
+        (prompt-set-input! prompt "match")
+        (assert-equal #:expect '("a" "b")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "an equal score keeps the source's order")
+        (assert-equal #:expect 3
+          #:got (prompt-total prompt)
+          #:name "and the total still counts every tie")))
+
+    (test "an annotation is searched, ranked below the title, and carried on the wire"
+      (let* ((prompt (make-prompt #:title "Annotated" #:limit 10))
+             (rows-source
+              (source (list (row "a" "Something" #:detail "a place"
+                                 #:annotation "codeberg.org")
+                            (row "b" "Codeberg" #:detail "a forge")))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (prompt-set-input! prompt "codeberg")
+        (assert-equal #:expect '("b" "a")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "a title match comes before an annotation match")
+        (let ((event (prompt-event prompt))
+              (rows (prompt-event prompt)))
+          (assert-equal #:expect 2
+            #:got (assoc-ref event "total")
+            #:name "the event carries the total")
+          (let ((wire-rows (assoc-ref rows "rows")))
+            (assert-equal #:expect "codeberg.org"
+              #:got (assoc-ref (vector-ref wire-rows 1) "annotation")
+              #:name "the event carries each row's annotation")))))
+
+    (test "a negated term removes a row from the list"
+      (let* ((prompt (make-prompt #:title "Negated" #:limit 10))
+             (rows-source
+              (source (list (row "a" "Codeberg" #:detail "a forge")
+                            (row "b" "Codeberg" #:detail "documentation")))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (prompt-set-input! prompt "codeberg !forge")
+        (assert-equal #:expect '("b")
+          #:got (row-ids (prompt-rows prompt))
+          #:name "! excludes the row that holds the word")))
 
     (test "a slow source delivers later without blocking refresh"
       (let* ((prompt (make-prompt #:title "Slow" #:limit 10))

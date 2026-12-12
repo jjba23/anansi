@@ -56,8 +56,11 @@ documentation map in the README says which file holds which section.
   the session's; an event's handlers run after the core applies it, a raising
   handler is reported instead of aborting the event, and an over-budget hook is
   reported and, in strict mode, disabled (M3-02).
-- =prompt=: synchronous or asynchronous sources, filter, actions,
-  attributes, multi-selection, preview.
+- =prompt=: synchronous or asynchronous sources, an orderless query whose
+  words match in any order, a ranked title/detail/annotation field order, a
+  total count before the limit, actions, attributes, multi-selection, preview.
+  =consult= is the one command that composes every source; =marginalia= is the
+  annotation vocabulary a row carries (ADR-052).
 - =find=: one buffer's page search -- the query, the match-case and
   regular-expression options, and the engine's answer (its match count and the
   ordinal of the match it is on).  It lives in the buffer's variables beside

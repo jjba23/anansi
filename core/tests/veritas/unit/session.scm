@@ -1187,7 +1187,7 @@
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
           #:expect '(open-url open switch-buffer history-search bookmark-jump
-                              execute-extended-command
+                              execute-extended-command consult
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
@@ -3766,6 +3766,30 @@
                                         #:close (lambda () #t)
                                         #:idle-seconds -1)))
         #:name "a negative interval is refused by name"))
+
+    (test "consult combines sources, labels their rows and annotates commands"
+      (let* ((session (quiet-session))
+             (prompt (consult session)))
+        (assert-equal #:expect "Consult"
+          #:got (prompt-title prompt)
+          #:name "the command opens the consult prompt")
+        (assert-true (prompt-open? prompt)
+          #:name "the prompt is open for the session to read")
+        (assert-true (pair? (prompt-rows prompt))
+          #:name "the command source offers rows even with no page open")
+        (prompt-set-input! prompt "execute extended")
+        (let* ((rows (prompt-rows prompt))
+               (row (find (lambda (candidate)
+                            (equal? (prompt-row-title candidate)
+                                    "execute-extended-command"))
+                          rows)))
+          (assert-true (and row #t)
+            #:name "the command is found by words in any order")
+          (assert-equal #:expect "command-command-execute-extended-command"
+            #:got (prompt-row-id row)
+            #:name "the row's id names its source")
+          (assert-true (and (string-contains (prompt-row-annotation row) "M-x") #t)
+            #:name "the command's key is its annotation"))))
 
     (test "a session publishes, ticks and closes its prompt through #:send"
       (let* ((conversation (make-conversation))

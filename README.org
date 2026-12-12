@@ -61,11 +61,15 @@ settings page; people who think a browser should be a program, not an appliance.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag, =v0.10.0=, is a polish snapshot between M4 and
-M5: the window tiles instead of asking a compositor to float it, =M-x= takes a
-command's arguments on its own line, and the mode line the window draws is the
-core's row of spans rather than the host's guess.  Under it is =v0.9.0=, which
-finishes M4— *trees*: the visit
+🧪 *Experimental.*  The last tag, =v0.11.0=, is the completion stack: the prompt
+matches words in any order (orderless), every row carries a short annotation
+(marginalia), the list shows the selected position over the total (a vertico
+count), and =M-x consult= searches buffers, bookmarks, history, commands and
+finished downloads in one prompt.  Under it is =v0.10.0=, the polish snapshot
+between M4 and M5: the window tiles instead of asking a compositor to float it,
+=M-x= takes a command's arguments on its own line, and the mode line the window
+draws is the core's row of spans rather than the host's guess.  Under that is
+=v0.9.0=, which finishes M4— *trees*: the visit
 tree and the bookmark tree are real, portable s-expressions, the two sibling
 libraries are pinned and consumed through their wrappers, the derived SQLite
 index exists and rebuilds from the history file, =M-x check-bookmarks= asks
@@ -181,6 +185,18 @@ and what it is still missing.  No tag promises anything yet.
   commands with docstrings, a frame lays its panes out exactly, and the core
   tells the host where every view sits (=view.show=) and who has the keyboard
   (=view.focus=); each pane has its own engine view;
+- *the completion stack*: the prompt is a vertical list whose query is
+  orderless -- every word must match, in any order, with =^= and =$= anchors,
+  =~= flexibility, ='= initials and =!= negation -- and rows rank by the field
+  they matched: title, then detail, then annotation.  Every row can carry a
+  short annotation (a command's key, a visit's site, a download's size), the
+  prompt publishes the selected position over the total matches before its
+  limit, and the chrome draws =3/17= beside the question.  =M-x consult= puts
+  the session's buffers, bookmarks, history, commands and finished downloads in
+  one prompt, with each row's id namespaced to its source and its annotation
+  naming that source.  The stack is the core's: matching, ranking, annotations
+  and the count are values, and the host draws the snapshot it is sent
+  (ADR-052);
 - *the prompt buffer*: sources answer synchronously or from another thread, the
   core filters, limits, selects, marks and previews, and the chrome draws the
   rows; a slow source never blocks a refresh (=M2-01=).  A source too large to
@@ -190,9 +206,10 @@ and what it is still missing.  No tag promises anything yet.
   roughly between 5 and 12 ms across measured runs against the 16 ms budget,
   and a larger source waits for the host index (=M2-02=, =M4-03=);
 - *prompt commands*: =open= asks for a URL or search, =switch-buffer= lists
-  every tab's buffers, =history-search= walks the visit tree and
-  =bookmark-jump= reads the session bookmark list; each row runs the same
-  command the direct path uses (=M2-03=);
+  every tab's buffers, =history-search= walks the visit tree,
+  =bookmark-jump= reads the session bookmark list, and =consult= searches all
+  of them and the command registry together; each row runs the same command the
+  direct path uses and carries the annotation its source knows (=M2-03=);
 - *find in page*: =C-s= opens a prompt whose text is the search, the engine
   reports how many matches the page has and which one it is on, =M-n= and
   =C-r= walk the matches, =M-c= and =M-r= switch case and regular-expression
@@ -269,8 +286,9 @@ plan talking, and the milestone is where it gets its number.
   fails on an undocumented command, an OS conditional outside its crate, or a
   docstring a user cannot read in one line.
 - *A command palette.*  =M-x= lists the interactive commands by name, filters
-  as you type, and runs the chosen one through the same =call-interactively= a
-  key uses; a command that needs an argument is given it on the same line --
+  them with orderless matching as you type, shows the key each command runs on
+  in its annotation, and runs the chosen one through the same
+  =call-interactively= a key uses; a command that needs an argument is given it on the same line --
   =M-x tab-new example.org= -- one word per argument after the name, and
   choosing the name alone refuses with a line that would work.
 - *Find in page, with the engine's count.*  =C-s= searches as you type,

@@ -92,7 +92,7 @@ core's prompt is where text becomes one.
 * valid-m2.jsonl
 
 The M2 prompt corpus: one =prompt= snapshot with a title, input, selected index,
-a marked row with an attribute and a preview; two =prompt.input= edits carrying
+a total count, a marked row with an annotation and an attribute, and a preview; two =prompt.input= edits carrying
 typed text and then =RET=; and =prompt.close=.  The snapshot is what the core's
 `prompt-event' builds and the host's `prompt' handler reads, the inputs are the
 host's edits and each is followed by a fresh snapshot in a real session, and the

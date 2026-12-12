@@ -494,9 +494,10 @@ impl TabStrip {
 /// One row of a prompt list, as the core stated it.
 ///
 /// The row is a value the core owns: the id is what an action is about, the
-/// title and detail are what a person reads, `marked` is the core's
-/// multi-selection state, and attributes are policy data (a source, a tree
-/// depth, a group) the chrome may show without understanding.  The chrome
+/// title and detail are what a person reads, `annotation` is the short margin
+/// text a command knows about the row (a key, a site, a size), `marked` is the
+/// core's multi-selection state, and attributes are policy data (a source, a
+/// tree depth, a group) the chrome may show without understanding.  The chrome
 /// draws the row and never decides which one is selected or what running it
 /// does (M2-01).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -505,6 +506,9 @@ pub struct PromptRow {
     title: String,
     #[serde(default)]
     detail: String,
+    /// Marginalia's margin: a short fact beside the title, never part of it.
+    #[serde(default)]
+    annotation: String,
     #[serde(default)]
     marked: bool,
     #[serde(default)]
@@ -519,6 +523,7 @@ impl PromptRow {
             id: id.into(),
             title: title.into(),
             detail: String::new(),
+            annotation: String::new(),
             marked: false,
             attributes: BTreeMap::new(),
         }
@@ -528,6 +533,13 @@ impl PromptRow {
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
+        self
+    }
+
+    /// The row with a short annotation beside its title.
+    #[must_use]
+    pub fn with_annotation(mut self, annotation: impl Into<String>) -> Self {
+        self.annotation = annotation.into();
         self
     }
 
@@ -563,6 +575,12 @@ impl PromptRow {
         &self.detail
     }
 
+    /// The margin text the command attached, empty when there is none.
+    #[must_use]
+    pub fn annotation(&self) -> &str {
+        &self.annotation
+    }
+
     /// Whether the core marked this row in its multi-selection.
     #[must_use]
     pub const fn marked(&self) -> bool {
@@ -577,7 +595,8 @@ impl PromptRow {
 }
 
 /// The prompt list: a title, the current input, the selected row index, the
-/// rows the core rendered (top-N), and an optional preview.
+/// rows the core rendered (top-N), the total number of matches before that
+/// limit, and an optional preview.
 ///
 /// The whole value is the core's snapshot, not a widget model: the core owns
 /// filtering, selection, marks and actions, and a chrome backend only shows
@@ -590,6 +609,10 @@ pub struct Prompt {
     input: String,
     selected: usize,
     rows: Vec<PromptRow>,
+    /// How many rows matched before the core applied its limit.  Zero is an
+    /// older core that does not send the count.
+    #[serde(default)]
+    total: usize,
     #[serde(default)]
     preview: Option<String>,
 }
@@ -608,8 +631,16 @@ impl Prompt {
             input: input.into(),
             selected,
             rows,
+            total: 0,
             preview: None,
         }
+    }
+
+    /// The prompt with the total number of matches before its limit.
+    #[must_use]
+    pub fn with_total(mut self, total: usize) -> Self {
+        self.total = total;
+        self
     }
 
     /// The prompt with a preview line.
@@ -641,6 +672,12 @@ impl Prompt {
     #[must_use]
     pub fn rows(&self) -> &[PromptRow] {
         &self.rows
+    }
+
+    /// The number of matches before the core's limit, or 0 when it sent none.
+    #[must_use]
+    pub const fn total(&self) -> usize {
+        self.total
     }
 
     /// The preview of the selected row, when the core has one.

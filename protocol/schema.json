@@ -1375,7 +1375,7 @@
         }
       },
       "prompt": {
-        "description": "The prompt as the core's prompt buffer currently draws it: its title, the text typed so far, the selected row, the rows a source offered (already filtered and limited to the top N by the core), and the selected row's preview. The core owns filtering, selection, marks and actions; the host draws this snapshot in its prompt area and never chooses a row. An event with an empty rows list is an open prompt with no matching rows, not a close. Coalescible: the newest prompt is the only one a window can show (M2-01).",
+        "description": "The prompt as the core's prompt buffer currently draws it: its title, the text typed so far, the selected row, the total number of matches before the top-N limit, the rows a source offered (already filtered, ranked and limited to the top N by the core), and the selected row's preview. The core owns filtering, selection, marks and actions; the host draws this snapshot in its prompt area and never chooses a row. Filtering is orderless: each whitespace-separated word must match in any order, and the title outranks the detail, which outranks the annotation. An event with an empty rows list is an open prompt with no matching rows, not a close. Coalescible: the newest prompt is the only one a window can show (M2-01).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",

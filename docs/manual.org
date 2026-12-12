@@ -554,6 +554,83 @@ declaration does not narrow what the host sends yet -- forwarding only what
 somebody listens to is the bundle's remaining work -- and today a mode
 subscribes by adding its handler.
 
+* Completion
+
+Every prompt in anansi is one vertical list.  The core owns the rows, the
+filter, the selection, the marks and the preview; the window draws the list it
+is sent and never chooses a row.  The style is orderless, every row can carry a
+short annotation, and the question shows the selected position over the total
+number of matches.
+
+** Which command asks what
+
+| Command | Its rows |
+|---------+----------|
+| =M-x= (=execute-extended-command=) | every command with an interactive spec, its docstring, its key in the annotation and its arguments after its name |
+| =C-x C-f= (=open=) | the URL or search the line would open, and where it would go |
+| =switch-buffer= | every buffer any tab shows, once each, with its engine and mode count |
+| =history-search= | every visit in the visit tree, with its site and visit count |
+| =bookmark-jump= | every bookmark link, with the folder in the detail and the site in the annotation |
+| =consult= | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
+
+=consult= is =M-x consult=; it has no key of its own yet.  Choosing a row runs
+the same action the dedicated command runs, so a buffer activates its tab, a
+visit opens its URL, a command runs through =call-interactively=, and a finished
+download asks the host to open the file.  The preview above the mode line follows
+the selected row: a URL for a place, the docstring for a command, the path for a
+download.
+
+** Orderless queries
+
+The text after the question is split on spaces.  Every word must match the row,
+and the words may match different fields in any order: =code browser= finds a
+row titled "Browser Codeberg" as well as one titled "Codeberg Browser".  A row's
+title, detail and annotation are all searched, and a title match ranks above a
+detail match, which ranks above an annotation match.
+
+| Syntax | Example | What it asks for |
+|--------+---------+------------------|
+| plain | =code= | a case-insensitive substring of any field |
+| =^= | =^code= | a field that starts with the word |
+| =$= | =berg$= | a field that ends with the word |
+| =^...$= or =word= | =^codeberg$= | the whole field equals the word |
+| =~= | =~cdbr= | the letters of =cdbr= appear in order (a loose abbreviation) |
+| ='= | ='cb= | the initials of the field's words start with =cb= |
+| =!= | =!forge= | the row must not match =forge= anywhere |
+| =\= | =\!important= | the next character is literal, not syntax |
+
+An empty line is not a filter: every row from every source is shown, in source
+order.  A query that matches nothing leaves an open prompt with no rows and the
+count =0=, not a closed prompt.
+
+** Annotations and the count
+
+The annotation is the margin fact beside a row.  =M-x= shows a command's key
+(=M-x= for the palette itself, =C-x C-f= for open, =g= and =F5= for reload); a
+visit shows its site and how many times it was visited; a bookmark shows its
+site; a buffer shows its engine and mode count; a download shows its site; a
+face shows that it is a face.  A command with no key and no argument shows no
+annotation, and the margin stays empty rather than repeating the detail.
+
+The question line shows the count, =3/17=: the selected row's position over the
+number of rows that matched before the prompt's limit.  The window can draw only
+the rows the prompt sent -- ten for =M-x=, twenty for =consult= -- and the count
+is how a person knows the list is longer than the screen.  Moving the selection
+changes the position, not the total; typing changes both.
+
+** What the stack does not do
+
+Matching runs in the core over the rows a source answers.  A source too large to
+scan in Scheme -- the derived index over a long history, for example -- belongs
+to the host's =prompt.rank= method (M2-02), which scores a query's characters in
+order; the prompt commands do not call it yet.  There is no regular-expression
+style in the prompt: =find-in-page= has one, and a prompt is for finding a row,
+not for programming a parser.  The four names in this chapter -- orderless,
+marginalia, vertico, consult -- are the Emacs packages the behaviour is the
+equivalent of; the implementation is the core's own, in
+=core/anansi/orderless.scm=, =core/anansi/marginalia.scm=, the prompt, and
+=consult= in the session (ADR-052).
+
 * Finding text in a page
 
 | Key (emacs) | Key (cua) | Command | What it does |

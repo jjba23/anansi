@@ -118,7 +118,7 @@ the set, not the walk."
     make-session session? session-buffer session-window session-frame
     session-workspace session-open-new-tab-policy
     session-command session-dispatch call-interactively open-url open-location switch-buffer
-    history-search bookmark-jump execute-extended-command reload stop restart back
+    history-search bookmark-jump execute-extended-command consult reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
     tab-unload zoom switch-engine quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
@@ -136,12 +136,19 @@ the set, not the walk."
     ;; session keeps at most one open and publishes it; opening one from a
     ;; command and connecting interactive invocation is M2-03.
     make-prompt prompt? prompt-title prompt-input prompt-set-input! prompt-limit
-    prompt-selected-index prompt-rows prompt-selected-row prompt-preview
+    prompt-total prompt-selected-index prompt-rows prompt-selected-row prompt-preview
     prompt-add-source! prompt-refresh! prompt-tick! prompt-next! prompt-previous!
     prompt-select! prompt-toggle-mark! prompt-marks prompt-marked? prompt-run!
     prompt-close! prompt-open?
     make-prompt-row prompt-row? prompt-row-id prompt-row-title prompt-row-detail
-    prompt-row-attributes prompt-row-action prompt-row-preview
+    prompt-row-attributes prompt-row-annotation prompt-row-with-annotation
+    prompt-row-with-id prompt-row-action prompt-row-preview
+    ;; The completion stack a mode can build with: orderless matching and the
+    ;; marginalia vocabulary.
+    orderless-parse orderless-term? orderless-term-kind orderless-term-text
+    orderless-term-negated? orderless-match? orderless-score
+    marginalia-join marginalia-truncate marginalia-bytes marginalia-count
+    marginalia-domain marginalia-keys
     ;; M1-08: the visit tree every buffer holds a cursor into, and the four
     ;; readers a mode may use.  The s-expression stays internal until M4-02
     ;; writes it to a file.

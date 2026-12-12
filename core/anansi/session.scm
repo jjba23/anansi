@@ -139,7 +139,8 @@
   #:use-module ((anansi hook)
                 #:select (make-hook-registry dispatch-hook!))
   #:use-module ((anansi keys)
-                #:select (key-scheme key-schemes keymap-snapshot describe-key))
+                #:select (key-scheme key-schemes keymap-bindings
+                                      keymap-snapshot describe-key))
   #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
   #:use-module ((anansi config)
                 #:select (load-config-file
@@ -148,6 +149,7 @@
                           config-diagnostics-text))
   #:use-module (anansi job)
   #:use-module (anansi download)
+  #:use-module (anansi marginalia)
   #:use-module (anansi face)
   #:use-module (anansi policy)
   #:use-module (anansi command)
@@ -301,6 +303,7 @@
             switch-buffer
             history-search
             bookmark-jump
+            consult
             execute-extended-command
             reload
             stop
@@ -1015,6 +1018,10 @@ prompt is edited exactly as it was before M2-04."
                     (buffer-address buffer)
                     "New buffer")
           #:detail (or (buffer-address buffer) "")
+          #:annotation (marginalia-join
+                       (list (buffer-engine buffer)
+                             (marginalia-count (length (buffer-modes buffer))
+                                               "mode" "modes")))
           #:preview (or (buffer-address buffer) "")
           #:action (lambda (row) (switch-to-buffer session buffer))))
        (session-buffers session)))
@@ -1035,6 +1042,10 @@ prompt is edited exactly as it was before M2-04."
             #:id (format #f "visit-~a" (history-node-id node))
             #:title (or (history-node-title node) url)
             #:detail url
+            #:annotation (marginalia-join
+                         (list (marginalia-domain url)
+                               (marginalia-count (history-node-visits node)
+                                                 "visit" "visits")))
             #:preview url
             #:action (lambda (row)
                        (if (equal? url (start-page-address))
@@ -1119,6 +1130,9 @@ prompt is edited exactly as it was before M2-04."
             #:detail (bookmark-path-label (if folder?
                                             path
                                             (bookmark-path-parent path)))
+            #:annotation (if folder?
+                           "folder"
+                           (marginalia-domain (bookmark-link-url node)))
             #:preview (if folder? (bookmark-path-label path) (bookmark-link-url node))
             #:attributes (list (cons 'kind (if folder? "folder" "link")))
             #:action (lambda (row) (bookmark-action (lambda () (receive path node)))))))
@@ -1622,6 +1636,26 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
          kinds
          words)))
 
+;; Every key the session's current keymap binds to COMMAND, as canonical
+;; sequences.  A command can have more than one (reload is `g' and `F5'), and an
+;; empty list is a command the current scheme leaves to M-x.
+(define (command-binding-keys session command)
+  (filter-map (lambda (binding)
+                (and (eq? (cdr binding) command) (car binding)))
+              (keymap-bindings (session-keymap session))))
+
+;; The annotation a command's row carries: the keys it runs on when the current
+;; scheme binds it, or what it asks for when it is reachable only by name.  This
+;; is the fact Marginalia is for -- a person sees that the row they are about to
+;; choose also answers to a key they already know.
+(define (command-annotation session command)
+  (let ((keys (command-binding-keys session (command-name command)))
+        (kinds (command-interactive-spec command)))
+    (cond
+      [(pair? keys) (marginalia-keys keys)]
+      [(pair? kinds) (string-append "type " (command-argument-words command))]
+      [else ""])))
+
 ;; One prompt row for COMMAND in the palette's list, with no arguments typed: the
 ;; name, and the first line of its docstring beside it.  A command that asks for
 ;; arguments says what to type after its name here, because choosing the row by name
@@ -1639,6 +1673,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
                                (command-argument-words command)
                                " after the name)")
                 summary)
+     #:annotation (command-annotation session command)
      #:preview (command-documentation command)
      #:action (if (pair? kinds)
                 (lambda (row)
@@ -1661,6 +1696,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
      #:id (string-append "command-line-" (symbol->string name))
      #:title query
      #:detail (command-documentation-summary (command-documentation command))
+     #:annotation (command-annotation session command)
      #:preview (command-documentation command)
      #:action (lambda (row)
                 (call-interactively session name
@@ -1709,6 +1745,56 @@ a row and it runs the same @code{call-interactively} a key or @code{M-x} runs."
    (lambda (query) (command-choice-rows session query))
    #:limit 10))
 
+;; One source's rows, made unique and labelled for a prompt that combines
+;; several.  The label prefixes each id, because two sources may name their rows
+;; from the same numbering, and it leads the annotation, because a mixed list
+;; must say where a row came from.
+(define (consult-source-rows label rows)
+  (map (lambda (row)
+         (prompt-row-with-annotation
+          (prompt-row-with-id row
+                              (format #f "~a-~a" label (prompt-row-id row)))
+          (marginalia-join (list label (prompt-row-annotation row)))))
+       rows))
+
+(define (consult session)
+  "Search every place a person goes, and every command, in one prompt.
+
+This is the @code{consult} command: one vertical list whose sources are the
+session's buffers, bookmarks, history, commands and finished downloads.  It is
+the multi-source half of the completion stack; each row keeps the preview and
+action its own command gives it, its id is prefixed with its source so marks and
+refreshes cannot confuse two rows, and its annotation says the source and the
+fact that command knows (a buffer's engine, a visit's site, a command's key).
+Typing is orderless -- words match in any order -- and the title's match outranks
+a detail's, so a buffer named after what was typed comes before a visit whose
+detail merely mentions it.  Choosing a row runs the same action the dedicated
+command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
+`call-interactively' for a command, and `download-open' for a file."
+  (let ((prompt (make-prompt #:title "Consult" #:limit 20))
+        (sources
+         (list (cons 'buffer
+                     (lambda (query) (buffer-choice-rows session)))
+               (cons 'bookmark
+                     (lambda (query) (bookmark-choice-rows session)))
+               (cons 'history
+                     (lambda (query) (history-choice-rows session)))
+               (cons 'command
+                     (lambda (query) (command-choice-rows session query)))
+               (cons 'download
+                     (lambda (query)
+                       (download-choice-rows session 'completed download-open-one))))))
+    (for-each
+     (lambda (source)
+       (prompt-add-source!
+        prompt (car source)
+        (lambda (query deliver)
+          (consult-source-rows (car source) ((cdr source) query)))))
+     sources)
+    (prompt-refresh! prompt)
+    (session-show-prompt! session prompt)
+    prompt))
+
 ;; The commands the core ships.  Each one is an ordinary command: a name, an
 ;; argument spec, a docstring, an interactive spec and an implementation, and
 ;; each is registered through the same
@@ -1747,6 +1833,10 @@ a row and it runs the same @code{call-interactively} a key or @code{M-x} runs."
     (define-command registry 'execute-extended-command '()
                     "Read a command name and run it from the registry."
                     execute-extended-command
+                    #:interactive '())
+    (define-command registry 'consult '()
+                    "Search buffers, bookmarks, history and commands in one prompt."
+                    consult
                     #:interactive '())
     (define-command registry 'reload '()
                     "Load the focused window's URL again, replacing the page it shows."
@@ -2468,6 +2558,7 @@ as the keymap and the strip do."
           #:id (string-append "face-" name)
           #:title name
           #:detail (face-documentation face)
+          #:annotation "face"
           #:preview (describe-face-text face)
           #:action (lambda (row)
                      (%set-session-echo!
@@ -2875,6 +2966,7 @@ downloaded nothing gets one sentence rather than an empty page.
           #:id (download-id download)
           #:title (download-summary download)
           #:detail (format #f "~a" (download-status download))
+          #:annotation (marginalia-domain (or (download-url download) ""))
           #:action (lambda (row) (action session (download-id download)))))
        (filter (lambda (download) (eq? (download-status download) status))
                (download-registry-downloads (%session-downloads session)))))

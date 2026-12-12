@@ -210,12 +210,14 @@ fn prompt() -> Prompt {
         vec![
             PromptRow::new("1", "Codeberg")
                 .with_detail("a forge")
+                .with_annotation("history")
                 .with_attribute("source", "history"),
             PromptRow::new("2", "Codeberg Docs")
                 .with_detail("documentation")
                 .with_marked(true),
         ],
     )
+    .with_total(7)
     .with_preview("https://codeberg.org/")
 }
 
@@ -230,6 +232,8 @@ fn a_prompt_is_a_value_and_its_fields_are_the_cores() {
     assert_eq!(value.rows()[0].id(), "1");
     assert_eq!(value.rows()[0].title(), "Codeberg");
     assert_eq!(value.rows()[0].detail(), "a forge");
+    assert_eq!(value.rows()[0].annotation(), "history");
+    assert_eq!(value.total(), 7);
     assert_eq!(
         value.rows()[0]
             .attributes()

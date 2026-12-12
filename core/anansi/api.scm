@@ -198,6 +198,8 @@
   #:use-module (anansi history)
   #:use-module (anansi tab)
   #:use-module (anansi prompt)
+  #:use-module (anansi orderless)
+  #:use-module (anansi marginalia)
   #:use-module (anansi find)
   #:use-module (anansi mode)
   #:use-module (anansi hook)
@@ -317,6 +319,7 @@
                switch-buffer
                history-search
                bookmark-jump
+               consult
                execute-extended-command
                reload
                stop
@@ -362,6 +365,7 @@
                prompt-input
                prompt-set-input!
                prompt-limit
+               prompt-total
                prompt-selected-index
                prompt-rows
                prompt-selected-row
@@ -384,8 +388,27 @@
                prompt-row-title
                prompt-row-detail
                prompt-row-attributes
+               prompt-row-annotation
+               prompt-row-with-annotation
+               prompt-row-with-id
                prompt-row-action
                prompt-row-preview
+               ;; The completion style and the annotation vocabulary a mode can
+               ;; use to build its own prompt rows, re-exported so a mode file
+               ;; needs one module and not the two behind it.
+               orderless-parse
+               orderless-term?
+               orderless-term-kind
+               orderless-term-text
+               orderless-term-negated?
+               orderless-match?
+               orderless-score
+               marginalia-join
+               marginalia-truncate
+               marginalia-bytes
+               marginalia-count
+               marginalia-domain
+               marginalia-keys
                zoom
                make-find-state
                find-state?
@@ -479,7 +502,7 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.10.0")
+  "0.11.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

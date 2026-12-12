@@ -1,3 +1,81 @@
+* v0.11.0 -- the completion stack: orderless, marginalia, a count and consult
+
+This is the snapshot tagged =v0.11.0=.  It carries =v0.10.0='s tiling window,
+=M-x= arguments and core mode line, and it changes what happens when a person
+types into a prompt: the query is orderless, every row can carry an annotation,
+the list shows how many rows matched, and one command searches every source.
+
+** Orderless matching (ADR-052)
+
+The prompt's filter was one case-insensitive substring over a row's title and
+detail.  It is now a set of terms: every word must match, in any order, and the
+words may match different fields.  =code browser= finds "Browser Codeberg", and
+because a title match outranks a detail match, "Codeberg Browser" comes first.
+The syntax is Orderless's shape: =^word= anchors a prefix, =word$= a suffix,
+=word= alone is a substring, =^word$= or "=word= asks for the whole field,
+=~cdbr= is a flexible abbreviation, ='cb= matches the initials of a field's
+words, and =!forge= excludes a row.  A backslash makes the next character
+literal.  Matching is case-insensitive and pure; a prompt parses its query once
+and scores every row with the same terms.
+
+The ranking is stable and predictable: a score sorts descending, an equal score
+keeps the order the sources offered, and an empty query is not a filter at all.
+The score is a match's base (exact 60, prefix 38, initialism 32, substring 24,
+suffix 18, flex 8) plus a bonus for an early match and a word start, plus the
+field's weight.  The weights -- title 30, detail 12, annotation 6 -- are what
+make the row you meant come before the row that merely mentions it.
+
+** A margin and a count
+
+A prompt row carries a new optional string, its =annotation=: the short fact a
+command knows and the title does not say.  =M-x= shows the key a command runs on
+(=M-x=, =C-x C-f=, =g= and =F5=); a visit shows its site and visit count; a
+bookmark shows its site; a buffer shows its engine and mode count; a download
+shows its site; a face says it is a face.  The annotation is searched at weight 6,
+so typing =M-x= into =M-x= finds =execute-extended-command=, and a command with
+nothing to add leaves the margin empty instead of repeating its detail.
+
+The prompt also counts every match before applying its limit, and the window
+draws the selected position over that total, =3/17=, in the question line.  The
+list a window can draw is bounded (ten rows for =M-x=, twenty for =consult=); the
+count is how a person sees that the list is longer than the window.  Both fields
+are optional on the wire, so an older core sends neither and a newer host draws
+the plain rows and title it always drew.
+
+** =consult=
+
+=M-x consult= is one prompt over the session's buffers, bookmarks, history,
+commands and finished downloads.  Each source's row ids are prefixed with the
+source's name, because an id is a row's identity across a refresh and a mark, and
+each row's annotation leads with the source.  Choosing a row runs the action the
+dedicated command would run: a buffer activates its tab, a visit or bookmark
+opens its URL, a command goes through =call-interactively=, and a finished
+download asks the host to open the file.  The preview follows the selection, so
+the row's URL, docstring or path is above the mode line before Return.
+
+The stack is a library a mode can use: =(anansi orderless)= is the matcher,
+=(anansi marginalia)= is the annotation vocabulary, and the prompt's new
+=prompt-total=, =prompt-row-annotation=, =prompt-row-with-annotation= and
+=prompt-row-with-id= are re-exported from =(anansi api)= beside
+=orderless-*= and =marginalia-*=.
+
+** Everything else
+
+- The prompt row's annotation is part of the snapshot the chrome draws; the
+  window's text fallback puts it after the detail, two spaces into the margin.
+- The command palette's rows now say the key a command runs on, and its
+  argument-taking rows say what to type next.
+- =consult= is a command with a docstring, in the registry and in =M-x=, and the
+  command list test names it.
+- The manual has a Completion chapter with the query syntax, the count and the
+  list of commands; ADR-052 records why the stack is the core's.
+
+Verified: all 34 core Veritas files (534 tests, 2603 assertions), the Rust
+workspace, the docs gate (59 commands and 252 public exports), the portability
+lint and `sift lint --severity warning`.  The history file's digest test needs a
+UTF-8 locale and fails under the C locale on this machine; that is the test's
+environment, not the completion stack.
+
 #+title: anansi release notes
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
