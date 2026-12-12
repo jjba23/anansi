@@ -5,7 +5,7 @@
 
 ;; The spec of M1-09's tabs: a tab owns a frame, a workspace holds a tab forest,
 ;; and the horizontal strip is a value that redraws only when its state changed
-;; (docs/milestones.org, M1-09).
+;; (M1-09).
 ;;
 ;; A tab is read through its focused buffer, so these properties build real
 ;; buffers and frames rather than stubbing a title: `tab-title' must never

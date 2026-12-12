@@ -13,7 +13,7 @@ documentation map in the README says which file holds which section.
 * 10. Repository layout
 
 #+begin_example
-README.org                  this document (design + plan)
+README.org                  this entry point
 LICENSE                     MIT
 docs/
   adr/                      decision records (Section 14)
@@ -103,7 +103,8 @@ by hand and the tag says what it is.  =maak siblings= prints the pinned
 and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
 Tests: =veritas= for Scheme, =cargo test= for Rust, Guile config tests in a
 single-threaded harness, the upstream sibling tests where we depend on a
-module.  Docs: this README for design, =docs/manual.org= for users,
-=docs/api.org= from =guile-dokgen=, ADRs for decisions.  Versioning: browser
+module.  Docs: =docs/design.org= for design, =docs/manual.org= for users,
+=docs/api.org= from =guile-dokgen=, ADRs for decisions, and the GitHub issues
+for the plan.  Versioning: browser
 and public Scheme API are semver from 1.0; internal modules, the IPC protocol
 and the WebKit helper protocol have their own versions.

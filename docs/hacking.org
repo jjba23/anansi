@@ -163,10 +163,12 @@ a fixture to =protocol/fixtures/= in the same commit.
 
 * Take a task
 
-The [[file:milestones.org][milestone list]] is the queue.  Every task has an id
-(=M0-06=), a module, and a "done when" that is a test or an exit criterion.
+The [[https://github.com/jjba23/anansi/issues][GitHub issues]] are the queue.
+Every task has an id (=M6-01=), an issue with its scope and a "done when" that
+is a test or an exit criterion.  [[file:roadmap.org][roadmap.org]] maps the
+milestones.
 
-- One task, one branch, named after the id: =m0-06-cef-adapter=.
+- One task, one branch, named after the id: =m6-01-capability-gaps=.
 - The pull request says which id it closes and how it was verified.
 - If a task turns out to be blocked, ambiguous, or bigger than a week: stop and
   write the question down — an ADR if it is a decision, an issue if it is not —

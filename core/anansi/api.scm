@@ -625,7 +625,7 @@
 ;;          resource handler.  The Tor exit check is `maak tor-exit'.
 
 (define %version
-  "0.17.0")
+  "0.17.1")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -637,6 +637,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.17.0\"
+@result{} \"0.17.1\"
 @end example"
   %version)
