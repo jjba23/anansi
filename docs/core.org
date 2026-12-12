@@ -336,7 +336,7 @@ Rules:
 | visit tree (history) | s-expression, core | SQLite =visit= + FTS | branches are Lisp data; 1M-row search is SQL |
 | bookmark tree | s-expression, the =lenkesamler= file | SQLite =bookmark= | the file outlives the browser; the index answers prompts |
 | site outlines | s-expression, one file per site | SQLite =outline_node= | a crawl result is data, not a service |
-| downloads | the files on disk | SQLite rows (host; a rebuild re-scans the directory) | resumable, supervised |
+| downloads | the files on disk | the host's download table, in memory (no index rows in this build) | a file outlives the session; its row does not |
 | sessions/workspaces (tab tree, groups, frames) | s-expression | - | layout, tabs and modes are Lisp data |
 | config | s-expression | - | code, not data |
 | cookies/storage | engine profile | - | never duplicated |

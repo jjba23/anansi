@@ -75,6 +75,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write as _};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -93,6 +94,7 @@ use anansi_view::{
 use anansi_view_native::NativeBackend;
 
 use crate::NAME;
+use crate::downloads::Downloads;
 
 /// How many engine events a view holds before the frame clock sends them to the core.
 ///
@@ -287,6 +289,41 @@ impl Engines {
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => None,
             Self::Absent { reason, .. } => Some(reason),
+        }
+    }
+
+    /// Every download report the engine has queued since the last call, oldest first.
+    ///
+    /// It is the adapter's own interface and not [`anansi_view::Engine`]'s: a download
+    /// is a control-plane report, not a view event, so the renderer seam is unchanged
+    /// and each adapter states whether it can write one (M4-09).  An absent engine has
+    /// nothing to report and says so by answering nothing, which is the truth and not
+    /// a silent failure: there is no engine process to have a download.
+    pub fn take_downloads(&mut self) -> Vec<anansi_view::DownloadUpdate> {
+        match self {
+            Self::Mock(engine) => engine.take_downloads(),
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(engine) => engine.take_downloads(),
+            Self::Absent { .. } => Vec::new(),
+        }
+    }
+
+    /// Ask the engine to cancel download `id`.
+    ///
+    /// # Errors
+    ///
+    /// The engine's own refusal, which the host turns into a sentence naming the
+    /// download.  An absent engine refuses with the reason this build cannot drive one,
+    /// because "no download called d1" would be a misleading way to say "there is no
+    /// engine".
+    pub fn cancel_download(&mut self, id: &str) -> Result<(), anansi_view::EngineError> {
+        match self {
+            Self::Mock(engine) => engine.cancel_download(id),
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(engine) => engine.cancel_download(id),
+            Self::Absent { name, reason } => Err(anansi_view::EngineError::Refused {
+                reason: format!("{name} has no engine process to cancel a download: {reason}"),
+            }),
         }
     }
 }
@@ -567,6 +604,12 @@ pub struct Browser {
     /// the window draws them below the page, and this host never writes a row of
     /// its own into the echo while the core has one.
     echo_rows: Vec<String>,
+    /// The downloads this host is writing (M4-09).  It is the browser's for the same
+    /// reason the views are: the engine's reports arrive on the frame tick, the
+    /// events leave on the same tick, and one owner is what keeps a download out of
+    /// two queues.  It is a table of rows and not a view's state because a download
+    /// outlives the page that started it.
+    downloads: Downloads,
 }
 
 /// One key press this host consumed instead of forwarding.
@@ -643,6 +686,7 @@ impl Browser {
             prompt: None,
             faces: Faces::default(),
             echo_rows: Vec::new(),
+            downloads: Downloads::new(),
         };
         browser.refresh_window();
         browser
@@ -1367,6 +1411,97 @@ impl Browser {
         Ok(json!({}))
     }
 
+    /// Answer `download.cancel`: ask the engine to stop a download (M4-09).
+    ///
+    /// The download table decides whether there is anything to cancel.  An ended
+    /// download answers the empty object the schema names, because the caller's
+    /// question was "is it over?" and the answer is yes; the engine is asked only for
+    /// one that is still running.  The end itself travels as `download.finished` on the
+    /// frame clock and never in this answer, for the same reason a load's end does not.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::CapabilityMissing`] when this build has no engine process at all,
+    /// and [`ErrorKind::Malformed`] naming `download` for a request that names none, a
+    /// download this host does not hold, or an engine that refuses the cancellation.
+    pub fn download_cancel(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        if let Some(reason) = self.engine.reason() {
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!("there is no engine process to cancel a download: {reason}"),
+            )
+            .with_reason("download"));
+        }
+        let Some(id) = self.downloads.begin_cancel(params)? else {
+            return Ok(json!({}));
+        };
+        self.engine.cancel_download(&id).map_err(|error| {
+            ErrorBody::new(
+                ErrorKind::Malformed,
+                format!("{id} could not be cancelled: {error}"),
+            )
+            .with_reason("download")
+        })?;
+        announce(&format!("download.cancel {id} asked the engine to stop"));
+        Ok(json!({}))
+    }
+
+    /// Answer `download.open`: hand a finished download to the desktop's opener.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] naming `download` for a download this host does not
+    /// hold or one that has no whole file, and [`ErrorKind::CapabilityMissing`] when
+    /// the opener cannot be started or refuses -- a machine with no opener is a missing
+    /// platform capability, not a broken download.
+    pub fn download_open(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let path = self.downloads.target(params, "download.open")?;
+        self.run_opener(&path, "download.open")?;
+        announce(&format!("download.open {}", path.display()));
+        Ok(json!({}))
+    }
+
+    /// Answer `download.reveal`: show a finished download's directory.
+    ///
+    /// # Errors
+    ///
+    /// What [`Browser::download_open`] answers; revealing a path with no directory is
+    /// `capability-missing` with the reason that says so.
+    pub fn download_reveal(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let path = self.downloads.target(params, "download.reveal")?;
+        self.run_opener(&path, "download.reveal")?;
+        announce(&format!("download.reveal {}", path.display()));
+        Ok(json!({}))
+    }
+
+    /// Run the table's opener on `path`, as `method` asked it to.
+    ///
+    /// `reveal` and `open` are one call with two targets, which is why the method's name
+    /// is the refusal's reason: a person reading *Messages* can tell which command
+    /// wanted the desktop and could not have it.
+    fn run_opener(&self, path: &Path, method: &str) -> Result<(), ErrorBody> {
+        let opened = if method == "download.reveal" {
+            self.downloads.reveal(path)
+        } else {
+            self.downloads.open(path)
+        };
+        opened.map_err(|error| {
+            ErrorBody::new(ErrorKind::CapabilityMissing, error.to_string()).with_reason(method)
+        })
+    }
+
+    /// The downloads this host is writing, for a test or a diagnostic.
+    #[must_use]
+    pub fn downloads(&self) -> &Downloads {
+        &self.downloads
+    }
+
+    /// Point the download table's opener at `program`, for a test or a caller that knows
+    /// what opening a file means on this machine.
+    pub fn set_download_opener(&mut self, program: impl Into<std::path::PathBuf>) {
+        self.downloads.set_opener(program);
+    }
+
     /// Apply an event the core sent: where a view sits, which view has the focus,
     /// the tab strip, and the open prompt.
     ///
@@ -2033,12 +2168,15 @@ impl Browser {
     /// The serving loop calls this after [`Browser::tick`] and sends the events through
     /// its bounded, coalescing outbox.  That is what makes a page's load, title and URL
     /// changes reach the core while the core is waiting for one, instead of only in the
-    /// answer to a request the core had to make first.
+    /// answer to a request the core had to make first.  A download's report is queued
+    /// here too: it is not about a view, but it is the same handoff and the same clock
+    /// (M4-09).
     pub fn take_events(&mut self) -> Vec<Outgoing> {
         let mut events = Vec::new();
         for view in &mut self.views {
             events.extend(view.pending.drain(..));
         }
+        events.extend(self.downloads.take());
         events
     }
 
@@ -2188,6 +2326,15 @@ impl Browser {
             // before the frame that shows the typing does (ADR-045).
             changed |= self.pump_events(index);
             changed |= self.take_frames(index);
+        }
+        // A download is the engine's, not a pane's, so it is drained once per tick and
+        // not once per view: the page that started it may already be gone (M4-09).
+        let reports = self.engine.take_downloads();
+        if !reports.is_empty() {
+            for report in reports {
+                self.downloads.note(report);
+            }
+            changed = true;
         }
         if changed {
             self.refresh_window();
@@ -4395,5 +4542,156 @@ mod tests {
             0,
             "an event for a view this host does not have reaches no engine"
         );
+    }
+
+    #[test]
+    fn a_download_reaches_the_core_through_the_frame_clock_with_no_view_open() {
+        // A download belongs to the session, not to a pane: this host has no view at
+        // all, and the report still crosses on the tick the serving loop drains
+        // (M4-09).  The name proves the page's suggestion was made safe on the way.
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let id = engine.download(
+            "https://example.org/report.pdf",
+            "../../report.pdf",
+            Some(100),
+        );
+
+        browser.tick();
+        let started = browser.take_events();
+        let progress = started
+            .iter()
+            .find(|event| event.name == EventName::DownloadProgress)
+            .expect("the start of a download is a progress event");
+        assert_eq!(progress.payload["download"], id);
+        assert_eq!(progress.payload["name"], "report.pdf");
+        assert_eq!(progress.payload["received"], 0);
+        assert_eq!(progress.payload["total"], 100);
+        assert_eq!(
+            progress.payload["url"], "https://example.org/report.pdf",
+            "the row says what the file is"
+        );
+        assert_eq!(
+            progress.payload.get("event"),
+            None,
+            "the payload is the fields; the encoder writes the event name"
+        );
+        assert!(
+            progress.payload["path"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("report.pdf")),
+            "the path is the safe name under the download directory"
+        );
+
+        engine
+            .download_progress(&id, 40)
+            .expect("the mock moves the download");
+        browser.tick();
+        let moved = browser.take_events();
+        assert_eq!(
+            moved.len(),
+            1,
+            "a progress report with nothing else to say is one event"
+        );
+        assert_eq!(moved[0].payload["received"], 40);
+
+        engine
+            .finish_download(&id)
+            .expect("the mock ends the download");
+        browser.tick();
+        let ended = browser.take_events();
+        assert_eq!(ended.len(), 1, "one download ends once");
+        assert_eq!(ended[0].name, EventName::DownloadFinished);
+        assert_eq!(ended[0].payload["status"], "completed");
+        assert_eq!(
+            browser.downloads().get(&id).map(|update| update.status()),
+            Some(anansi_view::DownloadStatus::Completed),
+            "the table holds the end it reported"
+        );
+    }
+
+    #[test]
+    fn cancelling_a_download_asks_the_engine_and_reports_the_end_it_gives() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let id = engine.download("https://example.org/big.iso", "big.iso", None);
+        browser.tick();
+        let _ = browser.take_events();
+
+        browser
+            .download_cancel(&json!({ "download": id }))
+            .expect("a running download can be cancelled");
+        browser.tick();
+        let ended = browser.take_events();
+        assert_eq!(ended.len(), 1, "the cancellation produced one report");
+        assert_eq!(ended[0].name, EventName::DownloadFinished);
+        assert_eq!(ended[0].payload["status"], "cancelled");
+        assert!(
+            ended[0].payload["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("cancel")),
+            "the report says who stopped it: {}",
+            ended[0].payload["reason"]
+        );
+
+        // A second cancel of a download that ended is the same answer and no report,
+        // and an id this host never saw is refused by name.
+        browser
+            .download_cancel(&json!({ "download": id }))
+            .expect("cancelling a download that ended is still what the caller wanted");
+        browser.tick();
+        assert!(browser.take_events().is_empty());
+        let unknown = browser
+            .download_cancel(&json!({ "download": "d9" }))
+            .expect_err("no download d9 exists");
+        assert_eq!(unknown.kind, ErrorKind::Malformed);
+        assert_eq!(unknown.reason.as_deref(), Some("download"));
+        assert!(unknown.message.contains("no download called d9"));
+    }
+
+    #[test]
+    fn opening_and_revealing_a_finished_download_run_the_opener_on_its_file() {
+        // The mock's paths are under a fixed root and nothing writes them, so this test
+        // writes the file: the browser's half is the check that a whole file is opened
+        // and a missing one is named, and `/bin/true` is the desktop that says yes.
+        let root = std::path::Path::new(anansi_engine_mock::MOCK_DOWNLOAD_ROOT).join("d1");
+        let file = root.join("report.pdf");
+        let _ = std::fs::remove_dir_all(anansi_engine_mock::MOCK_DOWNLOAD_ROOT);
+        std::fs::create_dir_all(&root).expect("the test download directory is creatable");
+        std::fs::write(&file, b"a whole file").expect("the test file is writable");
+
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.set_download_opener("/bin/true");
+        let id = engine.download("https://example.org/report.pdf", "report.pdf", Some(11));
+        browser.tick();
+        let _ = browser.take_events();
+
+        let running = browser
+            .download_open(&json!({ "download": id }))
+            .expect_err("a running download has nothing to open");
+        assert_eq!(running.kind, ErrorKind::Malformed);
+        assert!(running.message.contains("still being written"));
+
+        engine
+            .finish_download(&id)
+            .expect("the mock ends the download");
+        browser.tick();
+        let _ = browser.take_events();
+        browser
+            .download_open(&json!({ "download": id }))
+            .expect("a whole file is opened");
+        browser
+            .download_reveal(&json!({ "download": id }))
+            .expect("and its directory is shown");
+
+        browser.set_download_opener("/bin/false");
+        let refused = browser
+            .download_open(&json!({ "download": id }))
+            .expect_err("an opener that refuses is a named capability failure");
+        assert_eq!(refused.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refused.reason.as_deref(), Some("download.open"));
+
+        let _ = std::fs::remove_dir_all(anansi_engine_mock::MOCK_DOWNLOAD_ROOT);
     }
 }

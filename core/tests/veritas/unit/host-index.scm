@@ -21,6 +21,7 @@
   #:use-module (anansi history)
   #:use-module (anansi buffer)
   #:use-module (ice-9 format)
+  #:use-module (json)
   #:use-module (srfi srfi-1)
   #:export (spec))
 
@@ -74,9 +75,9 @@
           (assert-equal #:expect 1
             #:got (list-ref node 0)
             #:name "the id is the tree's own")
-          (assert-equal #:expect #f
+          (assert-equal #:expect 'null
             #:got (list-ref node 1)
-            #:name "a first page is a root")
+            #:name "a first page is a root, which the wire spells null")
           (assert-equal #:expect "https://example.org/"
             #:got (list-ref node 2)
             #:name "the URL is the one that was visited")
@@ -122,7 +123,22 @@
             #:name "the count the index stores rises")
           (assert-equal #:expect "https://example.org/"
             #:got (list-ref node 2)
-            #:name "the row keeps the address the node was first visited at"))))))
+            #:name "the row keeps the address the node was first visited at"))))
+
+    (test "a root's parent is the wire's null, not the boolean #f"
+      ;; The bug this pins: Scheme's `#f' encodes as JSON `false', and a host
+      ;; that expected `null' refused the whole event and disconnected the core
+      ;; on the first navigation.  The tuple is asserted in memory above; this
+      ;; test asserts the line a host would actually read.
+      (let* ((recorded (vector '() '()))
+             (session (recording-session recorded)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (let ((line (scm->json-string (car (appends recorded)))))
+          (assert-true (and (string-contains line "\"nodes\":[[1,null,") #t)
+            #:name "the root's parent is spelled null")
+          (assert-equal #:expect #f
+            #:got (string-contains line "\"nodes\":[[1,false,")
+            #:name "and never false, which the host refuses"))))))
 
 (define (spec)
   (veritas-run host-index-suite))

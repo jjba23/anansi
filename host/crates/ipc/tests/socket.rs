@@ -83,6 +83,10 @@ fn echo_handler(_peer: &Peer, method: Method, params: Value) -> Result<Value, Er
         Method::TreeRebuild => Ok(json!({ "nodes": 0 })),
         Method::JobStart => Ok(json!({ "job": "j1" })),
         Method::JobCancel => Ok(json!({})),
+        // The download table is the host's, and this round-trip handler serves no
+        // files: the methods are here so the match is exhaustive, and what they
+        // answer is proved in the host's downloads module (M4-09).
+        Method::DownloadCancel | Method::DownloadOpen | Method::DownloadReveal => Ok(json!({})),
         Method::Quit => Ok(Value::Null),
     }
 }

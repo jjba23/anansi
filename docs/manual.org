@@ -1090,6 +1090,37 @@ prompt over the running jobs and cancels the chosen one; the host signals the
 child and waits for it to be gone before answering.  A form in the REPL starts one
 with =(session-start-job! session "crawl" #:arguments '(("url" . "https://example.org/")))=.
 
+** Downloads
+
+A file a page offers is written by the engine, under a name and a directory the
+*host* chooses.  The page proposes a name; the browser keeps its last component,
+rewrites the characters a filesystem refuses, prefixes the Windows device names,
+strips leading and trailing dots and spaces, and adds = (1)= rather than
+overwriting a file it did not write.  The directory is =ANANSI_DOWNLOAD_DIR=,
+else =$XDG_DOWNLOAD_DIR=, else =~/Downloads=, else a directory under the
+temporary directory.
+
+Progress arrives coalesced as =download.progress= -- the bytes received, and the
+total when the response gave a length -- and the end arrives once as
+=download.finished=, with =completed=, =cancelled= or =failed= and the engine's
+own sentence when there is one.
+
+=M-x downloads= shows the =*Downloads*= buffer: every file this session wrote,
+newest first, with its size, its path, and how it ended.  =M-x download-cancel=
+opens a prompt over the downloads still running and asks the host to stop the
+chosen one; the end arrives as an event, so the prompt closing is not the file
+stopping.  =M-x download-open= opens a prompt over the completed downloads and
+hands the chosen file to the desktop's opener (=ANANSI_OPENER=, default
+=xdg-open=); =M-x download-reveal= asks the opener for the file's directory
+instead.  A running, cancelled or failed download has no whole file, so the two
+commands refuse it by name.
+
+Two limits are known and not hidden: a Chromium cancellation is applied on the
+engine's next download report -- the only object that can cancel a CEF download
+is valid inside its callback, so a transfer that has stopped reporting takes its
+cancel with its next report -- and the downloads buffer is the host's memory for
+the session: the files survive a restart, the rows do not.
+
 ** Environment variables
 
 The launcher sets these for its children; you can override them from your shell.
@@ -1113,6 +1144,8 @@ explicit row wins.
 | =ANANSI_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
 | =ANANSI_KEYS= | the key scheme when the file is silent | =emacs= |
 | =ANANSI_REPL= | =on= opens the REPL socket, =off= does not | =off= |
+| =ANANSI_DOWNLOAD_DIR= | where a download is written | =$XDG_DOWNLOAD_DIR=, else =~/Downloads= |
+| =ANANSI_OPENER= | the program =download-open= and =download-reveal= run | =xdg-open= |
 
 * What the messages mean
 

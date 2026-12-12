@@ -474,6 +474,15 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         // A job's end is reliable: dropping it would leave a job on screen forever.
         // One per job, so it needs no coalescing key.
         EventName::JobFinished => None,
+        // A download's progress is a fact like a job's: only the newest byte count for
+        // one download is worth drawing, so an undelivered one is replaced (M4-09).
+        EventName::DownloadProgress => Some((
+            event.name,
+            event.payload.get("download").and_then(Value::as_str)?,
+        )),
+        // A download's end is reliable for the same reason a job's is: a dropped one
+        // leaves a row downloading forever.
+        EventName::DownloadFinished => None,
         // `tree.append` is the core telling the host to write its index (M4-03).  It is
         // the core's event and never this outbox's -- it has no view to draw and no
         // window to show it -- but the name is in the schema's list, so the match says
@@ -671,6 +680,12 @@ fn answer(
         Method::TreeRebuild => index.rebuild(&params),
         Method::JobStart => jobs.start(&params),
         Method::JobCancel => jobs.cancel(&params),
+        // The download table is the browser's, not the serving loop's: it is the engine
+        // control plane's state, and the engine's reports enter it on the frame tick
+        // (M4-09).
+        Method::DownloadCancel => browser.download_cancel(&params),
+        Method::DownloadOpen => browser.download_open(&params),
+        Method::DownloadReveal => browser.download_reveal(&params),
     }
 }
 
@@ -1709,6 +1724,100 @@ mod tests {
                     assert!(
                         payload.get("code").is_some(),
                         "and its exit status comes with it: {payload}"
+                    );
+                    break;
+                }
+            }
+            client
+                .request(Method::Quit, json!({}), HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the host answers quit");
+        };
+        tokio::select! {
+            served = server => { let _ = served; }
+            () = core => {}
+            () = pump => unreachable!("the pump is an endless clock"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_downloads_progress_and_its_cancelled_end_cross_the_serving_loop() {
+        // The whole M4-09 path, over a real socket: the engine starts a download, the
+        // frame pump turns its report into `download.progress`, the core asks for a
+        // cancellation with `download.cancel`, and the one end it asked for arrives as
+        // `download.finished` with status cancelled.  No view is created: a download
+        // belongs to the session, and the page that started it may already be gone.
+        let path = socket_path();
+        let endpoint =
+            Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+        let listener = Listener::bind(&endpoint).expect("the test socket must bind");
+        let engine = MockEngine::new(Script::new().answering_any_url());
+        let control = engine.clone();
+        let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
+        let jobs = Jobs::new();
+        let (reports, report_events) = tokio::sync::mpsc::channel(OUTGOING_EVENTS);
+        let pump = pump(&browser, &jobs, &reports, None);
+
+        let server = async {
+            let accepted = listener
+                .accept(HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the core must connect");
+            serve(
+                accepted,
+                &browser,
+                &unused_index(),
+                &jobs,
+                None,
+                Some(report_events),
+            )
+            .await
+        };
+        let core = async {
+            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
+                .await
+                .expect("the host must complete the handshake");
+            let mut client = Client::new(connection);
+            let id = control.download("https://example.org/report.pdf", "report.pdf", Some(100));
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let (name, payload) = client
+                    .next_event(remaining)
+                    .await
+                    .expect("the download reports itself while the core waits");
+                if name == EventName::DownloadProgress {
+                    assert_eq!(payload["download"], id, "the report names the download");
+                    assert_eq!(payload["name"], "report.pdf");
+                    assert_eq!(payload["received"], 0);
+                    assert_eq!(payload["total"], 100);
+                    break;
+                }
+            }
+            client
+                .request(
+                    Method::DownloadCancel,
+                    json!({ "download": id }),
+                    HANDSHAKE_TIMEOUT,
+                )
+                .await
+                .expect("download.cancel answers once the engine accepted it");
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let (name, payload) = client
+                    .next_event(remaining)
+                    .await
+                    .expect("the cancelled download ends within the test's bound");
+                if name == EventName::DownloadFinished {
+                    assert_eq!(payload["download"], id);
+                    assert_eq!(payload["status"], "cancelled");
+                    assert!(
+                        payload["reason"]
+                            .as_str()
+                            .is_some_and(|reason| reason.contains("cancel")),
+                        "the end says who stopped it: {payload}"
                     );
                     break;
                 }

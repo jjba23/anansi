@@ -11,7 +11,11 @@ request and answer, and the find request and the =view.find-changed= reports it
 causes, because the prompt events need no request and the ranking needs no open
 prompt.  =valid-m4.jsonl= is the derived index's traffic in one file: the
 =tree.append= events the core sends, the three queries and the rebuild the host
-answers, and the two refusals a store makes.
+answers, and the two refusals a store makes.  The same file ends with the
+download table's traffic (M4-09): two =download.progress= reports, one
+=download.finished= for a completed file, the =download.open= and
+=download.reveal= requests and their answers, a second download's progress, a
+=download.cancel=, and the cancelled end it causes.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message
@@ -149,15 +153,19 @@ would be history a person lost without an error to explain it.
 
 * invalid-m4.jsonl
 
-Eleven lines, each rejected for a different reason, and each a message a peer
+Sixteen lines, each rejected for a different reason, and each a message a peer
 could plausibly send: a =tree.append= naming =download=, a tree the schema's
 =$defs.tree= does not have; a visit tuple with seven items, one column short of
 the eight a visit has; a visit whose =parent= is the string ="12"= rather than a
 number; a bookmark whose =tags= is one string instead of a list of them; a
 =tree.append= whose =nodes= is an object; a =tree.subtree= with no =id=; one whose
 =depth= is 100,000, past the index's own walk guard; a =tree.search= with a zero
-=limit=; one whose =query= is a number; a =tree.rebuild= that names no file; and a
-=tree.siblings= whose =id= is text.
+=limit=; one whose =query= is a number; a =tree.rebuild= that names no file; a
+=tree.siblings= whose =id= is text; a =download.finished= whose =status= is
+=paused=, which is not one of the three ends; a =download.progress= with no byte
+count; one whose =received= is negative; a =download.cancel= that names no
+download; and a visit whose root =parent= is the boolean =false= -- the shape a
+core sends when it encodes Scheme's =#f= instead of the null the schema names.
 
 * invalid-m0.jsonl
 

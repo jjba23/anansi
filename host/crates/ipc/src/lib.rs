@@ -121,19 +121,23 @@ pub const METHODS: &[&str] = &[
     "tree.rebuild",
     "job.start",
     "job.cancel",
+    "download.cancel",
+    "download.open",
+    "download.reveal",
     "quit",
 ];
 
 /// Every event in the protocol, in the order the schema lists them.
 ///
-/// All but `command`, `prompt.input`, `job.finished` and `tree.append` are coalescible, as the schema records per event: the sender
+/// All but `command`, `prompt.input`, `job.finished`, `download.finished` and `tree.append` are coalescible, as the schema records per event: the sender
 /// may drop an undelivered one in favour of a newer one of the same kind, since
-/// only the latest title, URL, load state, find count, rectangle, focus answer, keymap or job progress is
-/// meaningful.  `command`, `prompt.input`, `job.finished` and `tree.append` are reliable because a dropped
+/// only the latest title, URL, load state, find count, rectangle, focus answer,
+/// keymap, job progress or download progress is meaningful.  `command`,
+/// `prompt.input`, `job.finished`, `download.finished` and `tree.append` are reliable because a dropped
 /// keystroke is a command or a character the user gave and the core never saw, a
-/// dropped job end leaves a job that never goes away, and a dropped node is history
+/// dropped job or download end leaves a row that never goes away, and a dropped node is history
 /// the derived index never had.
-/// Ten travel host to core and twelve core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// Fourteen travel host to core and twelve core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -157,6 +161,8 @@ pub const EVENTS: &[&str] = &[
     "prompt.close",
     "job.progress",
     "job.finished",
+    "download.progress",
+    "download.finished",
     "tree.append",
 ];
 

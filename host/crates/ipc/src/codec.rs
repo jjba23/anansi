@@ -105,6 +105,12 @@ pub enum Method {
     JobStart,
     /// `job.cancel`: signal a running job and wait for its child to end (M3-09).
     JobCancel,
+    /// `download.cancel`: ask the host to stop a download (M4-09).
+    DownloadCancel,
+    /// `download.open`: open a finished download with the desktop's opener (M4-09).
+    DownloadOpen,
+    /// `download.reveal`: show a finished download in the file manager (M4-09).
+    DownloadReveal,
     /// `quit`: ask the host to tear the window and its engines down.
     Quit,
 }
@@ -115,7 +121,7 @@ impl Method {
     /// The array is what `tests/codec.rs` compares against [`crate::METHODS`], so
     /// a method added to one list and not the other fails the suite instead of
     /// becoming a name that only one side can spell.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::ViewCreate,
         Self::ViewCommand,
         Self::ViewDestroy,
@@ -126,6 +132,9 @@ impl Method {
         Self::TreeRebuild,
         Self::JobStart,
         Self::JobCancel,
+        Self::DownloadCancel,
+        Self::DownloadOpen,
+        Self::DownloadReveal,
         Self::Quit,
     ];
 
@@ -143,6 +152,9 @@ impl Method {
             Self::TreeRebuild => "tree.rebuild",
             Self::JobStart => "job.start",
             Self::JobCancel => "job.cancel",
+            Self::DownloadCancel => "download.cancel",
+            Self::DownloadOpen => "download.open",
+            Self::DownloadReveal => "download.reveal",
             Self::Quit => "quit",
         }
     }
@@ -217,6 +229,10 @@ pub enum EventName {
     JobProgress,
     /// `job.finished`: a supervised job is over (M3-09).
     JobFinished,
+    /// `download.progress`: a download the host is writing has new progress (M4-09).
+    DownloadProgress,
+    /// `download.finished`: a download is over (M4-09).
+    DownloadFinished,
     /// `tree.append`: the core states nodes of one of its trees for the index (M4-03).
     TreeAppend,
 }
@@ -265,7 +281,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -287,6 +303,8 @@ impl EventName {
         Self::PromptClose,
         Self::JobProgress,
         Self::JobFinished,
+        Self::DownloadProgress,
+        Self::DownloadFinished,
         Self::TreeAppend,
     ];
 
@@ -315,6 +333,8 @@ impl EventName {
             Self::PromptClose => "prompt.close",
             Self::JobProgress => "job.progress",
             Self::JobFinished => "job.finished",
+            Self::DownloadProgress => "download.progress",
+            Self::DownloadFinished => "download.finished",
             Self::TreeAppend => "tree.append",
         }
     }
@@ -332,7 +352,9 @@ impl EventName {
             | Self::PromptInput
             | Self::ViewNewTabRequest
             | Self::JobProgress
-            | Self::JobFinished => EventDirection::HostToCore,
+            | Self::JobFinished
+            | Self::DownloadProgress
+            | Self::DownloadFinished => EventDirection::HostToCore,
             Self::ViewShow
             | Self::ViewFocus
             | Self::KeymapChanged

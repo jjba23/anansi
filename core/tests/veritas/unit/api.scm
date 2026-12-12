@@ -188,6 +188,9 @@ the set, not the walk."
     ;; M3-09: the jobs a session watches -- the writer that asks the host for one,
     ;; the registry it lands in, and the two commands that show and stop them.
     session-jobs session-start-job! jobs job-cancel
+    ;; M4-09: the downloads a session watches -- the registry the host's events
+    ;; fill, and the four commands that show a file and act on one.
+    session-downloads downloads download-cancel download-open download-reveal
     ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
     ;; budget and strict mode -- the session owns its registry, and the two
     ;; writers add and remove a handler.  Dispatching stays internal: events run

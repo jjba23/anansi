@@ -282,11 +282,14 @@ fn the_m4_invalid_corpus_keeps_its_documented_reasons() {
     let lines = fixture_lines(&file);
     assert_eq!(
         lines.len(),
-        11,
-        "{} must keep the eleven M4 rejections: an unknown tree, a short node tuple, a \
+        16,
+        "{} must keep the sixteen M4 rejections: an unknown tree, a short node tuple, a \
          parent that is text, tags that are not a list, nodes that are not an array, a \
          subtree with no id, a depth past the index's guard, a zero search limit, a \
-         query that is not text, a rebuild with no path, and a sibling id that is text",
+         query that is not text, a rebuild with no path, a sibling id that is text, a \
+         download status outside $defs.downloadStatus, a progress report with no byte \
+         count, a negative byte count, a cancel that names no download, and a root's \
+         parent written as the boolean false instead of null",
         file.display()
     );
 

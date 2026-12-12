@@ -991,7 +991,13 @@ mod tests {
         for message in &messages {
             if message.get("event").is_some() {
                 // The events come first, and applying them is what makes the queries
-                // below answer what the fixture says they answer.
+                // below answer what the fixture says they answer.  Only a tree.append
+                // is this module's: the corpus also carries the download table's
+                // traffic (M4-09), which belongs to the browser and never reaches the
+                // derived index.
+                if message["event"] != json!("tree.append") {
+                    continue;
+                }
                 index
                     .append(message)
                     .unwrap_or_else(|error| panic!("the fixture event is applied: {error}"));
@@ -1001,6 +1007,14 @@ mod tests {
                 // An answer line; it is what the request above it is compared with.
                 continue;
             };
+            if !matches!(
+                method,
+                "tree.subtree" | "tree.siblings" | "tree.search" | "tree.rebuild"
+            ) {
+                // The corpus also carries the download methods, whose answers are the
+                // browser's and not this handler's (M4-09).
+                continue;
+            }
             let shown = messages
                 .iter()
                 .find(|candidate| candidate["id"] == message["id"] && candidate.get("ok").is_some())

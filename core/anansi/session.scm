@@ -144,6 +144,7 @@
                           config-value
                           config-diagnostics-text))
   #:use-module (anansi job)
+  #:use-module (anansi download)
   #:use-module (anansi face)
   #:use-module (anansi policy)
   #:use-module (anansi command)
@@ -273,6 +274,13 @@
             note-job-finished!
             jobs
             job-cancel
+            session-downloads
+            note-download-progress!
+            note-download-finished!
+            downloads
+            download-cancel
+            download-open
+            download-reveal
             check-bookmarks
             checks
             apply-buffer-zoom!
@@ -443,6 +451,10 @@
                  ;; hook registry is -- a value a test builds, and nothing global
                  ;; outlives the session that asked for the work.
                  jobs
+                 ;; The downloads this session is watching (M4-09).  It is the
+                 ;; session's for the reason the job registry is: a value a test
+                 ;; builds, and a download's row outlives the page that started it.
+                 downloads
                  ;; The configuration this session runs (M3-05): the value the
                  ;; reader answered, the file it came from (`#f` for a session on
                  ;; the table's defaults), and the *Messages* log a reload writes
@@ -555,6 +567,9 @@
   ;; first.  The session owns it for the reason it owns the hook registry: a value a
   ;; test builds, and nothing global outlives the session that asked for the work.
   (jobs %session-jobs)
+  ;; The downloads this session is watching (M4-09): the rows the host's progress
+  ;; and finished events fill, newest first.
+  (downloads %session-downloads)
   ;; The configuration and its *Messages* log (M3-05).
   (config %session-config %set-session-config!)
   (config-file %session-config-file %set-session-config-file!)
@@ -752,6 +767,7 @@ is reachable through `session-workspace' and the policy through
                                  ;; exactly what `main' is about to send.
                                  (make-mode-registry) key-scheme 'normal #f '()
                                  (make-hook-registry) (make-job-registry)
+                                 (make-download-registry)
                                  config config-file '() 'unseen #f
                                  faces theme #f '())))
     (set-buffer-page! buffer 'start (start-page-url))
@@ -1483,6 +1499,28 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
 ;; asks for arguments is listed too, because hiding it would make M-x disagree
 ;; with the registry and the manual; its row says so, and choosing it refuses by
 ;; name until the native core supplies an argument prompt.
+;; How well a command's NAME matches what a person typed into M-x, as a small number:
+;; 0 for the name itself, 1 for a name that starts with the query, and 2 for one that
+;; merely contains it.  It is what makes `M-x open RET` run `open` instead of the
+;; alphabetically earlier `download-open`: typing a whole command name is a statement
+;; about which command is meant, and a substring match somewhere in the middle is not a
+;; claim on it.  Within one rank the names stay alphabetical, so the order is stable.
+(define (command-match-rank query name)
+  (let* ((query (string-downcase query))
+         (name (string-downcase name)))
+    (cond
+      [(string=? query name) 0]
+      [(string-prefix? query name) 1]
+      [else 2])))
+
+(define (command-choice-less? query left right)
+  (let ((left-rank (command-match-rank query (prompt-row-title left)))
+        (right-rank (command-match-rank query (prompt-row-title right))))
+    (cond
+      [(< left-rank right-rank) #t]
+      [(> left-rank right-rank) #f]
+      [else (string<? (prompt-row-title left) (prompt-row-title right))])))
+
 (define (command-choice-rows session query)
   (let ((registry (session-registry session)))
     (sort
@@ -1515,8 +1553,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
                        (string-downcase (symbol->string (command-name command)))
                        (string-downcase query))))
                   (command-registry-completions registry "")))
-     (lambda (left right)
-       (string<? (prompt-row-title left) (prompt-row-title right))))))
+     (lambda (left right) (command-choice-less? query left right)))))
 
 (define (execute-extended-command session)
   "Read a command name and run the command the registry holds.
@@ -1645,6 +1682,24 @@ instead of asking for input the native core cannot collect yet."
     (define-command registry 'job-cancel '()
                     "Choose a running job and cancel it."
                     job-cancel
+                    #:interactive '())
+    ;; The downloads (M4-09): the files this session wrote, and the three things a person
+    ;; does with one.  All four take no argument, so `M-x' reaches every one of them.
+    (define-command registry 'downloads '()
+                    "Show the *Downloads* buffer: every file downloaded, and how it ended."
+                    downloads
+                    #:interactive '())
+    (define-command registry 'download-cancel '()
+                    "Choose a running download and cancel it."
+                    download-cancel
+                    #:interactive '())
+    (define-command registry 'download-open '()
+                    "Choose a finished download and open it."
+                    download-open
+                    #:interactive '())
+    (define-command registry 'download-reveal '()
+                    "Choose a finished download and show it in the file manager."
+                    download-reveal
                     #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."
@@ -2475,6 +2530,246 @@ of its own so a person can keep it beside the page they are reading."
          (url (rows-page-url %jobs-buffer-name rows)))
     (show-internal-page session %jobs-address %jobs-buffer-name url)))
 
+;; ====== Downloads (M4-09) ======
+
+;; The protocol's download methods, spelled once each: a typo in a method name is
+;; answered with `unknown-method` by a correct host, which is a slow way to find out
+;; that a string was misspelled.
+(define %download-cancel
+  "download.cancel")
+
+(define %download-open
+  "download.open")
+
+(define %download-reveal
+  "download.reveal")
+
+(define (session-downloads session)
+  "Return @var{session}'s download registry: what the host reported, newest first.
+
+It is the value `(anansi download)' describes and the *Downloads* buffer draws.  An
+ended download stays in the registry: a person who looks after a file that failed wants
+to see why, and an ended row is what `download-open` and `download-reveal` choose from."
+  (%session-downloads session))
+
+;; A download's first report arrives as a `download.progress`: the host sends one when it
+;; chooses the file's name and path, and a coalesced start is still a progress report
+;; because only its byte count would have changed.  So a row this session has not seen is
+;; made from the event's own fields, and a report with nothing to name the file is
+;; dropped rather than turned into a row nothing could open.
+(define (download-from-progress event)
+  (let ((id (assoc-ref event "download"))
+        (name (assoc-ref event "name"))
+        (path (assoc-ref event "path"))
+        (url (assoc-ref event "url")))
+    (and (string? id)
+      (not (string-null? id))
+      (string? name)
+      (not (string-null? name))
+      (string? path)
+      (not (string-null? path))
+      (make-download #:id id #:name name #:path path
+                     #:url (and (string? url) url)))))
+
+;; The status a wire name means.  A name the protocol does not have becomes `failed`,
+;; because a download the core cannot describe is over and pretending it is still
+;; running would leave it on screen forever; it is the same rule a job's status has.
+(define (download-status-from-name name)
+  (let ((status (and (string? name) (string->symbol name))))
+    (if (memq status (delete 'running (download-statuses)))
+      status
+      'failed)))
+
+;; Apply one `download.progress` to the registry, and answer the download it moved (or
+;; #f for a report with no file to name).  A late report for a download that ended is
+;; dropped by `(anansi download)', so a finished download never looks alive again.
+(define (note-download-progress! session event)
+  (let* ((id (assoc-ref event "download"))
+         (known (and (string? id)
+                  (download-registry-ref (%session-downloads session) id)))
+         (download (or known (download-from-progress event))))
+    (when download
+      (unless known
+        (download-registry-record! (%session-downloads session) download))
+      (download-note download
+                     #:received (assoc-ref event "received")
+                     #:total (assoc-ref event "total")
+                     #:name (assoc-ref event "name")
+                     #:path (assoc-ref event "path")
+                     #:url (assoc-ref event "url")))
+    download))
+
+;; Apply one `download.finished` to the registry, and leave the sentence in *Messages*:
+;; a download's end is something a person may not be looking at the *Downloads* buffer
+;; for.  A finished report carries the path and not the name, so a download this session
+;; first hears about at its end is named from the file's last component.
+(define (note-download-finished! session event)
+  (let* ((id (assoc-ref event "download"))
+         (path (assoc-ref event "path"))
+         (known (and (string? id)
+                  (download-registry-ref (%session-downloads session) id)))
+         (download
+          (or known
+            (and (string? id)
+              (not (string-null? id))
+              (string? path)
+              (not (string-null? path))
+              (make-download #:id id
+                             #:name (download-name-from-path path)
+                             #:path path)))))
+    (when download
+      (unless known
+        (download-registry-record! (%session-downloads session) download))
+      (download-finish download
+                       #:status (download-status-from-name (assoc-ref event "status"))
+                       #:reason (assoc-ref event "reason"))
+      (note-download-messages! session))
+    download))
+
+;; Leave the downloads' state in the echo area and in *Messages*: the newest report as
+;; a row, so a windowless run prints it and a window draws it below the page.
+(define (note-download-messages! session)
+  (let ((rows (download-registry-report (%session-downloads session))))
+    (append-messages! session rows)
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
+
+;; One sentence a download command says about what it just did, in both places a person
+;; reads: *Messages* keeps it, and the echo area shows it once.
+(define (note-download-said! session line)
+  (append-messages! session (list line))
+  (%set-session-echo! session (append (%session-echo session) (list line))))
+
+;; The address and name of the *Downloads* buffer: a named internal page, the same
+;; shape as *Jobs*, *Checks* and *REPL*.
+(define %downloads-address
+  "anansi:downloads")
+
+(define %downloads-buffer-name
+  "*Downloads*")
+
+(define (downloads session)
+  "Show the *Downloads* buffer: every file this session downloaded, and how it ended.
+
+This is the `downloads` command.  The page is built from the registry with the same rows
+the echo area gets, so the buffer and the message cannot disagree, and it is a buffer of
+its own so a person can keep it beside the page they are reading.  A session that has
+downloaded nothing gets one sentence rather than an empty page.
+
+@example
+(downloads session)
+@end example"
+  (let* ((rows (download-registry-rows (%session-downloads session)))
+         (url (rows-page-url %downloads-buffer-name rows)))
+    (show-internal-page session %downloads-address %downloads-buffer-name url)))
+
+;; The prompt rows for every download in STATUS, each one running ACTION on the row's
+;; download.  The status is the command's policy: cancelling is for the running ones,
+;; and opening or showing is for the completed ones.
+(define (download-choice-rows session status action)
+  (map (lambda (download)
+         (make-prompt-row
+          #:id (download-id download)
+          #:title (download-summary download)
+          #:detail (format #f "~a" (download-status download))
+          #:action (lambda (row) (action session (download-id download)))))
+       (filter (lambda (download) (eq? (download-status download) status))
+               (download-registry-downloads (%session-downloads session)))))
+
+;; Ask the host to do METHOD to download ID, and leave the command's own sentence in
+;; the echo area.  The end of a cancellation is the host's event, not this answer.
+(define (download-ask session procedure method id)
+  (require-send session 'command-error procedure method)
+  (ask session method (list (cons "download" id))))
+
+(define (download-cancel-one session id)
+  (download-ask session 'download-cancel %download-cancel id)
+  (note-download-said! session (format #f "cancelled ~a" id)))
+
+(define (download-open-one session id)
+  (download-ask session 'download-open %download-open id)
+  (note-download-said! session (format #f "opened ~a" id)))
+
+(define (download-reveal-one session id)
+  (download-ask session 'download-reveal %download-reveal id)
+  (note-download-said! session (format #f "showing ~a" id)))
+
+(define (download-cancel session)
+  "Choose a running download and cancel it.
+
+This is the `download-cancel` command: it opens a prompt over the downloads still
+running, and the chosen row asks the host to stop the file's write.  A session with no
+running download says so by name instead of opening an empty prompt, and the end arrives
+as a `download.finished` event and is left in *Messages*.
+
+@example
+(download-cancel session)
+@end example"
+  (require-send session 'command-error 'download-cancel %download-cancel)
+  (let ((running (filter download-running?
+                         (download-registry-downloads (%session-downloads session)))))
+    (unless (pair? running)
+      (refuse-command 'download-cancel "there is no download to cancel"))
+    (let ((prompt (make-prompt #:title "Cancel which download?" #:limit 10)))
+      (prompt-add-source! prompt 'downloads
+                          (lambda (query deliver)
+                            (download-choice-rows session 'running download-cancel-one)))
+      (prompt-refresh! prompt)
+      (session-show-prompt! session prompt)
+      prompt)))
+
+;; The completed downloads, which are the only ones with a whole file: a running one is
+;; half written, and a cancelled or failed one is a partial file whose name promises more
+;; than it holds.  The host refuses those by name too, so the core and the host agree on
+;; what the two commands can act on.
+(define (completed-downloads session)
+  (filter (lambda (download) (eq? (download-status download) 'completed))
+          (download-registry-downloads (%session-downloads session))))
+
+(define (download-open session)
+  "Choose a finished download and open it with the desktop's own program.
+
+This is the `download-open` command: it opens a prompt over the downloads that completed,
+and the chosen row asks the host to open the file.  A session with no finished download
+says so by name, and the core never names a program or a path itself: opening is the
+host's (invariant 12).
+
+@example
+(download-open session)
+@end example"
+  (require-send session 'command-error 'download-open %download-open)
+  (unless (pair? (completed-downloads session))
+    (refuse-command 'download-open "there is no finished download to open"))
+  (let ((prompt (make-prompt #:title "Open which download?" #:limit 10)))
+    (prompt-add-source! prompt 'downloads
+                        (lambda (query deliver)
+                          (download-choice-rows session 'completed download-open-one)))
+    (prompt-refresh! prompt)
+    (session-show-prompt! session prompt)
+    prompt))
+
+(define (download-reveal session)
+  "Choose a finished download and show it in the desktop's file manager.
+
+This is the `download-reveal` command: it is `download-open`'s sibling, with the same
+prompt and the same refusal for a session that has downloaded nothing whole, and the
+chosen row asks the host to show the file's directory.  What revealing means on this
+machine is the host's answer, not the core's.
+
+@example
+(download-reveal session)
+@end example"
+  (require-send session 'command-error 'download-reveal %download-reveal)
+  (unless (pair? (completed-downloads session))
+    (refuse-command 'download-reveal "there is no finished download to show"))
+  (let ((prompt (make-prompt #:title "Show which download?" #:limit 10)))
+    (prompt-add-source! prompt 'downloads
+                        (lambda (query deliver)
+                          (download-choice-rows session 'completed download-reveal-one)))
+    (prompt-refresh! prompt)
+    (session-show-prompt! session prompt)
+    prompt))
+
 ;; ====== A session as a datum (M4-08) ======
 ;;
 ;; A restart has to put back what a person arranged: the tabs and their order,
@@ -2753,7 +3048,8 @@ row saying so, not an empty buffer.
 ;; The index row for one checked link: the bookmark tuple with the check's three
 ;; columns filled in.  A link the reading did not mention is not written at all --
 ;; a check stopped by its budget is a partial reading, and a partial reading must
-;; not erase a complete one.
+;; not erase a complete one.  A link that did not move writes the symbol `null' and
+;; not `#f', because the wire's null is that symbol and `#f' would be `false'.
 (define (bookmark-check-row path link url check moment)
   (and check
     (vector (bookmark-path-label path)
@@ -2766,7 +3062,7 @@ row saying so, not an empty buffer.
                   (or (bookmark-link-tags link) '())))
             moment
             (symbol->string (assoc-ref check 'status))
-            (assoc-ref check 'moved-to))))
+            (or (assoc-ref check 'moved-to) 'null))))
 
 (define (publish-bookmark-checks! session checks)
   (when (%session-send session)
@@ -3845,11 +4141,16 @@ buffer has a new row, so the strip's revision moves (M1-09)."
 ;; The visit as the index's own tuple: Section 4.5's column order, with a title
 ;; that has not arrived written as the empty string (the schema's visitNode says a
 ;; title is a string) and a canonical URL the merge computed.
+;;
+;; An absent column is the symbol `null' and not `#f': the IPC encoder writes JSON
+;; `null' for that symbol (Section 5.3), while `#f' is the JSON boolean `false', and
+;; a root visit whose parent went out as `false' was a message the host refused --
+;; which disconnected the core on the first navigation (M4-04).
 (define (visit-message node)
   (vector (history-node-id node)
-          (tree-node-parent node)
+          (or (tree-node-parent node) 'null)
           (history-node-url node)
-          (history-node-canonical node)
+          (or (history-node-canonical node) 'null)
           (or (history-node-title node) "")
           (history-node-at node)
           (symbol->string (history-node-engine node))

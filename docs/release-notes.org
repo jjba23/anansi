@@ -2,6 +2,93 @@
 #+author: Josep Bigorra <jjbigorra@gmail.com>
 #+options: toc:1 num:nil
 
+* v0.9.0 -- M4 finished: downloads
+
+This is the snapshot tagged =v0.9.0=, and it finishes M4.  It carries
+=v0.8.0='s trees, link checker and sessions, and adds M4-09, the task that was
+missing: a page that offers a file is now written, reported, cancellable and
+openable, with the name and directory the host chose rather than the page.
+
+** Downloads (M4-09)
+
+- The IPC contract grew two events and three methods.  =download.progress= is
+  coalescible and carries the id the host minted, the safe name, the path, the
+  bytes received, and the URL and total when they are known;
+  =download.finished= is reliable and carries exactly one of =completed=,
+  =cancelled= or =failed=, with the path and the reason when there is one.
+  =download.cancel=, =download.open= and =download.reveal= are the methods, and
+  cancelling a download that already ended answers the empty object because "is
+  it over?" is what the caller asked.
+- A page proposes a name and the host decides everything else.  The last path
+  component survives; separators, control characters and the characters a
+  filesystem refuses become =_=; leading and trailing dots and spaces go; the
+  Windows device names (=CON=, =NUL=, =COM1=, =LPT9=, with or without an
+  extension) are prefixed; the name is bounded in bytes at a character boundary;
+  and a taken name gets = (1)= before its extension instead of overwriting a
+  file this browser did not write.  The directory is =ANANSI_DOWNLOAD_DIR=, else
+  =XDG_DOWNLOAD_DIR=, else =$HOME/Downloads=, else a directory under the
+  temporary directory.
+- =anansi-host= has a download table: it coalesces progress by id, sends one
+  finished report per download, drops a late progress line after the end, and
+  refuses by name an unknown id, a download still being written, a failed or
+  cancelled one with no whole file, a file that is gone, and an opener that
+  cannot start.  Opening runs the desktop's opener (=ANANSI_OPENER=, default
+  =xdg-open=) on the file and revealing runs it on the file's directory.
+- The Chromium adapter registers a CEF download handler.  It chooses the safe
+  path, lets CEF write the file, reports progress from
+  =on_download_updated=, and applies a cancellation the host asked for on the
+  engine's next report -- the only object that can cancel a CEF download is
+  valid inside its callback, so that limit is stated rather than hidden.
+- The engine double can simulate a download, so the whole path runs with no
+  browser: start it, move it, finish it, fail it, cancel it, and read the reports
+  the host puts on the wire.
+- The core's new =core/anansi/download.scm= is the row a person reads: running,
+  then one of the three ends, with the byte counts, the safe name, the path, a
+  share when the total is known, a one-line summary and the registry's report.
+  =M-x downloads= shows the =*Downloads*= buffer (an internal row page at
+  =anansi:downloads=); =M-x download-cancel= opens a prompt over the running
+  downloads; =M-x download-open= and =M-x download-reveal= open a prompt over the
+  completed ones and ask the host to open the file or show its directory.  A row
+  the session first hears about at its end is named from the path's last
+  component, and a status the protocol does not name is recorded as =failed= so a
+  row cannot stay alive forever.
+- Tests: the name and directory rules in =anansi-view=; the double's downloads;
+  the host table's coalescing and three refusals; the browser's frame clock with
+  no view open, and its opener paths against =/bin/true= and =/bin/false=; a real
+  socket where a progress report crosses while the core waits, =download.cancel=
+  is answered and the cancelled end arrives; =(veritas unit download)= for the
+  record, the registry, the two events through the core's own dispatcher, the
+  four commands and every refusal; and the new lines in the protocol corpus.
+
+** Fixes
+
+- A root visit's =parent= is now the wire's =null= instead of Scheme's =#f=,
+  which the encoder writes as the boolean =false=.  The host refused that shape
+  as malformed and disconnected the core, so a windowed session died on its
+  first navigation.  The visit tuple now uses the symbol =null= for an absent
+  parent (and for an absent canonical URL), a link check's =moved_to= does the
+  same, and a spec asserts the encoded line, not only the tuple, so the shape
+  cannot regress.  The protocol corpus gained the =false= form as a rejection
+  it must keep refusing.
+
+** Not in this snapshot
+
+- A download's rows are the host's memory for the session: the files survive a
+  restart, the rows do not, and the derived index has no =download= table in this
+  build, so =--rebuild-index= has nothing to rescan.
+- Bookmark edits are not yet sent to the index as =tree.append= deltas; the visit
+  tree's are, and a link check's rows are.
+- Groups, collapse, the four strip layouts and the per-workspace cap remain the
+  plan.
+
+** The gate
+
+=maak ci= is green on this tag: formatting, =sift= and the portability lint, the
+docs gate (58 commands and 233 public exports), the Rust and Scheme suites, both
+upstream sibling suites, and the pin check.  The CEF adapter's download handler is
+compiled by the =cef-runtime= build and linted with it; the engine-free suites
+prove the rest of the path without a distribution.
+
 * v0.8.0 -- experimental M4 snapshot: link checks and sessions
 
 This is the snapshot tagged =v0.8.0=.  It carries =v0.7.0='s trees -- the visit

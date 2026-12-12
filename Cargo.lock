@@ -39,7 +39,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "anansi-chrome"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-view",
  "gtk4",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-conformance"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-engine-chromium-cef"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-conformance",
  "anansi-view",
@@ -67,21 +67,21 @@ dependencies = [
 
 [[package]]
 name = "anansi-engine-mock"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-view",
 ]
 
 [[package]]
 name = "anansi-guile-safe"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pkg-config",
 ]
 
 [[package]]
 name = "anansi-host"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-chrome",
  "anansi-engine-chromium-cef",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-input"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-ipc"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.3.4",
  "jsonschema",
@@ -121,14 +121,14 @@ dependencies = [
 
 [[package]]
 name = "anansi-jobs"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "anansi-platform-linux"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -136,25 +136,25 @@ dependencies = [
 
 [[package]]
 name = "anansi-prompt-rank"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "anansi-store"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "anansi-view"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-ipc",
 ]
 
 [[package]]
 name = "anansi-view-native"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-view-texture"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",

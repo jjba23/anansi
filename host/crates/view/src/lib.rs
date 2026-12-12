@@ -24,6 +24,9 @@
 //!   not assumptions").
 //! - [`Engine`] and [`EngineCapabilities`]: the rendering half of a view, which a
 //!   backend attaches and forwards input to.
+//! - [`download`]: one download's report and the naming rule a page's suggestion
+//!   goes through -- the value an engine adapter speaks and the host puts on the
+//!   wire (M4-09).
 //! - [`ViewBackend`]: attach, destroy, present, resize, scale, focus, forward input,
 //!   report capabilities.
 //!
@@ -77,6 +80,7 @@
 
 pub mod backend;
 pub mod capabilities;
+pub mod download;
 pub mod engine;
 pub mod frame;
 pub mod geometry;
@@ -85,6 +89,10 @@ pub mod input;
 
 pub use backend::{Attachment, Attachments, BackendError, ViewBackend};
 pub use capabilities::{BackendCapabilities, Capability, Support};
+pub use download::{
+    DOWNLOAD_DIR_VARIABLE, DownloadStatus, DownloadUpdate, FALLBACK_NAME, MAX_NAME_BYTES,
+    download_directory, download_directory_from, safe_file_name, unique_download_path,
+};
 pub use engine::{
     EVENT_NAMES, Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, LoadState,
     TabDisposition, ViewEvent, device_size,

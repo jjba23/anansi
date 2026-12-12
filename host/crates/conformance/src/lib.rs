@@ -39,9 +39,10 @@
 //! The load path (`load`, `load_failure`, `reload`), evaluation and its refusal,
 //! input, a frame at the presented size, a find's count and its survival across a
 //! scroll, and the two refusals every engine owes.  Not yet here: `stop` needs a driver
-//! that can hold a page open, so the CEF probe covers it today (M1-04), and download is
-//! not a method of this contract yet.  A suite that named them would be asserting an
-//! interface the tree does not have.
+//! that can hold a page open, so the CEF probe covers it today (M1-04), and a download
+//! is not a method of *this* contract -- it is the control plane's own report
+//! (`anansi_view::DownloadUpdate`, M4-09), so its path is proved by the host's download
+//! table and the serving loop rather than by this suite.
 //!
 //! # Waiting belongs to the driver
 //!

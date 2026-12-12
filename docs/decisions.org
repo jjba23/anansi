@@ -60,7 +60,10 @@ M0 questions must be answered before the architecture is frozen.
    per view?  Measure memory, startup and crash isolation (ADR-009).
 8. *Chrome backend*: native or page per tier, against input-latency, IME and
    a11y budgets (ADR-008/ADR-024).
-9. *Downloads*: CEF download handlers vs filesystem watching.
+9. *Downloads*: CEF download handlers vs filesystem watching.  Decided by M4-09
+   in favour of the handler: the engine already holds the response, so it can write
+   the file and report its progress, while watching a directory would see a file
+   only after it is written and could never name it before it exists.
 10. *Packaging*: what CEF, Guile, GTK and WebKit need in one store path, and
     is the host reproducibly buildable?
 11. *WebKit embedding* (M9): in-process widget or helper process; WKWebView

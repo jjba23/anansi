@@ -199,6 +199,7 @@
   #:use-module (anansi mode)
   #:use-module (anansi hook)
   #:use-module (anansi job)
+  #:use-module (anansi download)
   #:use-module (anansi config)
   #:use-module (anansi session)
   #:use-module (anansi keys)
@@ -277,6 +278,15 @@
                session-start-job!
                jobs
                job-cancel
+               ;; M4-09: the downloads a session watches.  `session-downloads' is the
+               ;; registry the host's events fill, and `downloads', `download-cancel',
+               ;; `download-open' and `download-reveal' are the commands that show and
+               ;; act on a file the browser wrote.
+               session-downloads
+               downloads
+               download-cancel
+               download-open
+               download-reveal
                ;; M3-08: the command registry a mode file defines its commands
                ;; in.  A mode adds commands through `define-command', and this is
                ;; the registry the session dispatches against.
@@ -465,18 +475,18 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.8.0")
+  "0.9.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
 
 The result is a semantic version, @code{\"MAJOR.MINOR.PATCH\"}, such as
-@code{\"0.8.0\"}.  It names the tree the running core was read from and it is
+@code{\"0.9.0\"}.  It names the tree the running core was read from and it is
 the string the host reports, so a user filing a report and a developer reading
 the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.8.0\"
+@result{} \"0.9.0\"
 @end example"
   %version)

@@ -1,0 +1,305 @@
+;; anansi -- the downloads the core is watching
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; A download's state in the core: what the host reported, in a shape the *Downloads*
+;; buffer and the echo area can draw (README.org, Sections 4.7 and 5.2; task M4-09).
+;;
+;; The *work* is not here.  A download is a file the engine writes, under a name and a
+;; directory the host chose; the core never resolves a path, opens a file or spawns a
+;; program (invariant 12).  What the core owns is the row: the id the host minted, the
+;; name and path it reported, the byte counts, and how the download ended.  The three
+;; commands that act on a download -- `download-cancel`, `download-open`,
+;; `download-reveal` -- ask the host through the protocol's own methods.
+;;
+;; *Why progress is coalesced and the end is not.*  The protocol says so, and the reason
+;; is a job's: only the newest byte count of one download is worth drawing, so an
+;; undelivered progress may be dropped.  A finished report may not: a dropped end leaves
+;; a row running forever, so the registry keeps the end and an ended download stays in
+;; the list until it is cleared.
+;;
+;; *A download is not a view's.*  It can outlive the page that started it and finish
+;; while the tab that asked for it is closed, which is why the events carry no view and
+;; this module has no buffer.
+;;
+;; Nothing here reads a file, names an OS or runs on the frame path.
+
+(define-module (anansi download)
+  #:declarative? #t
+  #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
+  #:export (download-statuses
+            make-download
+            download?
+            download-id
+            download-url
+            download-name
+            download-path
+            download-status
+            download-received
+            download-total
+            download-reason
+            download-running?
+            download-fraction
+            download-note
+            download-finish
+            download-summary
+            download-row
+            download-name-from-path
+            make-download-registry
+            download-registry?
+            download-registry-record!
+            download-registry-ref
+            download-registry-downloads
+            download-registry-running?
+            download-registry-report
+            download-registry-rows))
+
+;; The statuses a download may have: `running`, then the three ends the protocol's
+;; schema lists.
+(define (download-statuses)
+  "Return a download's statuses: @code{running} and the three ends the protocol names.
+
+@code{completed} is a whole file on disk, @code{cancelled} is one somebody asked the host
+to stop, and @code{failed} is the engine giving up with its own sentence as the reason.
+The three are separate because a person's next action differs for each: only
+@code{completed} can be opened or shown, and only @code{failed} is a fault."
+  '(running completed cancelled failed))
+
+(define (refuse procedure message . arguments)
+  (apply scm-error 'download-error procedure message arguments (list #f)))
+
+;; ====== One download ======
+
+(define-record-type <download>
+  (%make-download id url name path status received total reason)
+  download?
+  (id download-id)
+  ;; Where the file came from, or #f when the engine had no address worth showing.
+  (url download-url %set-download-url!)
+  ;; The file's name after the host made the page's suggestion safe.
+  (name download-name %set-download-name!)
+  ;; Where the host is writing it.  The core shows this string and never resolves it.
+  (path download-path %set-download-path!)
+  ;; `running` or one of the three ends.
+  (status download-status %set-download-status!)
+  ;; How many bytes are written.
+  (received download-received %set-download-received!)
+  ;; How many bytes the whole file is, or #f while the engine does not know.
+  (total download-total %set-download-total!)
+  ;; Why it ended, when the engine or the host said.
+  (reason download-reason %set-download-reason!))
+
+(define (non-empty-string? value)
+  (and (string? value) (not (string-null? value))))
+
+(define* (make-download #:key id name path (url #f) (status 'running))
+  "Return a download called @var{id} writing @var{name} at @var{path}.
+
+@var{id} is the host's, @var{name} is the safe name the host reported, and @var{path} is
+where the host is writing the file; all three are non-empty strings, because a download
+without them is a row nothing could open or show.  @var{url} is optional: a page can
+offer a file from a @code{blob:} address or from no address this browser wants to show."
+  (unless (non-empty-string? id)
+    (refuse 'make-download "a download's id is a non-empty string, not ~s" id))
+  (unless (non-empty-string? name)
+    (refuse 'make-download "a download's name is a non-empty string, not ~s" name))
+  (unless (non-empty-string? path)
+    (refuse 'make-download "a download's path is a non-empty string, not ~s" path))
+  (unless (or (not url) (string? url))
+    (refuse 'make-download "a download's url is a string or #f, not ~s" url))
+  (unless (memq status (download-statuses))
+    (refuse 'make-download
+            "a download's status is one of ~s, not ~s"
+            (download-statuses)
+            status))
+  (%make-download id url name path status 0 #f #f))
+
+(define (download-running? download)
+  "Return @code{#t} when @var{download} has not ended."
+  (eq? (download-status download) 'running))
+
+;; The share of the file written, from 0 to 1, or #f while the total is unknown.  It is
+;; derived rather than stored so that the two byte counts cannot disagree, and a total of
+;; zero is no share at all rather than a division.
+(define (download-fraction download)
+  "Return the share of @var{download} written, from 0 to 1, or @code{#f} if unknown.
+
+The total is what an HTTP response's length header gives, so a download with no length
+has no share: a progress bar draws the byte count instead, which is what the host
+reported and not a number this module invented."
+  (unless (download? download)
+    (refuse 'download-fraction "a share is asked of a download, not ~s" download))
+  (let ((total (download-total download)))
+    (and total
+      (> total 0)
+      (min 1 (max 0 (/ (download-received download) total))))))
+
+;; Record one progress report: the byte counts the newest one carried, and the name, path
+;; and URL when it carried them.  A report is coalesced by the time it reaches the core,
+;; so this is the newest state and never a history.
+(define* (download-note download #:key received total (name #f) (path #f) (url #f))
+  "Record @var{download}'s newest progress and return it.
+
+A download that has ended is left alone: a late progress line from a file the host
+already reported the end of describes work nobody is waiting for, and letting it move
+the bar would make a finished download look alive again."
+  (unless (download? download)
+    (refuse 'download-note "progress is noted on a download, not ~s" download))
+  (when (download-running? download)
+    (when (and (integer? received) (>= received 0))
+      (%set-download-received! download received))
+    (when (and (integer? total) (>= total 0))
+      (%set-download-total! download total))
+    (when (non-empty-string? name) (%set-download-name! download name))
+    (when (non-empty-string? path) (%set-download-path! download path))
+    (when (string? url) (%set-download-url! download url)))
+  download)
+
+(define* (download-finish download #:key status (reason #f))
+  "End @var{download} with @var{status}, and return it.
+
+@var{status} is one of the three ends `download-statuses' names; @code{running} is
+refused, because a download does not end by running.  A status the core does not know is
+refused too: the protocol closes the set, and a row whose state came from a newer host
+would be a row the *Downloads* buffer could not describe."
+  (unless (download? download)
+    (refuse 'download-finish "a download is finished, not ~s" download))
+  (unless (and (memq status (download-statuses)) (not (eq? status 'running)))
+    (refuse 'download-finish
+            "a download ends as one of ~s, not ~s"
+            (delete 'running (download-statuses))
+            status))
+  (%set-download-status! download status)
+  (%set-download-reason! download reason)
+  download)
+
+;; The name a path ends in, for a report that arrived without one.  A finished report
+;; carries the path and not the name, and a row that began at that report needs something
+;; to call the file; the split is on the string and never touches the filesystem.
+(define (download-name-from-path path)
+  "Return the last component of @var{path}, for a report that named no file.
+
+The core never resolves a path, and this does not: it is a string operation, and the
+answer is only what a row is called."
+  (unless (string? path)
+    (refuse 'download-name-from-path "a path is a string, not ~s" path))
+  (let ((slash (string-rindex path #\/)))
+    (if slash (substring path (+ slash 1)) path)))
+
+;; One line of a download's state, for the *Downloads* buffer and the echo area: what it
+;; is, how far it got, and where it went.
+(define (download-summary download)
+  "Return @var{download} as one line a person reads.
+
+A running download says its share when the total is known and its byte count when it is
+not; an ended one says how it ended, how big it is, where it is, and why when there is a
+reason.  It is one line because the *Downloads* buffer is a list and the echo area is a
+row, and a download that needed two lines would be a download the two places draw
+differently."
+  (unless (download? download)
+    (refuse 'download-summary "a summary is asked of a download, not ~s" download))
+  (let* ((id (download-id download))
+         (name (download-name download))
+         (received (download-received download))
+         (total (download-total download))
+         (reason (download-reason download))
+         (share (download-fraction download))
+         (size (if total
+                 (format #f "~a of ~a bytes" received total)
+                 (format #f "~a bytes" received))))
+    (if (download-running? download)
+      (string-append
+       (format #f "~a ~a -- running, " id name)
+       (if share (format #f "~a%" (inexact->exact (round (* 100 share)))) size)
+       (if share (format #f " (~a)" size) ""))
+      (string-append
+       (format #f "~a ~a -- ~a, ~a" id name (download-status download) size)
+       (format #f " (~a)" (download-path download))
+       (if reason (string-append ": " reason) "")))))
+
+;; The row a chrome that lists downloads would draw, for a window that lists them.
+(define (download-row download)
+  "Return @var{download} as a @code{(id summary running?)} triple.
+
+It is the smallest shape a row can be: what to name it by, what to draw, and whether it
+is still going, so a window can sort the running ones first without parsing the
+sentence."
+  (unless (download? download)
+    (refuse 'download-row "a row is asked of a download, not ~s" download))
+  (list (download-id download) (download-summary download) (download-running? download)))
+
+;; ====== The registry ======
+
+;; The downloads a session knows, newest first, as an alist of id to download.  A session
+;; has tens of downloads at most, and the list is read when a command runs or an event
+;; arrives -- never per frame -- so an alist with `assoc' is the right shape.
+(define-record-type <download-registry>
+  (%make-download-registry entries)
+  download-registry?
+  (entries %download-registry-entries %set-download-registry-entries!))
+
+(define (make-download-registry)
+  "Return an empty download registry."
+  (%make-download-registry '()))
+
+(define (check-registry procedure registry)
+  (unless (download-registry? registry)
+    (refuse procedure "a download registry is needed here, not ~s" registry))
+  registry)
+
+(define (download-registry-record! registry download)
+  "Put @var{download} in @var{registry}, newest first, and return it.
+
+A download the registry already holds is *replaced*: the host mints one id per download,
+and the same id arriving again is a report about the same download, not a second one."
+  (check-registry 'download-registry-record! registry)
+  (unless (download? download)
+    (refuse 'download-registry-record! "a registry holds downloads, not ~s" download))
+  (%set-download-registry-entries!
+   registry
+   (cons (cons (download-id download) download)
+         (assoc-remove (%download-registry-entries registry) (download-id download))))
+  download)
+
+(define (assoc-remove entries id)
+  (filter (lambda (entry) (not (equal? (car entry) id))) entries))
+
+(define (download-registry-ref registry id)
+  "Return the download @var{registry} holds under @var{id}, or @code{#f}."
+  (check-registry 'download-registry-ref registry)
+  (let ((entry (and (string? id) (assoc id (%download-registry-entries registry)))))
+    (and entry (cdr entry))))
+
+(define (download-registry-downloads registry)
+  "Return every download in @var{registry}, newest first."
+  (check-registry 'download-registry-downloads registry)
+  (map cdr (%download-registry-entries registry)))
+
+(define (download-registry-running? registry)
+  "Return @code{#t} when any download in @var{registry} is still running."
+  (check-registry 'download-registry-running? registry)
+  (any download-running? (download-registry-downloads registry)))
+
+(define (download-registry-report registry)
+  "Return @var{registry} as lines: a header, then one line per download, newest first."
+  (check-registry 'download-registry-report registry)
+  (let ((downloads (download-registry-downloads registry)))
+    (if (null? downloads)
+      (list "no download has run; a page that offers a file starts one")
+      (cons (format #f "~a download~a: ~a running"
+                    (length downloads)
+                    (if (= 1 (length downloads)) "" "s")
+                    (length (filter download-running? downloads)))
+            (map download-summary downloads)))))
+
+(define (download-registry-rows registry)
+  "Return @var{registry} as the rows the *Downloads* buffer shows.
+
+It is `download-registry-report''s text, one row per line, which is what a page of rows
+is: the header says how many are running, and each download's own line says what became
+of it.  A session that has downloaded nothing gets one sentence rather than an empty
+page, because an empty page looks like a page that failed to load."
+  (download-registry-report registry))

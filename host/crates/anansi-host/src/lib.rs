@@ -60,6 +60,9 @@
 //!   which carries lines to the core and answers back and evaluates nothing.
 //! - [`jobs`] is the job table (M3-09): which program a kind runs, and the wire
 //!   shapes of `job.start`, `job.cancel`, `job.progress` and `job.finished`.
+//! - [`downloads`] is the download table (M4-09): the rows the engine's reports
+//!   become, the two events they send, and the opener `download.open` and
+//!   `download.reveal` run.
 //!
 //! The job supervisor is the last seam still absent: it arrives with its own
 //! milestone task (README.org, Section 11) and brings the interface the design
@@ -74,6 +77,7 @@ pub mod bakeoff;
 pub mod browser;
 pub mod cli;
 pub mod config_cli;
+pub mod downloads;
 pub mod find;
 pub mod jobs;
 pub mod launcher;

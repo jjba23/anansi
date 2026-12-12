@@ -11,7 +11,7 @@
 //! has answered or the deadline has passed (invariant 5).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,10 +20,11 @@ use cef::args::Args;
 use cef::*;
 
 use anansi_view::{
-    Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, Frame, FrameSerial,
-    ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction,
-    PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, Support, TabDisposition,
-    ViewEvent, ViewId, WheelEvent, device_size,
+    DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
+    FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState,
+    Modifiers, PointerAction, PointerButton, PointerEvent, Rect, Scale, ScrollEvent, Size, Support,
+    TabDisposition, ViewEvent, ViewId, WheelEvent, device_size, download_directory, safe_file_name,
+    unique_download_path,
 };
 
 use crate::Bitmap;
@@ -130,6 +131,21 @@ struct State {
     /// How many evaluations this process has asked for.  It is the identity a page's
     /// report carries back, so it only ever grows: two calls cannot share one.
     markers: u64,
+    /// The latest state of every download this process has started, by id (M4-09).
+    /// It is what `on_download_updated` applies a report to, because CEF's callback
+    /// carries byte counts and a status and not the URL, name or path the host chose.
+    downloads: Vec<DownloadUpdate>,
+    /// The download reports waiting for the frame path, oldest first.
+    download_reports: Vec<DownloadUpdate>,
+    /// The ids of downloads CEF is still writing, so a cancel of one that ended, or
+    /// of one this process never started, is refused by name.
+    download_running: HashSet<String>,
+    /// The downloads the host asked to cancel.  The request cannot be applied where it
+    /// arrives: CEF's `DownloadItemCallback`, the only object that can cancel, is valid
+    /// only inside `on_download_updated`, so the flag waits for the engine's next
+    /// report and the callback is used there.  A transfer that stops reporting takes
+    /// its cancellation with its next report; the schema says so (M4-09).
+    download_cancel: HashSet<String>,
 }
 
 thread_local! {
@@ -246,6 +262,144 @@ wrap_find_handler! {
                     active: u32::try_from(active_match_ordinal).unwrap_or(0),
                     final_update: final_update != 0,
                 });
+            });
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct NavigatorDownload {}
+
+    impl DownloadHandler {
+        /// Whether this engine accepts the download CEF is offering for `url`.
+        ///
+        /// The answer is yes for any address CEF asked about: the engine is the one
+        /// that decided the response is a file, and this adapter's job is to name the
+        /// file safely, not to second-guess the page.  An address that is empty is the
+        /// one case with nothing to record, so it is refused rather than written as a
+        /// download with no origin.
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> std::os::raw::c_int {
+            let Some(url) = url else { return 0 };
+            if url.to_string().is_empty() { 0 } else { 1 }
+        }
+
+        /// Choose where the file goes and let CEF start writing it.
+        ///
+        /// The page proposes a name and the host decides everything else: the last
+        /// component of the suggestion is made safe, the download directory comes from
+        /// the environment, and a taken name gets a number instead of overwriting a
+        /// file this browser did not create (M4-09).  The first report is queued here,
+        /// so the core learns the download's name and path before its first byte
+        /// arrives.
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> std::os::raw::c_int {
+            let (Some(item), Some(callback)) = (download_item, callback) else {
+                return 0;
+            };
+            let id = download_id(item.id());
+            let url = {
+                let userfree = item.url();
+                CefString::from(&userfree).to_string()
+            };
+            let suggested = suggested_name.map(ToString::to_string).unwrap_or_default();
+            let directory = download_directory();
+            // A first download on a machine whose desktop has not made a Downloads
+            // directory must not fail because of that: the browser makes the
+            // directory it was told to write into.
+            let _ = std::fs::create_dir_all(&directory);
+            let name = safe_file_name(&suggested);
+            let path = unique_download_path(&directory, &name);
+            let mut update = DownloadUpdate::new(id.clone(), name, path.clone());
+            if !url.is_empty() {
+                update = update.with_url(url);
+            }
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.download_running.insert(id);
+                state.downloads.push(update.clone());
+                state.download_reports.push(update);
+            });
+            let path = path.to_string_lossy();
+            callback.cont(Some(&CefString::from(path.as_ref())), 0);
+            1
+        }
+
+        /// Report how far the download has got, and what became of it.
+        ///
+        /// CEF calls this as the transfer moves and once more when it ends, so it is
+        /// the one place a progress event and the finished event both come from.  A
+        /// host cancel is applied here rather than when it was asked for: the callback
+        /// that can cancel is only valid inside this callback (M4-09).
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let (Some(item), Some(callback)) = (download_item, callback) else {
+                return;
+            };
+            let id = download_id(item.id());
+            let asked_to_cancel = STATE.with(|state| state.borrow_mut().download_cancel.remove(&id));
+            if asked_to_cancel {
+                callback.cancel();
+            }
+            let complete = item.is_complete() != 0;
+            let cancelled = item.is_canceled() != 0;
+            let interrupted = item.is_interrupted() != 0;
+            let received = u64::try_from(item.received_bytes()).unwrap_or(0);
+            let total = item.total_bytes();
+            let status = if complete {
+                DownloadStatus::Completed
+            } else if cancelled {
+                DownloadStatus::Cancelled
+            } else if interrupted {
+                DownloadStatus::Failed
+            } else {
+                DownloadStatus::InProgress
+            };
+            let reason = if cancelled {
+                Some("the download was cancelled".to_owned())
+            } else if interrupted {
+                Some(format!(
+                    "the download was interrupted ({:?})",
+                    item.interrupt_reason()
+                ))
+            } else {
+                None
+            };
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let Some(known) = state.downloads.iter_mut().rev().find(|known| known.id() == id)
+                else {
+                    // A report for a download this adapter never chose a path for is not
+                    // about anything it can describe: the download belongs to a browser
+                    // this process closed, or CEF started one without offering it.
+                    return;
+                };
+                let mut update = known.clone().with_received(received).with_status(status);
+                if total > 0 {
+                    update = update.with_total(u64::try_from(total).unwrap_or(0));
+                }
+                if let Some(reason) = reason {
+                    update = update.with_reason(reason);
+                }
+                *known = update.clone();
+                state.download_reports.push(update);
+                if status.is_terminal() {
+                    state.download_running.remove(&id);
+                    state.download_cancel.remove(&id);
+                }
             });
         }
     }
@@ -588,6 +742,7 @@ wrap_client! {
         life: LifeSpanHandler,
         request: RequestHandler,
         find: FindHandler,
+        download: DownloadHandler,
     }
 
     impl Client {
@@ -613,6 +768,10 @@ wrap_client! {
 
         fn find_handler(&self) -> Option<FindHandler> {
             Some(self.find.clone())
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(self.download.clone())
         }
     }
 }
@@ -758,6 +917,60 @@ impl ChromiumEngine {
             }
         }
     }
+
+    /// Every download report CEF has given this adapter since the last call, oldest
+    /// first.
+    ///
+    /// This is the engine's own interface and not [`Engine`]'s, for the reason
+    /// [`ChromiumEngine::take_bitmap`] is: a download is a control-plane report, not a
+    /// view event, and the renderer seam must not grow a method that only one adapter
+    /// has (README.org, Section 3.1; M4-09).  The host's download table turns each
+    /// report into `download.progress` or `download.finished`.
+    pub fn take_downloads(&mut self) -> Vec<DownloadUpdate> {
+        let mut state = self.state.borrow_mut();
+        std::mem::take(&mut state.download_reports)
+    }
+
+    /// Ask CEF to cancel download `id`.
+    ///
+    /// The request is a flag rather than a call: the only object that can cancel a
+    /// download is the `DownloadItemCallback` CEF passes to `on_download_updated`, and
+    /// that pointer is valid only inside that callback.  So the flag is applied on the
+    /// download's next report -- a transfer still moving reports constantly, and one
+    /// that has stalled takes its cancellation with its next report.  The schema states
+    /// that limit rather than hiding it.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] when no download this adapter knows is still running
+    /// under `id`.
+    pub fn cancel_download(&mut self, id: &str) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        if !state.download_running.contains(id) {
+            return Err(EngineError::Refused {
+                reason: format!("the Chromium adapter has no running download called {id}"),
+            });
+        }
+        state.download_cancel.insert(id.to_owned());
+        Ok(())
+    }
+
+    /// Whether this adapter writes downloads.  It does: CEF's own download handler is
+    /// the writer, and the answer is a method rather than an [`EngineCapability`] because
+    /// that list is the view contract's and a download is the control plane's (M4-09).
+    #[must_use]
+    pub const fn supports_downloads(&self) -> bool {
+        true
+    }
+}
+
+/// The id the protocol and the core know a CEF download by.
+///
+/// CEF numbers downloads inside the process, so the adapter's own `d` prefix makes the
+/// handle read like a download rather than a byte offset, and keeps it in the same
+/// shape the scripted double mints.
+fn download_id(id: u32) -> String {
+    format!("d{id}")
 }
 
 /// Pump CEF's message loop until `done` answers true or the deadline passes.
@@ -811,6 +1024,7 @@ impl Engine for ChromiumEngine {
             NavigatorLife::new(view),
             NavigatorRequest::new(view),
             NavigatorFind::new(view),
+            NavigatorDownload::new(),
         );
         let window_info = WindowInfo::default().set_as_windowless(0);
         let browser_settings = BrowserSettings {

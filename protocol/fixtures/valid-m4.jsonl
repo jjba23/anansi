@@ -14,3 +14,14 @@
 {"id":65,"ok":false,"error":{"kind":"capability-missing","message":"the outline tree is not queried by this index","reason":"tree.search"}}
 {"id":66,"method":"tree.rebuild","params":{"tree":"visit","path":"/run/user/1000/anansi/broken.sexp"}}
 {"id":66,"ok":false,"error":{"kind":"store-failed","message":"line 3, column 12: (canonical ...) is not a field anansi-history version 1 has"}}
+{"event":"download.progress","download":"d1","name":"report.pdf","path":"/home/joe/Downloads/report.pdf","url":"https://example.org/report.pdf","received":0}
+{"event":"download.progress","download":"d1","name":"report.pdf","path":"/home/joe/Downloads/report.pdf","url":"https://example.org/report.pdf","received":51380224,"total":104857600}
+{"event":"download.finished","download":"d1","status":"completed","path":"/home/joe/Downloads/report.pdf"}
+{"id":67,"method":"download.open","params":{"download":"d1"}}
+{"id":67,"ok":true,"value":{}}
+{"id":68,"method":"download.reveal","params":{"download":"d1"}}
+{"id":68,"ok":true,"value":{}}
+{"event":"download.progress","download":"d2","name":"archive.tar.gz","path":"/home/joe/Downloads/archive.tar.gz","received":1048576,"total":8388608}
+{"id":69,"method":"download.cancel","params":{"download":"d2"}}
+{"id":69,"ok":true,"value":{}}
+{"event":"download.finished","download":"d2","status":"cancelled","path":"/home/joe/Downloads/archive.tar.gz","reason":"the user asked the browser to cancel it"}

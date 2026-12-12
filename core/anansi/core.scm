@@ -159,6 +159,9 @@
                                        ;; M3-09: what a job's events do to the
                                        ;; session, and the *Jobs* buffer's rows.
                                        note-job-progress! note-job-finished!
+                                       ;; M4-09: the same for a download, whose row
+                                       ;; outlives the page that started it.
+                                       note-download-progress! note-download-finished!
                                        session-dispatch-hooks!))
   #:use-module ((anansi tab) #:select (tab-id tab-parent))
   #:use-module ((anansi keys) #:select (key-schemes))
@@ -425,6 +428,15 @@
 (define %job-finished-event
   "job.finished")
 
+;; The events a download reports (M4-09): the host's progress while it writes the file,
+;; and the one end.  They are the protocol's `download.progress` and
+;; `download.finished`, spelled once here for the reason the job events are.
+(define %download-progress-event
+  "download.progress")
+
+(define %download-finished-event
+  "download.finished")
+
 ;; The event name that ends the process cleanly.
 ;;
 ;; It is a courtesy to a later host: v0's event table (README.org, Section 5.3)
@@ -662,6 +674,21 @@
        (print-echo session)
        (trace "job.finished ~a ~a"
               (assoc-ref event "job")
+              (assoc-ref event "status"))
+       #f]
+      ;; A download's progress and end (M4-09).  Neither is about a view: a download
+      ;; outlives the page that started it, so both are answered before the `(not
+      ;; buffer)' arm.  Progress is coalescible and says nothing worth a line; the end
+      ;; is reliable and leaves a sentence in the echo area, because a person may not be
+      ;; looking at the *Downloads* buffer when a file lands.
+      [(equal? name %download-progress-event)
+       (note-download-progress! session event)
+       #f]
+      [(equal? name %download-finished-event)
+       (note-download-finished! session event)
+       (print-echo session)
+       (trace "download.finished ~a ~a"
+              (assoc-ref event "download")
               (assoc-ref event "status"))
        #f]
       ;; A suspended view has no engine and cannot report anything fresh.  Its

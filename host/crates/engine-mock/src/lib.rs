@@ -61,12 +61,13 @@ mod record;
 mod script;
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use anansi_view::{
-    Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, Frame, FrameSerial,
-    ImeEvent, KeyEvent, LoadState, PointerEvent, Rect, Scale, ScrollEvent, Support, ViewEvent,
-    ViewId, WheelEvent, device_size,
+    DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
+    FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState, PointerEvent, Rect, Scale,
+    ScrollEvent, Support, ViewEvent, ViewId, WheelEvent, device_size, safe_file_name,
 };
 
 pub use record::{Input, Received, Record};
@@ -132,6 +133,17 @@ struct State {
     events: Vec<ViewEvent>,
     frames: Vec<Frame>,
     record: Vec<Received>,
+    /// The latest state of every download this double has been asked to simulate, by
+    /// id, in the order they started (M4-09).  It is what a progress report is
+    /// applied to: the double has no file and no transfer, so the state a test
+    /// scripts here is the whole of "the download".
+    downloads: Vec<(String, DownloadUpdate)>,
+    /// The download reports waiting to be drained, oldest first.  They are a separate
+    /// list from [`State::downloads`] because one download produces many reports and
+    /// a caller drains each exactly once.
+    download_reports: Vec<DownloadUpdate>,
+    /// The number the next download id is minted from.
+    next_download: u64,
 }
 
 impl State {
@@ -284,6 +296,9 @@ impl MockEngine {
                 events: Vec::new(),
                 frames: Vec::new(),
                 record: Vec::new(),
+                downloads: Vec::new(),
+                download_reports: Vec::new(),
+                next_download: 0,
             })),
         }
     }
@@ -411,6 +426,180 @@ impl MockEngine {
         }
         state.events.push(event);
     }
+
+    // ====== Downloads (M4-09) ======
+    //
+    // A download is not a view event: it belongs to the session and can outlive the
+    // page that started it.  The double has no transfer, no file and no filesystem
+    // (see the module documentation), so a test scripts one: `download` starts it,
+    // `download_progress` moves it, and `finish_download` or `fail_download` ends it.
+    // The path it reports is a placeholder under a fixed root, because nothing here
+    // writes a file; a test that wants `download.open` to find one creates it itself.
+
+    /// Start a simulated download and answer the id the host will know it by.
+    ///
+    /// The name is rewritten through [`safe_file_name`] exactly as an adapter does,
+    /// and the path is a placeholder under [`MOCK_DOWNLOAD_ROOT`]: the double has no
+    /// filesystem, so it reports where a real engine *would* write rather than
+    /// pretending to have written it.  `total` is the size the simulated transfer
+    /// claims; `None` is a response with no length, which is the case a progress bar
+    /// has to survive.
+    pub fn download(&self, url: &str, name: &str, total: Option<u64>) -> String {
+        let mut state = self.state.borrow_mut();
+        state.next_download += 1;
+        let id = format!("d{}", state.next_download);
+        let name = safe_file_name(name);
+        let path = mock_download_path(&id, &name);
+        let mut update = DownloadUpdate::new(id.clone(), name, path);
+        if !url.is_empty() {
+            update = update.with_url(url);
+        }
+        if let Some(total) = total {
+            update = update.with_total(total);
+        }
+        state.download_reports.push(update.clone());
+        state.downloads.push((id.clone(), update));
+        id
+    }
+
+    /// Move a simulated download to `received` bytes and queue the report.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] when no download has that id, or when it has already
+    /// ended: a progress report for a finished download describes work nobody is
+    /// waiting for, and the double refuses it the way a real adapter would drop a late
+    /// callback.
+    pub fn download_progress(&self, id: &str, received: u64) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        let report = state.change_download(id, |update| update.with_received(received))?;
+        state.download_reports.push(report);
+        Ok(())
+    }
+
+    /// End a simulated download as completed, and queue the report.
+    ///
+    /// The reported byte counts settle on the total when the double was told one, and
+    /// on the bytes received otherwise: a completed download whose received count is
+    /// below its total would be a contradiction the host would have to believe.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] when no download has that id, or when it has already
+    /// ended.
+    pub fn finish_download(&self, id: &str) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        let report = state.change_download(id, |update| {
+            let size = update.total().unwrap_or_else(|| update.received());
+            update
+                .with_received(size)
+                .with_total(size)
+                .with_status(DownloadStatus::Completed)
+        })?;
+        state.download_reports.push(report);
+        Ok(())
+    }
+
+    /// End a simulated download as failed, with the engine's own sentence.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] when no download has that id, or when it has already
+    /// ended.
+    pub fn fail_download(&self, id: &str, reason: impl Into<String>) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        let report = state.change_download(id, |update| {
+            update
+                .with_status(DownloadStatus::Failed)
+                .with_reason(reason)
+        })?;
+        state.download_reports.push(report);
+        Ok(())
+    }
+
+    /// Cancel a simulated download, as [`Engine::stop`] would stop a load.
+    ///
+    /// A download that already ended is not an error: the answer means it is over,
+    /// which is what the caller wanted either way.  A download this double never
+    /// started is refused by name.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] when no download has that id.
+    pub fn cancel_download(&self, id: &str) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        let update = state.download_mut(id)?;
+        if update.status().is_terminal() {
+            return Ok(());
+        }
+        let ended = update
+            .clone()
+            .with_status(DownloadStatus::Cancelled)
+            .with_reason("the browser asked the engine to cancel the download");
+        *update = ended.clone();
+        state.download_reports.push(ended);
+        Ok(())
+    }
+
+    /// Every download report the double has queued since the last call, oldest first.
+    pub fn take_downloads(&self) -> Vec<DownloadUpdate> {
+        std::mem::take(&mut self.state.borrow_mut().download_reports)
+    }
+
+    /// Whether this double can simulate a download.  It can: that is what a test
+    /// double is for, and the answer is stated as a method rather than a capability
+    /// bit because [`EngineCapability`] is the view contract's list and a download is
+    /// the control plane's (M4-09).
+    #[must_use]
+    pub const fn supports_downloads(&self) -> bool {
+        true
+    }
+}
+
+/// One download's mutable state, and the one place a report is applied to it.
+impl State {
+    fn download_mut(&mut self, id: &str) -> Result<&mut DownloadUpdate, EngineError> {
+        self.downloads
+            .iter_mut()
+            .find(|(known, _)| known == id)
+            .map(|(_, update)| update)
+            .ok_or_else(|| EngineError::Refused {
+                reason: format!("the mock engine has no download called {id}"),
+            })
+    }
+
+    /// Apply `change` to the running download `id` and answer the report it produced.
+    ///
+    /// It refuses a download that has already ended, because a late progress report
+    /// describes work nobody is waiting for: a real adapter drops such a callback, and
+    /// the double makes that a test's visible refusal instead of a silent no-op.
+    fn change_download(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(DownloadUpdate) -> DownloadUpdate,
+    ) -> Result<DownloadUpdate, EngineError> {
+        let update = self.download_mut(id)?;
+        if update.status().is_terminal() {
+            return Err(EngineError::Refused {
+                reason: format!("the download {id} has already ended"),
+            });
+        }
+        let changed = change(update.clone());
+        *update = changed.clone();
+        Ok(changed)
+    }
+}
+
+/// Where the double says a download would be written.
+///
+/// It is a constant root and not the platform's download directory: the double reads
+/// no environment and touches no filesystem (see the module documentation), so this
+/// is a value a test can predict, and a test that wants a real file creates one here.
+pub const MOCK_DOWNLOAD_ROOT: &str = "/tmp/anansi-mock-downloads";
+
+/// The placeholder path a simulated download reports.
+fn mock_download_path(id: &str, name: &str) -> PathBuf {
+    PathBuf::from(MOCK_DOWNLOAD_ROOT).join(id).join(name)
 }
 
 impl Engine for MockEngine {

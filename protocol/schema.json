@@ -39,6 +39,16 @@
       "type": "string",
       "minLength": 1
     },
+    "downloadId": {
+      "description": "An opaque handle for one download, minted by the host's download table and stable for the life of that download. The core records it with the row it draws and passes it back in download.cancel, download.open and download.reveal; it is never interpreted, and it is not a view id, because a download belongs to the session and outlives the page that asked for it (README.org, Section 4.7).",
+      "type": "string",
+      "minLength": 1
+    },
+    "downloadStatus": {
+      "description": "How a download ended, as the host reported it. \"completed\" is a whole file on disk, \"cancelled\" is a download the user asked the host to stop, and \"failed\" is the engine giving up -- a refused request, a full disk, a broken connection -- with the engine's own sentence in the event's optional reason. A download that has not ended has no status: what it has is progress, in download.progress.",
+      "type": "string",
+      "enum": ["completed", "cancelled", "failed"]
+    },
     "viewRect": {
       "description": "Where a view sits in its window, in logical pixels: [x, y, width, height]. The core decides the layout because frames, windows and splits are core state (README.org, Section 4.2, invariant 4), and the host applies it to whatever display backend it chose; it never invents a rectangle of its own for a view the core has placed. A width or height below one is not a rectangle, so a collapsed pane is a layout bug the schema refuses rather than a zero-sized surface an engine has to survive.",
       "type": "array",
@@ -154,10 +164,10 @@
     "methodName": {
       "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with anansi_ipc::METHODS, so the three cannot drift.",
       "type": "string",
-      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "quit"]
+      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab and a supervised job's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job progress, the layout, the keymap and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job end leaves a job that never goes away, and a dropped node is history the index never had. Ten travel host to core and eleven core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fourteen travel host to core and twelve core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -181,6 +191,8 @@
         "prompt.close",
         "job.progress",
         "job.finished",
+        "download.progress",
+        "download.finished",
         "tree.append"
       ]
     },
@@ -350,6 +362,39 @@
         {
           "if": {
             "required": ["method"],
+            "properties": { "method": { "const": "download.cancel" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/download.cancel/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "download.open" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/download.open/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "download.reveal" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/download.reveal/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
             "properties": { "method": { "const": "quit" } }
           },
           "then": {
@@ -418,6 +463,8 @@
         { "$ref": "#/$defs/events/prompt.close" },
         { "$ref": "#/$defs/events/job.progress" },
         { "$ref": "#/$defs/events/job.finished" },
+        { "$ref": "#/$defs/events/download.progress" },
+        { "$ref": "#/$defs/events/download.finished" },
         { "$ref": "#/$defs/events/tree.append" }
       ]
     },
@@ -907,6 +954,51 @@
           "description": "Empty. The answer means the child is gone; the report of how it ended arrives as job.finished."
         }
       },
+      "download.cancel": {
+        "description": "Ask the host to cancel a download (M4-09). The engine writes the file and the host's download table holds the record, so cancelling is a request to the engine's own download and not a signal to a process the core could reach. The end arrives as a download.finished event with status cancelled, never as this answer: a download stops on the engine's own clock, and the answer means only that the request reached it. A download that already ended is not an error -- the answer means it is over, which is what a caller wanted either way. This build applies the cancellation on the engine's next download update, so a download whose progress has stalled takes its cancel when the engine next reports; that limit is named here rather than hidden.",
+        "params": {
+          "type": "object",
+          "required": ["download"],
+          "properties": {
+            "download": { "$ref": "#/$defs/downloadId" }
+          },
+          "description": "Which download to stop."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The request reached the engine; how the download ended arrives as download.finished."
+        }
+      },
+      "download.open": {
+        "description": "Ask the host to open a finished download with the desktop's own opener (M4-09). A download is a file on disk and a row the host wrote, so the core names one by the id the events carried and the host decides what opening means on its platform; the core never resolves a path or spawns a program (README.org, invariant 12). The answer is empty once the opener was started. Only a completed download has a whole file, so a download the host does not hold, one that is still being written, and one that ended cancelled or failed are refused with malformed naming the download; a completed download whose file is gone is refused the same way, and a machine with no opener is capability-missing with the service's own sentence.",
+        "params": {
+          "type": "object",
+          "required": ["download"],
+          "properties": {
+            "download": { "$ref": "#/$defs/downloadId" }
+          },
+          "description": "Which download to open."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The opener was started; whether the desktop then shows anything is the desktop's business."
+        }
+      },
+      "download.reveal": {
+        "description": "Ask the host to show a finished download in the desktop's file manager (M4-09). It is download.open's sibling: the same download id, the same refusals -- an id the host does not hold, a download still being written, and one that ended cancelled or failed all have no whole file to show -- and the same rule that the host owns what revealing means on its platform: on this build, opening the directory the file is in.",
+        "params": {
+          "type": "object",
+          "required": ["download"],
+          "properties": {
+            "download": { "$ref": "#/$defs/downloadId" }
+          },
+          "description": "Which download to show."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The file manager was asked to show the file's directory."
+        }
+      },
       "quit": {
         "description": "Ask the host to shut down: close the window, stop the engines it supervises and exit. The core sends this when the user quits, so that the host, which owns the window and the engine processes, tears them down in its own order instead of being killed by a closed socket (README.org, Section 3.2). It takes no parameters and answers before the process goes away, so the core's last request gets a reply.",
         "params": {
@@ -920,7 +1012,7 @@
       }
     },
     "events": {
-      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command, prompt.input, job.finished and tree.append are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command, prompt.input, job.finished and tree.append are reliable because a dropped keystroke is a command or character the user gave and the core never saw, a dropped job end leaves a job that never goes away, and a dropped node is history the index never had. A test asserts that these keys are exactly anansi_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
+      "description": "The event table: every event in the protocol, keyed by its name in event.event, with the schema of that event's payload. Each entry states machine-readably which direction it travels -- \"host-to-core\" for what the engine reports and the command the host routed, \"core-to-host\" for the layout, focus and keymap the core owns -- and whether it is coalescible: a coalescible event may be dropped in favour of a later one of the same kind, because only the newest value is meaningful. All v0 events but command, prompt.input, job.finished, download.finished and tree.append are coalescible, which is what lets a page that fires a hundred title changes cost the core one message and a resize storm cost the host one rectangle; command, prompt.input, job.finished, download.finished and tree.append are reliable because a dropped keystroke is a command or character the user gave and the core never saw, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. A test asserts that these keys are exactly anansi_ipc::EVENTS, that each entry's own \"event\" constant equals its key, and that the direction and coalescible fields are present and boolean-or-enum.",
       "view.load-changed": {
         "description": "The load state of a view changed. Coalescible: the host may drop an undelivered one for the same view when a newer one is ready, since only the latest state is meaningful and the walking skeleton's mode line shows exactly one. \"started\" arrives when a navigation begins, \"finished\" when the engine says the load is done, and \"failed\" when it gave up; the event repeats the URL so that a core applying coalesced states out of order still knows which load it is looking at.",
         "direction": "host-to-core",
@@ -1381,6 +1473,62 @@
           "reason": {
             "type": "string",
             "description": "One sentence about why it ended: the signal that stopped it, the budget that ran out, or the child's own last line of error output. Optional, because a clean exit has nothing to explain."
+          }
+        }
+      },
+      "download.progress": {
+        "description": "A download the host is writing reported how far it has got (M4-09). Coalescible: only the newest progress for one download is worth drawing, so an undelivered one may be dropped in favour of a later one, and the finished report is what settles it. The id is minted by the host's download table, and every later progress and the one finished report carry it. The name and the path are the host's own decision: the host rewrites a page's suggested name into a safe one under the download directory, so a page cannot choose where a file lands. received and total are byte counts; total is absent while the engine does not know the file's size, which is a normal HTTP response and not an error, and a byte count is what a progress bar needs rather than a fraction the host would have to invent.",
+        "direction": "host-to-core",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "download", "name", "path", "received"],
+        "properties": {
+          "event": { "const": "download.progress" },
+          "download": { "$ref": "#/$defs/downloadId" },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's name on disk, after the host made it safe: the last path component of the page's suggestion, with separators, control characters and the other names a filesystem refuses rewritten."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the host is writing the file, as an absolute path. It is the host's fact and the core only shows it; a core that resolved a path would be a core that decided where a person's files go."
+          },
+          "url": {
+            "$ref": "#/$defs/url",
+            "description": "The address the file came from, kept so a row read on its own says what it is about. Optional, because a download the engine resumed or one a page generated (a blob: URL) may have no address worth showing."
+          },
+          "received": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many bytes have been written so far."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many bytes the whole file is, when the engine knows. Absent for a response with no length, which is why a progress bar must handle a count without a total."
+          }
+        }
+      },
+      "download.finished": {
+        "description": "A download is over (M4-09). Reliable, not coalescible: a caller waits for exactly one finished report per download, and a dropped one would leave a row running forever. The status says which way it ended -- completed, cancelled or failed -- so a caller does not have to infer a cancellation from a byte count, and the reason carries the engine's own sentence when it failed or a sentence about who cancelled it. The path is repeated because the row's identity on disk is what opening and revealing act on, and a late progress report for a download that has finished changes nothing.",
+        "direction": "host-to-core",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "download", "status", "path"],
+        "properties": {
+          "event": { "const": "download.finished" },
+          "download": { "$ref": "#/$defs/downloadId" },
+          "status": { "$ref": "#/$defs/downloadStatus" },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the file is, or where it was being written when it was cancelled or failed. It is the path the progress reports named, repeated so the finished report is enough on its own."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One sentence about why it ended the way it did: the engine's interrupt reason, or a sentence saying who cancelled it. Optional, because a completed download has nothing to explain."
           }
         }
       },

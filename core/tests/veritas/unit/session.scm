@@ -1193,6 +1193,7 @@
                               describe-mode describe-key
                               describe-face list-faces describe-policy
                               jobs check-bookmarks checks job-cancel
+                              downloads download-cancel download-open download-reveal
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous

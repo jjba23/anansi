@@ -28,8 +28,9 @@ documentation map in the README says which file holds which section.
 | =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
 | =ipc= | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
 | =prompt-rank= | fuzzy scoring, debounce and top-N selection for prompt rows (hittir port) | own a prompt's sources, actions or previews |
-| =store= | the derived SQLite index: visit, bookmark, outline, download tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
+| =store= | the derived SQLite index: visit, bookmark and outline tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
 | =jobs= | spawning and supervising =anansi crawl/check/import= children, progress, cancellation | fetch or render a page itself |
+| =downloads= (=anansi-host= module) | the download table: the safe name and directory, the two events, and the opener =download.open=/=download.reveal= run | write the file (the engine does), or decide what a download means |
 | =guile-safe= | audited libguile boundary (config tooling, tests, future embedding) | store =Scm= in a Rust struct |
 
 ** 5.2 Concurrency
@@ -123,6 +124,18 @@ documentation map in the README says which file holds which section.
   lives in =anansi-host='s =jobs= module and is the whole answer to what a job may
   be: a request carries a kind, never a command line, and an unknown kind is
   refused with =capability-missing= naming it.
+- Downloads are host state and the host's own table (M4-09).  The engine writes the
+  file through its adapter's download handler, and the host chooses the safe name and
+  the directory, holds one row per download for the session, and sends one coalescible
+  =download.progress= and one reliable =download.finished= for each.  The row lives in
+  the browser, not in the serving loop, because the engine's reports arrive on the same
+  frame clock the view events do and a download outlives the page that started it.
+  =download.cancel= asks the engine to stop a running file, =download.open= and
+  =download.reveal= run the desktop's opener on it (or on its directory), and all three
+  answer named refusals for an id this host does not hold, a download with no whole
+  file, a file that is gone and a machine with no opener.  A Chromium cancellation is
+  applied on the engine's next download report, because CEF's cancel callback is valid
+  only inside its own callback; the schema says so rather than implying otherwise.
 - Tab visibility and the strip are host-visible but core-owned: =view.show= and
   =view.hide= move a tab's view between attached and hidden, and
   =view.suspend=/=view.resume= release and rebuild its engine surface without
@@ -163,6 +176,13 @@ core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
 core -> host   {"event":"tab.strip","revision":7,"tabs":[{"id":1,"title":"A","active":false,"pinned":true,"depth":0,"lifecycle":"live"},{"id":2,"title":"B","active":true,"pinned":false,"depth":1,"lifecycle":"live"}]}
+host -> core   {"event":"download.progress","download":"d1","name":"report.pdf","path":"/home/joe/Downloads/report.pdf","url":"https://example.org/report.pdf","received":51380224,"total":104857600}
+host -> core   {"event":"download.finished","download":"d1","status":"completed","path":"/home/joe/Downloads/report.pdf"}
+core -> host   {"id":47,"method":"download.cancel","params":{"download":"d2"}}
+host -> core   {"id":47,"ok":true,"value":{}}
+host -> core   {"event":"download.finished","download":"d2","status":"cancelled","path":"/home/joe/Downloads/archive.tar.gz","reason":"the download was cancelled"}
+core -> host   {"id":48,"method":"download.open","params":{"download":"d1"}}
+host -> core   {"id":48,"ok":true,"value":{}}
 #+end_example
 
 The =view.suspend= line above is a release, not a close: the handle stays in

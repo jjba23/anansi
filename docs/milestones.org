@@ -672,11 +672,13 @@ budget; reload keeps the session inside 100 ms.
 Goal: the visit tree and the bookmark tree are real, portable s-expressions
 with a SQLite index behind them; the two sibling libraries are wired in.
 
-*Status (v0.8.0):* M4-01 to M4-08 are built and their "done when" criteria are
-tested; M4-09 (downloads) is not, and this milestone is one task short.  The
-release notes say what each snapshot has and has not.  Bookmark edits do not yet
-feed the index as =tree.append= deltas (a link check's rows do), which is part
-of M4-03's delta path and is named there.
+*Status (v0.9.0):* M4-01 to M4-09 are built and their "done when" criteria are
+tested; the milestone is complete.  The release notes say what each snapshot has
+and has not.  Two limits are named rather than hidden: bookmark edits do not yet
+feed the index as =tree.append= deltas (a link check's rows do), which is part of
+M4-03's delta path and is named there; and a download's rows live in the host's
+in-memory table for the session, not in the derived index, so the index has no
+=download= table in this build (M4-09's note says so).
 
 1. *M4-01 Pinned siblings.*  =siblings/=, =manifest.scm=, =guix.scm=, the
    flake and =maak siblings=; =anansi/internal/lenkesamler.scm= and
@@ -719,6 +721,60 @@ of M4-03's delta path and is named there.
 9. *M4-09 Downloads.*  Events, progress, cancel, open, reveal, safe names.
    Done when progress and cancel are observed through events and unsafe
    filenames are rewritten in a test.
+   Delivered: the contract grew two events and three methods.  The engine writes
+   the file through its own download handler (Chromium's =CefDownloadHandler=) and
+   reports it as the adapter's own value, =anansi_view::DownloadUpdate=, which is
+   not a view event because a download outlives the page that started it: the
+   host's download table turns each report into =download.progress= (coalescible,
+   carrying =download=, =name=, =path=, =received=, and =url=/=total= when they are
+   known) or one reliable =download.finished= (=status= is =completed=,
+   =cancelled= or =failed=, with =path= and the reason when there is one).
+   =download.cancel=, =download.open= and =download.reveal= are the three methods;
+   a cancel that arrives for a download that already ended answers the empty
+   object, because "is it over?" is what the caller asked.
+   A page's suggested name never chooses a location:
+   =anansi_view::download::safe_file_name= keeps the last path component, rewrites
+   the characters a filesystem refuses and the Windows device names, strips
+   leading and trailing dots and spaces, bounds the name in bytes and falls back
+   to =download= when nothing is left; =unique_download_path= adds = (1)= before
+   the extension rather than overwriting a file this browser did not write.  The
+   directory is =ANANSI_DOWNLOAD_DIR=, else =XDG_DOWNLOAD_DIR=, else
+   =$HOME/Downloads=, and each rule has a test in the view crate.
+   The host's table (=anansi-host/src/downloads.rs=) coalesces a download's
+   progress by id, sends exactly one finished report per download, drops a late
+   progress line after the end, and answers the three methods with named refusals:
+   an unknown id, a download that is still being written, a failed or cancelled one
+   with no whole file, a file that is gone, and an opener that cannot start are all
+   sentences rather than silent no-ops.  Opening runs the desktop's opener --
+   =ANANSI_OPENER=, default =xdg-open= -- on the file, and revealing runs it on the
+   file's directory; the download table is the browser's field, so the two methods
+   are answered where the engine control plane already lives.
+   The core's =core/anansi/download.scm= is the row a person reads: =running=, then
+   =completed=, =cancelled= or =failed=, with the byte counts, the safe name and the
+   path, a =download-fraction=, a one-line summary and the registry's report.  Four
+   commands -- =downloads=, =download-cancel=, =download-open= and
+   =download-reveal= -- are in the registry with docstrings and empty interactive
+   specs; the first shows the =*Downloads*= buffer (an internal row page at
+   =anansi:downloads=), and the other three open a prompt over the running or the
+   completed rows and ask the host through the protocol.  A row the session first
+   hears about at its end is named from the path's last component, and a status the
+   protocol does not name is recorded as =failed= rather than leaving a row alive.
+   Tests: the view crate's name and directory rules; the engine double's downloads
+   (start, progress, cancel, fail, and a report for an id nobody started); the
+   host's table and three refusals; the browser's frame clock with no view open and
+   its opener paths (=/bin/true=, =/bin/false=); a real socket in the serving loop
+   where a progress report crosses while the core waits, =download.cancel= is
+   answered, and the cancelled end arrives; =(veritas unit download)= for the record,
+   the registry, the two events through the core's own dispatcher, the four
+   commands, and every refusal; and the new download lines in the protocol corpus
+   (=protocol/fixtures/valid-m4.jsonl= and =invalid-m4.jsonl=).
+   Two limits are known and not hidden.  A Chromium cancellation is a flag the
+   adapter applies on the engine's next download update, because the only object
+   that can cancel a CEF download is valid inside its callback, so a transfer that
+   has stopped reporting takes its cancel with its next report.  And the download
+   table is the host's memory for the session: the files survive a restart, the
+   rows do not, and the derived index has no =download= table in this build, which
+   is stated in release notes and in =docs/core.org= rather than implied.
 
 Exit criteria: a branched day of browsing survives a restart with its tree
 intact; tabs, splits, groups and collapsed state come back in the same order;
@@ -1005,6 +1061,7 @@ Exit criteria:
 | =0.6.0= | snapshot: M3 finished -- the bundle's decoder and =--dump-policy=, five modes, the REPL, jobs | no |
 | =0.7.0= | snapshot: half of M4 -- pinned siblings, the history file and its index, the bookmark tree, import and export | no |
 | =0.8.0= | snapshot: M4 but downloads -- link checks, sessions, and everything above | no |
+| =0.9.0= | snapshot: M4 finished -- downloads, and everything above | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |
 | =1.0.0= | M8: Linux, Chromium, daily-drivable | yes |
 | =1.1.0= | M9: WebKit on Linux | yes |
