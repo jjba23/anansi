@@ -205,6 +205,7 @@
   #:use-module (anansi hook)
   #:use-module (anansi job)
   #:use-module (anansi download)
+  #:use-module (anansi privacy)
   #:use-module (anansi config)
   #:use-module (anansi session)
   #:use-module (anansi keys)
@@ -293,6 +294,50 @@
                download-cancel
                download-open
                download-reveal
+               ;; M5: the privacy store -- per-origin permission decisions and
+               ;; expiring certificate exceptions -- and the six commands that
+               ;; ask, list and revoke them.  The model is a value a mode can
+               ;; read and test without a session; the session writers save it.
+               permission-kinds
+               permission-kind?
+               permission-durations
+               permission-duration?
+               permission-verdicts
+               permission-verdict?
+               url-origin
+               permission?
+               permission-origin
+               permission-kind
+               permission-verdict
+               permission-duration
+               make-privacy-store
+               privacy-store?
+               permission-entry
+               permission-answer!
+               permission-entries
+               certificate-exception?
+               certificate-exception-origin
+               certificate-exception-expiry
+               certificate-exception-valid?
+               certificate-exception-entries
+               read-privacy-file
+               load-privacy-file
+               write-privacy-file!
+               privacy-file-version
+               default-privacy-file
+               session-privacy
+               session-privacy-path
+               session-permission-grant!
+               session-permission-deny!
+               session-permission-revoke!
+               permission-decision
+               permissions
+               permission-revoke
+               session-certificate-exception-add!
+               session-certificate-exception-remove!
+               certificate-exceptions
+               certificate-exception-add
+               certificate-exception-remove
                ;; M3-08: the command registry a mode file defines its commands
                ;; in.  A mode adds commands through `define-command', and this is
                ;; the registry the session dispatches against.
@@ -501,8 +546,13 @@
 ;; test compares the two.  A bump that moves one copy and not the other fails
 ;; the suite instead of shipping two answers to "what am I?".
 
+;;   M5-01 and M5-02  the engine-neutral privacy policy: the permission and
+;;          certificate records, the origin canonicaliser, the store readers and
+;;          writers, the digest-checked file, and the session's six commands.
+;;          The engine adapter bridge is not part of this surface yet.
+
 (define %version
-  "0.11.1")
+  "0.12.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

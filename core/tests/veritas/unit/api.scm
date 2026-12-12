@@ -199,6 +199,23 @@ the set, not the walk."
     ;; M4-09: the downloads a session watches -- the registry the host's events
     ;; fill, and the four commands that show a file and act on one.
     session-downloads downloads download-cancel download-open download-reveal
+    ;; M5: the privacy store and the six commands that ask, list and revoke a
+    ;; decision or a certificate exception.  A mode gets the whole model: the
+    ;; permission record, the certificate record and the file reader and writer.
+    permission-kinds permission-kind? permission-durations permission-duration?
+    permission-verdicts permission-verdict? url-origin permission?
+    permission-origin permission-kind permission-verdict permission-duration
+    make-privacy-store privacy-store? permission-entry permission-answer!
+    permission-entries certificate-exception? certificate-exception-origin
+    certificate-exception-expiry certificate-exception-valid?
+    certificate-exception-entries read-privacy-file load-privacy-file
+    write-privacy-file! privacy-file-version default-privacy-file
+    session-privacy session-privacy-path session-permission-grant!
+    session-permission-deny! session-permission-revoke!
+    permission-decision permissions permission-revoke
+    session-certificate-exception-add! session-certificate-exception-remove!
+    certificate-exceptions certificate-exception-add
+    certificate-exception-remove
     ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
     ;; budget and strict mode -- the session owns its registry, and the two
     ;; writers add and remove a handler.  Dispatching stays internal: events run

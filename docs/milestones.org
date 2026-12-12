@@ -787,8 +787,20 @@ the dead ones; history search is instant at 1M nodes.
 1. *M5-01 Permission prompts.*  Per-origin persistence, revoke,
    engine-neutral UI.  Done when grant, deny and revoke work through the same
    commands for every engine, with no engine-specific core code.
+   Delivered: =(anansi privacy)= holds one decision per origin and kind with
+   =once=, =session= and =always= durations; the session owns the store and the
+   commands =permission-decision=, =permissions= and =permission-revoke=; the
+   public API exposes the record and the six writers; the file is a
+   digest-checked, atomic, mode-0600 envelope.  Not yet delivered: the engine
+   adapter does not turn a Chromium permission request into these commands, so
+   the "for every engine" half of the done-when is open (M6-01).
 2. *M5-02 Certificate exceptions.*  Explicit, per origin, expiring.  Done
    when an exception expires in a test and no global bypass flag exists.
+   Delivered: one https origin and one future expiry second per exception, with
+   =certificate-exception-valid?= taking the time as an argument; an exception
+   that reaches its expiry refuses, an expired entry stays for a report, and
+   there is no wildcard, scheme-wide or global flag.  The test asserts the
+   expiry edge, and the file round-trips.  The adapter bridge is still M6-01.
 3. *M5-03 Password manager.*  An external backend (pass/KeePassXC) plus
    autofill via a content script.  Done when fill and save go through the
    backend and a locked store fails with a reason, not a crash.
@@ -1063,6 +1075,7 @@ Exit criteria:
 | =0.8.0= | snapshot: M4 but downloads -- link checks, sessions, and everything above | no |
 | =0.9.0= | snapshot: M4 finished -- downloads, and everything above | no |
 | =0.10.0= | snapshot: a tiling window, =M-x= arguments, and the core's mode line | no |
+| =0.12.0= | snapshot: the first M5 slice -- per-origin permissions and expiring certificate exceptions, with revoke and a persisted store | no |
 | =0.11.1= | the completion stack corrected: annotation search in =M-x=, strict field order, a linear id check, and a right-aligned margin | no |
 | =0.11.0= | snapshot: the completion stack -- orderless, annotations, a count and =consult= | no |
 | =0.x= | further experimental snapshots while the tree still moves | no |

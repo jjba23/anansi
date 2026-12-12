@@ -124,6 +124,7 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (anansi buffer)
+  #:use-module (anansi privacy)
   #:use-module ((anansi engines) #:select (engine-name?))
   #:use-module ((anansi failures)
                 #:select (ipc-error?
@@ -140,7 +141,7 @@
                 #:select (make-hook-registry dispatch-hook!))
   #:use-module ((anansi keys)
                 #:select (key-scheme key-schemes keymap-bindings
-                                      keymap-snapshot describe-key))
+                                     keymap-snapshot describe-key))
   #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
   #:use-module ((anansi config)
                 #:select (load-config-file
@@ -289,6 +290,21 @@
             download-cancel
             download-open
             download-reveal
+            session-privacy
+            session-privacy-path
+            session-privacy-for-writing
+            session-save-privacy!
+            session-permission-grant!
+            session-permission-deny!
+            session-permission-revoke!
+            permission-decision
+            permissions
+            permission-revoke
+            session-certificate-exception-add!
+            session-certificate-exception-remove!
+            certificate-exceptions
+            certificate-exception-add
+            certificate-exception-remove
             check-bookmarks
             checks
             apply-buffer-zoom!
@@ -488,7 +504,13 @@
                  ;; The mode line the host was last sent (ADR-051), so an event
                  ;; that changed nothing visible sends nothing, and the
                  ;; handshake's copy is not repeated by the first event after it.
-                 mode-line-sent)
+                 mode-line-sent
+                 ;; Privacy (M5): the per-origin decisions and certificate
+                 ;; exceptions this session owns, the file they came from (or
+                 ;; `#f` when the session keeps them in memory only), and whether
+                 ;; that file has been read.  The file is a value a caller gives;
+                 ;; the session never resolves a path of its own.
+                 privacy privacy-file privacy-loaded)
   %session?
   (request %session-request)
   (close %session-close)
@@ -600,7 +622,10 @@
   ;; The mode line the host was last sent (ADR-051), so an event that changed
   ;; nothing visible sends nothing, and the handshake's copy is not repeated by
   ;; the first event after it.
-  (mode-line-sent %session-mode-line-sent %set-session-mode-line-sent!))
+  (mode-line-sent %session-mode-line-sent %set-session-mode-line-sent!)
+  (privacy %session-privacy %set-session-privacy!)
+  (privacy-file %session-privacy-file %set-session-privacy-file!)
+  (privacy-loaded %session-privacy-loaded? %set-session-privacy-loaded?!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -637,6 +662,7 @@ apart: both ask this one place."
                        (config #f) (config-file #f)
                        (history (make-history))
                        (bookmarks (make-bookmark-tree))
+                       (privacy (make-privacy-store)) (privacy-file #f)
                        (install-modes #f)
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
@@ -763,6 +789,14 @@ is reachable through `session-workspace' and the policy through
     (refuse-session 'make-session
                     "the session's bookmarks are a bookmark tree, not ~s"
                     bookmarks))
+  (unless (privacy-store? privacy)
+    (refuse-session 'make-session
+                    "the session's privacy is a privacy store, not ~s"
+                    privacy))
+  (unless (or (not privacy-file) (string? privacy-file))
+    (refuse-session 'make-session
+                    "the session's privacy file is a file name or #f, not ~s"
+                    privacy-file))
   (let* ((faces (define-default-faces! (make-face-registry)))
          (buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
@@ -786,7 +820,8 @@ is reachable through `session-workspace' and the policy through
                                  (make-hook-registry) (make-job-registry)
                                  (make-download-registry)
                                  config config-file '() 'unseen #f
-                                 faces theme #f '() #f)))
+                                 faces theme #f '() #f
+                                 privacy privacy-file #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -854,6 +889,366 @@ is reachable through `session-workspace' and the policy through
     (when config
       (for-each enable-one (or (config-value config 'modes) '()))))
   session)
+
+;; ====== Privacy: permissions and certificate exceptions (M5) ======
+
+;; The store the session reads decisions from.  It is the value `make-session`
+;; was handed, or an empty one; reading it does not touch a file.  A command that
+;; needs the file calls `session-privacy-for-writing` first, which is the one
+;; place that reads it.
+(define (session-privacy session)
+  "Return the privacy store SESSION owns.
+
+The store is the value the session was made with, or an empty one.  Reading it
+does not read a file; `session-privacy-for-writing` loads the session's privacy
+file once before a decision is changed.
+
+@example
+(session-privacy session)
+@end example"
+  (%session-privacy session))
+
+(define (session-privacy-path session)
+  "Return the privacy file SESSION reads and writes, or @code{#f} when it has none."
+  (%session-privacy-file session))
+
+(define (session-privacy-for-writing session)
+  "Return SESSION's privacy store, loading its file once if it has one.
+
+A missing file is the first run of a browser and is not an error.  A file this
+build cannot read leaves the store empty and writes one sentence into *Messages*;
+the bad file is not overwritten until a decision changes, exactly as a torn
+bookmarks file is left alone.  A session with no file keeps its store in memory
+and never touches the disk."
+  (unless (%session-privacy-loaded? session)
+    (when (%session-privacy-file session)
+      (%set-session-privacy!
+       session
+       (load-privacy-file
+        (%session-privacy-file session)
+        #:on-torn (lambda (message)
+                    (append-messages! session (list message))
+                    #t))))
+    (%set-session-privacy-loaded?! session #t))
+  (%session-privacy session))
+
+(define (session-save-privacy! session)
+  "Write SESSION's privacy store to its file, if it has one, and return the store.
+
+A session with no privacy file keeps the store in memory: a test and a session
+that has not met its data directory must not create one merely by deciding
+something.  The write is atomic and the file is mode 0600."
+  (let ((path (%session-privacy-file session)))
+    (when path
+      (write-privacy-file! path (%session-privacy session))))
+  (%session-privacy session))
+
+;; Say one sentence in both places a person reads it: *Messages* keeps it, and
+;; the echo area shows it once.  The download commands use the same pair of
+;; writes; this is the small helper the privacy commands share.
+(define (session-say! session text)
+  (append-messages! session (list text))
+  (%set-session-echo! session (append (%session-echo session) (list text)))
+  text)
+
+;; The origin of the focused page, or #f when it has none (a start page, an
+;; internal page, or a buffer with no URL).  Every permission command starts
+;; here, because a permission is for one origin and there is no origin to ask
+;; about on a page that is not on the web.
+(define (session-page-origin session)
+  (let ((buffer (session-buffer session)))
+    (and buffer (url-origin (buffer-url buffer)))))
+
+(define (session-require-page-origin procedure session)
+  (or (session-page-origin session)
+    (refuse-command procedure
+                    "the focused buffer is not on an http or https page")))
+
+(define (session-require-https-origin procedure session)
+  (let ((origin (session-require-page-origin procedure session)))
+    (unless (string-prefix? "https://" origin)
+      (refuse-command procedure
+                      "certificate exceptions are for https pages, and this page is ~a"
+                      origin))
+    origin))
+
+(define (session-permission-grant! session origin kind duration)
+  "Record a grant of KIND for ORIGIN with DURATION and return the permission.
+
+ORIGIN is canonicalised by `(anansi privacy)`.  `always` is written to the
+session's privacy file when it has one; `once` and `session` stay in memory, and
+`once` is consumed by `permission-answer!` when the page asks again.  The
+engine adapter does not yet ask this store, so the save is policy recorded for
+the bridge rather than a page that has already been allowed."
+  (let ((permission (permission-grant! (session-privacy-for-writing session)
+                                       origin kind duration)))
+    (session-save-privacy! session)
+    (session-say! session
+                  (format #f "~a allowed for ~a (~a; engine prompt bridge pending)"
+                          (symbol->string kind) origin duration))
+    permission))
+
+(define (session-permission-deny! session origin kind duration)
+  "Deny KIND for ORIGIN with DURATION, save the store, and return the permission."
+  (let ((permission (permission-deny! (session-privacy-for-writing session)
+                                      origin kind duration)))
+    (session-save-privacy! session)
+    (session-say! session
+                  (format #f "~a denied for ~a (~a; engine prompt bridge pending)"
+                          (symbol->string kind) origin duration))
+    permission))
+
+(define (session-permission-revoke! session origin kind)
+  "Revoke the decision for KIND at ORIGIN, save the store, and answer whether one was there."
+  (let ((revoked? (permission-revoke! (session-privacy-for-writing session)
+                                      origin kind)))
+    (session-save-privacy! session)
+    (session-say! session
+                  (if revoked?
+                    (format #f "revoked the ~a decision for ~a" kind origin)
+                    (format #f "no ~a decision for ~a" kind origin)))
+    revoked?))
+
+(define (session-certificate-exception-add! session origin expires-at)
+  "Record ORIGIN's certificate exception until EXPIRES-AT and return the exception.
+
+EXPIRES-AT is a whole number of seconds since the epoch and must be after the
+current second.  ORIGIN must be https; there is no global bypass.  The engine
+adapter does not yet ask this store, so the exception is policy recorded for the
+bridge rather than a certificate Chromium has already accepted."
+  (unless (and (integer? expires-at) (> expires-at (current-time)))
+    (refuse-command
+     'session-certificate-exception-add!
+     "a certificate exception must expire in the future, and ~a is not after ~a"
+     expires-at
+     (current-time)))
+  (let ((exception (certificate-exception-add! (session-privacy-for-writing session)
+                                               origin expires-at)))
+    (session-save-privacy! session)
+    (session-say! session
+                  (format #f "certificate exception for ~a until ~a (engine bridge pending)"
+                          origin expires-at))
+    exception))
+
+(define (session-certificate-exception-remove! session origin)
+  "Remove ORIGIN's certificate exception, save the store, and answer whether one was there."
+  (let ((removed? (certificate-exception-remove!
+                   (session-privacy-for-writing session) origin)))
+    (session-save-privacy! session)
+    (session-say! session
+                  (if removed?
+                    (format #f "removed the certificate exception for ~a" origin)
+                    (format #f "no certificate exception for ~a" origin)))
+    removed?))
+
+;; One prompt row per answer a person can choose.  The verdict and duration are
+;; data, so the six rows and the action they run cannot drift apart.
+(define %permission-choices
+  '(("allow-once" "Allow once" "this request only" allow once)
+    ("allow-session" "Allow for this session" "until anansi quits" allow session)
+    ("allow-always" "Always allow" "saved in the privacy file" allow always)
+    ("deny-once" "Deny once" "this request only" deny once)
+    ("deny-session" "Deny for this session" "until anansi quits" deny session)
+    ("deny-always" "Always deny" "saved in the privacy file" deny always)))
+
+(define (permission-duration-prompt session origin kind)
+  (show-command-prompt!
+   session
+   (format #f "~a permission for ~a" kind origin)
+   'permission
+   (lambda (query)
+     (append
+      (map (lambda (entry)
+             (make-prompt-row
+              #:id (list-ref entry 0)
+              #:title (list-ref entry 1)
+              #:detail (list-ref entry 2)
+              #:action (lambda (row)
+                         (session-permission-choose!
+                          session origin kind
+                          (list-ref entry 3)
+                          (list-ref entry 4)))))
+           %permission-choices)
+      (list (make-prompt-row
+             #:id "revoke"
+             #:title "Revoke this decision"
+             #:detail "remove every answer for this origin and kind"
+             #:action (lambda (row)
+                        (session-permission-revoke! session origin kind))))))))
+
+(define (session-permission-choose! session origin kind verdict duration)
+  "Apply VERDICT for KIND at ORIGIN with DURATION and return the decision.
+
+The prompt's six rows call this one procedure, so a command cannot grant while
+the model says deny, or forget to save."
+  (if (eq? verdict 'allow)
+    (session-permission-grant! session origin kind duration)
+    (session-permission-deny! session origin kind duration)))
+
+(define (permission-decision session)
+  "Ask for a permission on the focused page and remember the answer (M5).
+
+This is the `permission-decision` command.  The first prompt chooses a permission
+kind; the second chooses allow or deny and whether the answer lasts once, for the
+session or always.  A non-http page refuses by name, because a permission is for
+an origin and an internal page has none.
+
+@example
+(permission-decision session)
+@end example"
+  (let ((origin (session-require-page-origin 'permission-decision session)))
+    (show-command-prompt!
+     session
+     (format #f "Permission for ~a" origin)
+     'permission
+     (lambda (query)
+       (map (lambda (kind)
+              (make-prompt-row
+               #:id (symbol->string kind)
+               #:title (symbol->string kind)
+               #:detail "choose allow or deny"
+               #:action (lambda (row)
+                          (permission-duration-prompt session origin kind))))
+            (permission-kinds))))))
+
+(define (permission-rows session)
+  "Return one prompt row per decision SESSION remembers, sorted by origin and kind."
+  (map (lambda (permission)
+         (make-prompt-row
+          #:id (format #f "~a|~a"
+                       (permission-origin permission)
+                       (permission-kind permission))
+          #:title (symbol->string (permission-kind permission))
+          #:detail (permission-origin permission)
+          #:annotation (format #f "~a ~a"
+                               (permission-verdict permission)
+                               (permission-duration permission))
+          #:action (lambda (row) #t)))
+       (permission-entries (session-privacy-for-writing session))))
+
+(define (permissions session)
+  "Show every permission SESSION remembers, sorted by origin and kind (M5).
+
+This is the `permissions` command.  The rows are the store's own order, so two
+runs of the command show the same list.  A session with no decisions says so in
+one sentence instead of opening an empty prompt.
+
+@example
+(permissions session)
+@end example"
+  (let ((rows (permission-rows session)))
+    (if (null? rows)
+      (session-say! session "no permissions remembered")
+      (show-command-prompt! session "Permissions" 'permission
+                            (lambda (query) rows)))))
+
+(define (permission-revoke session)
+  "Choose a remembered permission and revoke it (M5).
+
+This is the `permission-revoke` command.  Revoking is not the same as denying:
+it removes the decision, so the next request asks again."
+  (let ((rows (permission-rows session)))
+    (if (null? rows)
+      (session-say! session "no permissions to revoke")
+      (show-command-prompt!
+       session "Revoke a permission" 'permission
+       (lambda (query)
+         (map (lambda (permission)
+                (make-prompt-row
+                 #:id (format #f "~a|~a"
+                              (permission-origin permission)
+                              (permission-kind permission))
+                 #:title (format #f "~a at ~a"
+                                 (permission-kind permission)
+                                 (permission-origin permission))
+                 #:detail (format #f "~a ~a"
+                                  (permission-verdict permission)
+                                  (permission-duration permission))
+                 #:action (lambda (row)
+                            (session-permission-revoke!
+                             session
+                             (permission-origin permission)
+                             (permission-kind permission)))))
+              rows))))))
+
+(define %certificate-durations
+  '(("1-day" "1 day" 1) ("7-days" "7 days" 7)
+    ("30-days" "30 days" 30) ("1-year" "1 year" 365)))
+
+(define (certificate-duration-prompt session origin)
+  (show-command-prompt!
+   session
+   (format #f "Certificate exception for ~a" origin)
+   'certificate
+   (lambda (query)
+     (map (lambda (entry)
+            (make-prompt-row
+             #:id (list-ref entry 0)
+             #:title (list-ref entry 1)
+             #:detail "accept this origin's certificate for that long"
+             #:action (lambda (row)
+                        (session-certificate-exception-add!
+                         session origin
+                         (+ (current-time)
+                            (* (list-ref entry 2) 86400))))))
+          %certificate-durations))))
+
+(define (certificate-exception-add session)
+  "Accept the focused https page's certificate for a chosen number of days (M5).
+
+This is the `certificate-exception-add` command.  The exception is bound to the
+page's origin and expires; there is no global bypass, and http pages refuse by
+name because they have no certificate to accept."
+  (let ((origin (session-require-https-origin 'certificate-exception-add session)))
+    (certificate-duration-prompt session origin)))
+
+(define (certificate-exception-rows session)
+  (map (lambda (exception)
+         (make-prompt-row
+          #:id (certificate-exception-origin exception)
+          #:title (certificate-exception-origin exception)
+          #:detail "accepted certificate"
+          #:annotation (format #f "~a; expires at ~a"
+                               (if (certificate-exception-valid?
+                                    (session-privacy session)
+                                    (certificate-exception-origin exception)
+                                    (current-time))
+                                 "active" "expired")
+                               (certificate-exception-expiry exception))
+          #:action (lambda (row) #t)))
+       (certificate-exception-entries (session-privacy-for-writing session))))
+
+(define (certificate-exceptions session)
+  "Show every certificate exception SESSION remembers (M5).
+
+This is the `certificate-exceptions` command.  A session with none says so in one
+sentence."
+  (let ((rows (certificate-exception-rows session)))
+    (if (null? rows)
+      (session-say! session "no certificate exceptions remembered")
+      (show-command-prompt! session "Certificate exceptions" 'certificate
+                            (lambda (query) rows)))))
+
+(define (certificate-exception-remove session)
+  "Choose a certificate exception and remove it (M5)."
+  (let ((rows (certificate-exception-rows session)))
+    (if (null? rows)
+      (session-say! session "no certificate exceptions to remove")
+      (show-command-prompt!
+       session "Remove a certificate exception" 'certificate
+       (lambda (query)
+         (map (lambda (exception)
+                (make-prompt-row
+                 #:id (certificate-exception-origin exception)
+                 #:title (certificate-exception-origin exception)
+                 #:detail "remove this exception"
+                 #:annotation (format #f "expires at ~a"
+                                      (certificate-exception-expiry exception))
+                 #:action (lambda (row)
+                            (session-certificate-exception-remove!
+                             session
+                             (certificate-exception-origin exception)))))
+              rows))))))
 
 ;; ====== Prompt commands (M2-03) ======
 
@@ -1019,9 +1414,9 @@ prompt is edited exactly as it was before M2-04."
                     "New buffer")
           #:detail (or (buffer-address buffer) "")
           #:annotation (marginalia-join
-                       (list (buffer-engine buffer)
-                             (marginalia-count (length (buffer-modes buffer))
-                                               "mode" "modes")))
+                        (list (buffer-engine buffer)
+                              (marginalia-count (length (buffer-modes buffer))
+                                                "mode" "modes")))
           #:preview (or (buffer-address buffer) "")
           #:action (lambda (row) (switch-to-buffer session buffer))))
        (session-buffers session)))
@@ -1043,9 +1438,9 @@ prompt is edited exactly as it was before M2-04."
             #:title (or (history-node-title node) url)
             #:detail url
             #:annotation (marginalia-join
-                         (list (marginalia-domain url)
-                               (marginalia-count (history-node-visits node)
-                                                 "visit" "visits")))
+                          (list (marginalia-domain url)
+                                (marginalia-count (history-node-visits node)
+                                                  "visit" "visits")))
             #:preview url
             #:action (lambda (row)
                        (if (equal? url (start-page-address))
@@ -1678,8 +2073,8 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
      #:action (if (pair? kinds)
                 (lambda (row)
                   (call-interactively session name
-                                     #:arguments
-                                     (command-arguments-from-text command #f)))
+                                      #:arguments
+                                      (command-arguments-from-text command #f)))
                 (lambda (row) (call-interactively session name))))))
 
 ;; The one row for a line that names a command and then spells its arguments:
@@ -1700,8 +2095,8 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
      #:preview (command-documentation command)
      #:action (lambda (row)
                 (call-interactively session name
-                                   #:arguments
-                                   (command-arguments-from-text command text))))))
+                                    #:arguments
+                                    (command-arguments-from-text command text))))))
 
 (define (command-choice-rows session query)
   (let* ((registry (session-registry session))
@@ -1709,7 +2104,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
          (typed-name (car parts))
          (argument-text (cdr parts))
          (named (and (> (string-length typed-name) 0)
-                   (command-registry-ref registry (string->symbol typed-name)))))
+                  (command-registry-ref registry (string->symbol typed-name)))))
     ;; `M-x tab-new example.org' is one row: the name is a command that asks for
     ;; arguments, so the rest of the line spells its answers.  Everything else is
     ;; every interactive command, ranked by the typed name and then filtered by
@@ -1928,6 +2323,32 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
     (define-command registry 'download-reveal '()
                     "Choose a finished download and show it in the file manager."
                     download-reveal
+                    #:interactive '())
+    ;; The privacy surface (M5): decisions and certificate exceptions.  All six
+    ;; take no argument, so `M-x' reaches every one of them.
+    (define-command registry 'permission-decision '()
+                    "Ask for a permission on the focused page and remember the answer."
+                    permission-decision
+                    #:interactive '())
+    (define-command registry 'permissions '()
+                    "Show every permission this session remembers."
+                    permissions
+                    #:interactive '())
+    (define-command registry 'permission-revoke '()
+                    "Choose a remembered permission and revoke it."
+                    permission-revoke
+                    #:interactive '())
+    (define-command registry 'certificate-exceptions '()
+                    "Show every certificate exception this session remembers."
+                    certificate-exceptions
+                    #:interactive '())
+    (define-command registry 'certificate-exception-add '()
+                    "Accept the focused https page's certificate for a chosen time."
+                    certificate-exception-add
+                    #:interactive '())
+    (define-command registry 'certificate-exception-remove '()
+                    "Choose a certificate exception and remove it."
+                    certificate-exception-remove
                     #:interactive '())
     (define-command registry 'tab-new '(url)
                     "Open URL in a new tab, as a child of the active tab by policy."

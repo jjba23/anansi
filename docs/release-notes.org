@@ -1,3 +1,79 @@
+* v0.12.0 -- the first M5 slice: permissions and certificate exceptions
+
+This is the snapshot tagged =v0.12.0=.  It opens M5 with the engine-neutral
+policy a permission prompt and a certificate warning need: one answer per
+origin and kind, an expiring exception per https origin, a file that survives a
+restart, and six commands a person can reach from =M-x=.  It does not finish
+M5: the password backend, proxy/Tor contexts and the blocklist, storage-clearing
+and download-safety rules remain open, and the Chromium adapter does not yet
+route its own permission prompt or certificate error into the store.
+
+** Permissions (M5-01, core half)
+
+=(anansi privacy)= is the new model.  A permission is an origin, one of eight
+kinds (camera, microphone, geolocation, notifications, clipboard read,
+fullscreen, pointer lock or downloads), a verdict (allow or deny) and a
+duration (once, session or always).  The
+origin is canonical: scheme and host lowercased, the default port dropped, and
+path, query, fragment and userinfo removed; only http and https make an origin.
+One answer exists per origin and kind, and a later answer replaces it.
+
+=once= is consumed by =permission-answer!=, so the next request asks again.
+=session= lasts until the core exits.  Only =always= is written.  Revoking one
+answer is =permission-revoke!=; forgetting every answer for an origin is
+=permission-revoke-origin!=, and it answers how many it removed.  Denying is not
+revoking: a denied origin asks again only when the person revokes the denial.
+
+The session owns one store and three commands, all taking no argument so =M-x=
+reaches them: =permission-decision= (kind, then verdict and duration),
+=permissions= (the sorted list) and =permission-revoke= (choose one).  A page
+with no http or https origin refuses by name.
+
+** Certificate exceptions (M5-02)
+
+An exception is one https origin and one positive expiry second.  There is no
+wildcard, no scheme-wide exception and no global bypass.  The validity question
+takes the time as an argument; an exception that expires exactly at that second
+is over, and an expired entry stays in the store so a report can say what
+expired.  =M-x certificate-exception-add= chooses one day, seven days, thirty
+days or one year for the focused https origin; =M-x certificate-exceptions=
+lists them with their deadlines; =M-x certificate-exception-remove= removes one.
+An http page is refused by name.
+
+** The file
+
+=$XDG_STATE_HOME/anansi/privacy.scm=, else
+=$HOME/.local/state/anansi/privacy.scm=, holds one s-expression:
+=(anansi-privacy-file (version 1) (digest "sha256:...") (privacy ...))=.  The
+digest covers the privacy datum's exact text.  The writer is atomic and mode
+0600.  The reader refuses a bad digest, an unknown version, a second datum, an
+unknown kind or duration, and a malformed entry by name.  A missing file is an
+empty store; a torn file is an empty store and one sentence in =*Messages*=, and
+the bad file is left in place until a decision changes.  A session made with no
+file keeps its store in memory and touches nothing.
+
+The model, the record readers, =permission-answer!=, the certificate readers
+and the file reader and writer are in the public API, so a mode can test the
+policy without a socket or an engine.  ADR-053 records why the store is the
+core's rather than the engine profile's.
+
+** What is not here**
+
+M5-03's password backend and autofill, M5-04's proxy/Tor contexts and M5-05's
+blocklist UI, storage clearing and download-safety rules are not in this
+snapshot.  The Chromium adapter has no bridge from a CEF permission request or
+certificate error to these commands; that is M6-01's capability work.  Until it
+lands, a page's Chromium prompt is still Chromium's, and the release notes say
+so instead of implying the exit criteria are met.
+
+Verified: 35 core Veritas files (40 suites, 554 tests, 2,667 assertions), the
+new privacy spec's origin, isolation, once/session/always, denial replacement,
+revoke, sorting, expiry edge, https rule, round-trip, digest tamper and torn-file
+cases, =sift lint --severity warning= and =sift format --check= on the changed
+files, and =maak docs=.  The window was not exercised for this change (there is
+no permission row in it yet), and no CEF runtime or display was available here,
+so the engine bridge and a live certificate warning were not run.
+
 * v0.11.1 -- the completion stack corrected
 
 This is the snapshot tagged =v0.11.1=.  It carries =v0.11.0='s completion stack

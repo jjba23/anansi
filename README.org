@@ -61,7 +61,16 @@ settings page; people who think a browser should be a program, not an appliance.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag, =v0.11.1=, is the completion stack: the prompt
+🧪 *Experimental.*  The last tag, =v0.12.0=, is the first slice of M5: the core
+remembers a permission answer per origin and kind (=once=, =session= or
+=always=), lists and revokes it, and stores an expiring certificate exception
+for one https origin with no global bypass.  Six commands and the privacy
+model are in the public API; persistence is an atomic, digest-checked mode-0600
+file under the XDG state directory.  The Chromium adapter does not yet route its
+own prompt or certificate error into the store, and the password backend,
+proxy/Tor and blocklist rules remain open work.
+
+Under it is =v0.11.1=, the completion stack: the prompt
 matches words in any order (orderless), every row carries a short annotation
 drawn at the row's end (marginalia), the list shows the selected position over
 the total (a vertico count), and =M-x consult= searches buffers, bookmarks,
@@ -172,6 +181,14 @@ and what it is still missing.  No tag promises anything yet.
   =M-x downloads= shows the =*Downloads*= buffer, =M-x download-cancel= stops a
   running file, and =M-x download-open= and =M-x download-reveal= hand a whole
   one to the desktop's opener (=M4-09=);
+- *privacy policy*: a permission answer is one origin and one kind, with
+  =once=, =session= or =always= duration; =M-x permission-decision=,
+  =M-x permissions= and =M-x permission-revoke= ask, list and forget, and only
+  =always= is saved.  A certificate exception is one https origin and one
+  expiry, with =M-x certificate-exception-add=, =-exceptions= and =-remove=;
+  there is no wildcard and no global bypass.  The store is a digest-checked,
+  atomic mode-0600 file under the XDG state directory, and the model is in the
+  public API (=M5-01=, =M5-02= core half; the engine prompt bridge is M6);
 - *the siblings are pinned, not vendored*: =lenkesamler= =v0.2.7= and =araneola=
   =v0.2.20= are pinned by tag and commit in =siblings/pins.scm=, repeated in
   =manifest.scm=, =guix.scm= and =flake.nix=; =maak siblings= fails on a

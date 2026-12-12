@@ -340,6 +340,7 @@ Rules:
 | bookmark tree | s-expression, the =lenkesamler= file | SQLite =bookmark= | the file outlives the browser; the index answers prompts |
 | site outlines | s-expression, one file per site | SQLite =outline_node= | a crawl result is data, not a service |
 | downloads | the files on disk | the host's download table, in memory (no index rows in this build) | a file outlives the session; its row does not |
+| permissions and certificate exceptions | s-expression with a digest, mode 0600, core | - | one answer per origin and kind, and an exception must expire; a mode can read the model without a session |
 | sessions/workspaces (tab tree, groups, frames) | s-expression | - | layout, tabs and modes are Lisp data |
 | config | s-expression | - | code, not data |
 | cookies/storage | engine profile | - | never duplicated |

@@ -89,6 +89,7 @@
   #:use-module ((anansi internal lenkesamler)
                 #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
+  #:use-module ((anansi privacy) #:select (default-privacy-file))
   #:use-module ((anansi session-file)
                 #:select (load-session-file write-session-file!
                                             default-session-file))
@@ -494,6 +495,7 @@
                              #:key (config #f) (config-file #f)
                              (history (make-history))
                              (bookmarks (make-bookmark-tree))
+                             (privacy-file #f)
                              (session-datum #f)
                              (theme (key-spec-default (key-spec-ref 'theme)))
                              (idle-seconds %default-idle-seconds)
@@ -530,6 +532,9 @@
           ;; the truth and its file is the tree's own serialisation; a mutation
           ;; saves it, so a run that only reads never rewrites the file.
           #:bookmarks bookmarks
+          ;; M5: the privacy file this run reads and writes.  `main` names the
+          ;; XDG state file; a caller that names none keeps decisions in memory.
+          #:privacy-file privacy-file
           ;; M3-08: the modes the program ships are defined before the session is used,
           ;; so the configuration's `modes' row can enable one by name and the first
           ;; keymap the host is sent already carries the mode's keys.
@@ -1622,6 +1627,7 @@ it returned; the launcher is what turns the number into a process status."
                                                ;; mutation saves it, so a run that
                                                ;; only reads never rewrites the file.
                                                #:bookmarks bookmarks
+                                               #:privacy-file (default-privacy-file)
                                                #:theme (config-value config 'theme)
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys

@@ -68,6 +68,7 @@
   #:use-module (anansi config)
   #:use-module (anansi face)
   #:use-module (anansi session)
+  #:use-module (anansi privacy)
   #:use-module ((anansi failures) #:select (make-ipc-error))
   #:use-module (json)
   #:use-module (ice-9 rdelim)
@@ -1194,6 +1195,9 @@
                               describe-face list-faces describe-policy
                               jobs check-bookmarks checks job-cancel
                               downloads download-cancel download-open download-reveal
+                              permission-decision permissions permission-revoke
+                              certificate-exceptions certificate-exception-add
+                              certificate-exception-remove
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload zoom
                               find-in-page find-next find-previous
@@ -3795,13 +3799,13 @@
                                   (equal? (prompt-row-title candidate)
                                           "execute-extended-command"))
                                 (prompt-rows prompt))
-                          #t)
+                       #t)
           #:name "the key in the annotation finds the command by itself")
         (prompt-set-input! prompt "C-x C-f")
         (assert-true (and (find (lambda (candidate)
                                   (equal? (prompt-row-title candidate) "open"))
                                 (prompt-rows prompt))
-                          #t)
+                       #t)
           #:name "a key sequence finds the command it runs")))
 
     (test "a session publishes, ticks and closes its prompt through #:send"
@@ -5503,36 +5507,36 @@
   (suite
     "the window's mode line is the core's (ADR-051)"
 
-        (test "a session publishes its mode line once, and only when a span changed"
-          (let* ((recorder (sending-session))
-                 (session (car recorder))
-                 (sent (cdr recorder)))
-            (assert-equal #:expect '(("mode" "b1") ("load" "unloaded")
-                                     ("title" "") ("url" "anansi:start"))
-              #:got (mode-line-row (session-mode-line-message session))
-              #:name "the row is the buffer's name, load state, title and address")
-            (session-publish-mode-line! session)
-            (assert-length #:expect 0
-              #:got (sent-mode-lines sent)
-              #:name "a row the handshake already carried is not sent again")
-            (note-title! session (session-buffer session) "Example Domain")
-            (session-publish-mode-line! session)
-            (assert-length #:expect 1
-              #:got (sent-mode-lines sent)
-              #:name "a title the page reported is one message")
-            (assert-equal #:expect '(("mode" "b1") ("load" "unloaded")
-                                     ("title" "Example Domain") ("url" "anansi:start"))
-              #:got (mode-line-row (car (sent-mode-lines sent)))
-              #:name "and the span that changed is the title's")
-            (session-publish-mode-line! session)
-            (assert-length #:expect 1
-              #:got (sent-mode-lines sent)
-              #:name "publishing the same row again sends nothing")
-            (session-dispatch session 'insert-mode '())
-            (session-publish-mode-line! session)
-            (assert-length #:expect 2
-              #:got (sent-mode-lines sent)
-                        #:name "and the key mode is a change a window is told about")))
+    (test "a session publishes its mode line once, and only when a span changed"
+      (let* ((recorder (sending-session))
+             (session (car recorder))
+             (sent (cdr recorder)))
+        (assert-equal #:expect '(("mode" "b1") ("load" "unloaded")
+                                 ("title" "") ("url" "anansi:start"))
+          #:got (mode-line-row (session-mode-line-message session))
+          #:name "the row is the buffer's name, load state, title and address")
+        (session-publish-mode-line! session)
+        (assert-length #:expect 0
+          #:got (sent-mode-lines sent)
+          #:name "a row the handshake already carried is not sent again")
+        (note-title! session (session-buffer session) "Example Domain")
+        (session-publish-mode-line! session)
+        (assert-length #:expect 1
+          #:got (sent-mode-lines sent)
+          #:name "a title the page reported is one message")
+        (assert-equal #:expect '(("mode" "b1") ("load" "unloaded")
+                                 ("title" "Example Domain") ("url" "anansi:start"))
+          #:got (mode-line-row (car (sent-mode-lines sent)))
+          #:name "and the span that changed is the title's")
+        (session-publish-mode-line! session)
+        (assert-length #:expect 1
+          #:got (sent-mode-lines sent)
+          #:name "publishing the same row again sends nothing")
+        (session-dispatch session 'insert-mode '())
+        (session-publish-mode-line! session)
+        (assert-length #:expect 2
+          #:got (sent-mode-lines sent)
+          #:name "and the key mode is a change a window is told about")))
 
     (test "the key mode is a span of the session's, and normal is the one it hides"
       (let ((session (quiet-session)))
@@ -5565,6 +5569,117 @@
             #:got (length (sent-mode-lines sent))
             #:name "typing into no prompt leaves the mode line where it was"))))))
 
+;; ====== Privacy: permissions and certificate exceptions (M5) ======
+
+;; A session with a real privacy file, and the file removed after.  The path is
+;; per process, so two tests running in parallel do not share a store.
+(define (call-with-privacy-session thunk)
+  (let* ((path (format #f "~a/anansi-session-privacy-~a-~a.scm"
+                       (temporary-directory) (getpid) (current-time)))
+         (session (make-session
+                   #:request (lambda (method parameters) #f)
+                   #:close (lambda () #t)
+                   #:privacy-file path)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk session path))
+     (lambda () (when (file-exists? path) (delete-file path))))))
+
+(define %privacy-command-names
+  '(permission-decision permissions permission-revoke
+                        certificate-exceptions certificate-exception-add
+                        certificate-exception-remove))
+
+(define privacy-suite
+  (suite
+    "the session's privacy store (M5)"
+    (test "a session starts with an empty store and no file unless its caller names one"
+      (let ((session (quiet-session)))
+        (assert-true (privacy-store? (session-privacy session))
+          #:name "the store is a privacy store")
+        (assert-equal #:expect #f
+          #:got (session-privacy-path session)
+          #:name "and a session with no file keeps its decisions in memory")))
+
+    (test "a grant is written, read by the next session, and revoked"
+      (call-with-privacy-session
+       (lambda (session path)
+         (session-permission-grant! session "https://a.example/" 'camera 'always)
+         (assert-true (file-exists? path)
+           #:name "an always decision writes the privacy file")
+         (let ((next (make-session
+                      #:request (lambda (method parameters) #f)
+                      #:close (lambda () #t)
+                      #:privacy-file path)))
+           (assert-equal #:expect 'allow
+             #:got (permission-answer! (session-privacy-for-writing next)
+                                       "https://a.example/" 'camera)
+             #:name "the next session reads the decision back"))
+         (assert-true
+           (session-permission-revoke! session "https://a.example/" 'camera)
+           #:name "revoking removes the one decision")
+         (assert-equal #:expect '()
+           #:got (permission-entries (session-privacy session))
+           #:name "and the store is empty afterwards"))))
+
+    (test "a certificate exception is valid until it expires, then is removed"
+      (let ((session (quiet-session))
+            (now (current-time)))
+        (session-certificate-exception-add! session "https://self.example/"
+                                            (+ now 100))
+        (assert-equal #:expect #t
+          #:got (certificate-exception-valid? (session-privacy session)
+                                              "https://self.example/" now)
+          #:name "the exception accepts the origin before its deadline")
+        (assert-equal #:expect #f
+          #:got (certificate-exception-valid? (session-privacy session)
+                                              "https://self.example/" (+ now 200))
+          #:name "and refuses it after")
+        (assert-true
+          (session-certificate-exception-remove! session "https://self.example/")
+          #:name "removing it takes the one exception away")
+        (assert-equal #:expect #f
+          #:got (certificate-exception-valid? (session-privacy session)
+                                              "https://self.example/" now)
+          #:name "and the origin is no longer excepted")))
+
+    (test "a certificate exception must expire in the future"
+      (let* ((session (quiet-session))
+             (sentence
+              (or (refusal-message
+                   (lambda ()
+                     (session-certificate-exception-add!
+                      session "https://self.example/" 1)))
+                "")))
+        (assert-true (and (string-contains sentence "expire in the future") #t)
+          #:name "a past expiry is refused before anything is saved")))
+
+    (test "a permission command refuses a page with no origin"
+      (let* ((session (quiet-session))
+             (sentence
+              (or (refusal-message
+                   (lambda () (session-dispatch session 'permission-decision '())))
+                "")))
+        (assert-true (and (string-contains sentence
+                                           "not on an http or https page")
+                       #t)
+          #:name "the start page has no origin to ask about")))
+
+    (test "the six privacy commands take no argument and are in the registry"
+      (let* ((session (quiet-session))
+             (commands (command-registry-commands (session-registry session))))
+        (assert-equal
+          #:expect '(permission-decision permissions permission-revoke
+                                         certificate-exceptions
+                                         certificate-exception-add
+                                         certificate-exception-remove)
+          #:got (filter-map (lambda (command)
+                              (and (memq (command-name command)
+                                         %privacy-command-names)
+                                (command-name command)))
+                            commands)
+          #:name "every privacy command is registered")))))
+
 (define (spec)
-  (veritas-run session-suite faces-suite chrome-rows-suite policy-reload-suite
-               mode-line-suite))
+  (veritas-run session-suite privacy-suite faces-suite chrome-rows-suite policy-reload-suite
+    mode-line-suite))

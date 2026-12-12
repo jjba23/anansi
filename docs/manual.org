@@ -1205,6 +1205,45 @@ is valid inside its callback, so a transfer that has stopped reporting takes its
 cancel with its next report -- and the downloads buffer is the host's memory for
 the session: the files survive a restart, the rows do not.
 
+** Privacy: permissions and certificate exceptions
+
+The core remembers two kinds of privacy decision for a person, both keyed by
+origin: a permission answer (camera, microphone, geolocation, notifications,
+clipboard read, fullscreen, pointer lock or downloads) and an expiring
+certificate exception.  The
+origin is the canonical =scheme://host[:port]= of an http or https page, so a
+path, query or fragment never makes a second decision.
+
+=M-x permission-decision= asks for a kind on the focused page, then for allow or
+deny with one of three durations: =once= (the next answer consumes it, and the
+page asks again), =session= (until the core exits) or =always= (saved).  Only
+=always= decisions are written; a =once= or =session= answer is a fact about the
+run.  =M-x permissions= lists what is remembered, sorted by origin and kind, and
+=M-x permission-revoke= removes one answer.  Revoking is not denying: the next
+request asks again.
+
+=M-x certificate-exception-add= accepts the focused https page's certificate for
+one day, seven days, thirty days or one year.  The exception is for that one
+origin and expires; there is no wildcard and no global bypass.  An exception
+that has reached its expiry is over, and an expired entry is kept so a list can
+say what expired.  =M-x certificate-exceptions= lists them and
+=M-x certificate-exception-remove= removes one.  The add command refuses an
+http page, and every permission command refuses a page with no http or https
+origin.
+
+The file is =$XDG_STATE_HOME/anansi/privacy.scm=, else
+=~/.local/state/anansi/privacy.scm=.  It is one s-expression with a version and
+a SHA-256 digest of the privacy datum, written atomically with mode =0600=; a
+hand edit or a torn file is refused by name, and a browser starts with an empty
+store and one sentence in =*Messages*= rather than failing.  A session made with
+no file keeps its decisions in memory and touches no disk.
+
+These commands are the engine-neutral policy.  The Chromium adapter does not yet
+route its own permission prompt or certificate error into them; that bridge is
+M6 work, and until it lands a page's Chromium prompt is still Chromium's.  The
+password backend, proxy/Tor contexts and the blocklist/storage-clearing rules
+are the rest of M5 and are not in this snapshot.
+
 ** Environment variables
 
 The launcher sets these for its children; you can override them from your shell.
