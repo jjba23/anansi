@@ -61,11 +61,12 @@ settings page; people who think a browser should be a program, not an appliance.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag, =v0.11.0=, is the completion stack: the prompt
+🧪 *Experimental.*  The last tag, =v0.11.1=, is the completion stack: the prompt
 matches words in any order (orderless), every row carries a short annotation
-(marginalia), the list shows the selected position over the total (a vertico
-count), and =M-x consult= searches buffers, bookmarks, history, commands and
-finished downloads in one prompt.  Under it is =v0.10.0=, the polish snapshot
+drawn at the row's end (marginalia), the list shows the selected position over
+the total (a vertico count), and =M-x consult= searches buffers, bookmarks,
+history, commands and finished downloads in one prompt.  Under it is =v0.11.0=,
+the first completion-stack snapshot, then =v0.10.0=, the polish snapshot
 between M4 and M5: the window tiles instead of asking a compositor to float it,
 =M-x= takes a command's arguments on its own line, and the mode line the window
 draws is the core's row of spans rather than the host's guess.  Under that is

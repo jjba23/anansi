@@ -1711,19 +1711,18 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
          (named (and (> (string-length typed-name) 0)
                    (command-registry-ref registry (string->symbol typed-name)))))
     ;; `M-x tab-new example.org' is one row: the name is a command that asks for
-    ;; arguments, so the rest of the line spells its answers.  Everything else is the
-    ;; list, filtered and ranked by the name part of what was typed, which keeps a
-    ;; trailing argument from emptying the palette while it is being typed.
+    ;; arguments, so the rest of the line spells its answers.  Everything else is
+    ;; every interactive command, ranked by the typed name and then filtered by
+    ;; the prompt's orderless matcher.  The prompt is the only matcher on purpose:
+    ;; a command's key and site live in its annotation, so a name prefilter here
+    ;; would keep `M-x' from finding the command it names.
     (if (and named
           (pair? (command-interactive-spec named))
           (not (string-null? argument-text)))
       (list (command-line-row session named query argument-text))
       (sort (map (lambda (command) (command-choice-row session command))
                  (filter (lambda (command)
-                           (and (command-interactive-spec command)
-                             (string-contains
-                              (string-downcase (symbol->string (command-name command)))
-                              (string-downcase typed-name))))
+                           (command-interactive-spec command))
                          (command-registry-completions registry "")))
             (lambda (left right) (command-choice-less? typed-name left right))))))
 

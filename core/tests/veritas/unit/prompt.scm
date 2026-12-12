@@ -34,7 +34,7 @@
 ;; A row with the fields these properties usually need.  The id is required;
 ;; everything else has the prompt's own defaults.
 (define* (row id title #:key (detail "") (annotation "")
-                               (action #f) (preview #f))
+              (action #f) (preview #f))
   (make-prompt-row #:id id #:title title #:detail detail
                    #:annotation annotation
                    #:action action #:preview preview))
@@ -203,6 +203,26 @@
           #:got (prompt-total prompt)
           #:name "and the total still counts every tie")))
 
+    (test "a ten-thousand-row source counts every row and keeps the limit"
+      (let* ((prompt (make-prompt #:title "Many" #:limit 20))
+             (rows
+              (let loop ((index 0) (rows '()))
+                (if (= index 10000)
+                  (reverse rows)
+                  (loop (+ index 1)
+                        (cons (row (format #f "row-~a" index)
+                                   (format #f "Title ~a" index)
+                                   #:detail "a row")
+                              rows))))))
+        (prompt-add-source! prompt 'many (source rows))
+        (prompt-refresh! prompt)
+        (assert-equal #:expect 10000
+          #:got (prompt-total prompt)
+          #:name "the total is the whole source, not the visible page")
+        (assert-equal #:expect 20
+          #:got (length (prompt-rows prompt))
+          #:name "the limit still decides how many rows a window draws")))
+
     (test "an annotation is searched, ranked below the title, and carried on the wire"
       (let* ((prompt (make-prompt #:title "Annotated" #:limit 10))
              (rows-source
@@ -255,8 +275,14 @@
           (assert-equal #:expect '()
             #:got (prompt-rows prompt)
             #:name "an asynchronous source shows nothing until it delivers")
-          (usleep 500000)
-          (assert-true (prompt-tick! prompt)
+          ;; Poll instead of sleeping once: a loaded worker can schedule the
+          ;; delivery thread after a fixed sleep and make this spec flaky.
+          (assert-true
+            (let wait ((tries 0))
+              (cond
+                [(prompt-tick! prompt) #t]
+                [(>= tries 100) #f]
+                [else (usleep 10000) (wait (+ tries 1))]))
             #:name "tick applied the delivery that arrived")
           (assert-equal #:expect '("late")
             #:got (row-ids (prompt-rows prompt))

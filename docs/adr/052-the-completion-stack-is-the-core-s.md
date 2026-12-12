@@ -65,7 +65,9 @@ bonus for an early match and a word start.
 **Marginalia (`anansi marginalia`).** A prompt row gains `annotation`, a string
 the command knows and the title does not say: a command's keys, a visit's site
 and visit count, a bookmark's site, a download's site, a face's kind. The prompt
-searches it at weight 6, below the detail's 12 and the title's 30. The
+searches it at weight 100, below the detail's 200 and the title's 300. The gaps
+are wider than the largest match-quality bonus, so the field order is strict: a
+title substring beats a detail exact match. The
 vocabulary module formats annotations (join, truncate, bytes, counts, domain,
 keys); a command decides what its rows mean.
 
@@ -91,8 +93,8 @@ host draws the plain rows and title it always drew.
 - A prompt command no longer chooses a filter: the same orderless style serves
   every source, and typing two words in either order is enough to find a row.
   The cost is that a query is no longer one substring; a person who wants a
-  literal space can anchor or quote with the documented syntax, and the manual
-  has the table.
+  literal space is a term separator: split the phrase into its words, or anchor
+  the parts you know with `^` and `$`.
 - Ranking moved from source order to score order for a non-empty query. Ties
   keep source order, an empty query keeps source order, and the tests pin both.
   The old substring filter's results are a subset of the new style's, at the

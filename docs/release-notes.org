@@ -1,9 +1,66 @@
+* v0.11.1 -- the completion stack corrected
+
+This is the snapshot tagged =v0.11.1=.  It carries =v0.11.0='s completion stack
+and fixes what a review found; no prompt syntax was removed.
+
+** M-x searches what it shows
+
+=M-x= used to filter commands by name before the prompt saw them, so the
+annotation that says =M-x= was never searched: typing =M-x= into =M-x= found
+nothing.  The command source now offers every interactive command and lets the
+prompt's orderless matcher decide, which is the only matcher in the path.  The
+one exception stays: =M-x tab-new example.org= is still one row that carries the
+arguments, so an argument-taking command is reachable on the same line.
+
+The same path made =consult= miss commands by key.  It now finds
+=execute-extended-command= for =M-x=, and =open= for =C-x C-f=, the way the
+dedicated command would.
+
+** A strict field order
+
+The weights are now title 300, detail 200, annotation 100, wider than the
+largest match-quality bonus.  A title substring beats a detail exact match, and
+a detail substring beats an annotation exact match; before this, an early
+annotation match could outrank a late detail match.  The tests pin both edges.
+
+** A linear id check
+
+A prompt refuses two rows with one id, and that check scanned a growing list for
+every row: ten thousand rows spent over a second before ranking began.  It is a
+hash set now, so the cost is linear.  A ten-thousand-row spec pins the total
+before the limit and the visible page.  On this machine an empty query over
+10,000 rows fell from 1,188 ms to 4.3 ms, and a one-term query takes 19 ms.
+
+** A real margin
+
+The annotation is its own label at the row's end, with the title taking the
+remaining space and ellipsizing, instead of being appended to the title label
+after two spaces.  A long title no longer pushes Marginalia's margin away.  The
+title's =3/17= count moved into a pure helper with its own spec.
+
+** Documentation corrected
+
+ADR-052 no longer claims a literal space can be quoted (a space separates
+terms), and the manual's backslash example shows one backslash.  The weights in
+the ADR index and the release notes are the strict ones.
+
+Verified: all 34 core Veritas files (535 tests, 2609 assertions), the anansi-chrome
+tests including the new count and margin text specs, the docs gate, =sift lint
+--severity warning= and the portability lint.  The window's new two-label row
+was compiled and its text helpers were tested, but no display was available to
+look at the alignment; the layout is code-reviewed, not seen.
+
 * v0.11.0 -- the completion stack: orderless, marginalia, a count and consult
 
 This is the snapshot tagged =v0.11.0=.  It carries =v0.10.0='s tiling window,
 =M-x= arguments and core mode line, and it changes what happens when a person
 types into a prompt: the query is orderless, every row can carry an annotation,
 the list shows how many rows matched, and one command searches every source.
+
+*Note:* this snapshot's =M-x= filtered command names before the prompt could
+search their annotations, so the key-search claim below did not hold as shipped.
+=v0.11.1= removes that prefilter, makes the field order strict and checks row
+ids with a hash set.
 
 ** Orderless matching (ADR-052)
 
@@ -22,8 +79,9 @@ The ranking is stable and predictable: a score sorts descending, an equal score
 keeps the order the sources offered, and an empty query is not a filter at all.
 The score is a match's base (exact 60, prefix 38, initialism 32, substring 24,
 suffix 18, flex 8) plus a bonus for an early match and a word start, plus the
-field's weight.  The weights -- title 30, detail 12, annotation 6 -- are what
-make the row you meant come before the row that merely mentions it.
+field's weight.  The weights -- title 30, detail 12, annotation 6 in this
+snapshot; v0.11.1 makes the field order strict at 300/200/100 -- are what make
+the row you meant come before the row that merely mentions it.
 
 ** A margin and a count
 

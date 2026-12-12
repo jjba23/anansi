@@ -213,8 +213,8 @@ empty or whitespace-only query has no terms, which matches every row."
 
 Every positive term must match at least one field, and no negated term may
 match any.  Each field is a pair of a weight and its text, so a caller can say
-that a title match is worth more than a detail match; the prompt uses 30 for the
-title, 12 for the detail and 6 for the annotation.  The score is the sum of the
+that a title match is worth more than a detail match; the prompt uses 300 for the
+title, 200 for the detail and 100 for the annotation.  The score is the sum of the
 best field score for each positive term, plus a small bonus for an early match
 and a word start.  An empty term list scores 0, which means every row matches:
 an empty query is not a filter."

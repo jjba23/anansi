@@ -24,7 +24,7 @@ members = ["host/crates/*"]
 # 0.10.0 is the M1 polish snapshot: a window that tiles, M-x arguments and a
 # mode line the core composes.  `maak release'
 # (M8-05) is what will move it from here.
-version = "0.11.0"
+version = "0.11.1"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

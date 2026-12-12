@@ -250,11 +250,14 @@ when it cannot fit every match on screen."
 ;; The three fields an orderless term searches, with the weight each earns.  A
 ;; title match is the strongest claim on a row, a detail match is what the row is
 ;; about, and an annotation match is a fact beside it -- Marginalia's margin is
-;; searchable, but it does not outrank the row itself.
+;; searchable, but it does not outrank the row itself.  The gaps are wider than
+;; the largest match-quality bonus (60 for an exact field plus 18 for position and
+;; a word start), so the field order is strict: a title substring beats a detail
+;; exact match, and a detail substring beats an annotation exact match.
 (define (row-fields row)
-  (list (cons 30 (prompt-row-title row))
-        (cons 12 (prompt-row-detail row))
-        (cons 6 (prompt-row-annotation row))))
+  (list (cons 300 (prompt-row-title row))
+        (cons 200 (prompt-row-detail row))
+        (cons 100 (prompt-row-annotation row))))
 
 ;; Every row whose score is not #f, as `(score index row)' triples.  The index is
 ;; the row's place in source order, and the only tie-break: two equally good rows
@@ -264,12 +267,12 @@ when it cannot fit every match on screen."
     (cond
       [(null? remaining) (reverse scored)]
       [else
-       (let ((score (orderless-score terms (row-fields (car remaining)))))
-         (loop (cdr remaining)
-               (+ index 1)
-               (if score
-                 (cons (list score index (car remaining)) scored)
-                 scored)))])))
+        (let ((score (orderless-score terms (row-fields (car remaining)))))
+          (loop (cdr remaining)
+                (+ index 1)
+                (if score
+                  (cons (list score index (car remaining)) scored)
+                  scored)))])))
 
 ;; The matching rows, best first.  A score sorts descending, and an index sorts
 ;; ascending when two scores are equal, so the order is stable and predictable.
@@ -458,11 +461,17 @@ starts every source, so a caller can compose a prompt before opening it."
 ;; The first id offered twice, or #f when every row has its own.  One rule for
 ;; both the refusing path and the boolean one, so they cannot drift.
 (define (duplicate-row-id rows)
-  (let loop ((seen '()) (rows rows))
-    (cond
-      [(null? rows) #f]
-      [(member (prompt-row-id (car rows)) seen) (prompt-row-id (car rows))]
-      [else (loop (cons (prompt-row-id (car rows)) seen) (cdr rows))])))
+  ;; A hash set, not a list and `member': a 10k-row source is the size the
+  ;; prompt budget names, and the quadratic scan spent over a second on it.
+  (let ((seen (make-hash-table)))
+    (let loop ((rows rows))
+      (cond
+        [(null? rows) #f]
+        [(hash-ref seen (prompt-row-id (car rows)))
+         (prompt-row-id (car rows))]
+        [else
+          (hash-set! seen (prompt-row-id (car rows)) #t)
+          (loop (cdr rows))]))))
 
 (define (check-unique-row-ids procedure rows)
   (let ((duplicate (duplicate-row-id rows)))

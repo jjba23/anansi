@@ -502,7 +502,7 @@
 ;; the suite instead of shipping two answers to "what am I?".
 
 (define %version
-  "0.11.0")
+  "0.11.1")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

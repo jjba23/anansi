@@ -131,6 +131,11 @@ const PROMPT_ROW: &str = "anansi-prompt-row";
 /// The CSS class the selected prompt row carries.
 const PROMPT_SELECTED: &str = "anansi-prompt-selected";
 
+/// The CSS class a prompt row's annotation carries.  The annotation is its own
+/// label, aligned to the row's end, so a long title cannot push Marginalia's
+/// margin out of place.
+const PROMPT_ANNOTATION: &str = "anansi-prompt-annotation";
+
 /// The CSS class an ordinary echoed message carries.
 const ECHO_MESSAGE: &str = "anansi-message";
 
@@ -180,9 +185,9 @@ fn tab_row_text(row: &TabRow) -> String {
 ///
 /// `>` marks the selected row and `[x]` a marked one, in text rather than only
 /// a stylesheet class, because this crate ships no theme and a class alone would
-/// be invisible.  The detail follows the title after an em dash; the annotation
-/// follows it after two spaces, as a text stand-in for the right margin a
-/// graphical backend draws it in.
+/// be invisible.  The detail follows the title after an em dash.  The annotation
+/// is not part of this string: it has its own label at the row's end, and a
+/// text-only reader asks [`crate::state::PromptRow::annotation`] for it.
 fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
     let mut text = String::new();
     text.push_str(if selected { "> " } else { "  " });
@@ -192,11 +197,33 @@ fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
         text.push_str(" — ");
         text.push_str(row.detail());
     }
-    if !row.annotation().is_empty() {
-        text.push_str("  ");
-        text.push_str(row.annotation());
-    }
     text
+}
+
+/// The prompt's title, with Vertico's count when the core sent a total.
+///
+/// The count is the selected position over every match before the core's
+/// limit; a core that sends no total keeps its plain title, which is how an
+/// older snapshot stays drawable.
+fn prompt_title_text(prompt: &Prompt) -> String {
+    if prompt.total() == 0 {
+        return prompt.title().to_string();
+    }
+    let position = if prompt.rows().is_empty() {
+        0
+    } else {
+        (prompt.selected() + 1).min(prompt.rows().len())
+    };
+    format!("{} — {position}/{}", prompt.title(), prompt.total())
+}
+
+/// The widgets one prompt row owns: a title label that grows and an annotation
+/// label that stays at the end.
+#[derive(Clone)]
+struct PromptRowWidgets {
+    container: gtk::Box,
+    text: gtk::Label,
+    annotation: gtk::Label,
 }
 
 /// A chrome backend that draws with GTK 4.
@@ -220,7 +247,7 @@ pub struct NativeChrome {
     mode_line: gtk::Box,
     echo: gtk::Label,
     tab_labels: Vec<gtk::Label>,
-    prompt_rows: Vec<gtk::Label>,
+    prompt_rows: Vec<PromptRowWidgets>,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
     /// The provider installed for the core's stylesheet (M3-06), kept so a
@@ -452,56 +479,63 @@ impl NativeChrome {
 
     /// Show `prompt` above the mode line, or hide the whole area when there is none.
     ///
-    /// Every row gets one label, reused across renders.  The selected row and every
-    /// marked row carry text markers as well as classes, because a theme is not
-    /// guaranteed; the preview is hidden when the core has none.
+    /// Every row gets a title label and an annotation label, reused across
+    /// renders.  The annotation is aligned to the row's end, so a long title cannot
+    /// push it away.  The selected row and every marked row carry text markers as
+    /// well as classes, because a theme is not guaranteed; the preview is hidden
+    /// when the core has none.
     fn show_prompt(&mut self, prompt: Option<&Prompt>) {
         let Some(prompt) = prompt else {
             self.prompt.set_visible(false);
             return;
         };
         self.prompt.set_visible(true);
-        // Vertico's count: the selected position over the total number of
-        // matches, before the core's limit.  A core that sends no total keeps its
-        // plain title, which is how an older snapshot stays drawable.
-        if prompt.total() > 0 {
-            let position = if prompt.rows().is_empty() {
-                0
-            } else {
-                (prompt.selected() + 1).min(prompt.rows().len())
-            };
-            self.prompt_title.set_text(&format!(
-                "{} — {position}/{}",
-                prompt.title(),
-                prompt.total()
-            ));
-        } else {
-            self.prompt_title.set_text(prompt.title());
-        }
+        self.prompt_title.set_text(&prompt_title_text(prompt));
         self.prompt_input.set_text(&format!("> {}", prompt.input()));
         for (index, row) in prompt.rows().iter().enumerate() {
-            let label = match self.prompt_rows.get(index).cloned() {
-                Some(label) => label,
+            let widgets = match self.prompt_rows.get(index).cloned() {
+                Some(widgets) => widgets,
                 None => {
-                    let label = gtk::Label::new(None);
-                    label.set_xalign(0.0);
-                    label.add_css_class(PROMPT_ROW);
-                    self.prompt_list.append(&label);
-                    self.prompt_rows.push(label.clone());
-                    label
+                    // Marginalia's margin: the title takes the space and the
+                    // annotation keeps its own label at the row's end.
+                    let container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    let text = gtk::Label::new(None);
+                    text.set_xalign(0.0);
+                    text.set_hexpand(true);
+                    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    text.add_css_class(PROMPT_ROW);
+                    let annotation = gtk::Label::new(None);
+                    annotation.set_xalign(1.0);
+                    annotation.set_halign(gtk::Align::End);
+                    annotation.add_css_class(PROMPT_ROW);
+                    annotation.add_css_class(PROMPT_ANNOTATION);
+                    container.append(&text);
+                    container.append(&annotation);
+                    self.prompt_list.append(&container);
+                    let widgets = PromptRowWidgets {
+                        container,
+                        text,
+                        annotation,
+                    };
+                    self.prompt_rows.push(widgets.clone());
+                    widgets
                 }
             };
             let selected = index == prompt.selected();
-            label.set_text(&prompt_row_text(row, selected));
-            label.set_visible(true);
-            if selected {
-                label.add_css_class(PROMPT_SELECTED);
-            } else {
-                label.remove_css_class(PROMPT_SELECTED);
+            widgets.text.set_text(&prompt_row_text(row, selected));
+            widgets.annotation.set_text(row.annotation());
+            widgets.annotation.set_visible(!row.annotation().is_empty());
+            widgets.container.set_visible(true);
+            for label in [&widgets.text, &widgets.annotation] {
+                if selected {
+                    label.add_css_class(PROMPT_SELECTED);
+                } else {
+                    label.remove_css_class(PROMPT_SELECTED);
+                }
             }
         }
-        for label in self.prompt_rows.iter().skip(prompt.rows().len()) {
-            label.set_visible(false);
+        for widgets in self.prompt_rows.iter().skip(prompt.rows().len()) {
+            widgets.container.set_visible(false);
         }
         match prompt.preview() {
             Some(preview) if !preview.is_empty() => {
@@ -697,8 +731,8 @@ mod tests {
     //! decided by the core's row.  The widget layout itself is checked where GTK
     //! and a display exist (`tests/native.rs`).
 
-    use super::{prompt_row_text, tab_row_text};
-    use crate::state::{PromptRow, TabLifecycle, TabRow};
+    use super::{prompt_row_text, prompt_title_text, tab_row_text};
+    use crate::state::{Prompt, PromptRow, TabLifecycle, TabRow};
 
     #[test]
     fn the_active_row_starts_with_a_star() {
@@ -729,14 +763,29 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_row_draws_its_annotation_after_the_detail() {
+    fn a_prompt_row_keeps_its_annotation_out_of_the_title_text() {
         let row = PromptRow::new("1", "Open URL")
             .with_annotation("C-x C-f")
             .with_detail("a command");
-        assert_eq!(
-            prompt_row_text(&row, false),
-            "      Open URL — a command  C-x C-f"
-        );
+        assert_eq!(prompt_row_text(&row, false), "      Open URL — a command");
+        assert_eq!(row.annotation(), "C-x C-f");
+    }
+
+    #[test]
+    fn the_prompt_title_shows_the_selected_position_over_the_total() {
+        let rows = vec![
+            PromptRow::new("1", "One"),
+            PromptRow::new("2", "Two"),
+            PromptRow::new("3", "Three"),
+        ];
+        let prompt = Prompt::new("Open URL", "x", 2, rows).with_total(17);
+        assert_eq!(prompt_title_text(&prompt), "Open URL — 3/17");
+    }
+
+    #[test]
+    fn an_older_prompt_without_a_total_keeps_its_plain_title() {
+        let prompt = Prompt::new("Open URL", "", 0, vec![]);
+        assert_eq!(prompt_title_text(&prompt), "Open URL");
     }
 
     #[test]

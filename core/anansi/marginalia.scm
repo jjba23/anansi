@@ -40,10 +40,10 @@ the row does not have, not an empty slot in the sentence.  Two parts are joined
 with a middle dot, as in @code{\"C-x C-f · URL\"}."
   (unless (list? parts)
     (refuse 'marginalia-join "an annotation's parts are a list, not ~s" parts))
-  (let ((parts (filter (lambda (part)
-                         (and (string? part) (not (string-null? part))))
-                       parts)))
-    (string-join parts %separator)))
+  (let ((kept (filter (lambda (part)
+                        (and (string? part) (not (string-null? part))))
+                      parts)))
+    (string-join kept %separator)))
 
 (define (marginalia-truncate text width)
   "Return TEXT cut to WIDTH characters, with an ellipsis when it was cut.

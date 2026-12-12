@@ -16,7 +16,7 @@
 
 ;; The prompt's fields for one row: a title, a detail and an annotation.
 (define* (fields title #:key (detail "") (annotation ""))
-  (list (cons 30 title) (cons 12 detail) (cons 6 annotation)))
+  (list (cons 300 title) (cons 200 detail) (cons 100 annotation)))
 
 ;; The score of QUERY against one row.
 (define* (score query title #:key (detail "") (annotation ""))
@@ -68,7 +68,16 @@
         (assert-true (> detail annotation)
           #:name "the same word in the detail scores above the annotation")
         (assert-true (> annotation 0)
-          #:name "an annotation is searchable")))
+          #:name "an annotation is searchable")
+        ;; The field gap is wider than a match-quality bonus, so the field order
+        ;; is strict even when the weaker field matches better.
+        (assert-true (> (score "code" "xxcodexx" #:detail "nothing")
+                        (score "code" "nothing" #:detail "code"))
+          #:name "a title substring beats a detail exact match")
+        (assert-true (> (score "code" "nothing" #:detail "xxcodexx")
+                        (score "code" "nothing" #:detail "nothing else"
+                               #:annotation "code"))
+          #:name "a detail substring beats an annotation exact match")))
 
     (test "an early match and a word start score better than a late or middle one"
       (let ((start (score "code" "Codeberg"))
