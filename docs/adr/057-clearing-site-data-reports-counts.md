@@ -101,6 +101,10 @@ the file's directory, where the person decides.
 - A download's extension is the safe name the host wrote, not the server's
   `Content-Type`. A file renamed after download is outside the rule, because
   the browser no longer controls it.
-- The blocklist's rules reach the bundle and its prompt lists them, but no
-  engine adapter applies the rules to requests yet. That is M6-01 and the
-  milestone says so rather than claiming a blocklist that blocks nothing.
+- The blocklist's rules reach the bundle and its prompt lists them. The CEF
+  adapter now applies a rule in its resource request handler, and a real
+  Chromium test proves that a blocked subresource never reaches its listener
+  (M6-01). The host does not yet carry the decoded bundle from the mode to
+  `Engine::set_intercept_rules`, so the configured blocklist still does not
+  block in the running browser. That transport is the remaining M6-01 wire, and
+  this note does not claim a blocklist that blocks.

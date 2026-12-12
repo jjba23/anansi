@@ -19,6 +19,7 @@
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
 ;;   maak cef-fetch fetch the pinned CEF distribution into the cache root, no browser
 ;;   maak cef-stop  the stop-only probe, or a named skip when CEF is absent
+;;   maak tor-exit  the Chromium Tor exit check, or a named skip when Tor is absent
 ;;   maak conformance  the engine conformance suite with no engine at all
 ;;   maak conformance-chromium  the same suite against real Chromium, or a named reason
 ;;
@@ -53,7 +54,7 @@
 (define-module (maak)
   #:declarative? #t
   #:export (bakeoff bench bench-memory browse build cef cef-fetch cef-stop ci
-           conformance conformance-chromium demo docs fmt fmt-check gif lint
+           conformance conformance-chromium demo docs fmt fmt-check gif lint tor-exit
            siblings siblings-fetch siblings-test unit window)
   #:use-module (maak maak))
 
@@ -555,6 +556,27 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                            (string-append "ANANSI_GUILE=" (core-interpreter))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
+               #:verbose? #t)
+          ;; M6-01: the proxy and block rules in a real browser, with a SOCKS5
+          ;; server and a listener the test owns, so the check needs no network.
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "m6_01" "-p" "anansi-engine-chromium-cef"
+                             "--" "--nocapture"))
+               #:env (list (string-append "ANANSI_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m6_01"))
+               #:verbose? #t)
+          ;; The packaged `find.js' in a real page: the host's own script file,
+          ;; evaluated by the browser the suite just drove.
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "cef_content" "-p" "anansi-host" "--" "--nocapture"))
+               #:env (list (string-append "ANANSI_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content"))
                #:verbose? #t)))))
 
 (define (demo)
@@ -835,6 +857,28 @@ CEF runtime; @code{maak cef} also skips, but this task runs only the stop proof.
     (run (list "target/debug/cef-stop-probe")
          #:env (if root (cef-run-env root) '())
          #:verbose? #t)))
+
+(define (tor-exit)
+  "Ask a real Chromium view, behind a Tor SOCKS5 proxy, for its exit.
+
+@code{host/crates/engine-chromium-cef/tests/tor_exit.rs} attaches a view, points it at
+@code{127.0.0.1:9050}, loads @code{https://check.torproject.org/api/ip} and requires the
+answer to say @code{\"IsTor\":true}.  The page is the check: a request that went around
+the proxy would not report an exit, and a proxy that is not Tor would not call itself
+one.
+
+The test needs a daemon and the public network, so it is not a step of
+@code{conformance-chromium}.  It skips by name when nothing listens at
+@code{127.0.0.1:9050}, and this task skips by name when there is no pinned distribution;
+a machine without Tor therefore says so instead of passing the check by accident.  Run
+the daemon first, with its SOCKS port at the default 9050."
+  (let ((root (cef-root)))
+    (if (not root)
+        (log-info "skipped: no pinned CEF distribution is named and the standard cache root does not exist, so the Tor exit check cannot run (ADR-041; `maak cef-fetch' fills the standard cache)~%")
+        (run (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                   "--test" "tor_exit" "-p" "anansi-engine-chromium-cef" "--" "--nocapture")
+             #:env (cef-run-env root)
+             #:verbose? #t))))
 
 (define (cef-fetch)
   "Fetch the pinned CEF distribution into the cache root, without starting a browser.

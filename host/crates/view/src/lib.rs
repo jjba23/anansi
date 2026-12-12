@@ -95,7 +95,7 @@ pub use download::{
 };
 pub use engine::{
     EVENT_NAMES, Engine, EngineCapabilities, EngineCapability, EngineError, FindRequest, LoadState,
-    ProxyConfig, StorageReport, TabDisposition, ViewEvent, device_size,
+    ProxyConfig, RequestAction, RequestRule, StorageReport, TabDisposition, ViewEvent, device_size,
 };
 pub use frame::{Damage, Frame, Presented, RecordingSurface, Surface};
 pub use geometry::{GeometryError, Point, Rect, Scale, Size};

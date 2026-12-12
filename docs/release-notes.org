@@ -1,3 +1,88 @@
+* v0.17.0 -- the first M6 slice: a real page, its proxy and its rules
+
+This is =v0.17.0=, the first M6 snapshot.  A real Chromium page runs a content
+script packaged into the host, every view has its own request context and
+proxy, and block, upgrade and redirect rules are applied in Chromium's
+resource request handler.  It does not finish M6-01: Chromium still refuses a
+storage clear by name, the blocklist's decoded bundle does not yet reach the
+engine, and no Tor exit was checked here because no daemon listens.
+
+** The find script is packaged and runs in a real page
+
+=host/crates/anansi-host/src/find.js= is the find body, compiled into the host
+with =include_str!= instead of rebuilt as a Rust string.  It is one line on
+purpose: the script travels inside one IPC line.  A real Chromium test loads a
+page with two matches, evaluates =find::content_script= in it, and requires
+={"matches":2,"active":1}= and then =2 of 2= on the repeat.  The test is
+=harness = false= because CEF owns the bootstrapping thread, and it prints a
+named skip without =ANANSI_CEF=.
+
+** A view's proxy is its own request context
+
+The CEF adapter creates a =RequestContext= per view, with the view's cache
+directory, and passes it to the browser.  =set_proxy= sets the context's
+=proxy= preference, so =M-x proxy-tor= no longer answers =capability-missing=.
+A real Chromium test points a view at a local SOCKS5 server that is the only
+route to the page and requires the page to arrive from it.  A Tor exit is not
+claimed: =maak tor-exit= loads =check.torproject.org/api/ip= through
+=127.0.0.1:9050= and says =skipped= by name when no daemon listens there, as it
+does on this machine.
+
+** A block rule stops a request
+
+=Engine::set_intercept_rules= takes =RequestRule=s -- block, upgrade or
+redirect by host or subdomain -- and the CEF adapter applies the first match in
+its resource request handler.  The rules are process-wide, not thread-local,
+because CEF runs that handler on its IO thread; a thread-local set would be
+invisible where it is read.  A real test counts a page's image request without
+rules, installs a block rule, and requires the count not to move.  The
+blocklist's =intercept= section still has no transport from the mode to the
+engine, so the configured blocklist does not block in the running browser yet.
+
+** The real popup check runs
+
+The popup conformance test's Guile probe checked = (anansi core)= with only
+=core= on the load path, so it skipped on a machine where the core loads
+=config/key-specs.scm= from the repository root.  The probe now names both
+directories, and the check drives a real =target=_blank= click through the
+host, the core's default child policy and a second Chromium view.  A skip is
+honest only when the check cannot run; this one could.
+
+** A title outside ASCII survives a non-UTF-8 locale
+
+The history file's writer always stored UTF-8, but its reader took the port's
+default encoding.  On a machine whose default was ASCII, as Veritas's forked
+worker has, a title like "— 日本語" came back as mojibake and the digest then
+refused a file the browser itself wrote.  The reader now asks for UTF-8, and so
+does the config loader.  The ten-thousand-node round-trip test runs with an
+ASCII default encoding, so the rule is checked rather than assumed.  This is a
+real bug fix, not only a test fix: the writer and reader now agree in every
+locale.
+
+** What is not here
+
+Chromium does not clear site data (M6-01): =M-x clear-storage= answers
+=capability-missing= with =storage= named.  The blocklist's rules are applied by
+the adapter but are not carried from the mode to the engine yet.  =maak
+tor-exit= names its skip without a Tor daemon, so a green line does not mean an
+exit was checked.  M5-05's blocklist UI is the mode's prompt, not an editor for
+the list.
+
+** Version and checks
+
+The tree is =0.17.0=.  The public API grows by =RequestRule= and =RequestAction=
+on the engine contract, and =anansi-version= answers =0.17.0=.
+
+Verified with the pinned tools: 39 core Veritas files (45 suites, 618 tests,
+2,877 assertions), the view contract, the mock's rules support, the host's
+=m2_04= script test, the protocol fixtures, clippy with warnings denied, and the
+docs gate.  The Chromium conformance task ran 13 engine checks (one named skip:
+the driver cannot build an engine that lacks a capability, which only the
+scripted double can do on purpose), the real popup path, and the new proxy,
+blocklist and packaged-script checks against the pinned CEF distribution.
+=maak tor-exit= printed its named skip because no Tor daemon listens here.  No
+storage clear and no end-to-end blocklist path from a mode were run.
+
 * v0.16.0 -- the fourth M5 slice: clearing site data, safe downloads
 
 This is =v0.16.0=.  It also publishes the three M5 slices that followed

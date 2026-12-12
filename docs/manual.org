@@ -1294,8 +1294,10 @@ locked store, a missing =pass= executable and a malformed entry are refusals wit
 a sentence, not a crash.
 
 Two limits are known.  The page scripts run through the host's =evaluate=
-command, so an engine adapter without that command cannot fill or save; the CEF
-page run is M6-01 work.  And the selector is conservative -- the standard
+command, so an engine adapter without that command cannot fill or save.  CEF
+has =evaluate=, and M6-01 proved a packaged content script by running the
+host's own =find.js= in a real page, but a password fill in CEF has not been
+exercised.  And the selector is conservative -- the standard
 autocomplete tokens, an email input and the common name or id hints -- so a page
 that names its fields in another way answers =no-login-form= rather than filling
 a field that is not a login.
@@ -1320,12 +1322,18 @@ engine does not need to know why the proxy is there.
 The engine decides whether it can give one view its own request context.  The
 mock engine can, and the conformance suite checks both answers: an engine that
 claims =proxy= accepts the context, and one that does not refuses with =proxy=
-named.  The Chromium adapter in this snapshot gives every view Chromium's
-default request context, so it declares =proxy= as unavailable and =M-x
-proxy-tor= answers =capability-missing= with a sentence instead of pretending.
-No Chromium context has been verified against a Tor exit check yet; that is
-M6-01 work, and the exit criterion "Tor works in Chromium" is still open.  The
-commands do not configure Tor, do not start it, and do not claim that DNS is
+named.  The Chromium adapter gives each view its own request context and sets
+that context's proxy preference, so =M-x proxy-tor= routes only the views that
+asked for it.  A real Chromium test drives a view through a local SOCKS5 server
+and requires the page to arrive from it; the adapter does not fall back to a
+direct route.
+
+A Tor exit has not been verified on a machine with no daemon.  =maak tor-exit=
+loads =https://check.torproject.org/api/ip= through =127.0.0.1:9050= and
+requires ="IsTor":true=; with nothing listening there it prints a named skip,
+so a green line does not mean an exit was checked.  The exit criterion "Tor
+works in Chromium" is therefore still open until that task runs with a daemon.
+The commands do not configure Tor, do not start it, and do not claim that DNS is
 resolved remotely: run a daemon you trust and verify its exit yourself.
 
 ** Clearing a site's data

@@ -57,3 +57,21 @@ name = "conformance"
 path = "tests/conformance.rs"
 harness = false
 required-features = ["cef-runtime"]
+
+[[test]]
+# M6-01's proxy and blocklist checks against real Chromium.  A SOCKS5 server in
+# the test is the only route to the page, and a block rule must stop a
+# subresource before its listener sees it.  `maak conformance-chromium` runs it
+# when a distribution is named.
+name = "m6_01"
+path = "tests/m6_01.rs"
+harness = false
+required-features = ["cef-runtime"]
+
+[[test]]
+# The Tor exit check, with a real daemon and the public network.  It skips by
+# name when nothing listens on 127.0.0.1:9050; `maak tor-exit` runs it.
+name = "tor_exit"
+path = "tests/tor_exit.rs"
+harness = false
+required-features = ["cef-runtime"]

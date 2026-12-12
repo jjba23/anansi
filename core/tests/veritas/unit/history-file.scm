@@ -159,8 +159,13 @@
          #:got (tree-node-count history)
          #:name "the fixture is ten thousand and one nodes")
        (write-history-file! path history)
+       ;; The writer stores UTF-8.  Force the reader's default encoding to
+       ;; ASCII, as a forked test worker may have it, and require the titles
+       ;; outside ASCII to survive: a reader that trusted the locale would
+       ;; turn them into mojibake and then refuse its own file's digest.
        (assert-equal #:expect before
-         #:got (history->sexp (read-history-file path))
+         #:got (with-fluid* %default-port-encoding "ANSI_X3.4-1968"
+                            (lambda () (history->sexp (read-history-file path))))
          #:name "the tree that comes back is the tree that went in")))))
 
 (define (the-file-is-0600-and-leaves-no-temporary)

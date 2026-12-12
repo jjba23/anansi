@@ -418,7 +418,7 @@ fn scroll_event(
 /// before it is hit-tested.  That subtraction is the whole translation, which is what keeps
 /// a click on the pixel the person saw under the pointer whatever size the window is.
 fn frame_point(area: &gtk::DrawingArea, x: f64, y: f64) -> (f64, f64) {
-    Placement::new(area.width(), area.height()).to_frame(x, y)
+    Placement::new(area.width(), area.height()).point_in_frame(x, y)
 }
 
 /// The pane at `(x, y)` in the frame, and that point in the view's own coordinates.

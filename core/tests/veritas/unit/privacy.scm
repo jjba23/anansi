@@ -216,9 +216,10 @@
            (let ((text (call-with-input-file path get-string-all)))
              (call-with-output-file path
                                     (lambda (port)
-                                      (display (regexp-substitute/global #f "camera" text
-                                                                         'pre "microphone" 'post)
-                                               port))))
+                                      (display
+                                       (regexp-substitute/global #f "camera" text
+                                                                 'pre "microphone" 'post)
+                                       port))))
            (assert-matches #:pattern (make-regexp "digest does not match")
              #:got (refusal-message (lambda () (read-privacy-file path)))
              #:name "a hand-edited file is refused, not loaded")))))

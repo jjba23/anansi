@@ -291,6 +291,12 @@ history file is bad, uses `load-history-file'.
          (lambda ()
            (call-with-input-file path
                                  (lambda (port)
+                                   ;; The writer stores UTF-8.  A reader that
+                                   ;; trusted the locale would turn a title
+                                   ;; like "— 日本語" into mojibake on a machine
+                                   ;; whose default encoding is ASCII, and the
+                                   ;; digest would then refuse a file it wrote.
+                                   (set-port-encoding! port "UTF-8")
                                    (let ((datum (read-datum port path)))
                                      (when (eof-object? datum)
                                        (refuse 'read-history-file "~a is empty" path))

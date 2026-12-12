@@ -20,9 +20,9 @@ WebKit and Servo each decide whether a view can have its own proxy settings and
 when they take effect. Tor is not a transport an engine implements; it is a
 SOCKS5 endpoint at a known address, usually `127.0.0.1:9050`.
 
-This tree has no Tor daemon, no network exit check and no display, so a
-Chromium context cannot be verified against an exit here. The decision has to
-make that gap visible rather than paper over it.
+This tree has no Tor daemon, so a Chromium context can be checked against a
+SOCKS5 stand-in but not against a real exit here. The decision has to make that
+gap visible rather than paper over it.
 
 ## Decision
 
@@ -55,13 +55,16 @@ before its first navigation, and `switch-engine` applies it during preparation,
 so a refusal rolls the whole switch back. `M-x proxy-tor`, `M-x proxy-direct`
 and `M-x proxy-state` are the commands; all take no argument.
 
-**The mock proves the supported path; Chromium reports the gap.** The scripted
-double accepts a context, records it, and can be built without the capability
-to prove the refusal. The conformance suite checks both answers. The CEF adapter
-in this snapshot gives every view Chromium's default request context, so it
-declares `proxy` as `No` with a sentence and refuses `set_proxy` with the same
-sentence. It does not pretend, and it does not apply a process-wide proxy to
-make the command appear to work.
+**The mock proves both answers; Chromium gives every view its own context.**
+The scripted double accepts a context, records it, and can be built without the
+capability to prove the refusal. The conformance suite checks both answers. The
+CEF adapter creates a `RequestContext` for each view, with that view's cache
+directory, and passes it to `browser_host_create_browser_sync`, so the view's
+proxy preference belongs to that context and not to the process. `set_proxy`
+sets CEF's `proxy` preference on that context before navigation. A real
+Chromium test drives a view through a local SOCKS5 server that is the only route
+to the page, and requires the page to arrive from it (M6-01). The adapter does
+not apply a process-wide proxy to make the command appear to work.
 
 ## Alternatives considered
 
@@ -84,8 +87,13 @@ make the command appear to work.
 ## Consequences
 
 - Tor needs a daemon at the endpoint; anansi does not start or configure it.
-- The Chromium exit check is open (M6-01). Until it lands, Chromium refuses a
-  proxy by name, and the manual and milestones say so.
+- The Chromium context is proven through a local SOCKS5 stand-in, not a Tor
+  exit: this machine has no Tor daemon, so `maak tor-exit` prints a named skip
+  until one listens at `127.0.0.1:9050`. The manual and milestones say so.
+- Request rules share the process, not the thread: CEF's resource request
+  handler runs on its IO thread, so a thread-local set would be invisible where
+  it is read. `Engine::set_intercept_rules` installs one process-wide set that
+  the handler reads under a lock; the first matching rule wins.
 - A proxy context is per buffer, not per session. A split and an engine switch
   keep it; a new tab starts direct unless a mode gives it a context.
 - There is no PAC script, proxy authentication, bypass list or DNS-leak claim.

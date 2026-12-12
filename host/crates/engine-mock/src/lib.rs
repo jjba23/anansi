@@ -68,8 +68,8 @@ use std::rc::Rc;
 use anansi_view::{
     DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
     FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent, LoadState, PointerEvent, ProxyConfig,
-    Rect, Scale, ScrollEvent, StorageReport, Support, ViewEvent, ViewId, WheelEvent, device_size,
-    safe_file_name,
+    Rect, RequestRule, Scale, ScrollEvent, StorageReport, Support, ViewEvent, ViewId, WheelEvent,
+    device_size, safe_file_name,
 };
 
 pub use record::{Input, Received, Record};
@@ -160,6 +160,9 @@ struct State {
     /// shared by its views; the double copies this count into each view so that a clear
     /// is observable per view without a shared profile the test cannot see.
     site_data: StorageReport,
+    /// The request rules the host installed.  The double has no network, so it stores
+    /// them for a test to read rather than applying them to a request it never makes.
+    intercept_rules: Vec<RequestRule>,
 }
 
 impl State {
@@ -316,6 +319,7 @@ impl MockEngine {
                 download_reports: Vec::new(),
                 next_download: 0,
                 site_data: StorageReport::empty(),
+                intercept_rules: Vec::new(),
             })),
         }
     }
@@ -341,6 +345,12 @@ impl MockEngine {
     #[must_use]
     pub fn script(&self) -> Script {
         self.state.borrow().script.clone()
+    }
+
+    /// The request rules the host last installed, in the order it sent them.
+    #[must_use]
+    pub fn intercept_rules(&self) -> Vec<RequestRule> {
+        self.state.borrow().intercept_rules.clone()
     }
 
     /// Make the next load of `view` stay in progress after its title.
@@ -812,6 +822,11 @@ impl Engine for MockEngine {
         });
         // A find paints nothing: the page is the same page, and what a find moves is the
         // selection inside it, which is not a frame.
+        Ok(())
+    }
+
+    fn set_intercept_rules(&mut self, rules: &[RequestRule]) -> Result<(), EngineError> {
+        self.state.borrow_mut().intercept_rules = rules.to_vec();
         Ok(())
     }
 

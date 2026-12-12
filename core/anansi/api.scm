@@ -620,9 +620,12 @@
 ;;   M5-05   clearing one origin's site data: the command, the engine's four
 ;;          counts, and the sentence a person reads.  Download safety is a rule
 ;;          in `(anansi download)', not a new public name.
+;;   M6-01   the first Chromium page slice: a packaged find content script, a
+;;          request context and proxy per view, and request rules applied in the
+;;          resource handler.  The Tor exit check is `maak tor-exit'.
 
 (define %version
-  "0.16.0")
+  "0.17.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -634,6 +637,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.16.0\"
+@result{} \"0.17.0\"
 @end example"
   %version)

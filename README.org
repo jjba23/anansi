@@ -61,26 +61,18 @@ settings page; people who think a browser should be a program, not an appliance.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.16.0=, the fourth M5 slice.  The core
-remembers a permission answer per origin and kind (=once=, =session= or =always=), lists and
-revokes it, and stores an expiring certificate exception for one https origin
-with no global bypass.  It also keeps one login per canonical origin: =M-x password-fill=, =password-save= and =password-list= read
-and write a =pass= store or a KeePassXC database at
-=web/SCHEME/HOST[:PORT]/USERNAME=, with the secret on standard input and no
-automatic submit.  The KeePassXC adapter uses =keepassxc-cli=, so it needs no
-running daemon; the database password comes from a configured unlock command and
-never from an argument list.  A page can take a proxy context of
-its own: =M-x proxy-tor= routes it through Tor at =127.0.0.1:9050=,
-=M-x proxy-direct= returns it to the engine's route, and =M-x proxy-state=
-reports which one is in force.  =M-x clear-storage= removes one site's cookies,
-local storage, cache and service workers, names each store it removed with its
-count, and =M-x download-open= never starts an executable or installer file.
-Thirteen commands and the privacy, password and proxy models are in the public
-API; privacy persistence is an atomic, digest-checked mode-0600 file under the
-XDG state directory.  The Chromium adapter does not yet route its own prompt or
-certificate error into the store, fill a real CEF page, give a view its own
-request context, or clear site data, so it refuses a proxy and a clear by name;
-the Chromium proxy context and blocklist rules remain open work.
+🧪 *Experimental.*  The last tag is =v0.17.0=, the first M6 slice.  A real
+Chromium page runs a content script packaged into the host; each view has its
+own request context, so =M-x proxy-tor= routes that view and not the process;
+and block, upgrade and redirect request rules are applied in Chromium's resource
+handler.  The M5 work is still here: permissions and certificate exceptions one
+origin at a time, =M-x password-fill=, =password-save= and =password-list= over a
+=pass= store or a KeePassXC database, =M-x clear-storage= naming each store it
+removed, and =M-x download-open= refusing every executable and installer file.
+Chromium still does not clear one site's data, the configured blocklist is not
+yet carried from the core to the engine, and no Tor exit was checked here;
+=maak tor-exit= names that skip.  The proxy and request rules are proven against
+a local SOCKS5 server and a local listener, not a public Tor exit.
 
 Under =v0.12.0= is =v0.11.1=, the completion stack: the prompt
 matches words in any order (orderless), every row carries a short annotation

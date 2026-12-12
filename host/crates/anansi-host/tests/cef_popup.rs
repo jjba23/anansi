@@ -93,9 +93,16 @@ fn interpreter_candidates() -> Vec<OsString> {
 /// A missing `(json)` is a machine that cannot run this test, not a broken
 /// popup path; saying so by name keeps a failed test from being a false alarm.
 fn can_load_core(interpreter: &OsStr, core: &Path) -> Result<(), String> {
+    // The core's sources are under `core', and the config modules it loads are
+    // under the repository root (`config/key-specs.scm'); both are on the load
+    // path a real run gets, so a check that named only `core' skipped a machine
+    // where the popup path would have run.
+    let root = core.parent().unwrap_or(core);
     let output = Command::new(interpreter)
         .arg("-L")
         .arg(core)
+        .arg("-L")
+        .arg(root)
         .arg("-c")
         .arg("(use-modules (anansi core))")
         .stdin(Stdio::null())

@@ -50,6 +50,16 @@ path = "tests/cef_popup.rs"
 harness = false
 
 [[test]]
+# M6-01's packaged content script: `find.js` is compiled into the host, and a
+# real Chromium page runs it.  `harness = false` because CEF owns the thread
+# that bootstrapped it; the required feature keeps `maak ci` from building a
+# target that needs the pinned distribution.
+name = "cef_content"
+path = "tests/cef_content.rs"
+harness = false
+required-features = ["cef-runtime"]
+
+[[test]]
 # The M-x path with a window: Alt+x in the real GTK window opens the core's
 # command palette, and typing a name and Return runs the chosen command in the
 # real core.  `harness = false` because the test starts a private Xvfb and

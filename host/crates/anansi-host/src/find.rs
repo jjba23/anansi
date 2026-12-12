@@ -77,68 +77,11 @@ pub fn content_script(query: &str, forward: bool, match_case: bool, regex: bool)
     let mut script = format!(
         "(function(){{var query={query},forward={forward},matchCase={match_case},regex={regex},nothing={{\"matches\":0,\"active\":0}};try{{"
     );
-    script.push_str(concat!(
-        // A stopped find is a clear: it forgets the state and the highlight, so the next
-        // search of the same text starts at the beginning instead of advancing from a
-        // match nobody is looking at any more.
-        "if(!query){window.__anansiFind=null;",
-        "if(window.CSS&&CSS.highlights){CSS.highlights.delete('anansi-find')}",
-        "return JSON.stringify(nothing)}",
-        // A page with no document is a page with no text.  It is not an error: the find
-        // was accepted and the answer is that there is nothing to count.
-        "if(typeof document==='undefined'||!document.body){return JSON.stringify(nothing)}",
-        "var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),",
-        "nodes=[],found=[],i,j;",
-        "while(walker.nextNode()){nodes.push(walker.currentNode)}",
-        // One pass per text node, in document order, so the ordinals and the ranges agree
-        // with the order a person sees on the page.
-        "for(i=0;i<nodes.length;i++){",
-        "var text=nodes[i].nodeValue||'',starts=[],at=0;",
-        "if(regex){",
-        "var expression=new RegExp(query,matchCase?'g':'gi'),match;",
-        "while((match=expression.exec(text))!==null){",
-        // A pattern that can match the empty string would otherwise never advance, and a
-        // zero-width "match" is not text anybody can be shown or scrolled to.
-        "if(match[0].length===0){expression.lastIndex++}",
-        "else{starts.push([match.index,match[0].length])}}}",
-        "else{",
-        "var haystack=matchCase?text:text.toLowerCase(),needle=matchCase?query:query.toLowerCase();",
-        "at=haystack.indexOf(needle);",
-        "while(at!==-1){starts.push([at,needle.length]);",
-        "at=haystack.indexOf(needle,at+needle.length)}}",
-        "for(j=0;j<starts.length;j++){",
-        "var range=document.createRange();",
-        "range.setStart(nodes[i],starts[j][0]);",
-        "range.setEnd(nodes[i],starts[j][0]+starts[j][1]);",
-        "found.push(range)}}",
-        // The remembered search decides whether this is a move or a new search.  The flags
-        // are part of the identity: the same text with a different case rule is a
-        // different question.
-        "var previous=window.__anansiFind,",
-        "same=previous&&previous.query===query&&previous.matchCase===matchCase&&previous.regex===regex,",
-        "matches=found.length,active=0;",
-        "if(matches>0){",
-        "active=same&&previous.active>0?",
-        "(forward?previous.active%matches+1:(previous.active===1?matches:previous.active-1))",
-        ":(forward?1:matches);",
-        "var box=found[active-1].getBoundingClientRect();",
-        "window.scrollBy(0,box.top-(window.innerHeight||0)/2)}",
-        "window.__anansiFind={query:query,matchCase:matchCase,",
-        "regex:regex,matches:matches,active:active};",
-        // The Custom Highlight API draws a range without touching the document, which is
-        // the whole reason it is used here and the reason a browser without it still gets
-        // a scrolled-to match and a correct count.
-        "if(window.CSS&&CSS.highlights&&typeof Highlight==='function'){",
-        "var highlight=new Highlight();",
-        "for(j=0;j<found.length;j++){highlight.add(found[j])}",
-        "CSS.highlights.set('anansi-find',highlight)}",
-        "return JSON.stringify({matches:matches,active:active})",
-        // Anything the page's own environment threw -- a detached document, a CSP that
-        // refused the RegExp -- is still an answer of "nothing found", which is a count and
-        // not a crash on the frame clock.
-        "}catch(error){window.__anansiFind=null;",
-        "return JSON.stringify(nothing)}})()"
-    ));
+    // The body is packaged as `find.js` beside this module and compiled into
+    // the host (M6-01).  The file is one line on purpose: the script travels
+    // inside one IPC line, so a newline in it would split the message.  Its
+    // explanation lives here, in Rust, rather than in a `//` header there.
+    script.push_str(include_str!("find.js"));
     script
 }
 

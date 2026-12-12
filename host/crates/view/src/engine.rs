@@ -548,6 +548,115 @@ impl ProxyConfig {
     }
 }
 
+/// What one request rule does with a matching request.
+///
+/// The three actions are the policy bundle's (`intercept[].action`): `Block`
+/// refuses the request, `Upgrade` rewrites its scheme to `https`, and `Redirect`
+/// sends it to the address in [`RequestRule::to`].  They are engine-neutral data:
+/// the core compiles the rule, the host decodes it, and an adapter applies it
+/// without knowing which mode asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RequestAction {
+    /// Refuse the request; it never reaches the network.
+    Block,
+    /// Rewrite the request's scheme from `http` to `https`.
+    Upgrade,
+    /// Send the request to another address.
+    Redirect,
+}
+
+impl RequestAction {
+    /// The action's name, as `protocol/schema.json` and a policy bundle spell it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Upgrade => "upgrade",
+            Self::Redirect => "redirect",
+        }
+    }
+}
+
+/// One request rule, as the engine applies it.
+///
+/// `pattern` is a host pattern: a request matches when its host is the pattern
+/// or a subdomain of it, so `ads.example` blocks `ads.example` and
+/// `cdn.ads.example` but not `notads.example`.  A rule never matches a URL with
+/// no authority, because a host pattern is a statement about a host.
+///
+/// `to` is the address a redirect sends the request to and is `None` for the
+/// other actions.  An upgrade keeps the rest of the URL and changes only the
+/// scheme.  The first rule that matches wins, so the core's sorted bundle order
+/// is the order the engine applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestRule {
+    action: RequestAction,
+    pattern: String,
+    to: Option<String>,
+}
+
+impl RequestRule {
+    /// One rule: `action` applied to requests whose host matches `pattern`, with
+    /// `to` naming a redirect's address.
+    #[must_use]
+    pub fn new(action: RequestAction, pattern: impl Into<String>, to: Option<String>) -> Self {
+        Self {
+            action,
+            pattern: pattern.into(),
+            to,
+        }
+    }
+
+    /// What this rule does with a matching request.
+    #[must_use]
+    pub const fn action(&self) -> RequestAction {
+        self.action
+    }
+
+    /// The host pattern this rule matches.
+    #[must_use]
+    pub fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    /// The address a redirect sends a matching request to, or `None`.
+    #[must_use]
+    pub fn to(&self) -> Option<&str> {
+        self.to.as_deref()
+    }
+
+    /// Whether this rule matches `url`'s host.
+    ///
+    /// The host is the authority of an `http` or `https` URL, without a user
+    /// information part or a port.  A pattern matches the host itself or any
+    /// subdomain of it; an empty pattern matches nothing.  This is the one
+    /// matcher every adapter uses, so two engines cannot disagree about what a
+    /// pattern covers.
+    #[must_use]
+    pub fn matches_url(&self, url: &str) -> bool {
+        let pattern = self.pattern.trim();
+        if pattern.is_empty() {
+            return false;
+        }
+        let Some(after_scheme) = url
+            .strip_prefix("http://")
+            .or_else(|| url.strip_prefix("https://"))
+        else {
+            return false;
+        };
+        let authority = after_scheme
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        let host = host.split(':').next().unwrap_or(host);
+        host.eq_ignore_ascii_case(pattern)
+            || host
+                .to_ascii_lowercase()
+                .ends_with(&format!(".{}", pattern.to_ascii_lowercase()))
+    }
+}
+
 /// Something that happened in a view, for the host to pass to the core.
 ///
 /// The variants are the protocol's view events (README.org, Section 5.3)
@@ -827,6 +936,27 @@ pub trait Engine: fmt::Debug {
     /// capability as missing (M2-04).
     fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError>;
 
+    /// Replace the request rules this engine applies to every view.
+    ///
+    /// The rules are compiled policy, not per-request decisions: the engine
+    /// checks each request's host against them before the request leaves the
+    /// view, and the first match wins.  An empty slice clears every rule.  A
+    /// replaced set is applied from the next request, so a navigation already in
+    /// flight keeps the rules it started with.
+    ///
+    /// An engine that cannot intercept refuses by sentence when the slice is not
+    /// empty.  It must not answer `Ok` and then make the requests anyway: a
+    /// person who blocked a host has no way to learn that the page reached it.
+    fn set_intercept_rules(&mut self, rules: &[RequestRule]) -> Result<(), EngineError> {
+        if rules.is_empty() {
+            Ok(())
+        } else {
+            Err(EngineError::Refused {
+                reason: "this engine does not apply request interception rules".to_owned(),
+            })
+        }
+    }
+
     /// Reach the network through `proxy` for `view`.
     ///
     /// The setting belongs to the view's own request context, so it applies to the
@@ -904,4 +1034,38 @@ pub trait Engine: fmt::Debug {
 #[must_use]
 pub fn device_size(rect: Rect, scale: Scale) -> Size {
     Size::new(scale.pixels(rect.width()), scale.pixels(rect.height()))
+}
+
+#[cfg(test)]
+mod request_rule_tests {
+    use super::{RequestAction, RequestRule};
+
+    fn rule(pattern: &str) -> RequestRule {
+        RequestRule::new(RequestAction::Block, pattern, None)
+    }
+
+    #[test]
+    fn a_pattern_matches_the_host_and_its_subdomains() {
+        assert!(rule("ads.example").matches_url("https://ads.example/a.js"));
+        assert!(rule("ads.example").matches_url("http://cdn.ads.example:8080/a.js"));
+        assert!(rule("ADS.example").matches_url("https://ads.example/"));
+    }
+
+    #[test]
+    fn a_pattern_does_not_match_a_host_that_only_ends_with_its_letters() {
+        assert!(!rule("ads.example").matches_url("https://notads.example/"));
+        assert!(!rule("ads.example").matches_url("https://ads.example.evil/"));
+    }
+
+    #[test]
+    fn a_pattern_ignores_a_port_and_a_user_information_part() {
+        assert!(rule("ads.example").matches_url("https://user:pass@ads.example:8443/x"));
+    }
+
+    #[test]
+    fn a_host_pattern_never_matches_a_url_with_no_authority() {
+        assert!(!rule("ads.example").matches_url("data:text/html,ads.example"));
+        assert!(!rule("ads.example").matches_url("about:blank"));
+        assert!(!rule("").matches_url("https://ads.example/"));
+    }
 }

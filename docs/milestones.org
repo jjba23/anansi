@@ -873,6 +873,14 @@ do it say so.
    optional sitemap written with =(araneola sitemap)= (temporary file, then
    rename).  Done when the 5k-page fixture site crawls inside its rate budget,
    obeys robots, and cancels cleanly mid-crawl.
+   M6-01's first slice landed in v0.17.0: each CEF view has its own =RequestContext= with
+   its proxy, =Engine::set_intercept_rules= applies block, upgrade and redirect
+   rules in the resource request handler, and the host's =find.js= runs as a
+   packaged content script in a real page.  The proxy and blocklist checks pass
+   against real Chromium; =maak tor-exit= skips by name until a Tor daemon
+   listens.  Chromium's storage protocol, the mode bundle's transport to the
+   engine, and a real Tor exit run are still open.
+
 7. *M6-07 Sitemap-first discovery.*  Given a site, read =robots.txt= for its
    sitemap and offer those URLs as a prompt source without crawling at all;
    fall back to a bounded crawl when there is none.  Done when a fixture site

@@ -22,16 +22,12 @@ use cef::*;
 use anansi_view::{
     DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
     FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState,
-    Modifiers, PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent,
-    Size, StorageReport, Support, TabDisposition, ViewEvent, ViewId, WheelEvent, device_size,
-    download_directory, safe_file_name, unique_download_path,
+    Modifiers, PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction,
+    RequestRule, Scale, ScrollEvent, Size, StorageReport, Support, TabDisposition, ViewEvent,
+    ViewId, WheelEvent, device_size, download_directory, safe_file_name, unique_download_path,
 };
 
 use crate::Bitmap;
-
-/// Why this adapter refuses a per-view proxy until M6-01.
-const PROXY_UNSUPPORTED: &str = "this adapter gives every view Chromium's default request context, so a proxy would have to \
-     apply to the whole process (M6-01)";
 
 /// Why this adapter refuses to clear site data until M6-01.
 const STORAGE_UNSUPPORTED: &str = "this adapter does not speak Chromium's storage protocol, so it cannot clear cookies, local \
@@ -83,6 +79,10 @@ wrap_app! {
 /// One view's engine-side state.
 struct View {
     browser: Browser,
+    /// This view's own request context.  A proxy is a property of one view's
+    /// network context, so each view gets one; the context is kept alive here
+    /// because the browser holds a pointer to it.
+    _context: RequestContext,
     /// The client CEF calls back through.  It is kept because the browser holds a
     /// pointer to it: a client dropped at the end of `attach` would leave CEF
     /// calling into freed handlers.
@@ -158,6 +158,29 @@ struct State {
 
 thread_local! {
     static STATE: Rc<RefCell<State>> = Rc::new(RefCell::new(State::default()));
+}
+
+/// The request rules the host installed, shared by every view and every CEF
+/// thread in this process.  A resource request handler runs on CEF's IO thread,
+/// not the UI thread that installs a policy, so the set cannot be thread-local:
+/// the rules would be invisible exactly where they are applied.
+///
+/// The first rule that matches a request's host wins.  A policy change replaces
+/// the set; requests already in flight keep the rules they started with.
+static REQUEST_RULES: std::sync::OnceLock<std::sync::RwLock<Vec<RequestRule>>> =
+    std::sync::OnceLock::new();
+
+/// The process-wide rule set, created empty on first use.
+fn request_rules() -> &'static std::sync::RwLock<Vec<RequestRule>> {
+    REQUEST_RULES.get_or_init(|| std::sync::RwLock::new(Vec::new()))
+}
+
+/// The first request rule that matches `url`, if any.
+fn matching_request_rule(url: &str) -> Option<RequestRule> {
+    let rules = request_rules()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    rules.iter().find(|rule| rule.matches_url(url)).cloned()
 }
 
 fn state() -> Rc<RefCell<State>> {
@@ -695,12 +718,68 @@ wrap_life_span_handler! {
     }
 }
 
+// The rules a request meets before it leaves the view.
+wrap_resource_request_handler! {
+    struct NavigatorResource {}
+
+    impl ResourceRequestHandler {
+        /// Apply the first matching rule: cancel a blocked request, rewrite an
+        /// upgrade to `https`, and send a redirect to the address it names.
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(request) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let url = CefString::from(&request.url()).to_string();
+            let Some(rule) = matching_request_rule(&url) else {
+                return ReturnValue::CONTINUE;
+            };
+            match rule.action() {
+                RequestAction::Block => ReturnValue::CANCEL,
+                RequestAction::Upgrade => {
+                    if let Some(rest) = url.strip_prefix("http://") {
+                        let upgraded = format!("https://{rest}");
+                        request.set_url(Some(&CefString::from(upgraded.as_str())));
+                    }
+                    ReturnValue::CONTINUE
+                }
+                RequestAction::Redirect => {
+                    if let Some(to) = rule.to() {
+                        request.set_url(Some(&CefString::from(to)));
+                    }
+                    ReturnValue::CONTINUE
+                }
+            }
+        }
+    }
+}
+
 wrap_request_handler! {
     struct NavigatorRequest {
         view: ViewId,
     }
 
     impl RequestHandler {
+        /// Every request meets the same rule set.
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: ::std::os::raw::c_int,
+            _is_download: ::std::os::raw::c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            let _ = self.view;
+            Some(NavigatorResource::new())
+        }
+
         fn on_render_process_terminated(
             &self,
             _browser: Option<&mut Browser>,
@@ -1016,9 +1095,7 @@ impl Engine for ChromiumEngine {
             EngineCapability::AccessibilityTree => Support::No {
                 reason: "this adapter does not export the page's accessibility tree yet",
             },
-            EngineCapability::Proxy => Support::No {
-                reason: PROXY_UNSUPPORTED,
-            },
+            EngineCapability::Proxy => Support::Yes,
             EngineCapability::Storage => Support::No {
                 reason: STORAGE_UNSUPPORTED,
             },
@@ -1045,6 +1122,25 @@ impl Engine for ChromiumEngine {
             windowless_frame_rate: 30,
             ..BrowserSettings::default()
         };
+        // One request context per view: a proxy belongs to a view's network
+        // context, and CEF cannot change a browser's context after creation.
+        // The cache path is per view for the same reason, so two views cannot
+        // leak cookies or storage into each other through a shared profile.
+        let mut settings = RequestContextSettings::default();
+        let cache = std::env::var_os("ANANSI_CACHE_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("anansi-cef"))
+            .join("chromium")
+            .join("views")
+            .join(view.get().to_string());
+        let _ = std::fs::create_dir_all(&cache);
+        settings.cache_path = CefString::from(cache.to_string_lossy().as_ref());
+        let mut context =
+            request_context_create_context(Some(&settings), None).ok_or_else(|| {
+                EngineError::Refused {
+                    reason: "CEF refused to create a request context for this view".to_owned(),
+                }
+            })?;
         let blank = CefString::from("about:blank");
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
@@ -1052,7 +1148,7 @@ impl Engine for ChromiumEngine {
             Some(&blank),
             Some(&browser_settings),
             None,
-            None,
+            Some(&mut context),
         );
         let browser = browser.ok_or_else(|| EngineError::Refused {
             reason: "CEF refused to create a windowless browser for this view".to_owned(),
@@ -1063,6 +1159,7 @@ impl Engine for ChromiumEngine {
                 view,
                 View {
                     browser,
+                    _context: context,
                     _client: client,
                     rect: known_rect,
                     scale: known_scale,
@@ -1311,11 +1408,61 @@ impl Engine for ChromiumEngine {
         Ok(())
     }
 
-    fn set_proxy(&mut self, _view: ViewId, _proxy: &ProxyConfig) -> Result<(), EngineError> {
-        Err(EngineError::Unsupported {
-            capability: EngineCapability::Proxy,
-            reason: PROXY_UNSUPPORTED,
-        })
+    fn set_proxy(&mut self, view: ViewId, proxy: &ProxyConfig) -> Result<(), EngineError> {
+        let context = {
+            let state = self.state.borrow();
+            state
+                .views
+                .get(&view)
+                .ok_or(EngineError::NoView { view })?
+                ._context
+                .clone()
+        };
+        let (mode, server) = match proxy {
+            ProxyConfig::Direct => ("direct", None),
+            ProxyConfig::Http { host, port } => {
+                ("fixed_servers", Some(format!("http://{host}:{port}")))
+            }
+            ProxyConfig::Https { host, port } => {
+                ("fixed_servers", Some(format!("https://{host}:{port}")))
+            }
+            ProxyConfig::Socks5 { host, port } => {
+                ("fixed_servers", Some(format!("socks5://{host}:{port}")))
+            }
+        };
+        let mut dictionary = dictionary_value_create().ok_or_else(|| EngineError::Refused {
+            reason: "CEF refused to allocate a proxy preference".to_owned(),
+        })?;
+        dictionary.set_string(Some(&CefString::from("mode")), Some(&CefString::from(mode)));
+        if let Some(server) = server {
+            dictionary.set_string(
+                Some(&CefString::from("server")),
+                Some(&CefString::from(server.as_str())),
+            );
+        }
+        let mut value = value_create().ok_or_else(|| EngineError::Refused {
+            reason: "CEF refused to allocate a proxy value".to_owned(),
+        })?;
+        value.set_dictionary(Some(&mut dictionary));
+        let mut error = CefString::from("");
+        let answer = context.set_preference(
+            Some(&CefString::from("proxy")),
+            Some(&mut value),
+            Some(&mut error),
+        );
+        if answer != 1 {
+            return Err(EngineError::Refused {
+                reason: format!("CEF refused the proxy preference for {view}: {error}"),
+            });
+        }
+        Ok(())
+    }
+
+    fn set_intercept_rules(&mut self, rules: &[RequestRule]) -> Result<(), EngineError> {
+        *request_rules()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = rules.to_vec();
+        Ok(())
     }
 
     fn clear_storage(

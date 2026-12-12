@@ -192,7 +192,7 @@ impl Placement {
     }
 
     /// The frame point that `(x, y)` -- a point in the page area's points -- is over.
-    pub(crate) fn to_frame(&self, x: f64, y: f64) -> (f64, f64) {
+    pub(crate) fn point_in_frame(self, x: f64, y: f64) -> (f64, f64) {
         (x - f64::from(self.x), y - f64::from(self.y))
     }
 }
@@ -1045,14 +1045,14 @@ mod tests {
         // the size the window opens at and the one the display-backed proof reads.
         let exact = Placement::new(PAGE_WIDTH, PAGE_HEIGHT);
         assert_eq!(exact.origin(), (0.0, 0.0));
-        assert_eq!(exact.to_frame(100.0, 50.0), (100.0, 50.0));
+        assert_eq!(exact.point_in_frame(100.0, 50.0), (100.0, 50.0));
 
         // A taller window -- a tile in a scrolling compositor -- has the room shared above
         // and below, so the frame does not sit in the corner.
         let taller = Placement::new(PAGE_WIDTH, PAGE_HEIGHT + 400);
         assert_eq!(taller.origin(), (0.0, 200.0));
         assert_eq!(
-            taller.to_frame(10.0, 250.0),
+            taller.point_in_frame(10.0, 250.0),
             (10.0, 50.0),
             "a point 250 down the area is 50 down the frame, so a click still lands on the \
              pixel that was drawn under it"
@@ -1062,7 +1062,7 @@ mod tests {
         // window never invents a layout, and the visible panes keep their coordinates.
         let smaller = Placement::new(640, 400);
         assert_eq!(smaller.origin(), (0.0, 0.0));
-        assert_eq!(smaller.to_frame(12.0, 34.0), (12.0, 34.0));
+        assert_eq!(smaller.point_in_frame(12.0, 34.0), (12.0, 34.0));
     }
 
     #[test]

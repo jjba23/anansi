@@ -411,7 +411,13 @@ did (M3-05)."
                  (lambda ()
                    (let ((module (config-user-module)))
                      (call-with-input-file canonical
-                                           (lambda (port) (read-forms port module)))))
+                                           (lambda (port)
+                                             ;; A config file is Scheme source,
+                                             ;; and a name or a title in it may
+                                             ;; be outside ASCII; read it as the
+                                             ;; UTF-8 every other store writes.
+                                             (set-port-encoding! port "UTF-8")
+                                             (read-forms port module)))))
                  ;; A failure outside a form is the file itself: open it failed, or
                  ;; the reader left something behind.  It is fatal for the same
                  ;; reason a failed form is, and it names the file rather than a
