@@ -63,6 +63,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// How long a cancelled job has to run its own finish path before it is killed.
+///
+/// Two seconds is enough for a crawl to close its sitemap and write its outline;
+/// a child that ignores SIGTERM is killed after it.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// How long a budgeted job has to stop.  A budget is a hard bound, so its grace
+/// is shorter than a person's cancel; the process still gets the chance to write
+/// what it has.
+const BUDGET_GRACE: Duration = Duration::from_millis(500);
+
 /// What a job may spend before the supervisor stops it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
@@ -310,9 +321,9 @@ pub struct Supervisor {
     events: VecDeque<JobEvent>,
     next_id: u64,
     /// The signal the supervisor sends to stop a job, as a name for the report.
-    /// It is one string because the crate sends one signal; a two-stage
-    /// terminate-then-kill dance is a policy the host can add when a job proves it
-    /// needs one.
+    /// It asks with SIGTERM and kills only after a grace; the name in the report
+    /// is the signal that was asked for, because that is the one a child's finish
+    /// path saw.
     signal: &'static str,
 }
 
@@ -321,7 +332,7 @@ impl Supervisor {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            signal: "SIGKILL",
+            signal: "SIGTERM",
             ..Self::default()
         }
     }
@@ -421,11 +432,11 @@ impl Supervisor {
         };
         {
             let job = &mut self.running[index];
-            let _ = job.child.kill();
-            // The wait is what makes the answer true: a caller that starts a
-            // replacement must not have two children on the same files.  A child
-            // the operating system cannot reap is a failed job, not a hung host.
-            let _ = job.child.wait();
+            stop(&mut job.child, STOP_GRACE);
+            // The wait in `stop` is what makes the answer true: a caller that
+            // starts a replacement must not have two children on the same files.
+            // A child the operating system cannot reap is a failed job, not a
+            // hung host.
         }
         let job = self.running.remove(index);
         self.events.push_back(JobEvent::Finished {
@@ -466,8 +477,7 @@ impl Supervisor {
                         job.budget.time.as_secs()
                     )
                 };
-                let _ = job.child.kill();
-                let _ = job.child.wait();
+                stop(&mut job.child, BUDGET_GRACE);
                 ended.push((index, Status::Budget, None, Some(reason)));
                 continue;
             }
@@ -575,4 +585,35 @@ impl Supervisor {
     pub fn pending(&self) -> Vec<JobEvent> {
         self.events.iter().cloned().collect()
     }
+}
+
+/// Ask `child` to stop, give it `grace`, and kill it if it is still there.
+///
+/// SIGTERM is what lets a crawl close its sitemap and write the pages it has;
+/// SIGKILL is the fallback for a child that ignores it.  `std` can only send
+/// SIGKILL through `Child::kill`, so the terminate request goes through the
+/// POSIX `kill` program.  If that program is absent the child is killed at once,
+/// which is the old behaviour and still leaves no orphan.
+fn stop(child: &mut Child, grace: Duration) {
+    let pid = child.id();
+    let asked = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if asked {
+        let deadline = Instant::now() + grace;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                _ => break,
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }

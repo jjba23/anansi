@@ -19,11 +19,11 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The core directory of this checkout, derived from the crate's own manifest.
 fn core_dir() -> PathBuf {
@@ -37,6 +37,23 @@ fn core_dir() -> PathBuf {
 /// The interpreter the launcher will use: the environment's, or its own default.
 fn interpreter() -> OsString {
     std::env::var_os("ANANSI_GUILE").unwrap_or_else(|| OsString::from("guile"))
+}
+
+/// The load path this test's children use: the pinned araneola checkout first,
+/// then whatever the caller's environment names.
+///
+/// `maak ci` sets `GUILE_LOAD_PATH=./core:.` for the Rust tests, so without the
+/// checkout the crawl would skip in the gate even when the sibling is present.
+fn guile_load_path() -> OsString {
+    let checkout = core_dir()
+        .parent()
+        .expect("the core directory has a parent")
+        .join("siblings/checkouts/araneola/src");
+    let mut paths = vec![checkout];
+    if let Some(existing) = std::env::var_os("GUILE_LOAD_PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    std::env::join_paths(paths).expect("a load path can be joined")
 }
 
 /// Whether this machine has the core and the pinned araneola, with the reason
@@ -54,6 +71,7 @@ fn can_crawl() -> Result<(), String> {
             "(use-modules (anansi core) (araneola http) (araneola html) \
              (araneola robots) (araneola sitemap))",
         )
+        .env("GUILE_LOAD_PATH", guile_load_path())
         .output()
         .map_err(|error| format!("the interpreter could not be run: {error}"))?;
     if output.status.success() {
@@ -165,7 +183,16 @@ fn page(port: u16, path: &str) -> (String, String) {
 }
 
 /// Serve the fixture on `listener` until `stop` is set, recording every path.
-fn serve(listener: TcpListener, stop: Arc<AtomicBool>, seen: Arc<Mutex<Vec<String>>>) {
+///
+/// `pause` is how long each answer waits before it is written.  The ordinary
+/// crawl uses zero; the cancellation test uses a pause long enough that the
+/// first progress line arrives while later pages are still being fetched.
+fn serve(
+    listener: TcpListener,
+    stop: Arc<AtomicBool>,
+    seen: Arc<Mutex<Vec<String>>>,
+    pause: Duration,
+) {
     listener
         .set_nonblocking(true)
         .expect("the listener can be polled");
@@ -179,6 +206,9 @@ fn serve(listener: TcpListener, stop: Arc<AtomicBool>, seen: Arc<Mutex<Vec<Strin
                 }
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
                 seen.lock().expect("the request log").push(path.clone());
+                if !pause.is_zero() {
+                    thread::sleep(pause);
+                }
                 let port = listener.local_addr().expect("a bound address").port();
                 let (head, body) = page(port, &path);
                 let mut parts = head.splitn(2, '|');
@@ -194,11 +224,12 @@ fn serve(listener: TcpListener, stop: Arc<AtomicBool>, seen: Arc<Mutex<Vec<Strin
     }
 }
 
-/// Run the launcher's crawl and return its output.
-fn crawl(root: &str, directory: &Path) -> Output {
+/// The launcher command for a crawl of `root`, writing into `directory`.
+fn crawl_command(root: &str, directory: &Path) -> Command {
     let outline = directory.join("outline.scm");
     let sitemap = directory.join("sitemap.xml");
-    Command::new(env!("CARGO_BIN_EXE_anansi"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_anansi"));
+    command
         .args([
             "crawl",
             root,
@@ -213,11 +244,44 @@ fn crawl(root: &str, directory: &Path) -> Output {
         ])
         .env("ANANSI_GUILE", interpreter())
         .env("ANANSI_CORE_DIR", core_dir())
+        .env("GUILE_LOAD_PATH", guile_load_path())
         .env("XDG_DATA_HOME", directory)
         .env_remove("ANANSI_IPC_SOCKET")
-        .env_remove("ANANSI_IPC_TOKEN")
+        .env_remove("ANANSI_IPC_TOKEN");
+    command
+}
+
+/// Run the launcher's crawl and return its output.
+fn crawl(root: &str, directory: &Path) -> Output {
+    crawl_command(root, directory)
         .output()
         .expect("the launcher is built beside this test")
+}
+
+/// A fixture server and the handles a test uses to stop it and read its log.
+struct Fixture {
+    port: u16,
+    stop: Arc<AtomicBool>,
+    seen: Arc<Mutex<Vec<String>>>,
+    server: thread::JoinHandle<()>,
+}
+
+fn start_server(pause: Duration) -> Fixture {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let port = listener.local_addr().expect("a bound address").port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let server = {
+        let stop = Arc::clone(&stop);
+        let seen = Arc::clone(&seen);
+        thread::spawn(move || serve(listener, stop, seen, pause))
+    };
+    Fixture {
+        port,
+        stop,
+        seen,
+        server,
+    }
 }
 
 #[test]
@@ -227,16 +291,13 @@ fn a_crawl_writes_the_outline_and_the_sitemap_and_skips_robots() {
         return;
     }
 
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-    let port = listener.local_addr().expect("a bound address").port();
+    let Fixture {
+        port,
+        stop,
+        seen,
+        server,
+    } = start_server(Duration::ZERO);
     let root = format!("http://127.0.0.1:{port}/");
-    let stop = Arc::new(AtomicBool::new(false));
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let server = {
-        let stop = Arc::clone(&stop);
-        let seen = Arc::clone(&seen);
-        thread::spawn(move || serve(listener, stop, seen))
-    };
 
     let directory = TemporaryDirectory::new("crawl");
     let output = crawl(&root, directory.path());
@@ -305,5 +366,90 @@ fn a_crawl_writes_the_outline_and_the_sitemap_and_skips_robots() {
     assert!(
         seen.iter().any(|path| path == "/missing"),
         "the missing page was attempted, and is one error: {seen:?}"
+    );
+}
+
+#[test]
+fn a_cancelled_crawl_writes_what_it_has_and_leaves_no_child() {
+    if let Err(reason) = can_crawl() {
+        eprintln!("m6-06 cancel: skip -- {reason}");
+        return;
+    }
+
+    let Fixture {
+        port,
+        stop,
+        seen,
+        server,
+    } = start_server(Duration::from_millis(300));
+    let root = format!("http://127.0.0.1:{port}/");
+    let directory = TemporaryDirectory::new("cancel");
+    let mut child = crawl_command(&root, directory.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the launcher starts");
+
+    // Drain progress in a thread so the pipe cannot fill while this test waits.
+    let stdout = child.stdout.take().expect("progress is piped");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let first = receiver
+        .recv_timeout(Duration::from_secs(20))
+        .expect("a progress line arrives");
+    assert!(
+        first.contains("\"urls\":1"),
+        "the first page is reported before the stop: {first}"
+    );
+
+    // The launcher execs the core, so this PID is the crawl itself.
+    let signalled = Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill is available");
+    assert!(signalled.success(), "SIGTERM reached the crawl");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child can be waited for") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("the crawl did not stop within ten seconds");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("the fixture server stops");
+
+    assert!(status.success(), "a cancel is a clean end, not a failure");
+    let outline = std::fs::read_to_string(directory.path().join("outline.scm"))
+        .expect("a cancelled crawl still writes its outline");
+    assert!(
+        outline.contains(&format!("\"http://127.0.0.1:{port}/\"")),
+        "the outline keeps the page it fetched: {outline}"
+    );
+    let sitemap = std::fs::read_to_string(directory.path().join("sitemap.xml"))
+        .expect("a cancelled crawl still closes its sitemap");
+    assert!(
+        sitemap.contains(&format!("<loc>http://127.0.0.1:{port}/</loc>")),
+        "the sitemap is a whole document with the fetched page: {sitemap}"
+    );
+    assert!(
+        sitemap.trim_end().ends_with("</urlset>"),
+        "the sitemap has its closing element: {sitemap}"
+    );
+    let seen = seen.lock().expect("the request log");
+    assert!(
+        !seen.iter().any(|path| path == "/private"),
+        "robots.txt is still obeyed when the crawl stops: {seen:?}"
     );
 }

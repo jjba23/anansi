@@ -57,7 +57,8 @@
             crawl-result-sitemap-path
             crawl-result-sitemap-count
             crawl-counter
-            crawl-summary))
+            crawl-summary
+            crawl-default-max-urls))
 
 ;; The defaults a job uses when the launcher names nothing else.  They are the
 ;; manual's: one thousand pages, no depth limit, no extra pause beyond what
@@ -68,6 +69,19 @@
 
 (define %default-timeout
   30)
+
+(define (crawl-default-max-urls)
+  "Return the URL budget a crawl uses when the caller names none.
+
+It is one thousand pages: enough for a documentation site, bounded enough that a
+mistyped seed cannot walk a large site forever.  A caller that wants another
+bound passes @code{#:max-urls}, and zero there means no bound.
+
+@example
+(crawl-default-max-urls)
+@result{} 1000
+@end example"
+  %default-max-urls)
 
 (define %default-user-agent
   "Anansi (+https://github.com/jjba23/anansi)")
@@ -101,6 +115,9 @@
   (unless (crawl-result? value)
     (refuse procedure "a crawl result is needed here, not ~s" value))
   value)
+
+(define (page-count count)
+  (format #f "~a page~a" count (if (= count 1) "" "s")))
 
 (define (crawl-counter result name)
   "Return the counter @var{name} of @var{result}, or zero when it has none.
@@ -137,9 +154,9 @@ be a crawl the two places draw differently.
   (check-result 'crawl-summary result)
   (format #f
           (string-append
-           "crawled ~a pages: ~a fetched, ~a noindex, ~a filtered, "
+           "crawled ~a: ~a fetched, ~a noindex, ~a filtered, "
            "~a robots-skipped, ~a errors, ~a not pages (stopped by ~a)")
-          (crawl-counter result 'attempted)
+          (page-count (crawl-counter result 'attempted))
           (crawl-counter result 'fetched)
           (crawl-counter result 'noindex)
           (crawl-counter result 'filtered)
@@ -361,7 +378,7 @@ caller writes the outline with `(anansi outline-file)'.
                       (min 1.0 (exact->inexact (/ attempted max-urls)))
                       0.0)
                     attempted
-                    (format #f "crawled ~a pages" attempted))))
+                    (format #f "crawled ~a" (page-count attempted)))))
       (define (rules-for page)
         (let* ((key (or (url-host page) page))
                (cached (hash-ref (state-robots-cache state) key)))
@@ -408,6 +425,7 @@ caller writes the outline with `(anansi outline-file)'.
                (parent-id (caddr item))
                (parent-url (cadddr item)))
           (hash-set! (state-visited state) page #t)
+          (bump! state 'visited)
           (bump! state 'attempted)
           (if (and robots? (not (allowed-for? page)))
             (bump! state 'skipped-robots)

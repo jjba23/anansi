@@ -1,3 +1,36 @@
+* v0.22.1 -- a cancelled crawl is a crawl that stops
+
+This is =v0.22.1=, a patch for =v0.22.0=.  The v0.22.0 note said a cancelled
+crawl still writes the pages it has.  A person's cancel did not reach the crawl:
+the job supervisor killed the launcher with SIGKILL, the Guile core it started
+kept the sitemap open and wrote no outline, and the job reported a page count for
+a file that was never written.  This patch makes the promise true.
+
+** The signal reaches the crawl
+
+=anansi crawl= now =exec=s the core, so the process the job starts is the crawl
+itself.  A cancel sends SIGTERM and waits up to two seconds for the core's finish
+path; only a child that ignores it gets SIGKILL.  A URL or time budget uses the
+same path with a shorter grace.  The host test starts a crawl against a slow
+fixture, sends SIGTERM after the first progress line, and requires that the child
+exits cleanly with an outline, a whole sitemap and no request to a refused path.
+
+** The small things the audit found
+
+The core now prints one sentence when the outline cannot be written, instead of a
+backtrace.  =--max-urls 0= is refused because a budget of no pages is a typo, not a
+crawl.  The real HTTP test adds the pinned araneola checkout to its load path, so
+the gate runs it instead of skipping it.  The report says "crawled 1 page", and a
+page is counted once in the visited count.
+
+** Checks
+
+The tree is =0.22.1=.  =maak ci= is green: 40 files, 47 suites, 642 tests and
+2,980 assertions, plus 106 sibling tests.  The host's two tests run the real
+launcher against a local HTTP server: one requires the outline and sitemap and no
+request for the refused path, and the other cancels a slow crawl and requires its
+files and its clean end.
+
 * v0.22.0 -- M6-06: one site as an outline and a sitemap
 
 This is =v0.22.0=, M6-06.  =anansi crawl= walks one site into an outline tree

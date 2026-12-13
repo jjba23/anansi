@@ -84,6 +84,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 use std::time::Duration;
@@ -458,6 +459,13 @@ fn core_command(action: &str, config: Option<PathBuf>) -> std::process::Command 
 /// crawl is.  Standard output is inherited: one JSON progress line per page
 /// reaches the job supervisor (or the terminal), and the core's sentences go to
 /// standard error.
+///
+/// The launcher **execs** the core rather than waiting beside it.  A job's
+/// cancellation reaches the PID the supervisor started, so with exec that PID is
+/// Guile and SIGTERM runs the crawl's own finish path; waiting here would leave
+/// the core orphaned when the supervisor kills its wrapper.  This is the one
+/// one-shot action that replaces the process, because it has no children of its
+/// own and nothing to clean up.
 #[allow(clippy::too_many_arguments)]
 fn run_crawl(
     url: &str,
@@ -504,13 +512,9 @@ fn run_crawl(
         if subdomains { "1" } else { "0" },
     );
     command.env(CRAWL_ROBOTS_VARIABLE, if robots { "1" } else { "0" });
-    match command.status() {
-        Ok(status) => code_of(status),
-        Err(error) => {
-            eprintln!("{LAUNCHER}: could not run crawl: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let error = command.exec();
+    eprintln!("{LAUNCHER}: could not run crawl: {error}");
+    ExitCode::FAILURE
 }
 
 /// Run `check-bookmarks` in the core and return its status (M4-07).
@@ -520,6 +524,9 @@ fn run_crawl(
 /// table decides the paths and the core does not invent a second rule.  Its exit
 /// status is the checker's: zero when every link answered or moved, non-zero when
 /// one is gone or is not a page, which is what a pipeline hears.
+///
+/// Like the crawl, this one-shot action execs the core: a job cancel reaches the
+/// process that is doing the work, not a wrapper that would leave it behind.
 fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitCode {
     let mut command = core_command("check-bookmarks", None);
     if let Some(path) = file {
@@ -528,13 +535,9 @@ fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitC
     if let Some(path) = results {
         command.env(CHECK_RESULTS_VARIABLE, path);
     }
-    match command.status() {
-        Ok(status) => code_of(status),
-        Err(error) => {
-            eprintln!("{LAUNCHER}: could not run check-bookmarks: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let error = command.exec();
+    eprintln!("{LAUNCHER}: could not run check-bookmarks: {error}");
+    ExitCode::FAILURE
 }
 
 /// Run `--export-history` or `--import-history` in the core and return its status.
@@ -550,16 +553,14 @@ fn run_history_action(action: &str, source: Option<PathBuf>) -> ExitCode {
     if let Some(path) = source {
         command.env(HISTORY_VARIABLE, path);
     }
-    match command.status() {
-        Ok(status) => code_of(status),
-        Err(error) => {
-            eprintln!(
-                "{LAUNCHER}: could not run {action} with {}: {error}",
-                PathBuf::from(guile).display()
-            );
-            ExitCode::FAILURE
-        }
-    }
+    // This is also a supervised one-shot job; exec keeps the core as the PID the
+    // supervisor started, so a cancel reaches the import instead of its wrapper.
+    let error = command.exec();
+    eprintln!(
+        "{LAUNCHER}: could not run {action} with {}: {error}",
+        PathBuf::from(guile).display()
+    );
+    ExitCode::FAILURE
 }
 
 fn with_core_command<T>(

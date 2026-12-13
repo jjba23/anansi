@@ -413,11 +413,6 @@ the finished prefix, never a half-written XML document."
   (require-crawl-module 'crawl-sitemap-finish! %araneola-sitemap "sitemap")
   ((crawl-ref %araneola-sitemap 'sitemap-finish!) writer))
 
-(define (crawl-sitemap-abort! writer)
-  "Give up on @var{writer} and remove every file it was going to publish."
-  (require-crawl-module 'crawl-sitemap-abort! %araneola-sitemap "sitemap")
-  ((crawl-ref %araneola-sitemap 'sitemap-abort!) writer))
-
 (define (crawl-sitemap-count writer)
   "Return how many URLs @var{writer} has written."
   (require-crawl-module 'crawl-sitemap-count %araneola-sitemap "sitemap")

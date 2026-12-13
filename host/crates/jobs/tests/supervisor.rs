@@ -14,7 +14,7 @@
 //! The children are `sh -c`, which is POSIX; the tree's first platform is Linux
 //! (README.org, Section 11) and the tests name that rather than pretending.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anansi_jobs::{Budget, JobEvent, Spec, Status, Supervisor};
 
@@ -182,14 +182,46 @@ fn a_job_that_hangs_is_cancelled_within_a_second_and_says_why() {
             assert_eq!(*code, None, "a killed child has no exit code");
             let reason = reason.as_deref().unwrap_or_default();
             assert!(
-                reason.contains("SIGKILL"),
-                "the reason names the signal: {reason}"
+                reason.contains("SIGTERM"),
+                "the reason names the signal it asked for: {reason}"
             );
         }
         _ => unreachable!(),
     }
     // A second cancel has nothing to do, and is not an error.
     assert!(!supervisor.cancel(&id));
+}
+
+#[test]
+fn a_cancelled_job_can_catch_terminate_and_leave_a_finished_file() {
+    let directory = std::env::temp_dir().join(format!(
+        "anansi-jobs-term-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is after 1970")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let caught = directory.join("caught");
+    let script = format!(
+        "trap 'echo caught > {}' TERM; while :; do sleep 0.05; done",
+        caught.display()
+    );
+    let mut supervisor = Supervisor::new();
+    let id = supervisor
+        .start(spec(&script, roomy()), Instant::now())
+        .expect("the child starts");
+    // The shell installs its trap before the loop; without this wait the signal
+    // can arrive while the default action is still in force.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(supervisor.cancel(&id), "the running job was signalled");
+    assert_eq!(
+        std::fs::read_to_string(&caught).unwrap_or_default().trim(),
+        "caught",
+        "the child ran its own SIGTERM path before it was gone"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[test]

@@ -32,11 +32,13 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.22.0=, M6-06: =anansi crawl= walks one
+🧪 *Experimental.*  The last tag is =v0.22.1=, M6-06: =anansi crawl= walks one
 site into a digest-checked outline and a sitemap.  It asks robots.txt before
 every page, waits the host's crawl delay, lists a canonical URL once and keeps a
 =noindex= page out of the sitemap; a cancelled crawl still writes the pages it
-has, and the command is a supervised job.  =v0.21.0= was M6-05's menu slice: the
+has, and the command is a supervised job.  A job cancel now sends SIGTERM to the
+crawl itself and waits for it to finish, so the outline and sitemap are written
+and no Guile core is left behind.  =v0.21.0= was M6-05's menu slice: the
 host applies the policy's content rules, so the dark, user CSS, reader and
 small-web modes change a real page.  Reader mode (=C-c R=) gives an article a
 quiet column, says so on the page when it finds no article, and never replaces

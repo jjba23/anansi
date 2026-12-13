@@ -91,6 +91,7 @@
   ;; core's writer; `main' only chooses the paths and reports what happened.
   #:use-module ((anansi crawl)
                 #:select (crawl-site crawl-counter crawl-summary
+                                     crawl-default-max-urls
                                      crawl-result-outline
                                      crawl-result-sitemap-path))
   #:use-module ((anansi outline-file)
@@ -1610,7 +1611,7 @@ pages, and the finish path still writes the pages it has."
                    (let ((result
                           (crawl-site url
                                       #:max-urls (if (eq? max-urls 'unset)
-                                                   1000
+                                                   (crawl-default-max-urls)
                                                    max-urls)
                                       #:max-depth (if (eq? max-depth 'unset)
                                                     #f
@@ -1623,20 +1624,37 @@ pages, and the finish path still writes the pages it has."
                                       #:sitemap sitemap
                                       #:progress report-crawl-progress
                                       #:cancelled? (lambda () cancelled?))))
-                     (write-outline-file! outline (crawl-result-outline result))
-                     (report-crawl-progress
-                      1.0
-                      (crawl-counter result 'attempted)
-                      (format #f "outline ~a; sitemap ~a"
-                              outline
-                              (or (crawl-result-sitemap-path result) "none")))
-                     (format (current-error-port) "anansi: ~a~%"
-                             (crawl-summary result))
-                     (format (current-error-port) "anansi: outline ~a~%" outline)
-                     (when (crawl-result-sitemap-path result)
-                       (format (current-error-port) "anansi: sitemap ~a~%"
-                               (crawl-result-sitemap-path result)))
-                     0))
+                     (catch #t
+                            (lambda ()
+                              (write-outline-file!
+                               outline (crawl-result-outline result))
+                              (report-crawl-progress
+                               1.0
+                               (crawl-counter result 'attempted)
+                               (format #f "outline ~a; sitemap ~a"
+                                       outline
+                                       (or (crawl-result-sitemap-path result)
+                                         "none")))
+                              (format (current-error-port) "anansi: ~a~%"
+                                      (crawl-summary result))
+                              (format (current-error-port)
+                                      "anansi: outline ~a~%" outline)
+                              (when (crawl-result-sitemap-path result)
+                                (format (current-error-port)
+                                        "anansi: sitemap ~a~%"
+                                        (crawl-result-sitemap-path result)))
+                              0)
+                            (lambda (key . arguments)
+                              (stop-with
+                               (format
+                                #f
+                                "the outline could not be written to ~a: ~a"
+                                outline
+                                (if (and (>= (length arguments) 2)
+                                      (string? (cadr arguments)))
+                                  (apply format #f (cadr arguments)
+                                         (caddr arguments))
+                                  "the operating system refused it")))))))
                  (lambda (key . arguments)
                    (stop-with
                     (if (and (>= (length arguments) 2)

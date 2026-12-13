@@ -223,9 +223,13 @@ fn parse_crawl(arguments: &[String]) -> Result<Action, String> {
             }
             "--max-urls" => {
                 let (value, next) = option_value(name, inline, arguments, index)?;
-                max_urls = Some(value.parse::<u32>().map_err(|_| {
+                let pages = value.parse::<u32>().map_err(|_| {
                     format!("--max-urls takes a whole number of pages, not {value}")
-                })?);
+                })?;
+                if pages == 0 {
+                    return Err("--max-urls takes at least one page".to_string());
+                }
+                max_urls = Some(pages);
                 index = next;
             }
             "--max-depth" => {
@@ -630,6 +634,7 @@ mod tests {
                 .contains("cannot both")
         );
         assert!(parse_err(&["crawl", "a", "b"]).contains("one URL"));
+        assert!(parse_err(&["crawl", "--max-urls", "0", "https://x/"]).contains("at least one"));
     }
 
     #[test]
