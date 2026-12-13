@@ -626,7 +626,8 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                     format!("{path}.action"),
                     format!(
                         "{action_name} is not an intercept action; \
-                         they are block, upgrade and redirect"
+                         they are block, upgrade and redirect, and no intercept \
+                         rule rewrites a request header yet"
                     ),
                 )
             })?;

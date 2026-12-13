@@ -270,6 +270,18 @@ have no adapter in this tree, so they have no rows and one sentence each: the
 columns above are the target, not a claim about an engine this build cannot
 drive.  A row the adapter does not implement is a named gap, not a blank.
 
+The navigation row is =negotiated=, and the condition is the design.  =back= and
+=forward= are the session's visit tree, not the engine's history list (Section
+4.5): the core moves the buffer's cursor and navigates every pane to that
+visit's URL, so the adapter has no back or forward call and needs none.  An
+engine history kept beside Guile's tree would be a second writer of the same
+state, which invariant 2 forbids.  The two rows that bundle a working half with a
+missing one name the missing half rather than hiding it: a =document-start=
+content rule is refused with =capability-missing= and =content= as the reason
+(ADR-059), and an intercept action outside =block=, =upgrade= and =redirect= is
+refused at =intercept[0].action=, so a request-header rewrite is a sentence a
+mode's author reads instead of a rule that silently does nothing.
+
 =anansi --doctor=
 (the host's report, forwarded by the launcher) names the CEF release this build
 pins, the oldest release the adapter loads, the root it probed and the version

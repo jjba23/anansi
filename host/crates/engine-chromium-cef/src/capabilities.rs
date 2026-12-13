@@ -47,10 +47,16 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::NavigateReloadStopBackForward => Answer {
             row,
-            support: Support::No {
-                reason: "the adapter navigates, reloads and stops a view, but has no back or forward call; the core walks its own history by navigating the URL it holds",
+            // Negotiated, not no: the browser's back and forward are the session's
+            // visit tree (Section 4.5).  The core moves the buffer's cursor and
+            // navigates every pane to that visit's URL, so the adapter has no back
+            // or forward call and needs none.  An engine history kept beside Guile's
+            // tree would be a second writer of the same state (invariant 2), which
+            // is why the table's row is answered with a condition and not a gap.
+            support: Support::Negotiated {
+                reason: "back and forward are the session's visit tree, not the engine's history list: the core moves the buffer's cursor and navigates every pane to that visit's URL, so the adapter has no back or forward call and needs none",
             },
-            evidence: "navigate, reload and stop are in the conformance suite; no engine back or forward method exists",
+            evidence: "navigate, reload and stop are in the conformance suite; back and forward are the core's, and the session test 'back and forward walk the tree, and forward takes the newest branch' drives both",
         },
         Section36::UrlTitleLoadEvents => Answer {
             row,
@@ -60,9 +66,9 @@ pub fn answer(row: Section36) -> Answer {
         Section36::EvaluatePreloadScripts => Answer {
             row,
             support: Support::No {
-                reason: "evaluate is implemented and tested, but a document-start preload script has no adapter path",
+                reason: "evaluate is implemented and tested, but a document-start preload has no adapter path: a content rule whose when is document-start is refused before anything is applied",
             },
-            evidence: "the probe and the conformance suite evaluate a script; no preload check exists",
+            evidence: "the probe and the conformance suite evaluate a script; a document-start rule is refused with capability-missing and content as the reason (ADR-059), and the host test a_document_start_content_rule_is_refused_by_name asserts it",
         },
         Section36::InjectCss => Answer {
             row,
@@ -82,9 +88,9 @@ pub fn answer(row: Section36) -> Answer {
         Section36::RequestBlockingHeaderRewrite => Answer {
             row,
             support: Support::No {
-                reason: "block, upgrade and redirect rules are installed and a real subresource check passes, but no rule or adapter path rewrites a header",
+                reason: "block, upgrade and redirect rules are installed and a real subresource check passes, but no rule and no adapter path rewrites a request header",
             },
-            evidence: "the M6-01 blocklist check stops an image before its listener sees it; no header-rewrite check can run",
+            evidence: "the M6-01 blocklist check stops an image before its listener sees it, and the policy decoder refuses an action outside block, upgrade and redirect at intercept[0].action, naming the header rewrite as the part nobody implements",
         },
         Section36::Downloads => Answer {
             row,
@@ -213,7 +219,7 @@ mod tests {
 
     each_row! {
         create_destroy_view_is_implemented => CreateDestroyView, "yes";
-        navigate_reload_stop_back_forward_is_named => NavigateReloadStopBackForward, "no";
+        navigate_reload_stop_back_forward_is_negotiated => NavigateReloadStopBackForward, "negotiated";
         url_title_load_events_are_implemented => UrlTitleLoadEvents, "yes";
         evaluate_preload_scripts_names_the_gap => EvaluatePreloadScripts, "no";
         inject_css_is_implemented => InjectCss, "yes";

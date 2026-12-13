@@ -100,6 +100,16 @@ drive would be a projection and not a capability.  The JSON is stable enough
 for a script to read: =source=, =note=, and an =engines= array whose Chromium
 entry holds =rows= of =capability=, =row=, =support=, =reason= and =evidence=.
 
+A row can be =negotiated= for a reason that is the design: =back= and =forward=
+are the session's visit tree (see [[*Navigation][Navigation]]), and the core
+navigates every pane to the visit's URL, so the engine has no back or forward
+call and needs none -- an engine history beside the visit tree would be a second
+writer of the same state.  A =no= that names a rule is a refusal you can read:
+a =document-start= content rule fails with =capability-missing= and =content= as
+the reason, and an intercept action outside =block=, =upgrade= and =redirect=
+fails at =intercept[0].action=, which is how a request-header rewrite is refused
+rather than dropped.
+
 The =cef= object names =pinned= (the release the bindings were generated for),
 =chromium= (the Chromium release inside it), =minimum= (the oldest release this
 adapter loads), =named= (whether the environment named the root), and

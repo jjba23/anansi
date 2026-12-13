@@ -145,6 +145,21 @@ fn an_intercept_rule_the_host_cannot_execute_is_refused_by_field() {
     assert!(message.contains("blockd"), "{message}");
 
     let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "probe",
+        "action": "headers",
+        "pattern": "example.com",
+        "headers": { "X-Anansi": "on" }
+    }]);
+    // Section 3.6's request row is block, upgrade and redirect only: a mode that
+    // asks for a header rewrite gets the field to look at and the sentence that
+    // says nobody rewrites one, not a rule the host silently drops.
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].action");
+    assert!(message.contains("headers"), "{message}");
+    assert!(message.contains("rewrites a request header"), "{message}");
+
+    let mut value = fixture_value();
     value["intercept"] = json!([{ "mode": "probe", "action": "block" }]);
     let (field, message) = refusal(&value);
     assert_eq!(field, "intercept[0].pattern");
