@@ -1,3 +1,74 @@
+* v0.18.0 -- the engine's version is a probed fact
+
+This is =v0.18.0=, the second M6 slice and the answer to M6-03.  The host reports
+the CEF release it pins, the oldest release it loads and the version the
+discovered distribution states, and it refuses a distribution below that floor
+before the library is loaded.  It does not finish M6: Chromium still refuses a
+storage clear by name, the blocklist's decoded bundle still does not reach the
+engine, and no Tor exit was checked here because no daemon listens.
+
+** The pin, the floor and the distribution
+
+=anansi-host --doctor= gains a =cef= object.  =pinned= is =158.0.6= and
+=chromium= is =158.0.8127.89=, both from the =cef= crates' own pin in
+=Cargo.lock=; a test reads the lock and fails if the two disagree.  =minimum= is
+=158.0.0=: CEF's API version is a major-only number, so a 158 distribution is the
+same ABI family and a patch release newer than the pin is not refused.  The
+=distribution= object names the root that was probed, the version its
+=include/cef_version.h= states, the Chromium release inside it, and whether it
+is =supported=, with the refusal sentence when it is not.
+
+The read is the adapter's =distribution= module, which needs no browser: it looks
+three directories below the root (the layout =cef-dll-sys= writes), reads the
+two versions from the header, and treats a directory without =libcef.so= or the
+header as absent.  =--engines= carries the same version on the chromium row, and
+both reports call one function, so they cannot disagree about what is available
+(a test runs both and compares every engine).
+
+** An old engine is a sentence, not a crash
+
+Before =bootstrap=, a Chromium session asks the same probe and stops if a *named*
+root's header states a version below the floor, printing the version it found,
+the minimum and the pin.  The standard cache is not enough to refuse: the loader
+does not promise to use it, and a stale cache must not block a runtime shipped
+beside the binary.  Loading the library first is how a struct-layout mismatch
+becomes a crash inside CEF instead of something a person can act on.  A
+=--doctor= report on the same machine says =supported: false= with the same
+sentence.
+
+A distribution that ships only the runtime -- =libcef.so= without the C++
+headers -- is *not* refused.  A missing header is not evidence of an old engine,
+so the report says the version is unknown and loads the library.  The decision
+and its alternatives are
+[[file:adr/058-the-engine-version-is-probed-before-it-loads.md][ADR-058]].
+
+** Tests
+
+The adapter's module proves a supported version, an old one, a missing root and a
+library without a header, and the header parser's own shapes.  The host's CLI
+tests run the real binary against fake roots: the pinned and discovered versions
+in =--doctor=, the old distribution's refusal sentence in both =--doctor= and the
+gate =main= calls, the unversioned runtime, a machine with no distribution, and
+the two reports agreeing on every engine.
+
+** Version and checks
+
+The tree is =0.18.0= and =anansi-version= answers =0.18.0=.  =maak ci= is green:
+formatting, clippy, sift, the pin check, the docs gate, the build, 45 Scheme
+suites with 618 tests and 2,877 assertions, the Rust suites, and the sibling
+suites (106 passed).
+
+=maak conformance-chromium= also ran against the pinned distribution: the engine
+passed 13 conformance checks (1 skipped for a named reason), the real
+=target=_blank= popup became a second tab through the host and the core's child
+policy, the M6-01 proxy and blocklist checks passed, and the packaged =find.js=
+ran in a real page.  A host built with =cef-runtime= and =
+ANANSI_CEF=~/.cache/anansi/cef= reported chromium =available: true= with version
+=158.0.6=; the same binary, pointed at a fake =157.0.2= distribution, exited 1
+with the refusal sentence and loaded nothing.
+
+=maak tor-exit= still names its skip: no daemon listens at =127.0.0.1:9050=.
+
 * v0.17.1 -- documentation and task tracking
 
 This release changes no browser behaviour.  It cuts the repository's prose down

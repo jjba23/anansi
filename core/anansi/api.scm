@@ -623,9 +623,12 @@
 ;;   M6-01   the first Chromium page slice: a packaged find content script, a
 ;;          request context and proxy per view, and request rules applied in the
 ;;          resource handler.  The Tor exit check is `maak tor-exit'.
+;;   M6-03   the engine's version, probed before its library is loaded: the host
+;;          reports the pin, the floor and the discovered version in `--doctor'.
+;;          The core itself reads no version; the report belongs to the host.
 
 (define %version
-  "0.17.1")
+  "0.18.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -637,6 +640,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.17.1\"
+@result{} \"0.18.0\"
 @end example"
   %version)

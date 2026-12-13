@@ -258,4 +258,9 @@ exist, CI runs, and the conformance suite passes.
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per
-engine *version* and are probed at startup, not assumed.
+engine *version* and are probed at startup, not assumed.  =anansi-host
+--doctor= names the CEF release this build pins, the oldest release the adapter
+loads, the root it probed and the version that distribution states; a version
+below the floor is refused by name before its library is loaded (M6-03).  A
+distribution without =include/cef_version.h= is loaded with its version reported
+as unknown, because a missing header is not evidence of an old engine.

@@ -11,9 +11,14 @@
 //! The environment is per-process too, so an engine probe can be exercised by
 //! pointing `ANANSI_CEF` at a directory without touching this process's.
 
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::Value;
+
+/// A counter so two tests never share a fake distribution.
+static NEXT: AtomicU32 = AtomicU32::new(0);
 
 /// The binary under test.
 fn host() -> Command {
@@ -21,7 +26,39 @@ fn host() -> Command {
     // A launcher's environment must not turn a report into a session.
     command.env_remove("ANANSI_IPC_SOCKET");
     command.env_remove("ANANSI_IPC_TOKEN");
+    // The machine running the test may have a distribution of its own; a report
+    // is asserted against the one the test names and nothing else.
+    command.env_remove("ANANSI_CEF");
+    command.env_remove("CEF_PATH");
     command
+}
+
+/// A fake distribution, laid out as `cef-dll-sys` unpacks one.
+///
+/// `palette` is the version its header states; `chromium` is the version after
+/// `+chromium-`, when the test states one.  `None` writes the CEF number alone.
+fn distribution(palette: &str, chromium: Option<&str>) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "anansi-cli-cef-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    write_header(&root, palette, chromium);
+    root
+}
+
+/// Write a version header under `root` in the layout a distribution has.
+fn write_header(root: &Path, palette: &str, chromium: Option<&str>) {
+    let include = root.join(palette).join("linux").join("include");
+    std::fs::create_dir_all(&include).expect("a temporary distribution");
+    let chromium = chromium
+        .map(|version| format!("+chromium-{version}"))
+        .unwrap_or_default();
+    std::fs::write(
+        include.join("cef_version.h"),
+        format!("#define CEF_VERSION \"{palette}{chromium}\"\n"),
+    )
+    .expect("a header");
 }
 
 /// Run the binary with `arguments` and return its output.
@@ -227,6 +264,234 @@ fn doctor_reports_the_tier_the_paths_the_services_the_backends_and_the_engines()
 
     // The engines are the same answer `--engines` gives.
     assert_eq!(report["engines"].as_array().map(Vec::len), Some(3));
+}
+
+/// The stdout of a successful run, parsed as JSON.
+fn json_of(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "the report must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("the report is JSON")
+}
+
+/// One engine's entry in a report, by name.
+fn engine<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["engines"]
+        .as_array()
+        .expect("a list of engines")
+        .iter()
+        .find(|entry| entry["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is one of the engines: {report}"))
+}
+
+#[test]
+fn doctor_names_the_pinned_cef_the_minimum_and_the_discovered_version() {
+    let root = distribution("158.0.6", Some("158.0.8127.89"));
+    let report = json_of(
+        host()
+            .arg("--doctor")
+            .env("ANANSI_CEF", &root)
+            .output()
+            .expect("the binary runs"),
+    );
+    assert_eq!(
+        report["cef"]["pinned"], "158.0.6",
+        "the pin is this build's"
+    );
+    assert_eq!(report["cef"]["chromium"], "158.0.8127.89");
+    assert_eq!(report["cef"]["minimum"], "158.0.0");
+    let found = &report["cef"]["distribution"];
+    assert_eq!(
+        found["version"], "158.0.6",
+        "the version is the one on disk"
+    );
+    assert_eq!(found["chromium"], "158.0.8127.89");
+    assert_eq!(found["supported"], true);
+    assert!(
+        found["reason"].is_null(),
+        "a supported distribution needs no reason: {found}"
+    );
+    assert_eq!(
+        engine(&report, "chromium")["version"],
+        "158.0.6",
+        "the engine entry repeats the discovered version"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn an_old_cef_is_reported_with_its_version_and_refused_by_name() {
+    let root = distribution("157.0.2", None);
+    let report = json_of(
+        host()
+            .arg("--doctor")
+            .env("ANANSI_CEF", &root)
+            .output()
+            .expect("the binary runs"),
+    );
+    let found = &report["cef"]["distribution"];
+    assert_eq!(found["version"], "157.0.2");
+    assert_eq!(found["supported"], false);
+    let reason = found["reason"]
+        .as_str()
+        .expect("a refused distribution says why");
+    assert!(
+        reason.contains("157.0.2") && reason.contains("158.0.0"),
+        "the sentence names the version and the floor: {reason}"
+    );
+    let chromium = engine(&report, "chromium");
+    assert_eq!(chromium["available"], false, "an old engine is not usable");
+    assert_eq!(chromium["version"], "157.0.2");
+    assert_eq!(
+        chromium["reason"], reason,
+        "the engine entry carries the doctor's own sentence"
+    );
+    // The gate `main` asks before `bootstrap`: the same sentence, before a
+    // library is loaded.  The lookup is a parameter so this test mutates no
+    // environment and can run beside every other test.
+    let named = root.clone();
+    let refusal = anansi_host::cli::engine_refusal(|name| {
+        (name == "ANANSI_CEF").then(|| named.clone().into_os_string())
+    })
+    .expect("an old distribution is refused");
+    assert_eq!(refusal, reason);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_library_without_a_header_is_present_with_an_unknown_version() {
+    let root = std::env::temp_dir().join(format!(
+        "anansi-cli-runtime-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let platform = root.join("158.0.6").join("linux");
+    std::fs::create_dir_all(&platform).expect("a temporary distribution");
+    std::fs::write(platform.join("libcef.so"), b"not a real library").expect("a file");
+    let report = json_of(
+        host()
+            .arg("--doctor")
+            .env("ANANSI_CEF", &root)
+            .output()
+            .expect("the binary runs"),
+    );
+    let found = &report["cef"]["distribution"];
+    assert_eq!(
+        found["supported"], true,
+        "a missing header is not evidence of an old engine"
+    );
+    assert!(found["version"].is_null(), "there is no version to report");
+    assert!(
+        found["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("cef_version.h")),
+        "the report says what was missing: {found}"
+    );
+    let named = root.clone();
+    assert_eq!(
+        anansi_host::cli::engine_refusal(|name| {
+            (name == "ANANSI_CEF").then(|| named.clone().into_os_string())
+        }),
+        None,
+        "an unversioned library is not refused"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_machine_with_no_distribution_is_named_and_not_guessed() {
+    let home = std::env::temp_dir().join(format!(
+        "anansi-cli-home-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&home).expect("an empty home");
+    let report = json_of(
+        host()
+            .arg("--doctor")
+            .env("HOME", &home)
+            .output()
+            .expect("the binary runs"),
+    );
+    assert!(
+        report["cef"]["distribution"].is_null(),
+        "an empty home holds no distribution: {report}"
+    );
+    let reason = report["cef"]["reason"]
+        .as_str()
+        .expect("the report says what is missing");
+    assert!(
+        reason.contains("no CEF distribution"),
+        "the sentence names the absence: {reason}"
+    );
+    for entry in report["engines"].as_array().expect("a list") {
+        assert_eq!(
+            entry["available"], false,
+            "no engine is available without its library: {entry}"
+        );
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn a_stale_standard_cache_does_not_refuse_a_bundled_runtime() {
+    // `~/.cache/anansi/cef` is where `maak cef-fetch` puts a distribution, and a
+    // report may name it.  It is not proof that the library being loaded comes
+    // from there: a packager ships one beside the binary and names no root.
+    let home = std::env::temp_dir().join(format!(
+        "anansi-cli-stale-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let cache = home.join(".cache/anansi/cef");
+    write_header(&cache, "157.0.2", None);
+    let lookup = |name: &str| (name == "HOME").then(|| home.clone().into_os_string());
+    assert_eq!(
+        anansi_host::cli::cef_root(lookup),
+        Some(cache),
+        "a report can find the standard cache"
+    );
+    assert_eq!(
+        anansi_host::cli::engine_refusal(lookup),
+        None,
+        "a cache the environment did not name is not the runtime being refused"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn the_engines_report_and_the_doctor_agree_on_what_is_available() {
+    let root = distribution("157.0.2", None);
+    let doctor = json_of(
+        host()
+            .arg("--doctor")
+            .env("ANANSI_CEF", &root)
+            .output()
+            .expect("the binary runs"),
+    );
+    let engines = json_of(
+        host()
+            .arg("--engines")
+            .env("ANANSI_CEF", &root)
+            .output()
+            .expect("the binary runs"),
+    );
+    for entry in engines.as_array().expect("a list") {
+        let name = entry["name"].as_str().expect("an engine name");
+        assert_eq!(
+            engine(&doctor, name)["available"],
+            entry["available"],
+            "the two reports agree about {name}"
+        );
+        assert_eq!(
+            engine(&doctor, name)["version"],
+            entry["version"],
+            "the two reports name the same version of {name}"
+        );
+    }
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[test]

@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.18.0= | the engine's version is probed and refused by name before it is loaded | no |
 | =0.17.1= | documentation and task tracking; no browser change | no |
 | =0.17.0= | the first M6 slice: a packaged find script in a real page, a proxy context per view, request rules | no |
 | =0.16.0= | the fourth M5 slice: clearing site data, safe downloads | no |

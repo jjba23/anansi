@@ -32,14 +32,18 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.17.1=, a documentation and task-tracking
-release; it changes no browser behaviour.  =v0.17.0= was the first M6 slice.  A real
-Chromium page runs a content script packaged into the host; each view has its
-own request context, so =M-x proxy-tor= routes that view and not the process;
-and block, upgrade and redirect request rules are applied in Chromium's resource
-handler.  The M5 work is still here: permissions one origin at a time, the
-password manager over =pass= or KeePassXC, =M-x clear-storage= on the scripted
-engine, and =M-x download-open= refusing every executable and installer file.
+🧪 *Experimental.*  The last tag is =v0.18.0=, which makes the engine's version a
+probed fact: =anansi-host --doctor= names the pinned CEF release, the minimum
+this adapter speaks and the version the discovered distribution states, and a
+distribution older than the floor is refused with its version in one sentence
+before the library is loaded.  =v0.17.1= was a documentation release and
+=v0.17.0= was the first M6 slice.  A real Chromium page runs a content script
+packaged into the host; each view has its own request context, so =M-x
+proxy-tor= routes that view and not the process; and block, upgrade and
+redirect request rules are applied in Chromium's resource handler.  The M5 work
+is still here: permissions one origin at a time, the password manager over
+=pass= or KeePassXC, =M-x clear-storage= on the scripted engine, and =M-x
+download-open= refusing every executable and installer file.
 
 Chromium still does not clear one site's data, the configured blocklist is not
 yet carried from the core to the engine, and no Tor exit was checked here:

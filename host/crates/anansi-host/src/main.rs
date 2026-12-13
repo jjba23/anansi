@@ -90,6 +90,13 @@ fn serve_session(endpoint: &anansi_ipc::Endpoint) -> ExitCode {
     // goes on to build the runtime here.
     #[cfg(feature = "cef-runtime")]
     if asks_for_chromium() {
+        // M6-03: a distribution older than the adapter's floor is refused before
+        // the library is loaded.  Loading it first is how a version mismatch
+        // becomes a crash inside CEF instead of a sentence a person can act on.
+        if let Some(reason) = cli::engine_refusal(|name| std::env::var_os(name)) {
+            eprintln!("{}: {reason}", anansi_host::NAME);
+            return ExitCode::FAILURE;
+        }
         match anansi_engine_chromium_cef::bootstrap() {
             Ok(Some(code)) => return exit_code(code),
             Ok(None) => {}
