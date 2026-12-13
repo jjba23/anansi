@@ -27,7 +27,9 @@
 
 use std::path::PathBuf;
 
-use anansi_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot, SnapshotError};
+use anansi_input::{
+    Chord, EngineMode, Focus, Key, Route, Router, Snapshot, SnapshotError, WhichKeySettings,
+};
 
 /// The fixture the core writes, as text.
 fn fixture() -> String {
@@ -49,7 +51,7 @@ fn control_x() -> Chord {
 }
 
 #[test]
-fn the_cores_fixture_decodes_into_the_five_fields() {
+fn the_cores_fixture_decodes_into_the_six_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
     // The emacs scheme's twenty-eight bindings, as the core compiles them: the
@@ -104,7 +106,64 @@ fn the_cores_fixture_decodes_into_the_five_fields() {
     );
     assert_eq!(snapshot.passthrough, vec!["C-z".to_owned()]);
     assert_eq!(snapshot.leader, "ESC");
+    assert_eq!(snapshot.which_key, WhichKeySettings::default());
+    assert_eq!(snapshot.which_key.delay_ms, 600);
     assert_eq!(snapshot.engine_mode(), EngineMode::Normal);
+}
+
+#[test]
+fn a_snapshot_without_which_key_is_on_after_the_default_pause() {
+    let snapshot = Snapshot::from_json(
+        r#"{"mode":"normal","bindings":{},"prefixes":[],"passthrough":[],"leader":"ESC"}"#,
+    )
+    .expect("a core from before which-key still routes");
+    assert_eq!(snapshot.which_key, WhichKeySettings::default());
+    assert!(snapshot.which_key.enabled);
+    assert_eq!(snapshot.which_key.delay_ms, 600);
+}
+
+#[test]
+fn a_prefix_lists_the_next_chord_and_whether_it_is_another_prefix() {
+    let snapshot = checked_fixture();
+    let choices = snapshot.prefix_choices("C-x");
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.key == "C-f" && choice.command == "open" && !choice.group),
+        "C-f is a command under C-x, got {choices:?}"
+    );
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.key == "t" && choice.group && choice.command.is_empty()),
+        "t is another prefix, not one row per tab command, got {choices:?}"
+    );
+    let tabs = snapshot.prefix_choices("C-x t");
+    assert_eq!(
+        tabs.iter()
+            .map(|choice| choice.key.as_str())
+            .collect::<Vec<_>>(),
+        ["0", "2", "O", "U", "m", "o", "p"],
+        "the tab prefix lists its seven next chords once each"
+    );
+    assert_eq!(tabs[5].command, "tab-next");
+    assert!(
+        snapshot.prefix_choices("g").is_empty(),
+        "a command has nothing under it"
+    );
+}
+
+#[test]
+fn a_which_key_delay_longer_than_the_core_allows_is_refused() {
+    let mut snapshot = checked_fixture();
+    snapshot.which_key.delay_ms = 5001;
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::BadWhichKeyDelay(5001)),
+        "the host does not draw a hint later than the core says it may"
+    );
+    snapshot.which_key.delay_ms = 5000;
+    assert!(snapshot.check().is_ok(), "the bound itself is allowed");
 }
 
 #[test]

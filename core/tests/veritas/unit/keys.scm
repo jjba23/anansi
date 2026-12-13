@@ -497,9 +497,10 @@
         (assert-matches #:pattern (make-regexp "Nothing defines reload")
           #:got (describe-key registry keymap "C-r")
           #:name "a binding naming a command no registry holds is reported, not faked")))
-    (test "the snapshot has the five fields the host executes"
+    (test "the snapshot has the six fields the host executes"
       (let ((snapshot (keymap-snapshot (key-scheme 'emacs))))
-        (assert-equal #:expect '("mode" "bindings" "prefixes" "passthrough" "leader")
+        (assert-equal #:expect '("mode" "bindings" "prefixes" "passthrough" "leader"
+                                 "which-key")
           #:got (map car snapshot)
           #:name "the fields, in the order a reader and the golden file see them")
         (assert-equal #:expect "normal"
@@ -543,7 +544,10 @@
           #:name "and so is the passthrough list")
         (assert-equal #:expect "ESC"
           #:got (assoc-ref snapshot "leader")
-          #:name "the leader is the chord the core keeps in every mode"))
+          #:name "the leader is the chord the core keeps in every mode")
+        (assert-equal #:expect '(("enabled" . #t) ("delay-ms" . 600))
+          #:got (assoc-ref snapshot "which-key")
+          #:name "which-key is on by default, after three fifths of a second"))
       (let ((insert (keymap-snapshot (key-scheme 'cua) #:mode 'insert))
             (passthrough (keymap-snapshot (key-scheme 'emacs) #:mode 'passthrough)))
         (assert-equal #:expect "insert"
@@ -561,7 +565,17 @@
       (assert-matches #:pattern (make-regexp "not an engine mode")
         #:got (refusal-message
                (lambda () (keymap-snapshot (key-scheme 'emacs) #:mode 'visual)))
-        #:name "a mode the routing table does not know is refused"))
+        #:name "a mode the routing table does not know is refused")
+      (let ((off (keymap-snapshot (key-scheme 'emacs) #:which-key #f
+                                  #:which-key-delay 0)))
+        (assert-equal #:expect '(("enabled" . #f) ("delay-ms" . 0))
+          #:got (assoc-ref off "which-key")
+          #:name "a caller can turn which-key off and show it at once"))
+      (assert-matches #:pattern (make-regexp "which-key-delay")
+        #:got (refusal-message
+               (lambda () (keymap-snapshot (key-scheme 'emacs)
+                                           #:which-key-delay 5001)))
+        #:name "a delay outside the config row's bounds is refused"))
     (test "the snapshot the core compiles is the fixture the host decodes"
       (assert-equal #:expect (fixture-text)
         #:got (scm->json-string (keymap-snapshot (key-scheme 'emacs)))

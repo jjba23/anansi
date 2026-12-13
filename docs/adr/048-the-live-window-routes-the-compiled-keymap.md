@@ -39,8 +39,8 @@ their own main thread (ADR-043), not because it should know what `C-x` means.
 ## Decision
 
 - **The core pushes `keymap.changed` before its first request.** The event carries
-  the five fields the router already consumes: `mode`, `bindings`, `prefixes`,
-  `passthrough` and `leader`. It is coalescible: only the newest snapshot
+  the six fields the router already consumes: `mode`, `bindings`, `prefixes`,
+  `passthrough`, `leader` and `which-key`. It is coalescible: only the newest snapshot
   matters, and a host that missed one still routes the current map.
 - **The live host keeps the last snapshot and routes every page-area key through
   `anansi_input::Router`.** Focus is `Engine` and the mode is the snapshot's

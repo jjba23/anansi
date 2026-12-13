@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.23.0= | which-key shows a pending prefix's keys and commands, on by default | no |
 | =0.22.1= | the job cancel reaches the crawl, so a stopped crawl still writes its files | no |
 | =0.22.0= | M6-06: one site crawled into a digest-checked outline and a sitemap | no |
 | =0.21.0= | M6-05's menu slice: a mouse context menu with link and selected-text rows | no |

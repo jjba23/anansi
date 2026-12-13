@@ -15,7 +15,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use anansi_chrome::{ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole};
+use anansi_chrome::{
+    ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole, WhichKey, WhichKeyRow,
+};
 use anansi_view::LoadState;
 
 /// The facts every test in this file starts from.
@@ -32,6 +34,28 @@ fn hash_of<T: Hash>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
+}
+
+#[test]
+fn a_which_key_panel_is_part_of_the_state_and_changes_it() {
+    let plain = finished();
+    assert!(plain.which_key().is_none(), "no prefix is pending yet");
+    let panel = WhichKey::new(
+        "C-x",
+        vec![
+            WhichKeyRow::new("C-f", "open", false),
+            WhichKeyRow::new("t", "", true),
+        ],
+    );
+    let hinting = plain.clone().with_which_key(Some(panel.clone()));
+    assert_eq!(hinting.which_key(), Some(&panel));
+    assert_ne!(hinting, plain, "a hint is a visible state change");
+    assert_eq!(
+        hinting.clone().with_which_key(None),
+        plain,
+        "clearing the hint returns exactly the previous state"
+    );
+    assert!(hinting.which_key().expect("a panel").rows()[1].group());
 }
 
 #[test]

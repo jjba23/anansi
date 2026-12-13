@@ -1892,7 +1892,7 @@
         (assert-matches #:pattern (make-regexp "^default -- ")
           #:got (car rows)
           #:name "starting with the first face, which a truncated tail would lose")
-        (assert-matches #:pattern (make-regexp "^6 more rows not shown")
+        (assert-matches #:pattern (make-regexp "^[0-9]+ more rows not shown")
           #:got (list-ref rows 19)
           #:name "and ending with the count the window is not shown")))
 

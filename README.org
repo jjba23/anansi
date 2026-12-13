@@ -32,8 +32,11 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.22.1=, M6-06: =anansi crawl= walks one
-site into a digest-checked outline and a sitemap.  It asks robots.txt before
+🧪 *Experimental.*  The last tag is =v0.23.0=, which-key: after a pause on a
+prefix such as =C-x=, the chrome bar shows the keys that can follow and the
+command each one runs.  It is on by default; =(anansi! 'which-key #f)= turns it
+off and =(anansi! 'which-key-delay 250)= moves the 600 ms pause.  =v0.22.1= was
+M6-06: =anansi crawl= walks one site into a digest-checked outline and a sitemap.  It asks robots.txt before
 every page, waits the host's crawl delay, lists a canonical URL once and keeps a
 =noindex= page out of the sitemap; a cancelled crawl still writes the pages it
 has, and the command is a supervised job.  A job cancel now sends SIGTERM to the

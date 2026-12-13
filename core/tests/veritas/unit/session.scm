@@ -899,6 +899,18 @@
   ;; process environment, so a fiber's interleaving is not a test's business.
   (suite "a Scheme command opens a URL and quits, and the host sees exactly that"
     #:concurrent? #f
+    (test "which-key settings travel from the config file into the snapshot"
+      (call-with-config-file "(anansi! 'which-key #f 'which-key-delay 0)\n"
+                             (lambda (path)
+                               (let ((session (reloading-session path)))
+                                 (assert-equal
+                                   #:expect '(("enabled" . #f) ("delay-ms" . 0))
+                                   #:got (assoc-ref
+                                          (session-keymap-snapshot session)
+                                          "which-key")
+                                   #:name
+                                   "the snapshot carries the rows the file chose")))))
+
     (test "open-url then quit is view.create, view.command/navigate, quit"
       (let* ((run (open-and-quit-run))
              (requests (assoc-ref run "requests")))
@@ -4741,7 +4753,10 @@
             #:name "the host was sent a keymap with the mode's key in it")
           (assert-equal #:expect "normal"
             #:got (assoc-ref published "mode")
-            #:name "and the snapshot still says which engine mode it applies in"))
+            #:name "and the snapshot still says which engine mode it applies in")
+          (assert-equal #:expect '(("enabled" . #t) ("delay-ms" . 600))
+            #:got (assoc-ref published "which-key")
+            #:name "and carries which-key's default presentation"))
         (disable-mode session 'reader)
         (assert-equal #:expect '()
           #:got (buffer-modes (session-buffer session))

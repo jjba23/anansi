@@ -3526,14 +3526,21 @@ nothing would be a report about nothing."
                (%set-session-echo! session (append (%session-echo session) rows))
                #f)]
             [else
-              ;; The report names the bundle sections this reload changes.  Only
-              ;; two config rows are in the bundle -- the key scheme and the theme
-              ;; -- so the answer is the rows that differ, read before they are
-              ;; overwritten.  Diffing two compiled bundles would say the same and
-              ;; cost two compiles inside the reload's 100 ms budget.
+              ;; The report names the bundle sections this reload changes.  The
+              ;; rows that reach the bundle are the key scheme, the two which-key
+              ;; rows and the theme, so the answer is the rows that differ, read
+              ;; before they are overwritten.  Diffing two compiled bundles would
+              ;; say the same and cost two compiles inside the reload's 100 ms
+              ;; budget.
               (let* ((previous-scheme (%session-key-scheme session))
+                     (previous-which-key
+                      (config-value (%session-config session) 'which-key))
+                     (previous-which-key-delay
+                      (config-value (%session-config session) 'which-key-delay))
                      (previous-theme (%session-theme session))
                      (scheme (config-value config 'key-scheme))
+                     (which-key (config-value config 'which-key))
+                     (which-key-delay (config-value config 'which-key-delay))
                      (idle (config-value config 'tab-unload-idle))
                      (policy (config-value config 'open-new-tab-policy))
                      (theme (config-value config 'theme)))
@@ -3553,8 +3560,14 @@ nothing would be a report about nothing."
                 ;; one that did not sends nothing, because the message is
                 ;; compared before it is sent.
                 (session-publish-faces! session)
-                (let* ((changed (append (if (eq? previous-scheme scheme) '() '(keys))
-                                        (if (eq? previous-theme theme) '() '(chrome))))
+                (let* ((changed
+                        (append
+                         (if (and (eq? previous-scheme scheme)
+                               (eq? previous-which-key which-key)
+                               (= previous-which-key-delay which-key-delay))
+                           '()
+                           '(keys))
+                         (if (eq? previous-theme theme) '() '(chrome))))
                        (report (if (null? changed)
                                  '()
                                  (list
@@ -5046,12 +5059,18 @@ rather than swallowed."
 (define (session-keymap-snapshot session)
   "Return the compiled snapshot of @var{session}'s active grammar.
 
-It is the five-field value Section 5.4 makes the host's routing contract, built
+It is the six-field value Section 5.4 makes the host's routing contract, built
 from the composed keymap of the focused buffer in normal mode, or the empty map of
-an insert or passthrough page, with the session's engine mode in `mode'.  `main'
-sends it once after the handshake, and `session-publish-keymap!' sends it again
-when a mode, the engine mode or the focus changes it."
-  (keymap-snapshot (session-keymap session) #:mode (%session-key-mode session)))
+an insert or passthrough page, with the session's engine mode in `mode'.  The
+`which-key' object carries the config's two presentation rows, so a reload
+republishes the map when either changes.  `main' sends it once after the handshake,
+and `session-publish-keymap!' sends it again when a mode, the engine mode, the
+focus or the presentation changes it."
+  (let ((config (%session-config session)))
+    (keymap-snapshot (session-keymap session)
+                     #:mode (%session-key-mode session)
+                     #:which-key (config-value config 'which-key)
+                     #:which-key-delay (config-value config 'which-key-delay))))
 
 ;; The compiled snapshot the session last had, which is the one the host was
 ;; sent or would have been sent with no host.  `make-session' seeds the cache

@@ -58,4 +58,4 @@ mod snapshot;
 
 pub use chord::{Chord, ChordError, Key};
 pub use router::{EngineMode, Focus, Route, Router};
-pub use snapshot::{Snapshot, SnapshotError};
+pub use snapshot::{PrefixChoice, Snapshot, SnapshotError, WhichKeySettings};

@@ -94,7 +94,8 @@ thread, and the process id keeps two processes apart."
 (define config-suite
   (suite "the config file is Scheme with two forms, and a mistake is a finding"
     (test "the key-spec table is the one home of every default"
-      (assert-equal #:expect '(key-scheme tab-unload-idle open-new-tab-policy
+      (assert-equal #:expect '(key-scheme which-key which-key-delay
+                                          tab-unload-idle open-new-tab-policy
                                           strip-position strip-width theme
                                           modes blocklist user-css repl
                                           keepassxc-database keepassxc-key-file
@@ -110,6 +111,12 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect 'emacs
           #:got (config-value defaults 'key-scheme)
           #:name "the key scheme starts as emacs")
+        (assert-equal #:expect #t
+          #:got (config-value defaults 'which-key)
+          #:name "which-key is on until a file says otherwise")
+        (assert-equal #:expect 600
+          #:got (config-value defaults 'which-key-delay)
+          #:name "the keys appear after three fifths of a second")
         (assert-equal #:expect 1800
           #:got (config-value defaults 'tab-unload-idle)
           #:name "a hidden tab idles for half an hour")

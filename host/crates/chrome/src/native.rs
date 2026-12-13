@@ -79,7 +79,7 @@ use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::{
     ChromeState, Echo, EchoKind, Faces, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow,
-    TabStrip, Theme,
+    TabStrip, Theme, WhichKey,
 };
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
@@ -144,6 +144,9 @@ const ECHO_MESSAGE: &str = "anansi-message";
 
 /// The CSS class an echoed error carries.
 const ECHO_ERROR: &str = "anansi-error";
+
+/// The CSS class the which-key panel carries.
+const WHICH_KEY: &str = "anansi-which-key";
 
 /// The CSS class the mode line's box carries.
 const MODE_LINE: &str = "anansi-mode-line";
@@ -282,6 +285,7 @@ pub struct NativeChrome {
     column: gtk::Box,
     tabs: gtk::Box,
     prompt: gtk::Box,
+    which_key: gtk::Label,
     prompt_title: gtk::Label,
     prompt_input: gtk::Label,
     prompt_list: gtk::Box,
@@ -360,6 +364,11 @@ impl NativeChrome {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let prompt = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let which_key = gtk::Label::new(None);
+        which_key.set_xalign(0.0);
+        which_key.set_wrap(true);
+        which_key.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        which_key.set_visible(false);
         let prompt_title = gtk::Label::new(None);
         let prompt_input = gtk::Label::new(None);
         let prompt_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -403,6 +412,7 @@ impl NativeChrome {
         prompt_input.add_css_class(PROMPT_INPUT);
         prompt_preview.add_css_class(PROMPT_ROW);
         prompt_preview.add_css_class(PROMPT_PREVIEW);
+        which_key.add_css_class(WHICH_KEY);
         tabs.add_css_class(TAB_STRIP);
         mode_line.add_css_class(MODE_LINE);
         echo.add_css_class(ECHO_AREA);
@@ -412,6 +422,7 @@ impl NativeChrome {
         prompt.append(&prompt_preview);
 
         column.append(&prompt);
+        column.append(&which_key);
         column.append(&mode_line);
         column.append(&echo);
 
@@ -420,6 +431,7 @@ impl NativeChrome {
             column,
             tabs,
             prompt,
+            which_key,
             prompt_title,
             prompt_input,
             prompt_list,
@@ -632,6 +644,29 @@ impl NativeChrome {
         }
     }
 
+    /// Show the keys under a half-typed prefix, or hide the panel when no prefix
+    /// is waiting.
+    ///
+    /// The panel is one wrapped label: the prefix, then one line per next chord.
+    /// A group says `+ more` because the next chord opens another prefix, which is
+    /// the whole point of showing the hint before the person presses it.
+    fn show_which_key(&mut self, which: Option<&WhichKey>) {
+        let Some(which) = which else {
+            self.which_key.set_visible(false);
+            return;
+        };
+        let mut text = which.prefix().to_owned();
+        for row in which.rows() {
+            text.push('\n');
+            text.push_str("  ");
+            text.push_str(row.key());
+            text.push_str("  ");
+            text.push_str(if row.group() { "+ more" } else { row.command() });
+        }
+        self.which_key.set_text(&text);
+        self.which_key.set_visible(true);
+    }
+
     /// Show `spans` in the mode-line row, reusing the labels that are already there.
     ///
     /// A label that no span uses any more is hidden rather than destroyed: a later state
@@ -755,6 +790,7 @@ impl ChromeBackend for NativeChrome {
         self.install_faces(state.faces());
         self.show_tabs(state.tabs());
         self.show_prompt(state.prompt());
+        self.show_which_key(state.which_key());
         self.show_mode_line(state.mode_line_spans());
         self.show_echo(state.echo());
         Ok(())

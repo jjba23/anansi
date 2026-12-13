@@ -696,10 +696,11 @@ answer is one of four things, and all four name the keymap so that a reader know
 (define %leader
   "ESC")
 
-(define* (keymap-snapshot keymap #:key (mode 'normal) (leader %leader))
+(define* (keymap-snapshot keymap #:key (mode 'normal) (leader %leader)
+                          (which-key #t) (which-key-delay 600))
   "Return @var{keymap} as the compiled snapshot the host executes.
 
-The result is an alist with the five fields Section 5.4 gives a snapshot, in a
+The result is an alist with the six fields Section 5.4 gives a snapshot, in a
 fixed order so that it serialises the same way twice:
 
 - @code{mode}: the mode the bindings apply in, as a string -- `normal' unless the
@@ -711,7 +712,11 @@ fixed order so that it serialises the same way twice:
 - @code{bindings}: an alist of canonical sequence to command name;
 - @code{prefixes}: the sequences that are half-typed grammar, sorted;
 - @code{passthrough}: the chords the page keeps, sorted;
-- @code{leader}: the one chord the core receives in every mode.
+- @code{leader}: the one chord the core receives in every mode;
+- @code{which-key}: whether the host shows the keys under a half-typed prefix,
+  and how many milliseconds it waits before it shows them.  This is the config's
+  presentation row travelling with the grammar it presents; the host still owns
+  the prefix state, because it is the host that holds a key between two keystrokes.
 
 The two lists are *vectors* and not lists, because this is the value that goes on
 the wire: an alist is a JSON object to `(json)'s encoder and a vector is a JSON
@@ -736,6 +741,14 @@ event arrives (`session-dispatch` refuses it by name).
     (refuse 'keymap-snapshot
             "~s is not an engine mode; the modes are (insert normal passthrough)"
             mode))
+  (unless (boolean? which-key)
+    (refuse 'keymap-snapshot "which-key is #t or #f, not ~s" which-key))
+  (unless (and (integer? which-key-delay)
+            (>= which-key-delay 0)
+            (<= which-key-delay 5000))
+    (refuse 'keymap-snapshot
+            "which-key-delay is a whole number of milliseconds from 0 through 5000, not ~s"
+            which-key-delay))
   (let ((typing? (memq mode '(insert passthrough))))
     (list (cons "mode" (symbol->string mode))
           (cons "bindings"
@@ -747,4 +760,7 @@ event arrives (`session-dispatch` refuses it by name).
           (cons "prefixes" (list->vector (if typing? '() (keymap-prefixes keymap))))
           (cons "passthrough"
                 (list->vector (if typing? '() (keymap-passthrough keymap))))
-          (cons "leader" (key-sequence->string leader)))))
+          (cons "leader" (key-sequence->string leader))
+          (cons "which-key"
+                (list (cons "enabled" which-key)
+                      (cons "delay-ms" which-key-delay))))))

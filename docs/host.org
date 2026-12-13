@@ -275,10 +275,14 @@ first request:
  "bindings":{"C-x C-f":"open","M-x":"execute-extended-command","g":"reload"},
  "prefixes":["C-x","C-c","M-g"],
  "passthrough":["C-z"],
- "leader":"ESC"}
+ "leader":"ESC",
+ "which-key":{"enabled":true,"delay-ms":600}}
 #+end_example
 
-The five fields are the whole contract.  =mode= names the engine mode the
+The six fields are the whole contract.  =which-key= is the optional presentation
+object: =enabled= says whether a pending prefix shows its choices, and =delay-ms=
+is the pause before it does (the core's =which-key= and =which-key-delay= rows).
+=mode= names the engine mode the
 bindings apply in, so a host that needs the =insert= rows routes them with an
 =insert= snapshot instead of inventing a branch.  =leader= is the one chord the
 table below sends to the core in every mode, which is what makes a page the user

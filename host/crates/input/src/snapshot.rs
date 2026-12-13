@@ -6,8 +6,8 @@
 //! The value the core compiles, as this side reads it.
 //!
 //! A [`Snapshot`] is data and nothing else: the mode its bindings apply in, the
-//! bindings, the prefixes, the chords the page keeps, and the leader.  It is
-//! `Deserialize` so that it can arrive as JSON -- which is what
+//! bindings, the prefixes, the chords the page keeps, the leader and the which-key
+//! settings.  It is `Deserialize` so that it can arrive as JSON -- which is what
 //! `protocol/fixtures/keys-emacs.json` is, and what the core's
 //! `scripts/policy-snapshot.scm` prints -- and [`Snapshot::from_json`] is the one
 //! door: a value that has not been through it is not a snapshot the router will
@@ -17,7 +17,7 @@
 //!
 //! The snapshot is compiled on the other side of a language boundary, so a
 //! disagreement between what the core meant and what the host read has nowhere to
-//! show up but a keystroke doing the wrong thing.  So the five checks below turn
+//! show up but a keystroke doing the wrong thing.  So the six checks below turn
 //! that disagreement into a refusal at load time, with a sentence naming the field:
 //!
 //! 1. the mode is one of the three engine modes;
@@ -28,7 +28,8 @@
 //!    snapshot whose list said otherwise would hold a prefix state that never
 //!    matches anything, or miss one that is bound;
 //! 5. the `passthrough` chords are single chords and none of them is bound, and the
-//!    leader is one chord.
+//!    leader is one chord;
+//! 6. the which-key delay is no more than the five seconds the core's row allows.
 //!
 //! Unknown *fields* are ignored rather than refused: Section 5.3's rule for the
 //! envelope -- "unknown fields are ignored, unknown methods are errors" -- is the
@@ -42,7 +43,7 @@ use serde::Deserialize;
 use crate::chord::{Chord, ChordError};
 use crate::router::EngineMode;
 
-/// One compiled keymap: exactly the five fields README.org, Section 5.4 names.
+/// One compiled keymap: exactly the six fields README.org, Section 5.4 names.
 ///
 /// The bindings are a [`BTreeMap`] rather than a `HashMap` so that a report, a diff
 /// and this crate's own tests read in one order; the routing lookup is a lookup
@@ -59,6 +60,69 @@ pub struct Snapshot {
     pub passthrough: Vec<String>,
     /// The one chord the core receives in every engine mode.
     pub leader: String,
+    /// Whether to show the keys under a half-typed prefix, and after how long.
+    ///
+    /// The field is optional on the wire so a snapshot from before which-key still
+    /// routes.  The default is on, which is the setting a new session uses.
+    #[serde(default, rename = "which-key")]
+    pub which_key: WhichKeySettings,
+}
+
+/// The presentation rows of a compiled keymap.
+///
+/// They travel with the grammar because they describe how to present it, and the
+/// host is where the prefix state lives.  The settings are still the core's: a
+/// config file changes them, and the next `keymap.changed` carries the new value.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct WhichKeySettings {
+    /// Whether the host shows the keys under a pending prefix.
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+    /// How long the host waits before it shows them, in milliseconds.
+    #[serde(default = "default_delay", rename = "delay-ms")]
+    pub delay_ms: u64,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+fn default_delay() -> u64 {
+    600
+}
+
+impl Default for WhichKeySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            delay_ms: default_delay(),
+        }
+    }
+}
+
+impl WhichKeySettings {
+    /// The delay as a duration.  The snapshot check has already refused a delay
+    /// above the five seconds the core's config row allows, so the cap here only
+    /// keeps this method total for a value built without `from_json`.
+    #[must_use]
+    pub fn delay(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.delay_ms.min(5000))
+    }
+}
+
+/// One key under a prefix, for the which-key display.
+///
+/// `group` is true when the next chord is another prefix rather than a command,
+/// so the window can say that there is more grammar behind the key.  A direct
+/// binding carries the command name the next chord runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefixChoice {
+    /// The next chord, canonical and without the prefix.
+    pub key: String,
+    /// The command it runs, or the empty string for a group.
+    pub command: String,
+    /// Whether the key opens a longer prefix.
+    pub group: bool,
 }
 
 impl Snapshot {
@@ -67,7 +131,7 @@ impl Snapshot {
     /// # Errors
     ///
     /// [`SnapshotError::Malformed`] when the text is not the shape above, and one of
-    /// the five disagreements in this module's documentation otherwise.  Each
+    /// the six disagreements in this module's documentation otherwise.  Each
     /// refusal carries the field and the value, so a host that meets one in a log
     /// knows which side to look at.
     pub fn from_json(text: &str) -> Result<Self, SnapshotError> {
@@ -93,6 +157,45 @@ impl Snapshot {
         self.bindings.get(sequence).map(String::as_str)
     }
 
+    /// The keys that continue `prefix`, one row each, sorted by chord.
+    ///
+    /// A next chord that leads to another prefix is one row with `group` set, not
+    /// one row per command below it: which-key shows the next choice, and the
+    /// choice after that belongs to the next panel.  An empty answer means the
+    /// snapshot has nothing under the prefix, which is what a stale prefix looks
+    /// like after a new grammar arrives.
+    #[must_use]
+    pub fn prefix_choices(&self, prefix: &str) -> Vec<PrefixChoice> {
+        let under = format!("{prefix} ");
+        let mut choices: BTreeMap<String, PrefixChoice> = BTreeMap::new();
+        for (sequence, command) in &self.bindings {
+            let Some(rest) = sequence.strip_prefix(&under) else {
+                continue;
+            };
+            let mut parts = rest.split(' ');
+            let Some(key) = parts.next() else {
+                continue;
+            };
+            let group = parts.next().is_some();
+            let choice = PrefixChoice {
+                key: key.to_owned(),
+                command: if group {
+                    String::new()
+                } else {
+                    command.clone()
+                },
+                group,
+            };
+            match choices.get(&choice.key) {
+                Some(existing) if existing.group || !choice.group => {}
+                _ => {
+                    choices.insert(choice.key.clone(), choice);
+                }
+            }
+        }
+        choices.into_values().collect()
+    }
+
     /// Whether `sequence` is a prefix the host waits in.
     #[must_use]
     pub fn is_prefix(&self, sequence: &str) -> bool {
@@ -114,7 +217,7 @@ impl Snapshot {
             .collect()
     }
 
-    /// Check the five disagreements described in this module's documentation.
+    /// Check the six disagreements described in this module's documentation.
     ///
     /// Calls it once, in [`Snapshot::from_json`]; it is public because a host that
     /// builds a snapshot in a test should get the same refusals a decoded one does.
@@ -130,6 +233,9 @@ impl Snapshot {
             leader: self.leader.clone(),
             reason: error.to_string(),
         })?;
+        if self.which_key.delay_ms > 5000 {
+            return Err(SnapshotError::BadWhichKeyDelay(self.which_key.delay_ms));
+        }
         for (sequence, command) in &self.bindings {
             check_sequence(sequence)?;
             if command.is_empty() {
@@ -229,6 +335,8 @@ pub enum SnapshotError {
     EmptySequence,
     /// A binding names no command.
     EmptyCommand(String),
+    /// The which-key delay is longer than the core's five-second maximum.
+    BadWhichKeyDelay(u64),
     /// The leader is not one chord.
     BadLeader {
         /// The leader as the snapshot spelled it.
@@ -281,6 +389,10 @@ impl std::fmt::Display for SnapshotError {
             Self::EmptyCommand(sequence) => write!(
                 formatter,
                 "the binding {sequence:?} names no command, so pressing it would do nothing and say nothing"
+            ),
+            Self::BadWhichKeyDelay(delay) => write!(
+                formatter,
+                "the which-key delay {delay} is more than the core's 5000 milliseconds"
             ),
             Self::BadLeader { leader, reason } => write!(
                 formatter,

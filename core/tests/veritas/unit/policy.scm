@@ -46,7 +46,8 @@
         (cons "bindings" (list (cons "q" "quit")))
         (cons "prefixes" (vector "C-x"))
         (cons "passthrough" (vector "C-z"))
-        (cons "leader" "ESC")))
+        (cons "leader" "ESC")
+        (cons "which-key" '(("enabled" . #t) ("delay-ms" . 600)))))
 
 (define* (chrome-section #:key (theme "system"))
   (list (cons "theme" theme)

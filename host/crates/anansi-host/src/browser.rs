@@ -77,13 +77,13 @@ use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use anansi_chrome::{
     ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame, PageInput, PageSurface,
-    Pane, Prompt, TabStrip, WindowState,
+    Pane, Prompt, TabStrip, WhichKey, WhichKeyRow, WindowState,
 };
 use anansi_engine_chromium_cef::Bitmap;
 use anansi_engine_mock::{MockEngine, Script};
@@ -660,6 +660,12 @@ pub struct Browser {
     /// by a newer `prompt` event; this host never filters, selects or runs a row,
     /// because all four are the core's (M2-01).
     prompt: Option<Prompt>,
+    /// The keys under the prefix the person is half-way through, once the pause
+    /// the core's snapshot names has passed.  The host builds this from the
+    /// compiled bindings it already has; no key of the prefix asks the core.
+    which_key: Option<WhichKey>,
+    /// When the pending prefix's hint is due, or `None` when no pause is running.
+    which_key_due: Option<Instant>,
     /// The core's faces sheet, when it has published one (M3-06).  The core owns
     /// the palette; this host just hands the sheet to the window, which installs
     /// it for the theme the sheet names.
@@ -758,6 +764,8 @@ impl Browser {
             content: Vec::new(),
             strip: TabStrip::empty(),
             prompt: None,
+            which_key: None,
+            which_key_due: None,
             faces: Faces::default(),
             echo_rows: Vec::new(),
             mode_line: None,
@@ -846,7 +854,8 @@ impl Browser {
             ChromeState::from_parts(mode_line, echo)
                 .with_tabs(self.strip.clone())
                 .with_prompt(self.prompt.clone())
-                .with_faces(self.faces.clone()),
+                .with_faces(self.faces.clone())
+                .with_which_key(self.which_key.clone()),
             panes,
         )
     }
@@ -896,6 +905,15 @@ impl Browser {
         // page that is not there (the same silence the engine path promises).
         if !self.views.iter().any(|open| open.id == view) {
             return;
+        }
+        // A pointer, wheel or scroll belongs to the page, so it ends a keyboard
+        // prefix there.  Without this, a click after C-x would leave C-x pending
+        // and the next key would complete a sequence the person abandoned.
+        if matches!(
+            input.event(),
+            PageEvent::Pointer(_) | PageEvent::Wheel(_) | PageEvent::Scroll(_)
+        ) {
+            self.cancel_key_prefix();
         }
         // An open prompt owns the keyboard.  Text reaches it as text, the named
         // editing keys as prompt.input, and every other key is swallowed here so
@@ -1277,7 +1295,11 @@ impl Browser {
         let Some(router) = self.router.as_mut() else {
             return false;
         };
-        match router.route(Focus::Engine, &chord) {
+        let route = router.route(Focus::Engine, &chord);
+        if !matches!(route, Route::Prefix { .. }) {
+            self.clear_which_key();
+        }
+        match route {
             Route::Command { sequence, command } => {
                 self.consume(view, event);
                 if !event.repeat {
@@ -1288,7 +1310,8 @@ impl Browser {
                 }
                 true
             }
-            Route::Prefix { .. } => {
+            Route::Prefix { sequence } => {
+                self.arm_which_key(&sequence);
                 self.consume(view, event);
                 if key_produces_text(event) {
                     self.swallow_text = true;
@@ -1311,6 +1334,71 @@ impl Browser {
             // keeps a key from disappearing until it does.
             Route::Chrome | Route::Engine => false,
         }
+    }
+
+    /// Arm the which-key display for `prefix`, or show it at once when the
+    /// compiled delay is zero.
+    ///
+    /// The delay is the core's setting; the pause itself is the host's, because
+    /// the host is what holds the prefix between two keystrokes.  A disabled
+    /// setting clears any panel a previous grammar left up, so a reload cannot
+    /// leave a hint behind.
+    fn arm_which_key(&mut self, prefix: &str) {
+        let Some(settings) = self
+            .router
+            .as_ref()
+            .map(|router| router.snapshot().which_key)
+        else {
+            return;
+        };
+        if !settings.enabled {
+            self.clear_which_key();
+            return;
+        }
+        if settings.delay().is_zero() {
+            self.which_key = self.which_key_panel(prefix);
+            self.which_key_due = None;
+        } else {
+            self.which_key = None;
+            self.which_key_due = Some(Instant::now() + settings.delay());
+        }
+        self.refresh_window();
+    }
+
+    /// The panel for `prefix`, or `None` when the compiled map has nothing under
+    /// it.
+    fn which_key_panel(&self, prefix: &str) -> Option<WhichKey> {
+        let choices = self.router.as_ref()?.snapshot().prefix_choices(prefix);
+        if choices.is_empty() {
+            return None;
+        }
+        Some(WhichKey::new(
+            prefix,
+            choices
+                .into_iter()
+                .map(|choice| WhichKeyRow::new(choice.key, choice.command, choice.group))
+                .collect(),
+        ))
+    }
+
+    /// End a half-typed key sequence because something other than the grammar
+    /// took the keyboard.  The router's pending prefix and the panel are one
+    /// state, so they are cleared together.
+    fn cancel_key_prefix(&mut self) {
+        if let Some(router) = self.router.as_mut() {
+            router.cancel();
+        }
+        self.clear_which_key();
+    }
+
+    /// Hide the which-key panel and cancel the pause that would show one.
+    fn clear_which_key(&mut self) {
+        if self.which_key.is_none() && self.which_key_due.is_none() {
+            return;
+        }
+        self.which_key = None;
+        self.which_key_due = None;
+        self.refresh_window();
     }
 
     /// Remember that `event` was consumed, so its release is dropped too.
@@ -1883,6 +1971,7 @@ impl Browser {
             )
         })?;
         self.router = Some(router);
+        self.clear_which_key();
         Ok(())
     }
 
@@ -1899,6 +1988,7 @@ impl Browser {
         let index = self.open_index(event, &handle)?;
         if self.views[index].visible {
             self.views[index].visible = false;
+            self.cancel_key_prefix();
             announce(&format!("view.hide {handle} hidden"));
             self.refresh_window();
         }
@@ -2292,6 +2382,10 @@ impl Browser {
             // A chord that opened the prompt may have left its text to swallow;
             // the prompt's first character must not be the chord's leftover.
             self.swallow_text = false;
+            // A prompt owns the keyboard now; a prefix hint would be about a
+            // grammar the person has already left, and the router must not
+            // complete that prefix with the prompt's first key.
+            self.cancel_key_prefix();
             self.refresh_window();
         }
         Ok(())
@@ -2504,6 +2598,9 @@ impl Browser {
                 )
             })?;
         self.views[index].focused = focused;
+        // The keyboard changed hands, so a prefix typed into the previous view
+        // cannot continue here.
+        self.cancel_key_prefix();
         announce(&format!("view.focus {handle} {focused}"));
         // Focus decides which view's mode line the window shows, so it is a change of
         // the whole state and not only of a pane's border.
@@ -2742,6 +2839,18 @@ impl Browser {
             for report in reports {
                 self.downloads.note(report);
             }
+            changed = true;
+        }
+        if self.which_key_due.is_some_and(|due| Instant::now() >= due) {
+            let prefix = self
+                .router
+                .as_ref()
+                .and_then(Router::pending)
+                .map(str::to_owned);
+            self.which_key = prefix
+                .as_deref()
+                .and_then(|prefix| self.which_key_panel(prefix));
+            self.which_key_due = None;
             changed = true;
         }
         if changed {
@@ -4700,6 +4809,276 @@ mod tests {
         assert!(
             control.record().entries().len() > before,
             "a primary click still belongs to the page"
+        );
+    }
+
+    #[test]
+    fn which_key_shows_the_choices_under_a_prefix_after_its_delay() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<anansi_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        browser.create().expect("the double attaches a view");
+        let keymap = |delay: u64| {
+            json!({
+                "event": "keymap.changed",
+                "mode": "normal",
+                "bindings": {
+                    "C-x C-c": "quit",
+                    "C-x C-f": "open",
+                    "C-x t o": "tab-next"
+                },
+                "prefixes": ["C-x", "C-x t"],
+                "passthrough": [],
+                "leader": "ESC",
+                "which-key": { "enabled": true, "delay-ms": delay }
+            })
+        };
+        let control_x = KeyEvent::pressed("x").with_modifiers(Modifiers::NONE.with_control());
+        let control_c = KeyEvent::pressed("c").with_modifiers(Modifiers::NONE.with_control());
+
+        // A zero delay shows the panel with the same key that enters the prefix.
+        browser
+            .apply_event(EventName::KeymapChanged, &keymap(0))
+            .expect("the keymap is applied");
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(control_x.clone()),
+        ));
+        let hinted = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the prefix state reached the window");
+        let panel = hinted
+            .chrome()
+            .which_key()
+            .expect("the prefix has choices to show");
+        assert_eq!(panel.prefix(), "C-x");
+        assert!(
+            panel
+                .rows()
+                .iter()
+                .any(|row| row.key() == "C-f" && row.command() == "open" && !row.group()),
+            "a direct choice says the command it runs, got {:?}",
+            panel.rows()
+        );
+        assert!(
+            panel
+                .rows()
+                .iter()
+                .any(|row| row.key() == "t" && row.group()),
+            "a longer prefix is one group row, got {:?}",
+            panel.rows()
+        );
+
+        // The group key opens the next panel instead of running a command.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("t")),
+        ));
+        let grouped = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the second prefix reached the window");
+        let tabs = grouped
+            .chrome()
+            .which_key()
+            .expect("the group has its own choices");
+        assert_eq!(tabs.prefix(), "C-x t");
+        assert!(
+            tabs.rows()
+                .iter()
+                .any(|row| row.key() == "o" && row.command() == "tab-next" && !row.group()),
+            "the tab prefix names tab-next, got {:?}",
+            tabs.rows()
+        );
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("o")),
+        ));
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_none(),
+            "a command under the group finishes the sequence"
+        );
+
+        // Completing the prefix runs the command and takes the hint away.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(control_x.clone()),
+        ));
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_c)));
+        let after = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the completion reached the window");
+        assert!(
+            after.chrome().which_key().is_none(),
+            "a finished sequence leaves no hint"
+        );
+
+        // A non-zero delay waits for the pause, and the frame clock is what ends it.
+        browser
+            .apply_event(EventName::KeymapChanged, &keymap(120))
+            .expect("the delayed keymap is applied");
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(control_x.clone()),
+        ));
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_none(),
+            "the hint waits while the person may still be typing"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        browser.tick();
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_some(),
+            "the frame clock shows the hint after the compiled delay"
+        );
+
+        // A config file that turns which-key off wins over everything else.
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": { "C-x C-c": "quit" },
+                    "prefixes": ["C-x"],
+                    "passthrough": [],
+                    "leader": "ESC",
+                    "which-key": { "enabled": false, "delay-ms": 0 }
+                }),
+            )
+            .expect("the disabled keymap is applied");
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_x)));
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_none(),
+            "which-key off shows no panel"
+        );
+    }
+
+    #[test]
+    fn which_key_ends_when_the_pointer_or_a_focus_change_takes_the_keyboard() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<anansi_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        browser.create().expect("the double attaches a view");
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": { "C-x C-c": "quit" },
+                    "prefixes": ["C-x"],
+                    "passthrough": [],
+                    "leader": "ESC",
+                    "which-key": { "enabled": true, "delay-ms": 0 }
+                }),
+            )
+            .expect("the keymap is applied");
+        let control_x = KeyEvent::pressed("x").with_modifiers(Modifiers::NONE.with_control());
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(control_x.clone()),
+        ));
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_some(),
+            "the prefix is shown before the test clears it"
+        );
+
+        // A click is the page's, so the prefix it interrupted must not survive.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(
+                Point::new(4, 5),
+                PointerButton::Primary,
+            )),
+        ));
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_none(),
+            "a page click hides the prefix hint"
+        );
+        assert!(
+            browser
+                .router
+                .as_ref()
+                .is_none_or(|router| router.pending().is_none()),
+            "a page click forgets the pending prefix, not only its panel"
+        );
+
+        // A focus change is the same: the next key belongs to the new owner.
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_x)));
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_some(),
+            "the prefix is shown again for the focus test"
+        );
+        browser
+            .apply_event(
+                EventName::ViewFocus,
+                &json!({ "view": "v1", "focused": true }),
+            )
+            .expect("a well-formed view.focus is applied");
+        assert!(
+            states
+                .borrow()
+                .last()
+                .and_then(|state| state.chrome().which_key().cloned())
+                .is_none(),
+            "a focus change hides the prefix hint"
+        );
+        assert!(
+            browser
+                .router
+                .as_ref()
+                .is_none_or(|router| router.pending().is_none()),
+            "a focus change forgets the pending prefix too"
         );
     }
 

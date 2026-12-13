@@ -223,7 +223,8 @@ seam between the two processes -- and because it has two readers that must agree
   prove the two languages agree on what a key is called, and routes `C-x C-f` to
   the command the core bound it to.
 
-The five fields are Section 5.4's: =mode= (which engine mode the bindings apply
+The six fields are Section 5.4's: =which-key= (the optional =enabled= and
+=delay-ms= presentation object), =mode= (which engine mode the bindings apply
 in), =bindings= (canonical sequence to command name), =prefixes= (the sequences
 that are half-typed grammar), =passthrough= (the chords the page keeps) and
 =leader= (the one chord the core receives in every engine mode).  Unknown fields

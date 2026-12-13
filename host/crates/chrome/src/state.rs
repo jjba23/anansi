@@ -709,6 +709,85 @@ impl Prompt {
     }
 }
 
+/// One key under a half-typed prefix, as the which-key display shows it.
+///
+/// A group is a key that opens another prefix rather than running a command, so
+/// the window can say there is more grammar behind it.  The row is a value the
+/// host built from the core's compiled keymap; the core does not send a row per
+/// keystroke.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WhichKeyRow {
+    key: String,
+    #[serde(default)]
+    command: String,
+    #[serde(default)]
+    group: bool,
+}
+
+impl WhichKeyRow {
+    /// A row for `key`: the command it runs, or a group when `group` is true.
+    #[must_use]
+    pub fn new(key: impl Into<String>, command: impl Into<String>, group: bool) -> Self {
+        Self {
+            key: key.into(),
+            command: command.into(),
+            group,
+        }
+    }
+
+    /// The next chord, without the prefix.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The command it runs, or the empty string for a group.
+    #[must_use]
+    pub fn command(&self) -> &str {
+        &self.command
+    }
+
+    /// Whether the key opens another prefix.
+    #[must_use]
+    pub const fn group(&self) -> bool {
+        self.group
+    }
+}
+
+/// The which-key panel: the prefix that is pending and the keys under it.
+///
+/// The host builds this after a pause, from the compiled keymap it already has;
+/// the window draws it and nothing else.  It is absent when no prefix is pending,
+/// which is the state almost every frame has.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WhichKey {
+    prefix: String,
+    rows: Vec<WhichKeyRow>,
+}
+
+impl WhichKey {
+    /// A panel for `prefix` with `rows`.
+    #[must_use]
+    pub fn new(prefix: impl Into<String>, rows: Vec<WhichKeyRow>) -> Self {
+        Self {
+            prefix: prefix.into(),
+            rows,
+        }
+    }
+
+    /// The prefix the person has typed.
+    #[must_use]
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    /// The keys under it, in the order the host built them.
+    #[must_use]
+    pub fn rows(&self) -> &[WhichKeyRow] {
+        &self.rows
+    }
+}
+
 /// The theme the core's faces sheet is drawn with (M3-06).
 ///
 /// `system` is not resolved here: the core publishes both sheets and this type
@@ -811,6 +890,10 @@ pub struct ChromeState {
     /// a peer before faces has no sheet to install.
     #[serde(default)]
     faces: Faces,
+    /// The which-key panel, or `None` when no prefix is waiting.  Optional on the
+    /// wire so a state from a peer before which-key still draws.
+    #[serde(default)]
+    which_key: Option<WhichKey>,
 }
 
 impl ChromeState {
@@ -830,6 +913,7 @@ impl ChromeState {
             tabs: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
+            which_key: None,
         }
     }
 
@@ -842,6 +926,7 @@ impl ChromeState {
             tabs: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
+            which_key: None,
         }
     }
 
@@ -882,6 +967,19 @@ impl ChromeState {
     #[must_use]
     pub fn prompt(&self) -> Option<&Prompt> {
         self.prompt.as_ref()
+    }
+
+    /// The state with `which_key` as its prefix hint, or with none.
+    #[must_use]
+    pub fn with_which_key(mut self, which_key: Option<WhichKey>) -> Self {
+        self.which_key = which_key;
+        self
+    }
+
+    /// The which-key panel, or `None` when no prefix is waiting.
+    #[must_use]
+    pub fn which_key(&self) -> Option<&WhichKey> {
+        self.which_key.as_ref()
     }
 
     /// The mode line's spans, in drawing order.

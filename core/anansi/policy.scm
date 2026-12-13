@@ -22,7 +22,7 @@
 ;; report one answer.
 ;;
 ;; *What is in a section today.*  The core's compiled values, not planned ones.
-;; `keys` is `keymap-snapshot`'s five fields; `events` is the protocol's
+;; `keys` is `keymap-snapshot`'s six fields; `events` is the protocol's
 ;; host-to-core names plus every event an enabled mode declared; `prompt` is the
 ;; open prompt's descriptor or #f; `intercept` and `content` are the focused
 ;; buffer's enabled modes' request rules and stylesheets (M3-08), and `chrome` is
@@ -180,19 +180,29 @@ and not Scheme it evaluates."
                (string? (cdr entry))))
            value)))
 
-;; `keymap-snapshot''s five fields, in its fixed order.  An `insert' or
+;; `keymap-snapshot''s six fields, in its fixed order.  An `insert' or
 ;; `passthrough' snapshot is allowed to be empty, because those modes give every
 ;; chord but the leader to the page.
+(define (which-key-settings? value)
+  (and (list? value)
+    (every pair? value)
+    (equal? (map car value) '("enabled" "delay-ms"))
+    (boolean? (assoc-ref value "enabled"))
+    (exact-integer? (assoc-ref value "delay-ms"))
+    (<= 0 (assoc-ref value "delay-ms") 5000)))
+
 (define (key-snapshot? value)
   (and (list? value)
     (every pair? value)
     (equal? (map car value)
-            '("mode" "bindings" "prefixes" "passthrough" "leader"))
+            '("mode" "bindings" "prefixes" "passthrough" "leader"
+              "which-key"))
     (member (assoc-ref value "mode") '("insert" "normal" "passthrough"))
     (binding-alist? (assoc-ref value "bindings"))
     (string-vector? (assoc-ref value "prefixes"))
     (string-vector? (assoc-ref value "passthrough"))
-    (string? (assoc-ref value "leader"))))
+    (string? (assoc-ref value "leader"))
+    (which-key-settings? (assoc-ref value "which-key"))))
 
 (define (prompt-descriptor? value)
   (and (list? value)
@@ -234,7 +244,7 @@ and not Scheme it evaluates."
                       chrome (content '#()) (capabilities '#()))
   "Return a policy bundle with the sections the caller compiled.
 
-@var{keys} is the five-field keymap snapshot `keymap.changed' already carries;
+@var{keys} is the six-field keymap snapshot `keymap.changed' already carries;
 @var{events} a vector of event names; @var{prompt} the open prompt's descriptor
 (a title, its input and the selected row's index) or @code{#f}; @var{intercept}
 and @var{content} are vectors, empty until a mode compiles a rule; @var{chrome}

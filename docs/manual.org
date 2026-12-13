@@ -438,6 +438,39 @@ It reads the sequence as text rather than capturing the next key event.  The
 passthrough chord (=C-z= in the emacs and cua schemes) is the one chord a page
 keeps whatever the grammar says.
 
+* Which-key
+
+A prefix is a key that waits for another key.  If you pause after one, anansi
+shows the keys that can follow, with the command each one runs.  This is the
+same idea as Emacs which-key, and it is on by default.
+
+#+begin_example
+C-x
+  C-f  open
+  C-c  quit
+  t  + more
+#+end_example
+
+A row that says =+ more= is another prefix: press that key and the next panel
+shows its choices.  Completing the sequence, pressing a key the prefix does not
+know, clicking the page, moving focus, or opening a prompt hides the panel.
+
+The pause is 600 milliseconds by default.  These rows change it:
+
+#+begin_src scheme
+;; On by default; #f turns the panel off.
+(anansi! 'which-key #f)
+
+;; Milliseconds from 0 through 5000.  0 shows the panel with the prefix key.
+(anansi! 'which-key-delay 250)
+#+end_src
+
+The row is the toggle: it is read at start-up and by =M-x reload-config=, which
+applies both rows at once because they travel in the compiled keymap snapshot the
+host already routes with.  There is no separate mode command.  The core owns the
+setting; the host owns the prefix state and the pause, so a half-typed key never
+asks the core anything (ADR-062).
+
 * Modes
 
 A mode is a file that gives a buffer behaviour and keys without touching the
@@ -937,6 +970,8 @@ file and a cycle are findings, and the rest of the including file still loads.
 | Setting | Type | Default | Meaning |
 |---------+------+---------+---------|
 | =key-scheme= | =emacs=, =cua=, =vi= | =emacs= | the grammar the core compiles |
+| =which-key= | =#t= or =#f= | =#t= | show the keys under a half-typed prefix |
+| =which-key-delay= | integer 0-5000 | =600= | milliseconds before which-key shows them |
 | =tab-unload-idle= | whole seconds or =off= | =1800= | idle time before a hidden tab is unloaded |
 | =open-new-tab-policy= | =child=, =sibling=, =window= | =child= | where a page's new-tab request puts the tab |
 | =strip-position= | =horizontal=, =left=, =right=, =off= | =horizontal= | where the tab strip is drawn |
@@ -951,8 +986,10 @@ A list is written either way: =(anansi! 'modes '("dark" zoom))= and
 =(anansi! 'modes '(dark zoom))= name the same two modes, and a value in a list
 that is neither a name nor a string is a finding.
 
-The key scheme, idle policy, new-tab policy and theme take effect now: a changed
-theme picks the stylesheet the window installs (see *Faces and the theme* below).
+The key scheme, the two which-key rows, idle policy, new-tab policy and theme take
+effect now: a changed theme picks the stylesheet the window installs (see *Faces
+and the theme* below), and a reload republishes the keymap with the new which-key
+setting.
 The three mode rows are read by the modes that own them (see *Modes*), and
 =modes= is what a session enables before its first keymap.  =repl= is read at
 start-up only: the socket is bound once, and a reload cannot move it.

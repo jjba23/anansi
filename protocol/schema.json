@@ -1250,7 +1250,7 @@
         }
       },
       "keymap.changed": {
-        "description": "The core compiled a keymap and the host must route with it. The payload is the snapshot's five fields at the top level -- mode, bindings, prefixes, passthrough and leader -- and the host replaces its router wholesale, because a prefix half-typed against the old grammar has no meaning in the new one. Coalescible: only the newest compiled map is worth routing with, so an undelivered older one may be dropped. Sent once when the session starts and again whenever the grammar changes.",
+        "description": "The core compiled a keymap and the host must route with it. The payload is the snapshot's six fields at the top level -- mode, bindings, prefixes, passthrough, leader and which-key -- and the host replaces its router wholesale, because a prefix half-typed against the old grammar has no meaning in the new one. The optional which-key object carries the config's presentation rows: whether the host shows the keys under a pending prefix, and how many milliseconds it waits. Coalescible: only the newest compiled map is worth routing with, so an undelivered older one may be dropped. Sent once when the session starts and again whenever the grammar or a which-key row changes.",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1281,6 +1281,14 @@
             "type": "string",
             "minLength": 1,
             "description": "The one chord the core receives in every engine mode."
+          },
+          "which-key": {
+            "type": "object",
+            "description": "Whether the host shows the keys under a pending prefix, and after what pause. Optional for a core from before which-key; the host then uses its default, on after 600 milliseconds.",
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "delay-ms": { "type": "integer", "minimum": 0, "maximum": 5000 }
+            }
           }
         }
       },

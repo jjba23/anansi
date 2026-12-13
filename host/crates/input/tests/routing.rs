@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use anansi_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot};
+use anansi_input::{Chord, EngineMode, Focus, Key, Route, Router, Snapshot, WhichKeySettings};
 
 /// The emacs scheme's snapshot, in the shape the core compiles: two bindings behind
 /// `C-x`, one passthrough, and `ESC` as the leader.
@@ -28,6 +28,7 @@ fn normal() -> Snapshot {
         prefixes: vec!["C-x".to_owned()],
         passthrough: vec!["C-z".to_owned()],
         leader: "ESC".to_owned(),
+        which_key: WhichKeySettings::default(),
     }
 }
 
@@ -40,6 +41,7 @@ fn insert() -> Snapshot {
         prefixes: Vec::new(),
         passthrough: Vec::new(),
         leader: "ESC".to_owned(),
+        which_key: WhichKeySettings::default(),
     }
 }
 
@@ -57,6 +59,7 @@ fn vi_normal() -> Snapshot {
         prefixes: Vec::new(),
         passthrough: Vec::new(),
         leader: "ESC".to_owned(),
+        which_key: WhichKeySettings::default(),
     }
 }
 
@@ -69,6 +72,7 @@ fn vi_insert() -> Snapshot {
         prefixes: Vec::new(),
         passthrough: Vec::new(),
         leader: "ESC".to_owned(),
+        which_key: WhichKeySettings::default(),
     }
 }
 
@@ -81,6 +85,7 @@ fn passthrough() -> Snapshot {
         prefixes: Vec::new(),
         passthrough: Vec::new(),
         leader: "ESC".to_owned(),
+        which_key: WhichKeySettings::default(),
     }
 }
 

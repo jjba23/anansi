@@ -1,3 +1,57 @@
+* v0.23.0 -- which-key shows a pending prefix's choices
+
+This is =v0.23.0=.  A key sequence with a prefix is half a thought: =C-x= waits
+for the key that says which command to run.  When a person pauses after the
+prefix, anansi now shows the keys that can follow and the command each one runs.
+This is the idea Emacs which-key has, it is enabled by default, and two config
+rows control it.
+
+** The pause and the panel
+
+The default pause is 600 milliseconds.  The panel sits in the chrome bar above
+the mode line and names the prefix and its choices; a choice that is another
+prefix says =+ more=, and pressing it moves the panel to that prefix.  Completing
+the sequence, pressing a key the prefix does not know, or opening a prompt hides
+the panel.  A mode or key-scheme change publishes a new keymap and hides it, and
+a focus change, a click on the page or a prompt hides it too, because the prefix
+belongs to a keyboard the person has left.
+
+These are the two rows, with their defaults:
+
+#+begin_src scheme
+(anansi! 'which-key #t)
+(anansi! 'which-key-delay 600)
+#+end_src
+
+=which-key= is a boolean; =#f= turns the panel off.  =which-key-delay= is a whole
+number of milliseconds from 0 through 5000; 0 shows the panel with the prefix
+key.  Both are ordinary config rows, so =--check-config= checks them and a reload
+applies them.  The reload report names =keys= when either row changes.
+
+** The core compiles, the host draws
+
+The core adds a sixth keymap field, =which-key=, an object with =enabled= and
+=delay-ms=.  It is sent in =keymap.changed= beside =mode=, =bindings=, =prefixes=,
+=passthrough= and =leader=; the schema marks it optional, and a host that receives
+a snapshot without it uses on and 600 milliseconds.  The host already holds the
+half-typed prefix, so it starts the pause and selects the choices from the
+snapshot it has.  A key never asks the core anything, which keeps invariant 2.
+The decision is ADR-062.
+
+The panel is a chrome-state value, not an overlay: it cannot cover the page and
+needs no new window geometry.  A row names a command rather than its docstring;
+=C-h k= still answers the longer question.  The same panel works in =emacs=,
+=cua= and =vi= because all three compile into the same snapshot.
+
+** Checks
+
+The tree is =0.23.0=.  =maak ci= is green: 40 files, 47 suites, 643 tests and
+2,990 assertions, plus 106 sibling tests.  The new tests cover both config
+rows, the six-field snapshot, an absent field's default, the host's prefix
+choices, a refused delay, the chrome state, a group's second panel, the host's
+pause timer, and teardown on a page click and a focus change.  The native label
+and its placement are compiled; no display was used to view them.
+
 * v0.22.1 -- a cancelled crawl is a crawl that stops
 
 This is =v0.22.1=, a patch for =v0.22.0=.  The v0.22.0 note said a cancelled
@@ -25,7 +79,7 @@ page is counted once in the visited count.
 
 ** Checks
 
-The tree is =0.22.1=.  =maak ci= is green: 40 files, 47 suites, 642 tests and
+The tree was =0.22.1=.  =maak ci= was green: 40 files, 47 suites, 642 tests and
 2,980 assertions, plus 106 sibling tests.  The host's two tests run the real
 launcher against a local HTTP server: one requires the outline and sitemap and no
 request for the refused path, and the other cancels a slow crawl and requires its

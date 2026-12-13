@@ -114,6 +114,20 @@ config module is what interprets these values; a row only states them."
     #:documentation
     "The key scheme the core compiles: emacs, cua or vi.")
    (make-key-spec
+    #:name 'which-key
+    #:type 'boolean
+    #:default #t
+    #:documentation
+    "Show the keys under a half-typed prefix after a pause: #t or #f.")
+   (make-key-spec
+    #:name 'which-key-delay
+    #:type 'integer
+    #:default 600
+    #:minimum 0
+    #:maximum 5000
+    #:documentation
+    "Milliseconds a prefix waits before which-key shows its keys, from 0 through 5000.")
+   (make-key-spec
     #:name 'tab-unload-idle
     #:type 'duration
     #:default 1800

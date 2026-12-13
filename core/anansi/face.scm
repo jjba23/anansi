@@ -478,6 +478,13 @@ red in both themes."
            #:class "anansi-tab-crashed"
            #:light '((:foreground . "#b00020") (:weight . bold))
            #:dark '((:foreground . "#ff8a80") (:weight . bold)))
+  (defface registry 'which-key
+           "The keys a half-typed prefix can continue with."
+           #:class "anansi-which-key"
+           #:light '((:foreground . "#333333") (:background . "#f7f9fc")
+                     (:padding . "4px 8px") (:box . "1px solid #c9d6e8"))
+           #:dark '((:foreground . "#cccccc") (:background . "#20262e")
+                    (:padding . "4px 8px") (:box . "1px solid #3a5f8a")))
   (defface registry 'prompt-row
            "One row of the prompt's list."
            #:class "anansi-prompt-row"
