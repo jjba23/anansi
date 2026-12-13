@@ -9,10 +9,14 @@
 //! key-spec table and the diagnostics live.  This module is the *decoder* the
 //! launcher needs before it starts anything: it turns `--config FILE`,
 //! `--check-config [FILE]`, `--print-config [FILE]`,
-//! `--dump-default-config` and `--dump-policy [FILE]` into an [`Action`], rejects
-//! a misspelling with one sentence, and resolves the platform's default path.  It
-//! evaluates nothing and reads no configuration: the core's `main` is what does
-//! both, in the same module the session starts with.
+//! `--dump-default-config`, `--dump-policy [FILE]`, `--doctor` and `--engines`
+//! into an [`Action`], rejects a misspelling with one sentence, and resolves the
+//! platform's default path.  It evaluates nothing and reads no configuration: the
+//! core's `main` is what does both, in the same module the session starts with.
+//!
+//! `--doctor` and `--engines` are the host's reports, forwarded unchanged: the
+//! launcher knows where the host sits, and a person should not have to find that
+//! path to ask what the machine can run (M6-03).
 //!
 //! `--dump-policy` is the odd one of the five: the core prints the bundle, but the
 //! *launcher* decodes it before printing it (see [`crate::policy`]).  A bundle the
@@ -74,6 +78,10 @@ pub enum Action {
     ImportHistory(PathBuf),
     /// Print the browser's version and the sibling pins it expects (M4-01).
     Version,
+    /// Print the host's platform and capability report (M6-03).
+    Doctor,
+    /// Print the engine report (M6-03).
+    Engines,
     /// Check every link a bookmarks file holds (M4-07).  The job child.
     CheckBookmarks {
         /// The bookmarks file to read; the core derives the default when absent.
@@ -95,6 +103,8 @@ usage: anansi [--config FILE]
        anansi --export-history [FILE]
        anansi --import-history FILE
        anansi --version
+       anansi --doctor
+       anansi --engines
        anansi check-bookmarks [--file FILE] [--results FILE]
        anansi repl
        anansi --help
@@ -107,6 +117,8 @@ usage: anansi [--config FILE]
   --export-history [FILE]  print the visit tree in FILE (or the session's file)
   --import-history FILE    read FILE and write it as the session's history
   --version                print the core's version and the pinned siblings
+  --doctor                 print the host's platform and capability report (JSON)
+  --engines                print which engines this build can drive (JSON)
   check-bookmarks          check every link the bookmarks file holds (a job child)
   repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
@@ -167,6 +179,8 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
         [] => Ok(Action::Run(None)),
         [flag] if flag == "--help" => Ok(Action::Help),
         [flag] if flag == "--version" => Ok(Action::Version),
+        [flag] if flag == "--doctor" => Ok(Action::Doctor),
+        [flag] if flag == "--engines" => Ok(Action::Engines),
         [command, rest @ ..] if command == "check-bookmarks" => parse_check_bookmarks(rest),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
         [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
@@ -351,6 +365,8 @@ mod tests {
             Action::Print(Some(PathBuf::from("mine.scm")))
         );
         assert_eq!(parse_ok(&["--dump-default-config"]), Action::Dump);
+        assert_eq!(parse_ok(&["--doctor"]), Action::Doctor);
+        assert_eq!(parse_ok(&["--engines"]), Action::Engines);
         assert_eq!(parse_ok(&["--dump-policy"]), Action::Policy(None));
         assert_eq!(
             parse_ok(&["--dump-policy", "mine.scm"]),

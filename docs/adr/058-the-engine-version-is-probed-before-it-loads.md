@@ -101,3 +101,26 @@ disagree about availability; a test compares every row of both reports.
   release changes the constant and the ADR together.
 - `--doctor` reads a header from the filesystem even when the adapter is compiled
   out, so a bug report from a browserless build can still name the cache it has.
+
+## Amendment: what "available" means (v0.18.1)
+
+The v0.18.0 report answered "is a distribution there?", which is not the
+question a person asks.  The decision above is unchanged; the reading is
+tighter, so the same words do not mean two different things:
+
+- The report carries `named`, so "the environment named this root" is a field
+  and not a second environment read.  `anansi-host` recomputes nothing.
+- A *named* root that holds no distribution makes Chromium absent with the
+  root's own sentence.  A directory is a configuration, not an engine.
+- The named root is the only root that can drive a refusal.  A standard cache
+  may be reported as a discovery, but the loader does not promise to open it,
+  so it cannot make a bundled runtime absent.
+- A root holding more than one unpacked release reports the newest *supported*
+  one; an old directory beside a working engine is not a reason to refuse.
+- WebKit and Servo are absent until their adapters exist, whatever their
+  variables name.  This is invariant 6 applied to the table, not only to
+  Chromium.
+- `anansi --doctor` and `anansi --engines` forward to the host's flags.  The
+  report stays in one process; the launcher owns the path to it.
+
+v0.18.0 remains the tag that introduced the probe; this is a patch release.

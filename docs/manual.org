@@ -79,19 +79,28 @@ The policy behind this — checksum pins, no vendoring, no sandbox escape hatch 
 
 ** Checking the engine
 
-=anansi-host --doctor= answers what this build pins and what the machine has, as
-JSON:
+=anansi --doctor= answers what this build pins and what the machine has, as
+JSON.  The launcher forwards it to =anansi-host=, which is the process that
+carries the adapters (the same report is there if you run the host directly):
 
 #+begin_src shell
-anansi-host --doctor
+anansi --doctor
+anansi --engines
 #+end_src
 
 The =cef= object names =pinned= (the release the bindings were generated for),
 =chromium= (the Chromium release inside it), =minimum= (the oldest release this
-adapter loads) and =distribution=: the =root= that was probed, the =version= the
-distribution states in its =include/cef_version.h=, whether it is =supported=,
-and the reason when it is not.  The same version appears on the =chromium= row
-of =--engines=, and both reports answer availability from the same probe.
+adapter loads), =named= (whether the environment named the root), and
+=distribution=: the =root= that was probed, the =version= the distribution
+states in its =include/cef_version.h=, whether it is =supported=, and the reason
+when it is not.  The same version appears on the =chromium= row of =--engines=,
+and both reports answer availability from the same probe.
+
+A root can hold more than one unpacked release; the newest *supported* one is
+the reported engine, so an old directory that a previous download left behind
+does not turn a working engine absent.  A directory in =ANANSI_WEBKIT= or
+=ANANSI_SERVO= is not an engine: those adapters are not in this tree, so their
+rows stay absent with that reason, whatever the variable names.
 
 A distribution the environment names that is older than =minimum= is refused
 *before* its library is loaded.  A session that would use it prints the version
@@ -99,7 +108,13 @@ it found, the floor and the pin in one sentence and exits non-zero; =--doctor=
 reports =supported: false= with the same sentence.  A runtime installed without
 the C++ headers has no version to read; it is loaded, and the report says the
 version is unknown instead of guessing one.  A stale standard cache does not
-trigger the refusal, because the loader does not promise to use it.
+trigger the refusal, because the loader does not promise to use it; it is still
+shown in =--doctor= as a discovery, not as the engine the loader opens.
+
+A binary built with =cef-runtime= links =libcef.so=, and the loader resolves it
+before =main= runs.  Put the distribution's directory on =LD_LIBRARY_PATH= (what
+=maak cef= does) even for =--doctor=; without it the binary cannot start,
+which is a packaging fact and not a report.
 
 * The tasks you will actually run
 

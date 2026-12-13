@@ -238,6 +238,8 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Action::Version => run_config_action("version", None),
+        Action::Doctor => run_host_action("--doctor"),
+        Action::Engines => run_host_action("--engines"),
         Action::CheckBookmarks { file, results } => run_check_bookmarks(file, results),
         Action::Dump => run_config_action("dump", None),
         Action::Check(path) => run_config_action("check", resolved_config(path)),
@@ -293,6 +295,35 @@ fn resolved_config_with(
     explicit
         .or_else(|| lookup(CONFIG_VARIABLE).map(PathBuf::from))
         .or_else(|| config_cli::default_path().filter(|path| path.is_file()))
+}
+
+/// Run one of the host's reports, in the host, and return its status (M6-03).
+///
+/// The report belongs to the host: it is the process that knows the platform and
+/// carries the engine adapters.  The launcher only knows where the host is, so it
+/// forwards the flag and the host's own output, which keeps `anansi --doctor` and
+/// `anansi-host --doctor` one report rather than two copies of one.
+fn run_host_action(flag: &str) -> ExitCode {
+    let program = match environment(HOST_VARIABLE) {
+        Some(path) => PathBuf::from(path),
+        None => match host_beside_launcher() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("{LAUNCHER}: {error}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    match std::process::Command::new(&program).arg(flag).status() {
+        Ok(status) => code_of(status),
+        Err(error) => {
+            eprintln!(
+                "{LAUNCHER}: cannot run {} {flag}: {error}",
+                program.display()
+            );
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Run one non-session configuration action in the core and return its status.

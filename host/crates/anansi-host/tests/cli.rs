@@ -129,7 +129,7 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
         anansi_host::cli::ENGINES.len(),
         "one entry per engine of the table"
     );
-    for (entry, (name, _, reason)) in entries.iter().zip(anansi_host::cli::ENGINES) {
+    for (entry, (name, reason)) in entries.iter().zip(anansi_host::cli::ENGINES) {
         assert_eq!(entry["name"], *name);
         // This environment has no CEF, no WebKit and no Servo, so every one of
         // them is absent -- and an absent engine must say what is missing.
@@ -153,10 +153,10 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
 fn a_distribution_without_the_adapter_is_still_reported_absent() {
     // A directory in the environment is not an adapter (invariant 6).  This build
     // compiles the adapter out -- `maak ci` is distribution-free -- so the report
-    // must say so even when `ANANSI_CEF` names a directory that exists, and the
+    // must say so even when `ANANSI_CEF` names a supported distribution, and the
     // reason must name what is missing.
     let present = std::env::temp_dir().join(format!("anansi-cef-{}", std::process::id()));
-    std::fs::create_dir_all(&present).expect("a temporary directory");
+    write_header(&present, "158.0.6", Some("158.0.8127.89"));
     let output = host()
         .arg("--engines")
         .env("ANANSI_CEF", &present)
@@ -458,6 +458,140 @@ fn a_stale_standard_cache_does_not_refuse_a_bundled_runtime() {
         None,
         "a cache the environment did not name is not the runtime being refused"
     );
+    let report = json_of(
+        host()
+            .arg("--doctor")
+            .env("HOME", &home)
+            .output()
+            .expect("the binary runs"),
+    );
+    assert_eq!(report["cef"]["named"], false, "HOME named no engine");
+    assert_eq!(
+        report["cef"]["distribution"]["supported"], false,
+        "the report still shows the stale cache"
+    );
+    let reason = engine(&report, "chromium")["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        !reason.contains("older than the minimum"),
+        "an unnamed cache is not the loaded engine: {reason}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn a_named_root_with_no_distribution_makes_chromium_absent() {
+    let root = std::env::temp_dir().join(format!(
+        "anansi-cli-empty-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&root).expect("an empty root");
+    let report = json_of(
+        host()
+            .arg("--doctor")
+            .env("ANANSI_CEF", &root)
+            .output()
+            .expect("the binary runs"),
+    );
+    assert_eq!(report["cef"]["named"], true);
+    assert!(report["cef"]["distribution"].is_null());
+    let chromium = engine(&report, "chromium");
+    assert_eq!(
+        chromium["available"], false,
+        "a named root with no distribution cannot drive an engine: {report}"
+    );
+    let reason = chromium["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("holds no CEF distribution"),
+        "the engine entry carries the root's own sentence: {reason}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_directory_is_not_a_webkit_or_a_servo() {
+    let webkit = std::env::temp_dir().join(format!(
+        "anansi-cli-webkit-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let servo = std::env::temp_dir().join(format!(
+        "anansi-cli-servo-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&webkit).expect("a directory is not an engine");
+    std::fs::create_dir_all(&servo).expect("a directory is not an engine");
+    let engines = json_of(
+        host()
+            .arg("--engines")
+            .env("ANANSI_WEBKIT", &webkit)
+            .env("ANANSI_SERVO", &servo)
+            .output()
+            .expect("the binary runs"),
+    );
+    for name in ["webkit", "servo"] {
+        let entry = engines
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .expect("the engine is in the table");
+        assert_eq!(
+            entry["available"], false,
+            "a directory with no adapter is not {name}: {entry}"
+        );
+        assert!(
+            entry["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("not linked into this build")),
+            "{name} carries the table's reason: {entry}"
+        );
+    }
+    std::fs::remove_dir_all(&webkit).ok();
+    std::fs::remove_dir_all(&servo).ok();
+}
+
+#[test]
+fn the_launcher_forwards_the_host_reports() {
+    let home = std::env::temp_dir().join(format!(
+        "anansi-cli-forward-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&home).expect("an empty home");
+    for flag in ["--doctor", "--engines"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_anansi"))
+            .arg(flag)
+            .env("ANANSI_HOST", env!("CARGO_BIN_EXE_anansi-host"))
+            .env("HOME", &home)
+            .env_remove("ANANSI_CEF")
+            .env_remove("CEF_PATH")
+            .output()
+            .expect("the launcher runs");
+        assert!(
+            output.status.success(),
+            "anansi {flag} must succeed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("anansi {flag} prints the host's JSON"));
+        if flag == "--doctor" {
+            assert!(report["host"].is_object(), "the host report is forwarded");
+            assert!(
+                report["cef"]["pinned"].as_str().is_some(),
+                "the doctor names the pinned CEF release"
+            );
+        } else {
+            assert!(
+                report.as_array().is_some(),
+                "the engine report is forwarded"
+            );
+        }
+    }
     std::fs::remove_dir_all(&home).ok();
 }
 

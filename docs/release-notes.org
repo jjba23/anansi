@@ -1,3 +1,52 @@
+* v0.18.1 -- the report says what the loader can use
+
+This is =v0.18.1=, a correctness release for the version report v0.18.0 added.
+The report no longer calls a directory an engine: a named root that holds no
+distribution, a WebKit or Servo directory with no adapter, and a standard cache
+that nobody named are all absent, each with the sentence that says why.  The
+launcher also forwards =--doctor= and =--engines=, so the command the task named
+works as written.
+
+** What changed
+
+- Our own =--engines= probe used to count any existing directory in
+  =ANANSI_WEBKIT= or =ANANSI_SERVO= as a working engine.  Neither adapter is in
+  this tree, so both rows are absent with the table's reason until one is.
+- A named =ANANSI_CEF= that holds no distribution reported chromium
+  =available: true= with no version.  It is now absent, with the root's own
+  sentence ("holds no CEF distribution").
+- A stale standard cache made the doctor print the old-engine refusal even
+  though the startup gate correctly ignored the unnamed cache.  The report now
+  distinguishes a *named* root from a *discovered* one: the cache is still
+  shown, but it is not the loaded engine.
+- A cache with more than one unpacked release prefers the newest supported one;
+  an old directory beside a working engine no longer turns the engine absent.
+- =anansi --doctor= and =anansi --engines= run the host's reports.  The host is
+  the process with the adapters; the launcher forwards the flag and the exit
+  status rather than keeping a second copy of the report.
+- The header parser's =CEF_VERSION_MAJOR= / =CHROME_VERSION_*= fallback is now
+  tested, the dead accessors are gone, and =guix.scm= names the tree's version.
+
+** Still open
+
+M6-01 is still open: Chromium refuses a storage clear by name, the blocklist's
+decoded bundle does not reach the engine, and no Tor exit was checked here
+because no daemon listens.  A binary built with =cef-runtime= needs =libcef.so=
+on the loader path even for =--doctor=, because the dynamic linker resolves it
+before the program starts; the manual says so.
+
+** Version and checks
+
+The tree is =0.18.1= and =anansi-version= answers =0.18.1=.  =maak ci= is green
+(formatting, clippy, sift, the pin check, the docs gate, the build, the Scheme
+suites, the Rust suites and the siblings), and =maak conformance-chromium= ran
+against the pinned distribution with the same 13 checks as v0.18.0.
+
+The GitHub *Gates* job is red before it runs anything (=cargo: command not
+found= in the byggsteg image), as it was for v0.17.1; the Chromium conformance
+job passed on the same commit.  That is the runner image, not this tree, and is
+tracked in issue #28.
+
 * v0.18.0 -- the engine's version is a probed fact
 
 This is =v0.18.0=, the second M6 slice and the answer to M6-03.  The host reports
@@ -62,8 +111,8 @@ suites (106 passed).
 passed 13 conformance checks (1 skipped for a named reason), the real
 =target=_blank= popup became a second tab through the host and the core's child
 policy, the M6-01 proxy and blocklist checks passed, and the packaged =find.js=
-ran in a real page.  A host built with =cef-runtime= and =
-ANANSI_CEF=~/.cache/anansi/cef= reported chromium =available: true= with version
+ran in a real page.  A host built with =cef-runtime= and
+=ANANSI_CEF=~/.cache/anansi/cef= reported chromium =available: true= with version
 =158.0.6=; the same binary, pointed at a fake =157.0.2= distribution, exited 1
 with the refusal sentence and loaded nothing.
 

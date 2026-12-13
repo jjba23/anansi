@@ -87,24 +87,6 @@ impl Version {
             patch,
         })
     }
-
-    /// The major number, as CEF's API version counts it.
-    #[must_use]
-    pub const fn major(self) -> u32 {
-        self.major
-    }
-
-    /// The minor number.
-    #[must_use]
-    pub const fn minor(self) -> u32 {
-        self.minor
-    }
-
-    /// The patch number.
-    #[must_use]
-    pub const fn patch(self) -> u32 {
-        self.patch
-    }
 }
 
 impl fmt::Display for Version {
@@ -166,8 +148,6 @@ fn number(text: &str) -> Option<u32> {
 pub struct Distribution {
     /// The directory the header was found under.
     pub root: PathBuf,
-    /// The header the versions were read from.
-    pub header: PathBuf,
     /// CEF's own version.
     pub cef: Version,
     /// Chromium's version, when the header states one.
@@ -217,8 +197,6 @@ pub enum Discovery {
     Unversioned {
         /// The root that was probed.
         root: PathBuf,
-        /// The library that made it a distribution.
-        library: PathBuf,
     },
     /// Nothing under the root looks like a CEF distribution.
     Absent,
@@ -233,16 +211,40 @@ pub enum Discovery {
 /// module reads and the library the browser loads.
 #[must_use]
 pub fn discover(root: &Path) -> Discovery {
-    if let Some(header) = find(root, "include/cef_version.h")
-        && let Ok(text) = fs::read_to_string(&header)
-        && let Some(distribution) = parse_header(root, &header, &text)
-    {
+    // A cache can hold more than one unpacked release.  The one the loader uses
+    // is the newest supported one; refusing because an older directory sits
+    // beside it would turn a stale cache entry into a broken browser.  When no
+    // version is supported, the newest one is the refusal's subject, because it
+    // is the closest the machine came to a usable engine.
+    let mut newest: Option<Distribution> = None;
+    let mut newest_supported: Option<Distribution> = None;
+    for header in find_all(root, "include/cef_version.h") {
+        let Ok(text) = fs::read_to_string(&header) else {
+            continue;
+        };
+        let Some(distribution) = parse_header(root, &text) else {
+            continue;
+        };
+        if newest
+            .as_ref()
+            .is_none_or(|known| distribution.cef > known.cef)
+        {
+            newest = Some(distribution.clone());
+        }
+        if distribution.is_supported()
+            && newest_supported
+                .as_ref()
+                .is_none_or(|known| distribution.cef > known.cef)
+        {
+            newest_supported = Some(distribution);
+        }
+    }
+    if let Some(distribution) = newest_supported.or(newest) {
         return Discovery::Versioned(distribution);
     }
-    if let Some(library) = find(root, "libcef.so") {
+    if find(root, "libcef.so").is_some() {
         return Discovery::Unversioned {
             root: root.to_path_buf(),
-            library,
         };
     }
     Discovery::Absent
@@ -256,7 +258,7 @@ pub fn discover(root: &Path) -> Discovery {
 /// that kept the parts and dropped the sentence is still a version statement.
 /// Chromium's version comes from the `+chromium-` suffix, then from the
 /// `CHROME_VERSION_*` parts.
-fn parse_header(root: &Path, header: &Path, text: &str) -> Option<Distribution> {
+fn parse_header(root: &Path, text: &str) -> Option<Distribution> {
     let cef = define(text, "CEF_VERSION")
         .and_then(|value| Version::parse(&value))
         .or_else(|| {
@@ -280,7 +282,6 @@ fn parse_header(root: &Path, header: &Path, text: &str) -> Option<Distribution> 
         });
     Some(Distribution {
         root: root.to_path_buf(),
-        header: header.to_path_buf(),
         cef,
         chromium,
     })
@@ -325,14 +326,24 @@ fn define(text: &str, name: &str) -> Option<String> {
 /// one unpacked distribution: the first by path, never whichever entry a
 /// directory listed first.
 fn find(root: &Path, suffix: &str) -> Option<PathBuf> {
+    find_all(root, suffix).into_iter().next()
+}
+
+/// Every `suffix` under `root`, three directory levels deep, sorted by path.
+///
+/// The bound is the layout `cef-dll-sys` writes (`<root>/<version>/<os>_<arch>`),
+/// and sorting the candidates makes the answer the same on every filesystem, so
+/// a test can name the one it expects.
+fn find_all(root: &Path, suffix: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     let direct = root.join(suffix);
     if direct.is_file() {
-        return Some(direct);
+        found.push(direct);
+    } else {
+        collect(root, suffix, 3, &mut found);
     }
-    let mut found = Vec::new();
-    collect(root, suffix, 3, &mut found);
     found.sort();
-    found.into_iter().next()
+    found
 }
 
 /// Collect `suffix` under `directory`, descending at most `depth` more levels.
@@ -423,10 +434,6 @@ mod tests {
             .expect("the real shape parses");
         assert_eq!(version.to_string(), "158.0.6");
         assert_eq!(
-            (version.major(), version.minor(), version.patch()),
-            (158, 0, 6)
-        );
-        assert_eq!(
             Version::parse("158.0"),
             None,
             "two numbers are not a version"
@@ -504,6 +511,59 @@ mod tests {
         assert!(
             reason.contains("no CEF distribution") && reason.contains("libcef.so"),
             "the sentence names what is missing: {reason}"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn two_unpacked_versions_prefer_the_supported_one() {
+        // A cache can accumulate releases.  The newest supported one is the
+        // engine, and an older directory beside it is not a reason to refuse.
+        let root = sample("157.0.2", None);
+        let newer = root.join("158.0.6").join("linux").join("include");
+        std::fs::create_dir_all(&newer).expect("a second distribution");
+        std::fs::write(
+            newer.join("cef_version.h"),
+            "#define CEF_VERSION \"158.0.6+g23f1736+chromium-158.0.8127.89\"\n",
+        )
+        .expect("a header");
+        let Discovery::Versioned(distribution) = discover(&root) else {
+            panic!("two headers are still a versioned distribution");
+        };
+        assert_eq!(distribution.cef.to_string(), "158.0.6");
+        assert_eq!(refusal(&root), None, "the supported release is the engine");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_parts_answer_when_the_sentence_is_missing() {
+        // A generated header that kept the parts and dropped `CEF_VERSION` is
+        // still a version statement, and Chromium's four parts are its answer.
+        let root = std::env::temp_dir().join(format!(
+            "anansi-cef-parts-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let include = root.join("158.0.6").join("linux").join("include");
+        std::fs::create_dir_all(&include).expect("a temporary distribution");
+        std::fs::write(
+            include.join("cef_version.h"),
+            "#define CEF_VERSION_MAJOR 158\n\
+             #define CEF_VERSION_MINOR 0\n\
+             #define CEF_VERSION_PATCH 6\n\
+             #define CHROME_VERSION_MAJOR 158\n\
+             #define CHROME_VERSION_MINOR 0\n\
+             #define CHROME_VERSION_BUILD 8127\n\
+             #define CHROME_VERSION_PATCH 89\n",
+        )
+        .expect("a header");
+        let Discovery::Versioned(distribution) = discover(&root) else {
+            panic!("the parts are a version");
+        };
+        assert_eq!(distribution.cef.to_string(), "158.0.6");
+        assert_eq!(
+            distribution.chromium.map(|version| version.to_string()),
+            Some("158.0.8127.89".to_owned())
         );
         std::fs::remove_dir_all(&root).ok();
     }

@@ -43,11 +43,13 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use anansi_engine_chromium_cef::distribution::{
-    self, Discovery, MINIMUM_VERSION, PINNED_CHROMIUM_VERSION, PINNED_VERSION,
-};
 use anansi_platform_linux::Doctor;
 use anansi_view::{Capability, ViewBackend};
+
+use crate::cef::{CefReport, named_cef_root};
+// The CEF policy lives in `crate::cef`; these names stay here because they were
+// the report's public surface in v0.18.0 and the CLI was their only caller.
+pub use crate::cef::{CEF_PATH_VARIABLE, CEF_VARIABLE, cef_root, engine_refusal};
 
 /// What a `anansi-host` invocation was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,192 +285,6 @@ impl Availability {
     }
 }
 
-/// The variable that names the CEF cache root, as `maak cef` and ADR-041 spell it.
-pub const CEF_VARIABLE: &str = "ANANSI_CEF";
-
-/// The variable `cef-dll-sys` reads for the same root.
-pub const CEF_PATH_VARIABLE: &str = "CEF_PATH";
-
-/// The CEF versions this build pins and accepts, and what the machine holds.
-///
-/// It is one section rather than fields on the engine entry because the pin, the
-/// floor and the discovery are three different answers: the first two are facts
-/// about this build, the third is a fact about the machine (M6-03).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CefReport {
-    /// The CEF release the bindings pin, from `Cargo.lock`.
-    pub pinned: String,
-    /// The Chromium release that pin embeds.
-    pub chromium: String,
-    /// The oldest CEF release this adapter loads.
-    pub minimum: String,
-    /// The root that was probed, when one was found.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub root: Option<String>,
-    /// What the root holds, when it holds a distribution.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub distribution: Option<CefDistribution>,
-    /// Why no usable distribution was found, when that is the answer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-/// One discovered CEF distribution, as the doctor reports it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CefDistribution {
-    /// The root the distribution was found under.
-    pub path: String,
-    /// The CEF version its header states, when the header could be read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    /// The Chromium version that CEF release embeds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chromium: Option<String>,
-    /// Whether the version is at or above the minimum this adapter speaks.
-    pub supported: bool,
-    /// Why it is not supported, or why its version is unknown.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-impl CefReport {
-    /// Probe `root` and answer the pin, the floor and what the root holds.
-    #[must_use]
-    pub fn probe(root: Option<&Path>) -> Self {
-        let pinned = PINNED_VERSION.to_owned();
-        let chromium = PINNED_CHROMIUM_VERSION.to_owned();
-        let minimum = MINIMUM_VERSION.to_owned();
-        let Some(root) = root else {
-            return Self {
-                pinned,
-                chromium,
-                minimum,
-                root: None,
-                distribution: None,
-                reason: Some(format!(
-                    "no CEF distribution is named or in the standard cache: {CEF_VARIABLE} and \
-                     {CEF_PATH_VARIABLE} are unset, and ~/.cache/anansi/cef does not exist \
-                     (ADR-041)"
-                )),
-            };
-        };
-        let Some(distribution) = probe_root(root) else {
-            return Self {
-                pinned,
-                chromium,
-                minimum,
-                root: Some(root.display().to_string()),
-                distribution: None,
-                reason: distribution::refusal(root),
-            };
-        };
-        Self {
-            pinned,
-            chromium,
-            minimum,
-            root: Some(root.display().to_string()),
-            distribution: Some(distribution),
-            reason: None,
-        }
-    }
-
-    /// The version a discovered engine reports, when one was read.
-    #[must_use]
-    pub fn discovered_version(&self) -> Option<String> {
-        self.distribution
-            .as_ref()
-            .and_then(|distribution| distribution.version.clone())
-    }
-
-    /// Whether the discovered distribution is present and old enough to refuse.
-    #[must_use]
-    pub fn is_refused(&self) -> bool {
-        self.distribution
-            .as_ref()
-            .is_some_and(|distribution| !distribution.supported)
-    }
-
-    /// The sentence a refusal uses, when the distribution is refused.
-    #[must_use]
-    pub fn refusal(&self) -> Option<String> {
-        self.distribution
-            .as_ref()
-            .filter(|distribution| !distribution.supported)
-            .and_then(|distribution| distribution.reason.clone())
-    }
-}
-
-/// The CEF root the environment names, with no fallback.
-///
-/// The order is ADR-041's: `ANANSI_CEF` first, because it is this tree's name and
-/// what every CEF task exports, and `CEF_PATH` second, because it is the name the
-/// bindings' build script reads.  This is the root a *refusal* reads: a cache that
-/// happens to exist is not proof that the library being loaded comes from it.
-#[must_use]
-pub fn named_cef_root(lookup: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    lookup(CEF_VARIABLE)
-        .filter(|value| !value.is_empty())
-        .or_else(|| lookup(CEF_PATH_VARIABLE).filter(|value| !value.is_empty()))
-        .map(PathBuf::from)
-}
-
-/// The CEF root this machine names, or the standard cache when it is there.
-///
-/// A report may look at the standard cache even when no root is named: it tells a
-/// person what `maak cef-fetch` left behind.  The startup refusal asks
-/// [`named_cef_root`] instead, because the loader does not promise to use that
-/// cache.
-#[must_use]
-pub fn cef_root(lookup: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if let Some(named) = named_cef_root(&lookup) {
-        return Some(named);
-    }
-    let standard = PathBuf::from(lookup("HOME")?).join(".cache/anansi/cef");
-    standard.is_dir().then_some(standard)
-}
-
-/// What a root holds, as the doctor reports it.
-#[must_use]
-fn probe_root(root: &Path) -> Option<CefDistribution> {
-    match distribution::discover(root) {
-        Discovery::Versioned(found) => Some(CefDistribution {
-            path: found.root.display().to_string(),
-            version: Some(found.cef.to_string()),
-            chromium: found.chromium.map(|version| version.to_string()),
-            supported: found.is_supported(),
-            reason: (!found.is_supported()).then(|| found.refusal()),
-        }),
-        Discovery::Unversioned { root, .. } => Some(CefDistribution {
-            path: root.display().to_string(),
-            version: None,
-            chromium: None,
-            supported: true,
-            reason: Some(
-                "the distribution has no include/cef_version.h, so its version cannot be read; \
-                 it is loaded, because a missing header is not evidence of an old engine"
-                    .to_owned(),
-            ),
-        }),
-        Discovery::Absent => None,
-    }
-}
-
-/// The reason to refuse a Chromium session before the library is loaded, if any.
-///
-/// This is the gate `main` asks before `bootstrap`: a versioned distribution older
-/// than the floor is a sentence and a non-zero exit, not a browser that fails
-/// inside the engine.  An absent root is not this function's refusal -- the
-/// adapter's own sentence names that -- and an unversioned library is not refused
-/// for its missing header.
-#[must_use]
-pub fn engine_refusal(lookup: impl Fn(&str) -> Option<OsString>) -> Option<String> {
-    let root = named_cef_root(lookup)?;
-    match distribution::discover(&root) {
-        Discovery::Versioned(found) if !found.is_supported() => Some(found.refusal()),
-        _ => None,
-    }
-}
-
 /// One view backend, with the capability report it gives for itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct BackendEntry {
@@ -509,40 +325,31 @@ pub struct Report {
     pub engines: Vec<Availability>,
 }
 
-/// The engines anansi knows how to talk to, and what each needs to be there.
+/// The engines anansi knows how to talk to, and why this build cannot drive each.
 ///
 /// Data, not a branch: adding an engine is adding a row and a crate, which is what
-/// README Section 3.2 means by "an engine is not a branch in the core".
-pub const ENGINES: &[(&str, &str, &str)] = &[
+/// README Section 3.2 means by "an engine is not a branch in the core".  WebKit and
+/// Servo have no adapter in this tree, so they are absent whatever the environment
+/// names: a directory is not an engine (invariant 6).  Chromium is the one row with
+/// a real probe, and [`chromium`] answers it.
+pub const ENGINES: &[(&str, &str)] = &[
     (
         "chromium",
-        "ANANSI_CEF",
         "the CEF distribution is not installed or bundled: ANANSI_CEF names the cache \
          root the bindings find their pinned distribution in, and this build was compiled \
          without the adapter's cef-runtime feature (ADR-041)",
     ),
     (
         "webkit",
-        "ANANSI_WEBKIT",
         "WebKitGTK is not linked into this build: the WebKit adapter is the supported \
-         second engine of M9, and no WebKit library was found",
+         second engine of M9, and this tree has no adapter to probe",
     ),
     (
         "servo",
-        "ANANSI_SERVO",
         "Servo is not linked into this build: the experimental libservo adapter arrives \
          with M12 and is never a release gate",
     ),
 ];
-
-/// Whether an engine's directory is actually there.
-///
-/// A path in the environment that does not exist is not a discovery: it is a
-/// broken configuration, and the report says the engine is absent rather than
-/// claiming it.
-fn engine_present(variable: &str) -> bool {
-    std::env::var_os(variable).is_some_and(|value| !value.is_empty() && Path::new(&value).exists())
-}
 
 /// The engines this build can drive, with the reason for each it cannot.
 ///
@@ -553,29 +360,27 @@ fn engine_present(variable: &str) -> bool {
 /// capability a user cannot discover is one this project treats as absent.
 #[must_use]
 pub fn engines() -> Vec<Availability> {
-    engines_with(&CefReport::probe(cef_root(environment).as_deref()))
+    let named = named_cef_root(environment).is_some();
+    engines_with(&CefReport::probe(cef_root(environment).as_deref(), named))
 }
 
 /// The engines, with a CEF report the caller already probed.
 ///
 /// The doctor and `--engines` both use this function, so the two reports cannot
-/// disagree about whether an engine is available (M6-03).  The named roots are read
-/// again because a report is a statement about this process's environment.
+/// disagree about whether an engine is available (M6-03).  It reads nothing: the
+/// report carries the named flag and the distribution, so the answer is a function
+/// of its argument and a test can compose one without touching the environment.
 #[must_use]
 pub fn engines_with(cef: &CefReport) -> Vec<Availability> {
-    let named = std::env::var_os(CEF_VARIABLE).is_some_and(|value| !value.is_empty())
-        || std::env::var_os(CEF_PATH_VARIABLE).is_some_and(|value| !value.is_empty());
     ENGINES
         .iter()
-        .map(|(name, variable, reason)| {
+        .map(|(name, reason)| {
             if *name == "chromium" {
-                return chromium(named, cef, reason);
+                return chromium(cef, reason);
             }
-            if engine_present(variable) {
-                Availability::present(name)
-            } else {
-                Availability::absent(name, reason)
-            }
+            // No adapter, no engine.  The old probe only asked whether the
+            // variable named an existing directory, which made a folder a WebKit.
+            Availability::absent(name, reason)
         })
         .collect()
 }
@@ -583,17 +388,23 @@ pub fn engines_with(cef: &CefReport) -> Vec<Availability> {
 /// Chromium's answer, which is three questions and not one.
 ///
 /// A directory in the environment is not an adapter: a build compiled without the
-/// `cef-runtime` feature cannot drive Chromium however well configured it is, and
-/// report it available would be the assumption invariant 6 forbids.  So the adapter
-/// is asked first, then whether a root was named, and the distribution's version
-/// last: an engine older than the floor is absent with the version it found, not a
-/// browser that crashes on its first view.
-fn chromium(named: bool, cef: &CefReport, reason: &str) -> Availability {
-    // A version the header states is evidence, so it is answered before the
-    // adapter's build: an old distribution is old in every build that can read it,
-    // and `--doctor` must say so even when this one cannot drive it.
-    if let Some(refusal) = cef.refusal() {
-        return Availability::absent("chromium", &refusal).with_version(cef.discovered_version());
+/// `cef-runtime` feature cannot drive Chromium however well configured it is.  So
+/// the named root is asked first, then the adapter, and the distribution's version
+/// is attached to whichever answer is given: an engine older than the floor is
+/// absent with the version it found, not a browser that crashes on its first view.
+/// The standard cache is a discovery, never proof of what the loader will open.
+fn chromium(cef: &CefReport, reason: &str) -> Availability {
+    if cef.named {
+        if let Some(refusal) = cef.refusal() {
+            return Availability::absent("chromium", &refusal)
+                .with_version(cef.discovered_version());
+        }
+        if cef.distribution.is_none() {
+            // A named root that holds nothing is the configuration's fault, and
+            // that sentence is more useful than "the adapter is missing".
+            let why = cef.reason.as_deref().unwrap_or(reason);
+            return Availability::absent("chromium", why);
+        }
     }
     if let Some(why) = anansi_engine_chromium_cef::unavailable_reason() {
         // The adapter is out, but a distribution may still be there; naming its
@@ -601,8 +412,9 @@ fn chromium(named: bool, cef: &CefReport, reason: &str) -> Availability {
         // installed" in a bug report.
         return Availability::absent("chromium", why).with_version(cef.discovered_version());
     }
-    if !named {
-        return Availability::absent("chromium", reason);
+    if !cef.named {
+        // A cache in ~/.cache is not the library the loader opens.
+        return Availability::absent("chromium", reason).with_version(cef.discovered_version());
     }
     Availability::present("chromium").with_version(cef.discovered_version())
 }
@@ -645,7 +457,8 @@ fn entry_for(backend: &dyn ViewBackend) -> BackendEntry {
 /// The whole report for this process.
 #[must_use]
 pub fn report() -> Report {
-    let cef = CefReport::probe(cef_root(environment).as_deref());
+    let named = named_cef_root(environment).is_some();
+    let cef = CefReport::probe(cef_root(environment).as_deref(), named);
     let engines = engines_with(&cef);
     Report {
         host: Availability::present(&format!("{} {}", crate::NAME, crate::version())),

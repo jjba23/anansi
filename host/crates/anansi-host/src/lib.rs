@@ -31,6 +31,8 @@
 //!
 //! # What is here
 //!
+//! - [`cef`] is the CEF pin, the discovered distribution and the refusal that
+//!   stops a session before an old library is loaded (M6-03, ADR-058).
 //! - [`serve`] is the `anansi-host` program's IPC server: bind the socket the
 //!   launcher named, take one core connection, answer the method table, apply
 //!   the core's events, and print the two lines the launcher and the integration
@@ -75,6 +77,7 @@
 
 pub mod bakeoff;
 pub mod browser;
+pub mod cef;
 pub mod cli;
 pub mod config_cli;
 pub mod downloads;

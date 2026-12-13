@@ -407,7 +407,10 @@ count the host invented.
   runtime; =--engines= and =--doctor= report versions.  The doctor names the
   pin, the floor, the probed root and the version the distribution's own
   =cef_version.h= states, and the host refuses a distribution below the floor
-  before it loads the library (M6-03).
+  before it loads the library (M6-03).  =anansi --doctor= and =anansi
+  --engines= forward the host's flags and exit status; the host owns the
+  report, and the launcher knows where the host is.  An engine with no adapter
+  in this tree is absent whatever its variable names.
 - *Open risk*: CEF OSR accelerated paint on Linux.  Mitigation: ship the
   native child view first, measure both in M0, and pick per platform from
   measurement (Section 13, question 1).
