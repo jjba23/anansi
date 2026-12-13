@@ -21,9 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.21.0 finishes M6-05's menu slice: the context menu is usable with a mouse,
-# and a right click uses its point to offer Open link in new tab and Search
-# selected text beside the page commands.  0.20.0 added the policy's content
+# 0.22.0 is M6-06: `anansi crawl` walks one site into a digest-checked outline
+# and a sitemap, obeys robots.txt and the crawl delay, and keeps the pages it
+# fetched when a person cancels it.  0.21.0 finished M6-05's menu slice: the
+# context menu is usable with a mouse, and a right click uses its point to offer
+# Open link in new tab and Search selected text beside the page commands.  0.20.0
+# added the policy's content
 # rules, so dark, user CSS, reader and small-web modes change a real page; the
 # reader marks a page it cannot read instead of blanking it, a mode toggle
 # reaches a page that is already open, and a right click opened a context menu
@@ -36,7 +39,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.21.0"
+version = "0.22.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

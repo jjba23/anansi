@@ -637,7 +637,7 @@
 ;;          point adds a link row and a selected-text row when the page has them.
 
 (define %version
-  "0.21.0")
+  "0.22.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -649,6 +649,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.21.0\"
+@result{} \"0.22.0\"
 @end example"
   %version)

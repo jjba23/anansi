@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.22.0= | M6-06: one site crawled into a digest-checked outline and a sitemap | no |
 | =0.21.0= | M6-05's menu slice: a mouse context menu with link and selected-text rows | no |
 | =0.20.0= | M6-05's first half: the content path, the reading modes, a Lisp context menu | no |
 | =0.19.0= | the M6-01 finish: a real per-site clear, the blocklist on the wire, a checked Tor exit | no |

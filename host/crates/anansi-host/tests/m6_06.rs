@@ -1,0 +1,309 @@
+// anansi-host -- one real site crawled through the launcher, the core and araneola.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! M6-06 at the program's door: `anansi crawl` fetches a local site, obeys its
+//! robots.txt, writes the outline and the sitemap, and never asks for the page
+//! robots.txt refuses.
+//!
+//! The site is a `TcpListener` in this test, so the walk is real HTTP with no
+//! network and no fixed port.  The launcher is the real binary; the interpreter,
+//! the core directory and the sibling checkout are the caller's, because the
+//! Guile that carries `(json)` and araneola is a property of the machine's
+//! environment.  A machine without them prints a named skip and nothing else:
+//! README.org, Section 9, "a test that cannot run on a runner is skipped with a
+//! named reason, never silently passed."
+
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+/// The core directory of this checkout, derived from the crate's own manifest.
+fn core_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("the crate is three directories under the repository root")
+        .join("core")
+}
+
+/// The interpreter the launcher will use: the environment's, or its own default.
+fn interpreter() -> OsString {
+    std::env::var_os("ANANSI_GUILE").unwrap_or_else(|| OsString::from("guile"))
+}
+
+/// Whether this machine has the core and the pinned araneola, with the reason
+/// when it does not.
+fn can_crawl() -> Result<(), String> {
+    let core = core_dir();
+    let root = core.parent().unwrap_or_else(|| Path::new("."));
+    let output = Command::new(interpreter())
+        .arg("-L")
+        .arg(&core)
+        .arg("-L")
+        .arg(root)
+        .arg("-c")
+        .arg(
+            "(use-modules (anansi core) (araneola http) (araneola html) \
+             (araneola robots) (araneola sitemap))",
+        )
+        .output()
+        .map_err(|error| format!("the interpreter could not be run: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let last = String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap_or("it printed nothing")
+        .trim()
+        .to_owned();
+    Err(format!("the core or araneola cannot load: {last}"))
+}
+
+/// A directory removed when the test ends, however it ends.
+struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "anansi-m6-06-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock is after 1970")
+                .subsec_nanos()
+        ));
+        std::fs::create_dir_all(&path).expect("a temporary directory");
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One HTTP answer, with the connection closed after it.
+fn answer(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+}
+
+/// A page of the fixture site.  `port` is in every absolute URL because the
+/// listener's port is not known until it is bound.
+fn page(port: u16, path: &str) -> (String, String) {
+    let root = format!("http://127.0.0.1:{port}");
+    let (status, body) = match path {
+        "/robots.txt" => ("200 OK", "User-agent: *\nDisallow: /private\n".to_string()),
+        "/" => (
+            "200 OK",
+            format!(
+                "<html><head><title>Root</title></head><body>\
+                 <a href=\"{root}/a\">a</a>\
+                 <a href=\"{root}/b\">b</a>\
+                 <a href=\"{root}/b-canon\">b canonical</a>\
+                 <a href=\"{root}/private\">private</a>\
+                 <a href=\"https://elsewhere.example/\">elsewhere</a>\
+                 <a href=\"{root}/missing\">missing</a>\
+                 </body></html>"
+            ),
+        ),
+        "/a" => (
+            "200 OK",
+            format!(
+                "<html><head><title>A</title>\
+                 <meta name=\"robots\" content=\"noindex\"></head>\
+                 <body><a href=\"{root}/c\">c</a></body></html>"
+            ),
+        ),
+        "/b" => (
+            "200 OK",
+            format!(
+                "<html><head><title>B</title>\
+                 <link rel=\"canonical\" href=\"{root}/b-canon\"></head>\
+                 <body></body></html>"
+            ),
+        ),
+        "/b-canon" => (
+            "200 OK",
+            "<html><head><title>B canonical</title></head><body></body></html>".to_string(),
+        ),
+        "/c" => (
+            "200 OK",
+            "<html><head><title>C</title></head><body></body></html>".to_string(),
+        ),
+        "/private" => (
+            "200 OK",
+            "<html><head><title>Private</title></head><body></body></html>".to_string(),
+        ),
+        "/missing" => ("404 Not Found", String::new()),
+        _ => ("404 Not Found", String::new()),
+    };
+    let content_type = if path == "/robots.txt" {
+        "text/plain; charset=utf-8"
+    } else {
+        "text/html; charset=utf-8"
+    };
+    (format!("{status}|{content_type}"), body)
+}
+
+/// Serve the fixture on `listener` until `stop` is set, recording every path.
+fn serve(listener: TcpListener, stop: Arc<AtomicBool>, seen: Arc<Mutex<Vec<String>>>) {
+    listener
+        .set_nonblocking(true)
+        .expect("the listener can be polled");
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
+                let mut request = String::new();
+                if reader.read_line(&mut request).is_err() {
+                    continue;
+                }
+                let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                seen.lock().expect("the request log").push(path.clone());
+                let port = listener.local_addr().expect("a bound address").port();
+                let (head, body) = page(port, &path);
+                let mut parts = head.splitn(2, '|');
+                let status = parts.next().unwrap_or("200 OK");
+                let content_type = parts.next().unwrap_or("text/html; charset=utf-8");
+                answer(&mut stream, status, content_type, &body);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("the fixture listener failed: {error}"),
+        }
+    }
+}
+
+/// Run the launcher's crawl and return its output.
+fn crawl(root: &str, directory: &Path) -> Output {
+    let outline = directory.join("outline.scm");
+    let sitemap = directory.join("sitemap.xml");
+    Command::new(env!("CARGO_BIN_EXE_anansi"))
+        .args([
+            "crawl",
+            root,
+            "--outline",
+            outline.to_str().expect("a UTF-8 temporary path"),
+            "--sitemap",
+            sitemap.to_str().expect("a UTF-8 temporary path"),
+            "--delay",
+            "0",
+            "--max-urls",
+            "20",
+        ])
+        .env("ANANSI_GUILE", interpreter())
+        .env("ANANSI_CORE_DIR", core_dir())
+        .env("XDG_DATA_HOME", directory)
+        .env_remove("ANANSI_IPC_SOCKET")
+        .env_remove("ANANSI_IPC_TOKEN")
+        .output()
+        .expect("the launcher is built beside this test")
+}
+
+#[test]
+fn a_crawl_writes_the_outline_and_the_sitemap_and_skips_robots() {
+    if let Err(reason) = can_crawl() {
+        eprintln!("m6-06 crawl: skip -- {reason}");
+        return;
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let port = listener.local_addr().expect("a bound address").port();
+    let root = format!("http://127.0.0.1:{port}/");
+    let stop = Arc::new(AtomicBool::new(false));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let server = {
+        let stop = Arc::clone(&stop);
+        let seen = Arc::clone(&seen);
+        thread::spawn(move || serve(listener, stop, seen))
+    };
+
+    let directory = TemporaryDirectory::new("crawl");
+    let output = crawl(&root, directory.path());
+
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("the fixture server stops");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the crawl failed: stdout {stdout:?}, stderr {stderr:?}"
+    );
+    assert!(
+        stdout.contains("\"fraction\"") && stdout.contains("outline "),
+        "the job's progress is one JSON line per page, and the last line names the files: {stdout:?}"
+    );
+    assert!(
+        stderr.contains("outline") && stderr.contains("sitemap"),
+        "the person's summary names both files: {stderr:?}"
+    );
+
+    let outline = std::fs::read_to_string(directory.path().join("outline.scm"))
+        .expect("the outline the result named");
+    for path in ["/", "/a", "/b", "/b-canon", "/c"] {
+        assert!(
+            outline.contains(&format!("\"http://127.0.0.1:{port}{path}\"")),
+            "the outline is missing {path}: {outline}"
+        );
+    }
+    assert!(
+        !outline.contains(&format!("\"http://127.0.0.1:{port}/private\"")),
+        "robots.txt kept /private out of the outline: {outline}"
+    );
+    assert!(
+        !outline.contains("elsewhere.example"),
+        "another site is not crawled: {outline}"
+    );
+    assert!(
+        !outline.contains(&format!("\"http://127.0.0.1:{port}/missing\"")),
+        "a page that does not answer is not a node: {outline}"
+    );
+
+    let sitemap = std::fs::read_to_string(directory.path().join("sitemap.xml"))
+        .expect("the sitemap the result named");
+    for path in ["/", "/b-canon", "/c"] {
+        assert!(
+            sitemap.contains(&format!("<loc>http://127.0.0.1:{port}{path}</loc>")),
+            "the sitemap is missing {path}: {sitemap}"
+        );
+    }
+    assert!(
+        !sitemap.contains(&format!("<loc>http://127.0.0.1:{port}/a</loc>")),
+        "a noindex page is not listed: {sitemap}"
+    );
+    assert!(
+        !sitemap.contains(&format!("<loc>http://127.0.0.1:{port}/private</loc>")),
+        "a robots refusal is not listed: {sitemap}"
+    );
+
+    let seen = seen.lock().expect("the request log");
+    assert!(
+        !seen.iter().any(|path| path == "/private"),
+        "the server was never asked for a refused page: {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|path| path == "/missing"),
+        "the missing page was attempted, and is one error: {seen:?}"
+    );
+}

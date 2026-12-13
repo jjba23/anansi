@@ -87,6 +87,14 @@
   #:use-module ((anansi checks)
                 #:select (checks-file write-checks! checks-summary
                                       checks-failing))
+  ;; M6-06: the crawl is the core's job child, and the outline file is the
+  ;; core's writer; `main' only chooses the paths and reports what happened.
+  #:use-module ((anansi crawl)
+                #:select (crawl-site crawl-counter crawl-summary
+                                     crawl-result-outline
+                                     crawl-result-sitemap-path))
+  #:use-module ((anansi outline-file)
+                #:select (write-outline-file! default-outline-file))
   #:use-module ((anansi internal lenkesamler)
                 #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
@@ -1415,7 +1423,8 @@ for a browser that closed normally.
     (cond
       [(not action) #f]
       [(member action '("check" "print" "dump" "policy" "version"
-                        "export-history" "import-history" "check-bookmarks"))
+                        "export-history" "import-history" "check-bookmarks"
+                        "crawl"))
        action]
       [else 'invalid])))
 
@@ -1451,6 +1460,189 @@ launcher's decoder validates it before the text reaches a person, and
                                    open-new-tab-policy theme)))
     (string-append (scm->json-string (policy->alist (session-policy session)))
                    "\n")))
+
+;; ====== The crawl action (M6-06) ======
+
+;; The launcher sets these from `anansi crawl's flags; a person running the
+;; action by hand may set only the first and let the other paths derive.  The
+;; names are the launcher's, so the flag and the core cannot mean two files.
+(define %crawl-url-variable
+  "ANANSI_CRAWL_URL")
+
+(define %crawl-outline-variable
+  "ANANSI_CRAWL_OUTLINE")
+
+(define %crawl-sitemap-variable
+  "ANANSI_CRAWL_SITEMAP")
+
+(define %crawl-max-urls-variable
+  "ANANSI_CRAWL_MAX_URLS")
+
+(define %crawl-max-depth-variable
+  "ANANSI_CRAWL_MAX_DEPTH")
+
+(define %crawl-delay-variable
+  "ANANSI_CRAWL_DELAY")
+
+(define %crawl-include-variable
+  "ANANSI_CRAWL_INCLUDE")
+
+(define %crawl-exclude-variable
+  "ANANSI_CRAWL_EXCLUDE")
+
+(define %crawl-subdomains-variable
+  "ANANSI_CRAWL_SUBDOMAINS")
+
+(define %crawl-robots-variable
+  "ANANSI_CRAWL_ROBOTS")
+
+;; A named value, or #f when the variable is unset or empty.  An empty string is
+;; how a caller says "none" for the sitemap, which is different from "unset, so
+;; use the default".
+(define (crawl-named name)
+  (let ((value (getenv name)))
+    (and value (not (string-null? value)) value)))
+
+;; A non-negative number, 'invalid for a value that is not one, and 'unset when
+;; the variable is absent.  The three cases stay distinct so the action can tell
+;; "no budget" from "a budget the caller typed wrong".
+(define (crawl-number name)
+  (let ((value (crawl-named name)))
+    (cond
+      [(not value) 'unset]
+      [else
+        (let ((number (string->number value)))
+          (if (and number (>= number 0)) number 'invalid))])))
+
+(define (crawl-whole-number name)
+  (let ((value (crawl-number name)))
+    (if (and (number? value) (not (exact? value))) 'invalid value)))
+
+(define (crawl-pattern-list name)
+  (let ((value (crawl-named name)))
+    (if value (string-split value #\,) '())))
+
+(define (crawl-boolean name default)
+  (let ((value (crawl-named name)))
+    (cond
+      [(not value) default]
+      [(member value '("1" "true" "yes" "on")) #t]
+      [(member value '("0" "false" "no" "off")) #f]
+      [else 'invalid])))
+
+(define (default-crawl-sitemap outline)
+  "The sitemap path beside @var{outline}: its stem with `.sitemap.xml'."
+  (let ((length (string-length outline)))
+    (if (and (>= length 4) (string=? ".scm" (substring outline (- length 4))))
+      (string-append (substring outline 0 (- length 4)) ".sitemap.xml")
+      (string-append outline ".sitemap.xml"))))
+
+(define (report-crawl-progress fraction urls message)
+  "Print one progress line for the host's job supervisor."
+  (display (scm->json-string
+            (list (cons 'fraction (exact->inexact fraction))
+                  (cons 'urls urls)
+                  (cons 'message message))))
+  (newline)
+  (force-output))
+
+(define (run-crawl-action)
+  "Crawl one site, write its outline and sitemap, and return an exit code.
+
+The seed is @code{ANANSI_CRAWL_URL}; the outline is @code{ANANSI_CRAWL_OUTLINE}
+when named and the XDG default for the seed otherwise.  The sitemap is
+@code{ANANSI_CRAWL_SITEMAP} when named, the path beside the outline when the
+variable is unset, and no sitemap at all when it is empty.  Cancellation is a
+signal, not an exception: SIGINT and SIGTERM set a flag the walk polls between
+pages, and the finish path still writes the pages it has."
+  (let* ((url (crawl-named %crawl-url-variable))
+         (outline (or (crawl-named %crawl-outline-variable)
+                    (and url (default-outline-file url))))
+         (sitemap (let ((named (getenv %crawl-sitemap-variable)))
+                    (cond
+                      [(not named) (and outline (default-crawl-sitemap outline))]
+                      [(string-null? named) #f]
+                      [else named])))
+         (max-urls (crawl-whole-number %crawl-max-urls-variable))
+         (max-depth (crawl-whole-number %crawl-max-depth-variable))
+         (delay (crawl-number %crawl-delay-variable))
+         (include (crawl-pattern-list %crawl-include-variable))
+         (exclude (crawl-pattern-list %crawl-exclude-variable))
+         (subdomains? (crawl-boolean %crawl-subdomains-variable #f))
+         (robots? (crawl-boolean %crawl-robots-variable #t)))
+    (cond
+      [(not url)
+       (stop-with (format #f "~a names no URL to crawl" %crawl-url-variable))]
+      [(not outline)
+       (stop-with
+        (string-append
+         "there is no outline file to write: name one with --outline, or "
+         "set XDG_DATA_HOME or HOME"))]
+      [(eq? max-urls 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and a URL budget is a whole number of pages"
+                %crawl-max-urls-variable (getenv %crawl-max-urls-variable)))]
+      [(eq? max-depth 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and a depth is a whole number of links"
+                %crawl-max-depth-variable (getenv %crawl-max-depth-variable)))]
+      [(eq? delay 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and a delay is a non-negative number of seconds"
+                %crawl-delay-variable (getenv %crawl-delay-variable)))]
+      [(eq? subdomains? 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and it is on or off"
+                %crawl-subdomains-variable
+                (getenv %crawl-subdomains-variable)))]
+      [(eq? robots? 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and it is on or off"
+                %crawl-robots-variable (getenv %crawl-robots-variable)))]
+      [else
+        (let ((cancelled? #f))
+          ;; The handler only sets a flag; the walk polls it between pages, so a
+          ;; signal never unwinds a fetch or leaves a half-written sitemap.
+          (sigaction SIGINT (lambda (signal) (set! cancelled? #t)))
+          (sigaction SIGTERM (lambda (signal) (set! cancelled? #t)))
+          (catch 'crawl-error
+                 (lambda ()
+                   (let ((result
+                          (crawl-site url
+                                      #:max-urls (if (eq? max-urls 'unset)
+                                                   1000
+                                                   max-urls)
+                                      #:max-depth (if (eq? max-depth 'unset)
+                                                    #f
+                                                    max-depth)
+                                      #:delay (if (eq? delay 'unset) 0 delay)
+                                      #:include include
+                                      #:exclude exclude
+                                      #:subdomains? subdomains?
+                                      #:robots? robots?
+                                      #:sitemap sitemap
+                                      #:progress report-crawl-progress
+                                      #:cancelled? (lambda () cancelled?))))
+                     (write-outline-file! outline (crawl-result-outline result))
+                     (report-crawl-progress
+                      1.0
+                      (crawl-counter result 'attempted)
+                      (format #f "outline ~a; sitemap ~a"
+                              outline
+                              (or (crawl-result-sitemap-path result) "none")))
+                     (format (current-error-port) "anansi: ~a~%"
+                             (crawl-summary result))
+                     (format (current-error-port) "anansi: outline ~a~%" outline)
+                     (when (crawl-result-sitemap-path result)
+                       (format (current-error-port) "anansi: sitemap ~a~%"
+                               (crawl-result-sitemap-path result)))
+                     0))
+                 (lambda (key . arguments)
+                   (stop-with
+                    (if (and (>= (length arguments) 2)
+                          (string? (cadr arguments)))
+                      (apply format #f (cadr arguments) (caddr arguments))
+                      "the crawl refused the request")))))])))
 
 (define (main)
   "Run the core and return the process's exit code.
@@ -1516,7 +1708,7 @@ it returned; the launcher is what turns the number into a process status."
         (format #f
                 (string-append
                  "~a is ~s, and the actions are check, print, dump, policy, "
-                 "version, export-history, import-history or check-bookmarks")
+                 "version, export-history, import-history, check-bookmarks or crawl")
                 %config-action-variable (getenv %config-action-variable)))]
       [(equal? action "version")
        ;; The core's own name and the pins it was built against.  The siblings are
@@ -1568,6 +1760,11 @@ it returned; the launcher is what turns the number into a process status."
                                       open-new-tab-policy
                                       (config-value config 'theme)))
            0])]
+      [(equal? action "crawl")
+       ;; M6-06's job child: walk one site, print one JSON progress line per
+       ;; page, write the outline and sitemap, and answer the shell with zero
+       ;; when the crawl finished -- including a person's cancellation.
+       (run-crawl-action)]
       [(equal? action "check-bookmarks")
        ;; M4-07's job child: ask every address the bookmarks file holds where it
        ;; leads now, print one JSON report per address for the host to coalesce,

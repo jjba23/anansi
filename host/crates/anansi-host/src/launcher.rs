@@ -84,7 +84,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 use std::time::Duration;
 
@@ -127,6 +127,19 @@ pub const DEFAULT_CORE_DIR: &str = "core";
 /// it: the interpreter adds the core directory to its load path and then calls
 /// `main`, whose return value becomes the exit status.
 pub const CORE_INVOCATION: &str = "(exit ((@ (anansi core) main)))";
+
+/// The crawl action's variables (M6-06).  The launcher names the seed and the
+/// files; the core owns the walk, the defaults and every sentence about them.
+const CRAWL_URL_VARIABLE: &str = "ANANSI_CRAWL_URL";
+const CRAWL_OUTLINE_VARIABLE: &str = "ANANSI_CRAWL_OUTLINE";
+const CRAWL_SITEMAP_VARIABLE: &str = "ANANSI_CRAWL_SITEMAP";
+const CRAWL_MAX_URLS_VARIABLE: &str = "ANANSI_CRAWL_MAX_URLS";
+const CRAWL_MAX_DEPTH_VARIABLE: &str = "ANANSI_CRAWL_MAX_DEPTH";
+const CRAWL_DELAY_VARIABLE: &str = "ANANSI_CRAWL_DELAY";
+const CRAWL_INCLUDE_VARIABLE: &str = "ANANSI_CRAWL_INCLUDE";
+const CRAWL_EXCLUDE_VARIABLE: &str = "ANANSI_CRAWL_EXCLUDE";
+const CRAWL_SUBDOMAINS_VARIABLE: &str = "ANANSI_CRAWL_SUBDOMAINS";
+const CRAWL_ROBOTS_VARIABLE: &str = "ANANSI_CRAWL_ROBOTS";
 
 /// The name of the host program, before [`std::env::consts::EXE_SUFFIX`] is
 /// appended.
@@ -241,6 +254,31 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
         Action::Doctor => run_host_action("--doctor"),
         Action::Engines => run_host_action("--engines"),
         Action::CheckBookmarks { file, results } => run_check_bookmarks(file, results),
+        Action::Crawl {
+            ref url,
+            ref outline,
+            ref sitemap,
+            no_sitemap,
+            max_urls,
+            max_depth,
+            ref delay,
+            ref include,
+            ref exclude,
+            subdomains,
+            robots,
+        } => run_crawl(
+            url,
+            outline.as_deref(),
+            sitemap.as_deref(),
+            no_sitemap,
+            max_urls,
+            max_depth,
+            delay.as_deref(),
+            include,
+            exclude,
+            subdomains,
+            robots,
+        ),
         Action::Dump => run_config_action("dump", None),
         Action::Check(path) => run_config_action("check", resolved_config(path)),
         Action::Print(path) => run_config_action("print", resolved_config(path)),
@@ -410,6 +448,69 @@ fn core_command(action: &str, config: Option<PathBuf>) -> std::process::Command 
         command.env(CONFIG_VARIABLE, path);
     }
     command
+}
+
+/// Run `crawl` in the core and return its status (M6-06).
+///
+/// The child of the `crawl` job, and the same program a person runs by hand.
+/// The seed and every bound travel as the variables the core reads, so the
+/// subcommand parses its own flags and the core has one description of what a
+/// crawl is.  Standard output is inherited: one JSON progress line per page
+/// reaches the job supervisor (or the terminal), and the core's sentences go to
+/// standard error.
+#[allow(clippy::too_many_arguments)]
+fn run_crawl(
+    url: &str,
+    outline: Option<&Path>,
+    sitemap: Option<&Path>,
+    no_sitemap: bool,
+    max_urls: Option<u32>,
+    max_depth: Option<u32>,
+    delay: Option<&str>,
+    include: &[String],
+    exclude: &[String],
+    subdomains: bool,
+    robots: bool,
+) -> ExitCode {
+    let mut command = core_command("crawl", None);
+    command.env(CRAWL_URL_VARIABLE, url);
+    if let Some(path) = outline {
+        command.env(CRAWL_OUTLINE_VARIABLE, path);
+    }
+    if no_sitemap {
+        // Empty is the core's word for "no sitemap", distinct from unset,
+        // which asks for the default beside the outline.
+        command.env(CRAWL_SITEMAP_VARIABLE, "");
+    } else if let Some(path) = sitemap {
+        command.env(CRAWL_SITEMAP_VARIABLE, path);
+    }
+    if let Some(value) = max_urls {
+        command.env(CRAWL_MAX_URLS_VARIABLE, value.to_string());
+    }
+    if let Some(value) = max_depth {
+        command.env(CRAWL_MAX_DEPTH_VARIABLE, value.to_string());
+    }
+    if let Some(value) = delay {
+        command.env(CRAWL_DELAY_VARIABLE, value);
+    }
+    if !include.is_empty() {
+        command.env(CRAWL_INCLUDE_VARIABLE, include.join(","));
+    }
+    if !exclude.is_empty() {
+        command.env(CRAWL_EXCLUDE_VARIABLE, exclude.join(","));
+    }
+    command.env(
+        CRAWL_SUBDOMAINS_VARIABLE,
+        if subdomains { "1" } else { "0" },
+    );
+    command.env(CRAWL_ROBOTS_VARIABLE, if robots { "1" } else { "0" });
+    match command.status() {
+        Ok(status) => code_of(status),
+        Err(error) => {
+            eprintln!("{LAUNCHER}: could not run crawl: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Run `check-bookmarks` in the core and return its status (M4-07).

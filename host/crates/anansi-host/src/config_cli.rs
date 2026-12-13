@@ -82,6 +82,31 @@ pub enum Action {
     Doctor,
     /// Print the engine report (M6-03).
     Engines,
+    /// Crawl one site into an outline and a sitemap (M6-06).  The job child.
+    Crawl {
+        /// The seed URL the walk starts from.
+        url: String,
+        /// Where the outline is written; the core derives the XDG path when absent.
+        outline: Option<PathBuf>,
+        /// Where the sitemap is written; the core derives it beside the outline.
+        sitemap: Option<PathBuf>,
+        /// Do not write a sitemap at all.
+        no_sitemap: bool,
+        /// The most pages to attempt.
+        max_urls: Option<u32>,
+        /// How far links are followed; zero crawls only the seed.
+        max_depth: Option<u32>,
+        /// The pause between requests, in seconds, as the caller typed it.
+        delay: Option<String>,
+        /// Regular expressions a URL must match to be followed.
+        include: Vec<String>,
+        /// Regular expressions that keep a URL and its subtree out.
+        exclude: Vec<String>,
+        /// Follow links below the seed's host as well.
+        subdomains: bool,
+        /// Ask robots.txt before each page (the default).
+        robots: bool,
+    },
     /// Check every link a bookmarks file holds (M4-07).  The job child.
     CheckBookmarks {
         /// The bookmarks file to read; the core derives the default when absent.
@@ -106,6 +131,10 @@ usage: anansi [--config FILE]
        anansi --doctor
        anansi --engines
        anansi check-bookmarks [--file FILE] [--results FILE]
+       anansi crawl URL [--outline FILE] [--sitemap FILE] [--max-urls N]
+                        [--max-depth N] [--delay SECONDS] [--include PATTERN]
+                        [--exclude PATTERN] [--subdomains] [--no-robots]
+                        [--no-sitemap]
        anansi repl
        anansi --help
 
@@ -120,9 +149,152 @@ usage: anansi [--config FILE]
   --doctor                 print the host's platform and capability report (JSON)
   --engines                print which engines this build can drive (JSON)
   check-bookmarks          check every link the bookmarks file holds (a job child)
+  crawl                    crawl one site into an outline and a sitemap (a job child)
   repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
 ";
+
+/// The value of `--name VALUE` or `--name=VALUE`, and the index after it.
+///
+/// A separate value that begins with `-` is the next flag, not a value: a person
+/// who typed `--outline --sitemap` asked for two things and left the first empty,
+/// and the sentence says which one.
+fn option_value(
+    name: &str,
+    inline: Option<&str>,
+    arguments: &[String],
+    index: usize,
+) -> Result<(String, usize), String> {
+    match inline {
+        Some("") => Err(format!("{name}= needs a value")),
+        Some(value) => Ok((value.to_string(), index + 1)),
+        None => match arguments.get(index + 1) {
+            Some(value) if !value.starts_with('-') => Ok((value.clone(), index + 2)),
+            _ => Err(format!("{name} needs a value")),
+        },
+    }
+}
+
+/// Parse `crawl`, the subcommand already consumed.
+///
+/// A URL is the one positional argument, because `anansi crawl https://example.org/`
+/// is what the manual shows; `--url` is the same value for a caller that builds a
+/// command line and already has a flag.  Every bound is optional: the core's
+/// defaults are one thousand pages, no depth limit and no pause beyond robots.txt.
+fn parse_crawl(arguments: &[String]) -> Result<Action, String> {
+    let mut url = None;
+    let mut outline = None;
+    let mut sitemap = None;
+    let mut no_sitemap = false;
+    let mut max_urls = None;
+    let mut max_depth = None;
+    let mut delay = None;
+    let mut include = Vec::new();
+    let mut exclude = Vec::new();
+    let mut subdomains = false;
+    let mut robots = true;
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = &arguments[index];
+        // A URL may contain `=`, so only a long flag is split at its first one.
+        let (name, inline) = if argument.starts_with("--") {
+            match argument.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (argument.as_str(), None),
+            }
+        } else {
+            (argument.as_str(), None)
+        };
+        match name {
+            "--url" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                url = Some(value);
+                index = next;
+            }
+            "--outline" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                outline = Some(PathBuf::from(value));
+                index = next;
+            }
+            "--sitemap" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                sitemap = Some(PathBuf::from(value));
+                index = next;
+            }
+            "--max-urls" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                max_urls = Some(value.parse::<u32>().map_err(|_| {
+                    format!("--max-urls takes a whole number of pages, not {value}")
+                })?);
+                index = next;
+            }
+            "--max-depth" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                max_depth = Some(value.parse::<u32>().map_err(|_| {
+                    format!("--max-depth takes a whole number of links, not {value}")
+                })?);
+                index = next;
+            }
+            "--delay" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                let seconds = value
+                    .parse::<f64>()
+                    .map_err(|_| format!("--delay takes a number of seconds, not {value}"))?;
+                if !seconds.is_finite() || seconds < 0.0 {
+                    return Err(format!(
+                        "--delay takes a non-negative number of seconds, not {value}"
+                    ));
+                }
+                delay = Some(value);
+                index = next;
+            }
+            "--include" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                include.push(value);
+                index = next;
+            }
+            "--exclude" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                exclude.push(value);
+                index = next;
+            }
+            "--no-sitemap" | "--subdomains" | "--no-robots" => {
+                if inline.is_some() {
+                    return Err(format!("{name} takes no value"));
+                }
+                match name {
+                    "--no-sitemap" => no_sitemap = true,
+                    "--subdomains" => subdomains = true,
+                    _ => robots = false,
+                }
+                index += 1;
+            }
+            _ if !name.starts_with('-') && url.is_none() => {
+                url = Some(argument.clone());
+                index += 1;
+            }
+            _ if name.starts_with('-') => return Err(format!("unknown option {name}")),
+            _ => return Err(format!("crawl takes one URL, and {argument} is a second")),
+        }
+    }
+    let url = url.ok_or_else(|| "crawl needs a URL to start from".to_string())?;
+    if no_sitemap && sitemap.is_some() {
+        return Err("--sitemap and --no-sitemap cannot both be given".to_string());
+    }
+    Ok(Action::Crawl {
+        url,
+        outline,
+        sitemap,
+        no_sitemap,
+        max_urls,
+        max_depth,
+        delay,
+        include,
+        exclude,
+        subdomains,
+        robots,
+    })
+}
 
 /// Parse `check-bookmarks [--file FILE] [--results FILE]`, the subcommand already
 /// consumed.
@@ -182,6 +354,7 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
         [flag] if flag == "--doctor" => Ok(Action::Doctor),
         [flag] if flag == "--engines" => Ok(Action::Engines),
         [command, rest @ ..] if command == "check-bookmarks" => parse_check_bookmarks(rest),
+        [command, rest @ ..] if command == "crawl" => parse_crawl(rest),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
         [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
         [flag] if flag == "repl" => Ok(Action::Repl),
@@ -377,6 +550,86 @@ mod tests {
             Action::Policy(Some(PathBuf::from("mine.scm")))
         );
         assert_eq!(parse_ok(&["--help"]), Action::Help);
+    }
+
+    #[test]
+    fn crawl_takes_a_url_and_its_bounds() {
+        assert_eq!(
+            parse_ok(&["crawl", "https://example.org/"]),
+            Action::Crawl {
+                url: "https://example.org/".to_string(),
+                outline: None,
+                sitemap: None,
+                no_sitemap: false,
+                max_urls: None,
+                max_depth: None,
+                delay: None,
+                include: Vec::new(),
+                exclude: Vec::new(),
+                subdomains: false,
+                robots: true,
+            }
+        );
+        assert_eq!(
+            parse_ok(&[
+                "crawl",
+                "--url=https://example.org/",
+                "--outline",
+                "out.scm",
+                "--sitemap=out.xml",
+                "--max-urls",
+                "20",
+                "--max-depth=3",
+                "--delay",
+                "0.25",
+                "--include",
+                "/docs",
+                "--exclude=/private",
+                "--subdomains",
+                "--no-robots",
+            ]),
+            Action::Crawl {
+                url: "https://example.org/".to_string(),
+                outline: Some(PathBuf::from("out.scm")),
+                sitemap: Some(PathBuf::from("out.xml")),
+                no_sitemap: false,
+                max_urls: Some(20),
+                max_depth: Some(3),
+                delay: Some("0.25".to_string()),
+                include: vec!["/docs".to_string()],
+                exclude: vec!["/private".to_string()],
+                subdomains: true,
+                robots: false,
+            }
+        );
+        assert_eq!(
+            parse_ok(&["crawl", "--no-sitemap", "https://example.org/"]),
+            Action::Crawl {
+                url: "https://example.org/".to_string(),
+                outline: None,
+                sitemap: None,
+                no_sitemap: true,
+                max_urls: None,
+                max_depth: None,
+                delay: None,
+                include: Vec::new(),
+                exclude: Vec::new(),
+                subdomains: false,
+                robots: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_bad_crawl_flag_names_what_it_wanted() {
+        assert!(parse_err(&["crawl"]).contains("needs a URL"));
+        assert!(parse_err(&["crawl", "--max-urls", "many", "https://x/"]).contains("whole number"));
+        assert!(parse_err(&["crawl", "--delay", "-1", "https://x/"]).contains("needs a value"));
+        assert!(
+            parse_err(&["crawl", "--sitemap", "a", "--no-sitemap", "https://x/"])
+                .contains("cannot both")
+        );
+        assert!(parse_err(&["crawl", "a", "b"]).contains("one URL"));
     }
 
     #[test]

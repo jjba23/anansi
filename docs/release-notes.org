@@ -1,3 +1,48 @@
+* v0.22.0 -- M6-06: one site as an outline and a sitemap
+
+This is =v0.22.0=, M6-06.  =anansi crawl= walks one site into an outline tree
+and a sitemap.  It obeys robots.txt and the crawl delay, keeps a URL and depth
+budget, lists a canonical URL once and keeps a =noindex= page out of the sitemap.
+A cancelled crawl still writes the pages it has.
+
+** The crawl owns its frontier
+
+The pinned araneola's queue reports a page to its writer as a URL and a
+last-modified date.  An outline node also needs the title, the depth and the page
+that linked it, and the queue does not report those.  So the walk is anansi's,
+with a queue in =core/anansi/crawl.scm=, and araneola supplies the parts: fetch,
+HTML analysis, robots.txt and the sitemap writer, all behind
+=(anansi internal araneola)=.  ADR-061 records the decision and the alternatives.
+
+** One file for one site
+
+The outline is the generic tree the history and bookmarks use, under the kind
+=anansi-outline=, in a versioned envelope with a SHA-256 digest over its text.
+It is written atomically and mode =0600=; a digest that does not match is refused
+by name.  The default is =$XDG_DATA_HOME/anansi/outlines/<host>.scm=, or
+=$HOME/.local/share/anansi/outlines/<host>.scm=.  The sitemap is the outline's
+stem with =.sitemap.xml=; =--no-sitemap= skips it.
+
+** A job that stops cleanly
+
+=anansi crawl= is the child of the =crawl= job.  It prints one JSON progress line
+per page, so the host coalesces progress as it does for a link check, and a
+SIGINT or SIGTERM sets a flag the walk polls between pages.  Both the person's
+cancel and the URL budget go through the same finish path: the sitemap is closed
+into a whole file and the outline is returned with the pages already fetched.
+
+** Checks
+
+The tree is =0.22.0=.  =maak ci= is green: 40 files, 47 suites, 642 tests and
+2,980 assertions, plus 106 sibling tests.  The core's suite drives the walk
+offline with injected
+fetch, robots, analysis and sleep procedures: the outline's parents, depths and
+titles; robots.txt and scope; include and exclude; canonical and =noindex=; a
+URL budget; a depth bound; a cancellation with a whole sitemap; a five-thousand
+page budget and wait; and the outline file's round trip, digest and version
+refusal.  The host's test runs the real launcher against a local HTTP server and
+requires the outline and sitemap and no request for the refused path.
+
 * v0.21.0 -- M6-05's mouse menu, with link and selection rows
 
 This is =v0.21.0=, the second half of M6-05's UI slice.  The context menu is now

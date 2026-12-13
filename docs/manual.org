@@ -1182,6 +1182,57 @@ status first.  The same reading goes to the derived index as bookmark rows with
 =checked_at=, =status= and =moved_to=, so a later search can ask for the dead
 ones.
 
+** Crawl: a site as an outline
+
+=anansi crawl= walks one site and writes two files: an outline tree and a
+sitemap.  It is the same work a =crawl= job runs, and the same program a person
+runs by hand; a job never gets a shell command of its own.
+
+#+begin_src shell
+anansi crawl https://example.org/
+anansi crawl https://example.org/ --outline /tmp/example.scm --sitemap /tmp/example.xml
+#+end_src
+
+With no =--outline=, the outline is
+=$XDG_DATA_HOME/anansi/outlines/<host>.scm= (or
+=$HOME/.local/share/anansi/outlines/<host>.scm=); the host is folded to a file
+name, so =example.org= is =example.org.scm=.  With no =--sitemap=, the sitemap
+is the outline's stem with =.sitemap.xml=.  =--no-sitemap= writes only the
+outline.
+
+The walk is breadth-first and stays on the seed's site.  Before each page it
+asks robots.txt and skips a disallowed path without a request; it waits the
+larger of =--delay= and the host's =Crawl-delay=; and it follows a link only
+when it is in scope and passes =--include= and =--exclude=.  A canonical URL is
+listed once, under the URL the page names, and a =noindex= page is crawled for
+its links but not listed.  The outline keeps the URL the server actually
+served, because that is the address a person saw.
+
+| Flag | Meaning |
+|------+---------|
+| =--outline FILE= | where the outline is written |
+| =--sitemap FILE= | where the sitemap is written |
+| =--no-sitemap= | write no sitemap |
+| =--max-urls N= | the most pages to attempt (default 1000) |
+| =--max-depth N= | how far links are followed; zero crawls only the seed |
+| =--delay SECONDS= | the pause between requests |
+| =--include PATTERN= | follow only URLs that match; repeatable |
+| =--exclude PATTERN= | keep a URL and its subtree out; repeatable |
+| =--subdomains= | follow links below the seed's host too |
+| =--no-robots= | do not ask robots.txt (for a site you own) |
+
+The outline is one versioned s-expression with a SHA-256 digest over its text,
+written atomically and mode =0600=.  A file whose digest does not match is
+refused by name; =--export-history= and the other tree readers use the same
+rules.  The sitemap is one XML document and never a half-written one: a cancel
+closes the finished prefix.
+
+A crawl prints one JSON progress line per page on standard output, then one
+final line naming the files.  Its summary and the two paths go to standard
+error.  The exit status is zero when the walk finished, including a person's
+cancel; a bad seed or a bad pattern is one sentence and a non-zero status.  A
+job cancels the child with a signal, and the child writes the pages it has.
+
 ** Sessions
 
 A session is saved when the browser ends and read when it starts, from

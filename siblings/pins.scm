@@ -59,7 +59,11 @@
      (url . "https://github.com/jjba23/araneola")
      (tag . "v0.2.20")
      (commit . "1721ad66ffe79c6df4cfc105a5a61852babcd1c6")
-     (modules . ("araneola url")))))
+     (modules . ("araneola url"
+                 "araneola http"
+                 "araneola html"
+                 "araneola robots"
+                 "araneola sitemap")))))
 
 ;; The three files that must repeat a pin's tag: a manifest, a package and a
 ;; dev shell each install what they name, and a pin that only one of them knows

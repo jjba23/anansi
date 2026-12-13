@@ -29,9 +29,24 @@
   #:use-module (srfi srfi-13)
   #:use-module (web uri)
   #:export (araneola-available?
+            araneola-crawl-available?
             canonical-url
             url-host
-            same-site?))
+            url-path+query
+            same-site?
+            crawl-fetch
+            crawl-html?
+            crawl-robots
+            crawl-allowed?
+            crawl-crawl-delay
+            crawl-analyze
+            crawl-in-scope?
+            crawl-sitemap-open
+            crawl-sitemap-add!
+            crawl-sitemap-finish!
+            crawl-sitemap-abort!
+            crawl-sitemap-count
+            crawl-sleep))
 
 ;; The sibling's URL module, when this image can load it.  `resolve-interface'
 ;; answers #f for a module no load path holds; the checkout is put on the load
@@ -181,3 +196,234 @@ site as anything, including itself: there is nothing to compare."
     (if %araneola-url
       ((sibling-ref 'same-site?) left candidate)
       (and origin candidate (string=? origin candidate)))))
+
+(define (url-path+query value)
+  "Return the path (and query, when present) of the URL @var{value}, or @code{#f}.
+
+It is the string a robots.txt rule is matched against: a rule names a path, not
+a scheme or a host, so the crawler drops everything before the first slash.  An
+empty path is @code{/}, because that is the resource the origin serves; a value
+that is not a URL is @code{#f} rather than a guess."
+  (let ((uri (parse-uri value)))
+    (and uri
+      (let ((path (let ((given (uri-path uri)))
+                    (if (or (not given) (string-null? given)) "/" given)))
+            (query (uri-query uri)))
+        (if (and query (not (string-null? query)))
+          (string-append path "?" query)
+          path)))))
+
+;; ====== The crawl's parts, each behind this module ======
+;;
+;; M6-06 needs the fetch, robots, HTML and sitemap modules, not the sibling's
+;; breadth-first queue: that queue reports a page to its writer as one URL and a
+;; last-modified date, and an outline node also needs a title, a depth and the
+;; page that discovered it.  The wrapper still owns every sibling call, so the
+;; crawler in `(anansi crawl)' talks in anansi's words and a pinned araneola
+;; change is felt here first.
+;;
+;; A module that is absent makes only the crawl refuse: a browser without the
+;; sibling still canonicalises URLs and reads history with the fallback above.
+
+(define %araneola-http
+  (false-if-exception (resolve-interface '(araneola http))))
+
+(define %araneola-html
+  (false-if-exception (resolve-interface '(araneola html))))
+
+(define %araneola-robots
+  (false-if-exception (resolve-interface '(araneola robots))))
+
+(define %araneola-sitemap
+  (false-if-exception (resolve-interface '(araneola sitemap))))
+
+(define (araneola-crawl-available?)
+  "Return @code{#t} when the modules a crawl needs loaded from the pinned araneola.
+
+A crawl needs HTTP, HTML, robots.txt and the sitemap writer; the URL module is
+already what @code{araneola-available?} asks about.  A run without them can still
+browse, but `crawl-site' refuses by name instead of fetching with an
+approximation nobody wrote.
+
+@example
+(araneola-crawl-available?)
+@result{} #t
+@end example"
+  (and %araneola-http %araneola-html %araneola-robots %araneola-sitemap #t))
+
+(define (crawl-ref module name)
+  (and module (module-ref module name)))
+
+(define (crawl-refuse procedure message . arguments)
+  (apply scm-error 'crawl-error procedure message arguments (list #f)))
+
+(define (require-crawl-module procedure module name)
+  (or module
+    (crawl-refuse procedure
+                  "the pinned araneola is not on the load path, so ~a is unavailable"
+                  name)))
+
+(define %default-crawl-user-agent
+  "Anansi (+https://github.com/jjba23/anansi)")
+
+(define* (crawl-fetch url #:key
+                      (user-agent %default-crawl-user-agent)
+                      (timeout 30))
+  "Fetch @var{url} once and return araneola's result alist.
+
+The alist is the sibling's: @code{url} (after redirects), @code{status},
+@code{body}, @code{content-type}, @code{last-modified}, @code{robots-tag},
+@code{redirects} and @code{error}.  This wrapper adds @code{noindex}, true when
+the response's @code{X-Robots-Tag} says not to index the page, because the
+crawler's sitemap decision reads one field and not two spellings of it.  It
+never raises for a server: an error is a value the crawler counts.
+
+@example
+(assq-ref (crawl-fetch \"https://example.org/\") 'status)
+@result{} 200
+@end example"
+  (require-crawl-module 'crawl-fetch %araneola-http "fetch")
+  (let* ((fetch (crawl-ref %araneola-http 'fetch-url))
+         (result (fetch url #:user-agent user-agent #:timeout timeout))
+         (tag (assq-ref result 'robots-tag))
+         (noindex (and tag
+                    (crawl-ref %araneola-html 'noindex-content?)
+                    ((crawl-ref %araneola-html 'noindex-content?) tag))))
+    (append result (list (cons 'noindex (and noindex #t))))))
+
+(define (crawl-html? content-type)
+  "Return @code{#t} when @var{content-type} names an HTML document."
+  (and %araneola-http content-type
+    ((crawl-ref %araneola-http 'html-content-type?) content-type)
+    #t))
+
+(define* (crawl-robots url #:key
+                       (user-agent %default-crawl-user-agent)
+                       (timeout 30))
+  "Return the robots.txt rules that apply to @var{user-agent} for @var{url}'s host.
+
+The answer is araneola's rules alist: @code{allow}, @code{disallow} and
+@code{crawl-delay}.  A site without a usable robots.txt answers the sibling's
+documented policy rather than raising, so a crawl can say what it did.
+
+@example
+(assq-ref (crawl-robots \"https://example.org/\") 'crawl-delay)
+@result{} 2
+@end example"
+  (require-crawl-module 'crawl-robots %araneola-robots "robots.txt")
+  (let* ((fetch (crawl-ref %araneola-robots 'fetch-robots))
+         (for (crawl-ref %araneola-robots 'robots-for))
+         (robots (fetch url #:user-agent user-agent #:timeout timeout)))
+    (for robots user-agent)))
+
+(define (crawl-allowed? rules path)
+  "Return @code{#t} when @var{path} is allowed by the robots.txt @var{rules}."
+  (require-crawl-module 'crawl-allowed? %araneola-robots "robots.txt")
+  ((crawl-ref %araneola-robots 'robots-allowed?) rules path))
+
+(define (crawl-crawl-delay rules)
+  "Return the @code{Crawl-delay} in @var{rules}, in seconds, or @code{#f}."
+  (require-crawl-module 'crawl-crawl-delay %araneola-robots "robots.txt")
+  ((crawl-ref %araneola-robots 'robots-crawl-delay) rules))
+
+;; The text of an SXML node, with the attributes skipped and the words joined by
+;; one space.  A title element may carry nested elements, so this walks instead of
+;; taking the second element; a document too broken to parse has no title and the
+;; crawler falls back to the URL.
+(define (sxml-tag? tree tag)
+  (and (pair? tree) (eq? (car tree) tag)))
+
+(define (sxml-find tree tag)
+  (cond
+    [(sxml-tag? tree tag) tree]
+    [(pair? tree) (any (lambda (child) (sxml-find child tag)) (cdr tree))]
+    [else #f]))
+
+(define (sxml-text tree)
+  (cond
+    [(string? tree) tree]
+    [(and (pair? tree) (eq? (car tree) '@)) ""]
+    [(pair? tree)
+     (string-join (filter (lambda (part) (not (string-null? part)))
+                          (map sxml-text (cdr tree)))
+                  " ")]
+    [else ""]))
+
+(define (html-title html)
+  (let* ((sxml (and %araneola-html
+                 (false-if-exception
+                  ((crawl-ref %araneola-html 'html->sxml-safe) html))))
+         (node (and sxml (or (sxml-find sxml 'title)
+                           (sxml-find sxml 'h1))))
+         (text (and node (string-join (string-tokenize (sxml-text node)) " "))))
+    (if (and text (not (string-null? text))) text "")))
+
+(define* (crawl-analyze url html #:key (subdomains? #f))
+  "Return what a crawl wants from @var{html}, the document served at @var{url}.
+
+The answer is an alist of @code{links} (absolute URLs to follow), @code{title}
+(the document's title, else its first heading, else the empty string),
+@code{noindex} and @code{canonical}.  Links and the canonical hint stay on the
+seed's site; the sibling does that comparison, so a link to
+@code{example.com.evil.test} is not mistaken for one on @code{example.com}.
+
+@example
+(assq-ref (crawl-analyze \"https://example.org/\" html) 'title)
+@result{} \"Example\"
+@end example"
+  (require-crawl-module 'crawl-analyze %araneola-html "HTML")
+  (let ((analysis
+         ((crawl-ref %araneola-html 'page-analysis)
+          #:url url #:html html #:allow-subdomains? subdomains?)))
+    (list (cons 'links (or (assq-ref analysis 'links) '()))
+          (cons 'title (html-title html))
+          (cons 'noindex (and (assq-ref analysis 'noindex) #t))
+          (cons 'canonical (assq-ref analysis 'canonical)))))
+
+(define* (crawl-in-scope? seed url #:key (subdomains? #f))
+  "Return @code{#t} when @var{url} is a crawlable page on @var{seed}'s site.
+
+With @var{subdomains?} a host below the seed's host also matches; a host that
+merely starts with the seed's host never does.  The scheme and effective port
+have to agree too, because @code{http://example.org/} and
+@code{https://example.org/} are two origins a politeness budget cannot share."
+  (require-crawl-module 'crawl-in-scope? %araneola-url "URL")
+  (and ((crawl-ref %araneola-url 'is-interesting-url?)
+        #:parent-domain seed #:url url #:allow-subdomains? subdomains?)
+    #t))
+
+(define* (crawl-sitemap-open path #:key (split? #f) (base-url #f))
+  "Open a sitemap writer at @var{path} and return it.
+
+With @var{split?} a large crawl is spread over numbered files and @var{path} is
+the index; without it the crawl is one file.  The writer streams into a
+@code{.tmp} file, so a cancelled crawl still publishes either the old sitemap or
+the finished prefix, never a half-written XML document."
+  (require-crawl-module 'crawl-sitemap-open %araneola-sitemap "sitemap")
+  ((crawl-ref %araneola-sitemap 'open-sitemap-writer)
+   #:path path #:split? split? #:base-url base-url))
+
+(define* (crawl-sitemap-add! writer url #:optional lastmod)
+  "Append @var{url} to @var{writer}, and return @code{#t} when it was written."
+  (require-crawl-module 'crawl-sitemap-add! %araneola-sitemap "sitemap")
+  ((crawl-ref %araneola-sitemap 'sitemap-add!) writer url lastmod))
+
+(define (crawl-sitemap-finish! writer)
+  "Close @var{writer}, publish its files, and return the document's path."
+  (require-crawl-module 'crawl-sitemap-finish! %araneola-sitemap "sitemap")
+  ((crawl-ref %araneola-sitemap 'sitemap-finish!) writer))
+
+(define (crawl-sitemap-abort! writer)
+  "Give up on @var{writer} and remove every file it was going to publish."
+  (require-crawl-module 'crawl-sitemap-abort! %araneola-sitemap "sitemap")
+  ((crawl-ref %araneola-sitemap 'sitemap-abort!) writer))
+
+(define (crawl-sitemap-count writer)
+  "Return how many URLs @var{writer} has written."
+  (require-crawl-module 'crawl-sitemap-count %araneola-sitemap "sitemap")
+  ((crawl-ref %araneola-sitemap 'sitemap-count) writer))
+
+(define (crawl-sleep seconds)
+  "Wait @var{seconds}, a real number of seconds, before the next request."
+  (when (and seconds (> seconds 0))
+    (usleep (inexact->exact (round (* seconds 1000000))))))

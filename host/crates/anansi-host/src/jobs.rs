@@ -21,12 +21,10 @@
 //!
 //! # What the kinds run today
 //!
-//! The launcher, with the subcommand its own CLI names: `anansi crawl URL`,
-//! `anansi check-bookmarks`, `anansi import-history FILE`.  Those subcommands are
-//! M6-06 and M4-07's work; until they exist the launcher answers them with its usage
-//! sentence, so starting one today is a job that *fails with a reason* -- which is
-//! exactly what a supervised job is supposed to do with a program that cannot do the
-//! work, and it exercises the whole path without inventing a fake success.
+//! The launcher, with the subcommand its own CLI names: `anansi crawl --url URL`
+//! (M6-06), `anansi check-bookmarks` (M4-07) and `anansi import-history FILE`.
+//! A subcommand that does not exist yet fails with the launcher's usage sentence,
+//! which is what a supervised job does with a program that cannot do the work.
 //!
 //! `ANANSI_LAUNCHER` names the program when the host was started from somewhere the
 //! launcher is not beside (packaged trees, tests); the default is the executable
