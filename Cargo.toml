@@ -21,7 +21,7 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.18.1 reports what the loader can actually use: `anansi --doctor` forwards
+# 0.18.2 keeps the version honest through a warm Guile cache
 # names the pinned CEF, the minimum this adapter speaks and the version the
 # discovered distribution states, and an older distribution is refused by name;
 # 0.17.1 was a documentation and task-tracking release, and 0.17.0 was the first
@@ -29,7 +29,7 @@ members = ["host/crates/*"]
 # its own request context and proxy, and block, upgrade and redirect rules are
 # applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.18.1"
+version = "0.18.2"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

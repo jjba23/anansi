@@ -62,7 +62,6 @@
 (define-module (anansi core)
   #:declarative? #t
   #:use-module (anansi ipc)
-  #:use-module ((anansi api) #:select (anansi-version))
   #:use-module (ice-9 format)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
@@ -1368,6 +1367,16 @@ for a browser that closed normally.
                      "anansi: history: ~a could not be saved~%"
                      path)))))
 
+;; The tree's version, resolved when it is asked for.
+;;
+;; `(anansi api)' is the one owner of the string, but reading it through an
+;; imported binding lets Guile inline the constant into this module's compiled
+;; file.  A warm cache then keeps the old version after only `api.scm' changes --
+;; which is how `anansi --version' answered 0.16.0 for a 0.18.1 tree.  Resolving
+;; the module here keeps the answer the source's, cache or no cache.
+(define (tree-version)
+  ((module-ref (resolve-module '(anansi api) #t) 'anansi-version)))
+
 (define (config-action)
   "The diagnostic action this run was asked for, #f for a session, or 'invalid."
   (let ((action (getenv %config-action-variable)))
@@ -1482,7 +1491,7 @@ it returned; the launcher is what turns the number into a process status."
        ;; Scheme, so the core is the half that can say which tags it expects; the
        ;; launcher prints this, and a checkout with no pin file (a packaged run)
        ;; says only what it is.
-       (display (string-append "anansi-core " (anansi-version)))
+       (display (string-append "anansi-core " (tree-version)))
        (newline)
        (let ((pins (false-if-exception (resolve-module '(siblings pins) #t #f))))
          (when pins

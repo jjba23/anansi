@@ -399,7 +399,12 @@
   (list (cons "hello"
               (list (cons "protocol" %protocol-version)
                     (cons "name" %name)
-                    (cons "version" (anansi-version))
+                    ;; Resolved at runtime, not through the import: the compiler
+                    ;; can inline the API's constant, and a warm cache would keep
+                    ;; an old hello after only `api.scm' changed.
+                    (cons "version"
+                          ((module-ref (resolve-module '(anansi api) #t)
+                                       'anansi-version)))
                     (cons "token" token)))))
 
 ;; The protocol version the host agreed to, or `#f' when the ack does not say.

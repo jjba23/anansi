@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.18.2= | the version is read at runtime, so a warm Guile cache cannot keep an old one | no |
 | =0.18.1= | the report says what the loader can use, and the launcher forwards it | no |
 | =0.18.0= | the engine's version is probed and refused by name before it is loaded | no |
 | =0.17.1= | documentation and task tracking; no browser change | no |

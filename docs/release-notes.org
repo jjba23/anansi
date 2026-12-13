@@ -1,3 +1,28 @@
+* v0.18.2 -- the version survives a warm cache
+
+This is =v0.18.2=.  It fixes a report the release itself caught: on a machine
+with a warm Guile cache, =anansi --version= still printed =anansi-core 0.16.0=
+for a 0.18.1 tree.
+
+The cause is a cache rule, not a version constant.  =core.scm= called
+=anansi-version= through its import, and Guile inlined the constant into
+=core.scm='s compiled file.  Bumping only =api.scm= left that compiled file
+valid, so the compiled core kept the old string.  The version action and the IPC
+hello now resolve =(anansi api)= when they are asked, so the next run reads the
+new =api.scm=.  A Scheme test would not have caught it: the defect only appears
+with a warm cache, so the check is a real =anansi --version= after a bump.
+
+The v0.18.1 report and launcher fixes are unchanged; this release only moves the
+version read to the place where it cannot be frozen.
+
+** Version and checks
+
+The tree is =0.18.2= and =anansi --version= answers =anansi-core 0.18.2=.  =maak
+ci= is green (formatting, clippy, sift, the pin check, the docs gate, the build,
+the Scheme suites, the Rust suites and the siblings), =maak conformance-chromium=
+passed 13 checks (1 skipped for a named reason), and the cef-runtime doctor and
+refusal checks still pass against the pinned 158.0.6 cache.
+
 * v0.18.1 -- the report says what the loader can use
 
 This is =v0.18.1=, a correctness release for the version report v0.18.0 added.

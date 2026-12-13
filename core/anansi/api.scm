@@ -628,7 +628,7 @@
 ;;          The core itself reads no version; the report belongs to the host.
 
 (define %version
-  "0.18.1")
+  "0.18.2")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -640,6 +640,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.18.1\"
+@result{} \"0.18.2\"
 @end example"
   %version)
