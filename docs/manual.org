@@ -1289,9 +1289,11 @@ These commands are the engine-neutral policy.  The Chromium adapter does not yet
 route its own permission prompt or certificate error into them; that bridge is
 M6 work, and until it lands a page's Chromium prompt is still Chromium's.  The
 blocklist mode's rules reach the policy bundle and its prompt lists the
-configured patterns, but no engine adapter applies them to requests yet; that is
-M6-01.  Storage clearing and download safety are documented below, with the
-password backend and the proxy contexts; their CEF runs are still open.
+configured patterns; the core sends that decoded bundle to the host after the
+handshake, and again when a config reload, mode change or focus move changes the
+intercept rules.  The host applies it to open, new and resumed views before their
+first navigation.  Storage clearing and download
+safety are documented below, with the password backend and the proxy contexts.
 
 ** Passwords: fill, save and list
 
@@ -1367,33 +1369,41 @@ asked for it.  A real Chromium test drives a view through a local SOCKS5 server
 and requires the page to arrive from it; the adapter does not fall back to a
 direct route.
 
-A Tor exit has not been verified on a machine with no daemon.  =maak tor-exit=
-loads =https://check.torproject.org/api/ip= through =127.0.0.1:9050= and
-requires ="IsTor":true=; with nothing listening there it prints a named skip,
-so a green line does not mean an exit was checked.  The exit criterion "Tor
-works in Chromium" is therefore still open until that task runs with a daemon.
+=maak tor-exit= loads =https://check.torproject.org/api/ip= through
+=127.0.0.1:9050= and requires ="IsTor":true=.  It was checked against a
+temporary Tor 0.4.8 daemon: the endpoint answered ="IsTor":true= through the
+exit.  With nothing listening there the task prints a named skip and exits 0,
+so a green line from a run without a daemon does not mean an exit was checked.
 The commands do not configure Tor, do not start it, and do not claim that DNS is
 resolved remotely: run a daemon you trust and verify its exit yourself.
 
 ** Clearing a site's data
 
-=M-x clear-storage= removes the focused page's cookies, local storage, the HTTP
-cache and its service workers.  It names one origin -- the canonical
-=scheme://host[:port]= of the page -- so a clear never reaches another site, and
-it names each store it removed with its count.  An empty store is reported as
-"cleared nothing", not as a failure.  An internal page has no origin, and a
-window with no view has no engine, so both refuse by name.
+=M-x clear-storage= removes the focused page's cookies, local storage, Cache
+Storage entries and service-worker registrations.  It names one origin -- the
+canonical =scheme://host[:port]= of the page -- so a clear never reaches another
+site, and it names each store it removed with its count.  An empty store is
+reported as "cleared nothing", not as a failure.  An internal page has no
+origin, and a window with no view has no engine, so both refuse by name.
 
-The engine owns the data.  The mock engine can clear a view and answer the four
-counts; the Chromium adapter in this snapshot does not speak Chromium's storage
-protocol, so it declares =storage= as unavailable and =M-x clear-storage= answers
-=capability-missing= with a sentence.  The Chromium clear is M6-01 work, and this
-snapshot has no in-browser way to clear one site there.  To remove the data, quit
-anansi and delete its whole Chromium profile at =ANANSI_CACHE_DIR/chromium=
-(=/tmp/anansi-cef/chromium= by default); that clears every site and signs you out
-everywhere.  The command does not ask for confirmation: it is explicit, and it
-signs you out of the site.  History, bookmarks and saved passwords are not
-touched.
+The engine owns the data.  Chromium clears through the view's request context
+and the page: the cookie manager for cookies, and a page script for local
+storage, Cache Storage and service workers.  The =cache= count is Cache Storage,
+the per-origin store a page can enumerate and delete.  Chromium has no per-origin
+HTTP cache: the profile has one HTTP cache for every site, so clearing it would
+reach sites the command did not name, and this clear leaves it alone.  A real
+Chromium test seeds two cookies, two local-storage keys, one Cache Storage entry
+and one service worker, clears them and reads =2 cookies, 2 local-storage keys, 1
+cache entries and 1 workers=; the page then has no local storage and no cookie,
+and a second clear is empty.  Cookies are deleted by name as well as URL, because
+CEF's URL-only delete removes host cookies but not domain cookies.  The mock
+engine can also clear a view and answer the four counts.
+
+To remove every site's HTTP cache as well, quit anansi and delete its whole
+Chromium profile at =ANANSI_CACHE_DIR/chromium= (=/tmp/anansi-cef/chromium= by
+default); that clears every site and signs you out everywhere.  The command does
+not ask for confirmation: it is explicit, and it signs you out of the site.
+History, bookmarks and saved passwords are not touched.
 
 ** Environment variables
 

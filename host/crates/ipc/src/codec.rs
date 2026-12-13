@@ -111,6 +111,8 @@ pub enum Method {
     DownloadOpen,
     /// `download.reveal`: show a finished download in the file manager (M4-09).
     DownloadReveal,
+    /// `policy.set`: replace the policy bundle the host executes (M6-01).
+    PolicySet,
     /// `quit`: ask the host to tear the window and its engines down.
     Quit,
 }
@@ -121,7 +123,7 @@ impl Method {
     /// The array is what `tests/codec.rs` compares against [`crate::METHODS`], so
     /// a method added to one list and not the other fails the suite instead of
     /// becoming a name that only one side can spell.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::ViewCreate,
         Self::ViewCommand,
         Self::ViewDestroy,
@@ -135,6 +137,7 @@ impl Method {
         Self::DownloadCancel,
         Self::DownloadOpen,
         Self::DownloadReveal,
+        Self::PolicySet,
         Self::Quit,
     ];
 
@@ -155,6 +158,7 @@ impl Method {
             Self::DownloadCancel => "download.cancel",
             Self::DownloadOpen => "download.open",
             Self::DownloadReveal => "download.reveal",
+            Self::PolicySet => "policy.set",
             Self::Quit => "quit",
         }
     }

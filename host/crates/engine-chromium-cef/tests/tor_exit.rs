@@ -28,11 +28,20 @@ const CHECK: &str = "https://check.torproject.org/api/ip";
 
 const DEADLINE: Duration = Duration::from_secs(60);
 
-fn tor_listening() -> bool {
-    TOR.to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next())
-        .is_some_and(|address| TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok())
+/// Whether a SOCKS listener accepts, and the socket's own sentence when it does not.
+///
+/// The skip names the connection error rather than claiming the daemon is absent:
+/// a refused connection, a timeout and a permission error all mean the check could
+/// not run, and they are different facts a person can act on.
+fn tor_listening() -> Result<(), String> {
+    let address = TOR
+        .to_socket_addrs()
+        .map_err(|error| format!("cannot resolve {TOR}: {error}"))?
+        .next()
+        .ok_or_else(|| format!("{TOR} resolved to no address"))?;
+    TcpStream::connect_timeout(&address, Duration::from_secs(2))
+        .map(|_| ())
+        .map_err(|error| format!("cannot connect to {TOR}: {error}"))
 }
 
 fn main() {
@@ -42,12 +51,12 @@ fn main() {
         );
         return;
     }
-    if !tor_listening() {
-        println!(
-            "skipped: no Tor SOCKS5 listener is accepting at {TOR}, so the exit check cannot run"
-        );
-        return;
-    }
+    // CEF initialises before the listener is probed.  Its sandbox is set up as the
+    // library loads, and before `bootstrap` the process cannot reach the host's
+    // loopback: a probe here answered "Network is unreachable" while the daemon was
+    // listening, and the skip then ended in a zygote that had never been initialised.
+    // After bootstrap the host network is available, which is also the state the
+    // real Tor request runs in.
     match bootstrap() {
         Ok(Some(exit)) => std::process::exit(exit),
         Ok(None) => {}
@@ -55,6 +64,10 @@ fn main() {
             eprintln!("FAIL: CEF did not start -- {reason}");
             std::process::exit(1);
         }
+    }
+    if let Err(reason) = tor_listening() {
+        println!("skipped: {reason}, so the Tor exit check cannot run");
+        return;
     }
     let mut engine = match ChromiumEngine::new() {
         Ok(engine) => engine,

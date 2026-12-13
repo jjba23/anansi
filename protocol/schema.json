@@ -164,7 +164,7 @@
     "methodName": {
       "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with anansi_ipc::METHODS, so the three cannot drift.",
       "type": "string",
-      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "quit"]
+      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "policy.set", "quit"]
     },
     "eventName": {
       "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fourteen travel host to core and thirteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
@@ -390,6 +390,17 @@
           "then": {
             "properties": {
               "params": { "$ref": "#/$defs/methods/download.reveal/params" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": { "method": { "const": "policy.set" } }
+          },
+          "then": {
+            "properties": {
+              "params": { "$ref": "#/$defs/methods/policy.set/params" }
             }
           }
         },
@@ -1055,6 +1066,17 @@
         "result": {
           "type": "object",
           "description": "Empty. The file manager was asked to show the file's directory."
+        }
+      },
+      "policy.set": {
+        "description": "Replace the policy bundle the host executes (M6-01). The core compiles the seven-section bundle from the session and sends it after the handshake and after a configuration reload. The host decodes it strictly with the same decoder --dump-policy uses and applies its intercept rules to every open view and to every view created later; a bundle this host cannot read is malformed and changes nothing. The answer is empty once the rules are installed.",
+        "params": {
+          "type": "object",
+          "description": "The whole policy bundle, with version, keys, events, prompt, intercept, chrome, content and capabilities. The bundle is the data, not a wrapper around it, so the params are exactly what --dump-policy prints."
+        },
+        "result": {
+          "type": "object",
+          "description": "Empty. The host accepted the bundle and installed its rules; a rule an engine refuses is answered with capability-missing instead."
         }
       },
       "quit": {

@@ -88,13 +88,15 @@ use anansi_engine_mock::{MockEngine, Script};
 use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
 use anansi_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use anansi_view::{
-    Damage, EngineCapability, FindRequest, Frame, FrameSerial, KeyEvent, KeyState, LoadState,
-    RecordingSurface, Rect, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
+    Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, KeyEvent, KeyState,
+    LoadState, RecordingSurface, Rect, RequestAction, RequestRule, Scale, Size, ViewBackend as _,
+    ViewEvent, ViewId,
 };
 use anansi_view_native::NativeBackend;
 
 use crate::NAME;
 use crate::downloads::Downloads;
+use crate::policy::{Action as PolicyAction, Bundle};
 
 /// How many engine events a view holds before the frame clock sends them to the core.
 ///
@@ -199,6 +201,26 @@ impl PartialEq for Engines {
 impl Eq for Engines {}
 
 impl Engines {
+    /// Install the bundle's request rules in the engine this host drives.
+    ///
+    /// One call is enough because the host holds one engine: every view's handle
+    /// is a clone of it, and both adapters keep their rule table in the engine
+    /// rather than in the handle.  An absent engine accepts the call and stores
+    /// nothing, because there is no browser to apply it to; the rules still travel
+    /// to `Browser::intercept`, so a later view (which cannot exist without an
+    /// engine) would receive them.
+    fn set_intercept_rules(
+        &mut self,
+        rules: &[RequestRule],
+    ) -> Result<(), anansi_view::EngineError> {
+        match self {
+            Self::Mock(engine) => engine.set_intercept_rules(rules),
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(engine) => engine.set_intercept_rules(rules),
+            Self::Absent { .. } => Ok(()),
+        }
+    }
+
     /// The engine the environment asks for.
     ///
     /// An unset variable means `chromium`, because that is what anansi is: an
@@ -613,6 +635,13 @@ pub struct Browser {
     /// key sends a key event and then its text; the page must get neither when the
     /// character selected a command, and `g` is exactly that kind of key.
     swallow_text: bool,
+    /// The request rules the last `policy.set` installed.
+    ///
+    /// The bundle is the core's, and an engine's rules are per process: the host
+    /// keeps the decoded rules so a view created after the bundle still gets them.
+    /// Empty is a policy with no intercept rules, which clears an engine the same
+    /// way a bundle with an empty `intercept` section does.
+    intercept: Vec<RequestRule>,
     /// The core's horizontal strip.  The host draws it in the chrome bar and never
     /// chooses a row: `active`, `pinned` and `depth` are the core's answers, and a
     /// newer `tab.strip` replaces the whole value.
@@ -714,6 +743,7 @@ impl Browser {
             commands: None,
             consumed: Vec::new(),
             swallow_text: false,
+            intercept: Vec::new(),
             strip: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
@@ -938,6 +968,59 @@ impl Browser {
         self.create_for(None)
     }
 
+    /// Answer `policy.set`: decode the core's bundle and install its request rules
+    /// in every engine this host drives (M6-01).
+    ///
+    /// The bundle is decoded by the same strict reader `--dump-policy` uses, so a
+    /// core and a host that disagree about a section get a sentence instead of a
+    /// half-applied policy.  The rules are kept here as well as installed, because
+    /// every view owns its engine handle and a view created after this call still
+    /// has to receive the blocklist it was opened under.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] when the bundle is not one this host reads, and
+    /// [`ErrorKind::CapabilityMissing`] when an engine refuses the rules; in both
+    /// cases nothing is installed, so the previous policy stays in force.
+    pub fn set_policy(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let text = serde_json::to_string(params).map_err(|error| {
+            ErrorBody::new(
+                ErrorKind::Malformed,
+                format!("the policy bundle cannot be read as JSON: {error}"),
+            )
+            .with_reason("policy")
+        })?;
+        let bundle = Bundle::decode(&text).map_err(|error| {
+            ErrorBody::new(
+                ErrorKind::Malformed,
+                format!("the policy bundle cannot be executed: {error}"),
+            )
+            .with_reason("policy")
+        })?;
+        let rules: Vec<RequestRule> = bundle
+            .intercept()
+            .iter()
+            .map(|rule| {
+                let action = match rule.action() {
+                    PolicyAction::Block => RequestAction::Block,
+                    PolicyAction::Upgrade => RequestAction::Upgrade,
+                    PolicyAction::Redirect => RequestAction::Redirect,
+                };
+                RequestRule::new(action, rule.pattern(), rule.to().map(str::to_owned))
+            })
+            .collect();
+        let engine = self.engine.name().to_owned();
+        self.engine.set_intercept_rules(&rules).map_err(|error| {
+            ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!("the {engine} engine refused the policy's request rules: {error}"),
+            )
+            .with_reason("intercept")
+        })?;
+        self.intercept = rules;
+        Ok(json!({}))
+    }
+
     /// Answer `view.create` from its parameters: read the engine the core asked
     /// for and hand it to [`Browser::create_for`].
     ///
@@ -1014,7 +1097,19 @@ impl Browser {
         self.next += 1;
         let handle = format!("v{}", self.next);
         let id = ViewId::new(self.next);
-        let (control, presented) = self.handles();
+        let (mut control, presented) = self.handles();
+        if !self.intercept.is_empty() {
+            control.set_intercept_rules(&self.intercept).map_err(|error| {
+                ErrorBody::new(
+                    ErrorKind::CapabilityMissing,
+                    format!(
+                        "the {} engine refused the policy's request rules for the new view: {error}",
+                        self.engine.name()
+                    ),
+                )
+                .with_reason("intercept")
+            })?;
+        }
         self.backend
             .attach(id, presented, window_rect(), window_scale())
             .map_err(|error| {
@@ -1763,6 +1858,17 @@ impl Browser {
                     format!("could not restore {handle}'s focus: {error}"),
                 )
             })?;
+            if !self.intercept.is_empty() {
+                control
+                    .set_intercept_rules(&self.intercept)
+                    .map_err(|error| {
+                        refusal(
+                            event,
+                            "intercept",
+                            format!("could not restore {handle}'s request rules: {error}"),
+                        )
+                    })?;
+            }
             self.backend.focus(id, focused).map_err(|error| {
                 refusal(
                     event,
@@ -3063,6 +3169,47 @@ mod tests {
     /// A host driving the scripted double, with no view open.
     fn mock() -> Browser {
         Browser::with_sink(Engines::Mock(double()), None, None)
+    }
+
+    #[test]
+    fn a_policy_bundle_installs_its_intercept_rules() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["intercept"] = json!([{
+            "action": "block",
+            "pattern": "ads.example.com",
+            "mode": "blocklist"
+        }]);
+        assert_eq!(
+            browser.set_policy(&bundle).expect("the bundle decodes"),
+            json!({}),
+            "policy.set answers an empty object"
+        );
+        assert_eq!(browser.intercept.len(), 1, "one rule is stored");
+        assert_eq!(browser.intercept[0].action().name(), "block");
+        assert_eq!(browser.intercept[0].pattern(), "ads.example.com");
+        assert_eq!(
+            engine.intercept_rules().len(),
+            1,
+            "the decoded rule reaches the engine"
+        );
+        assert_eq!(engine.intercept_rules()[0].pattern(), "ads.example.com");
+        browser
+            .create_from(&json!({ "engine": "mock" }))
+            .expect("a view created after the bundle accepts the stored rules");
+        let refused = browser
+            .set_policy(&json!({ "version": 1 }))
+            .expect_err("a bundle without its sections is refused");
+        assert_eq!(refused.kind, ErrorKind::Malformed);
+        assert_eq!(refused.reason.as_deref(), Some("policy"));
+        assert_eq!(
+            browser.intercept.len(),
+            1,
+            "a refused bundle leaves the installed rules in force"
+        );
     }
 
     #[test]

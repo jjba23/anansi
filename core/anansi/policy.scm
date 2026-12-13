@@ -24,10 +24,10 @@
 ;; *What is in a section today.*  The core's compiled values, not planned ones.
 ;; `keys` is `keymap-snapshot`'s five fields; `events` is the protocol's
 ;; host-to-core names plus every event an enabled mode declared; `prompt` is the
-;; open prompt's descriptor or #f; `intercept` and `content` are empty vectors,
-;; because the core compiles no such rules yet -- M3-08's blocklist and user CSS
-;; are their first producers.  A section with a placeholder would be a bundle
-;; that promises what the host cannot execute.
+;; open prompt's descriptor or #f; `intercept` and `content` are the focused
+;; buffer's enabled modes' request rules and stylesheets (M3-08), and `chrome` is
+;; the theme's.  A section with a placeholder would be a bundle that promises
+;; what the host cannot execute.
 ;;
 ;; *Shape.*  Every section is wire-ready: an alist with string keys becomes a
 ;; JSON object, a vector becomes an array, and a value the encoder cannot spell

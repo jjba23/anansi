@@ -87,6 +87,9 @@ fn echo_handler(_peer: &Peer, method: Method, params: Value) -> Result<Value, Er
         // files: the methods are here so the match is exhaustive, and what they
         // answer is proved in the host's downloads module (M4-09).
         Method::DownloadCancel | Method::DownloadOpen | Method::DownloadReveal => Ok(json!({})),
+        // The policy plane is asynchronous and has no file table; a round-trip
+        // handler accepts it, and the host's reading is proved in its own suite.
+        Method::PolicySet => Ok(json!({})),
         Method::Quit => Ok(Value::Null),
     }
 }

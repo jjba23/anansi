@@ -165,6 +165,9 @@
                                        ;; printed value and the one on the wire
                                        ;; cannot disagree.
                                        session-policy
+                                       ;; M6-01: the bundle's intercept rules
+                                       ;; must reach the engine before a page does.
+                                       session-publish-policy!
                                        ;; M3-09: what a job's events do to the
                                        ;; session, and the *Jobs* buffer's rows.
                                        note-job-progress! note-job-finished!
@@ -1089,6 +1092,17 @@
            (unless (eq? (ipc-error-kind error) 'closed)
              (throw key error)))))
 
+;; Hand the host the bundle its engine executes.  It is a request, so unlike the
+;; three snapshots above it waits for an answer; a host that hung up right after
+;; the handshake is the clean end `send-keymap!' already treats as one, and a host
+;; that answered with a refusal is not swallowed (M6-01).
+(define (send-policy! session)
+  (catch 'ipc-error
+         (lambda () (session-publish-policy! session))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
+
 ;; ====== Staying on the connection ======
 
 ;; Stay on the connection until the host is done with the core, applying every event
@@ -1720,6 +1734,10 @@ it returned; the launcher is what turns the number into a process status."
                                          (send-keymap! connection session)
                                          (send-faces! connection session)
                                          (send-mode-line! connection session)
+                                         ;; The blocklist is the bundle's intercept
+                                         ;; section; the host needs it before the
+                                         ;; first page is opened (M6-01).
+                                         (send-policy! session)
                                          (cond
                                            [open-url
                                              (trace "opening ~a" open-url)

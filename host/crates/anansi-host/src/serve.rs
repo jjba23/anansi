@@ -687,6 +687,7 @@ fn answer(
         Method::DownloadCancel => browser.download_cancel(&params),
         Method::DownloadOpen => browser.download_open(&params),
         Method::DownloadReveal => browser.download_reveal(&params),
+        Method::PolicySet => browser.set_policy(&params),
     }
 }
 

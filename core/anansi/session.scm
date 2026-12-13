@@ -276,6 +276,7 @@
             describe-face
             list-faces
             session-policy
+            session-publish-policy!
             describe-policy
             session-buffer-for-view
             session-view-tab-unloaded?
@@ -393,6 +394,13 @@
 
 (define %view-destroy
   "view.destroy")
+
+;; The one method that carries the core's compiled policy to the host (M6-01).
+;; It is a request with a reply, not an event: the host decodes the bundle with the
+;; same reader `--dump-policy' uses, so a bundle it cannot execute is refused
+;; before any rule is installed.
+(define %policy-set
+  "policy.set")
 
 ;; The events the core *sends* (Section 5.3).  They are here, next to the
 ;; methods, for the same reason: one spelling each, in the closed vocabulary of
@@ -528,7 +536,11 @@
                  ;; commands ask.  `#f` means this session has none, and the
                  ;; commands refuse by name instead of reading a file of their
                  ;; own or inventing a secret.
-                 password-backend)
+                 password-backend
+                 ;; The intercept rules the host was last sent (M6-01), so a
+                 ;; focus move, mode or reload that compiles the same rules
+                 ;; sends nothing.
+                 policy-sent)
   %session?
   (request %session-request)
   (close %session-close)
@@ -637,6 +649,7 @@
   (theme %session-theme %set-session-theme!)
   (faces-sent %session-faces-sent %set-session-faces-sent!)
   (echo-sent %session-echo-sent %set-session-echo-sent!)
+  (policy-sent %session-policy-sent %set-session-policy-sent!)
   ;; The mode line the host was last sent (ADR-051), so an event that changed
   ;; nothing visible sends nothing, and the handshake's copy is not repeated by
   ;; the first event after it.
@@ -847,7 +860,7 @@ is reachable through `session-workspace' and the policy through
                                  config config-file '() 'unseen #f
                                  faces theme #f '() #f
                                  privacy privacy-file #f
-                                 password-backend)))
+                                 password-backend '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1736,8 +1749,9 @@ removed and gives its count, so an empty store is readable as empty and not as a
 failure.  It signs the person out of the site, and it does not ask for
 confirmation: the command is explicit.
 
-The engine must claim the `storage` capability.  Chromium in this snapshot does not,
-and refuses by name instead of answering a report it did not produce (M6-01).  An
+The engine must claim the `storage` capability.  Chromium clears the focused
+origin's cookies, local storage, Cache Storage and service workers and answers
+the four counts (M6-01); an engine without the capability refuses by name.  An
 internal page has no origin, so there is nothing to clear; a window with no view has no
 engine to ask.
 
@@ -3370,6 +3384,11 @@ nothing would be a report about nothing."
                 (%set-session-config! session config)
                 (%set-session-config-file! session file)
                 (session-publish-keymap! session)
+                ;; The bundle's intercept rules are the blocklist's, and a reload
+                ;; can change the config they compile from (M6-01).  A session
+                ;; with no window has nobody to tell.
+                (when (%session-send session)
+                  (session-publish-policy-if-changed! session))
                 ;; A theme row that changed is a new stylesheet for the window;
                 ;; one that did not sends nothing, because the message is
                 ;; compared before it is sent.
@@ -3598,6 +3617,32 @@ redefining one.  The rows are left in the echo area and returned."
            modes)))
     (sort (delete-duplicates rules)
           (lambda (left right) (string<? (rule-text left) (rule-text right))))))
+
+(define (session-publish-policy! session)
+  "Send @var{session}'s compiled policy bundle to the host (M6-01).
+
+This is the core's hand-off of the blocklist: `intercept' is the rules the focused
+buffer's enabled modes compiled, and the host installs them in the engine.  It is
+a request, so a host that cannot execute the bundle answers with a sentence and
+nothing is half-applied.  `main' sends it after the handshake; a successful
+`reload-config', a mode enable or disable, and a focus move send it again
+when the rules differ, because each can change them."
+  ;; A session with no host (a test, or a core built without a connection) keeps
+  ;; the bundle as a value and sends nothing.
+  (let ((rules (session-mode-rules session 'intercept)))
+    (when (%session-request session)
+      (ask session %policy-set (policy->alist (session-policy session)))
+      (%set-session-policy-sent! session rules))))
+
+;; Send the policy only when the intercept rules the host holds are stale.
+;;
+;; A focus move between two buffers that compile the same rules -- the common
+;; case, and every buffer with no blocklist mode -- must not send the whole bundle
+;; again; the host's copy is unchanged (M6-01).
+(define (session-publish-policy-if-changed! session)
+  (unless (equal? (session-mode-rules session 'intercept)
+                  (%session-policy-sent session))
+    (session-publish-policy! session)))
 
 (define (session-policy session)
   "Return @var{session}'s policy bundle: the data the host could execute.
@@ -4959,6 +5004,13 @@ file uses to prepare a tab it is not showing.
         (unless (memq enabled-name current)
           (set-buffer-modes! buffer (append current (list enabled-name)))))
       (session-publish-keymap! session)
+      ;; A mode can compile intercept rules, so the host's copy is stale until
+      ;; the bundle is sent again (M6-01).  A hidden buffer's modes are not in the
+      ;; focused bundle; the focus move publishes when it is shown.  A session
+      ;; with no window has nobody to tell.
+      (when (and (%session-send session)
+              (eq? buffer (session-buffer session)))
+        (session-publish-policy-if-changed! session))
       mode)))
 
 (define* (disable-mode session name #:key (buffer (session-buffer session)))
@@ -4995,6 +5047,9 @@ when the buffer has the keyboard."
         (when (memq enabled-name current)
           (set-buffer-modes! buffer (delq enabled-name current))))
       (session-publish-keymap! session)
+      (when (and (%session-send session)
+              (eq? buffer (session-buffer session)))
+        (session-publish-policy-if-changed! session))
       mode)))
 
 ;; Split TEXT into the rows the echo area holds: one per line, with the empty
@@ -5243,8 +5298,12 @@ it."
   ;; The focused buffer's modes decide which map the host routes with (M3-01),
   ;; so a pane that gains the keyboard is where the compiled map may change
   ;; without a mode changing.  The publication compares snapshots, so a focus
-  ;; move between two buffers with the same modes sends nothing.
-  (when focused (session-publish-keymap! session)))
+  ;; move between two buffers with the same modes sends nothing.  The same move
+  ;; changes whose modes compile the intercept rules, so the policy follows.
+  (when focused
+    (session-publish-keymap! session)
+    (when (%session-send session)
+      (session-publish-policy-if-changed! session))))
 
 ;; ====== The buffer and its view ======
 

@@ -388,6 +388,15 @@ neither, the refusal is =capability-missing= with =find= in the reason and a
 sentence that says what the engine lacks -- never a silent no-op, and never a
 count the host invented.
 
+Storage is the engine's and is counted: Chromium reads and deletes cookies
+through the view's request context, runs a page script for local storage, Cache
+Storage and service-worker registrations, and answers the four counts.  The
+=cache= row is Cache Storage and not the profile's HTTP cache, which has no
+per-origin API.  The blocklist's decoded bundle reaches the host as =policy.set=
+after the core's handshake and after each config reload; the host installs the
+rules and gives them to every open, new and resumed view before its first
+navigation.
+
 ** 6.2 Chromium (required, M0)
 
 - *Embedding*: CEF on Linux, macOS and Windows; WebView2 is an optional

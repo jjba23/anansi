@@ -334,6 +334,12 @@
 (define (host-hangs-up port)
   (close-port port))
 
+;; Whether the core sent its policy bundle, and whether it did so before it asked
+;; for the first view.  Both are reset by the test that reads them; the host runs
+;; on its own thread, so the variables are how it reports what it saw.
+(define %policy-set-seen? #f)
+(define %policy-set-before-view? #f)
+
 ;; A host that serves one page and then asks the core to stop.
 ;;
 ;; It answers the two requests a session makes -- `view.create' and the
@@ -349,8 +355,11 @@
     (let ((message (read-message port)))
       (when message
         (let ((method (assoc-ref message "method")))
+          (when (equal? method "policy.set")
+            (set! %policy-set-seen? #t))
           (cond
             [(equal? method "view.create")
+             (set! %policy-set-before-view? %policy-set-seen?)
              (answer message (list (cons "view" "v1")))
              (loop)]
             [(equal? method "view.command")
@@ -402,6 +411,9 @@
                      (answer next '()))
                    (drain))))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -478,6 +490,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop failed?)]
             [else (loop failed?)])))))
   (close-port port))
 
@@ -548,6 +563,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -613,6 +631,9 @@
              (set! %reloaded-keymap message)
              (send-command "quit" "C-x C-c")
              (loop 'quitting)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop phase)]
             [else (loop phase)]))))))
 
 ;; What the prompt host saw: each prompt snapshot the core published, oldest
@@ -685,6 +706,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop phase)]
             [else
               (let ((event (assoc-ref message "event")))
                 (cond
@@ -749,6 +773,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop phase)]
             [else
               (let ((event (assoc-ref message "event")))
                 (cond
@@ -869,6 +896,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop phase)]
             [else (loop phase)])))))
   (close-port port))
 
@@ -934,6 +964,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -987,6 +1020,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -1069,6 +1105,9 @@
                   (page-finished view "Popup Page" url)
                   (loop)]
                  [else (loop)]))]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -1141,6 +1180,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -1205,6 +1247,9 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop)]
             [else (loop)])))))
   (close-port port))
 
@@ -1263,6 +1308,9 @@
              (set! %echo-rows message)
              (send-command "quit" "C-x C-c")
              (loop 'quitting)]
+            [(equal? method "policy.set")
+             (answer message '())
+             (loop phase)]
             [else (loop phase)]))))))
 
 ;; Bind a socket, run HOST on the first connection in a thread, call THUNK with
@@ -1445,6 +1493,27 @@
           #:name "a session with no window still ends when the page settles")
         (assert-true (and (string-contains out "[Example Domain]") #t)
           #:name "and the title reported after the settle still reaches the mode line")))
+    (test "the core sends the policy bundle before its first page"
+      ;; M6-01's startup wire: the blocklist is the bundle's intercept section, so
+      ;; a host must have it before the first view asks for a request.
+      (set! %policy-set-seen? #f)
+      (set! %policy-set-before-view? #f)
+      (let ((run (call-with-host
+                  (lambda (port) (host-with-a-page port #:quit-event? #f))
+                  (lambda (path)
+                    (run-on path
+                            (with-environment
+                             path
+                             %token
+                             (lambda () (with-open-url run-main))))))))
+        (assert-equal #:expect 0
+          #:got (assoc-ref run "code")
+          #:name "the session ends at the settle")
+        (assert-true %policy-set-seen?
+          #:name "the host was asked to execute the bundle")
+        (assert-true %policy-set-before-view?
+          #:name "and the bundle came before the first view.create")))
+
     (test "a window with no URL starts on the SXML start page"
       ;; M1-04's other automatic page: the core, not a key, decides what a window
       ;; with nothing to open shows.  The mode line is the proof that the buffer

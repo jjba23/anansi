@@ -5628,6 +5628,47 @@
 
 (define policy-reload-suite
   (suite "policy reload"
+    (test "the policy bundle reaches the host as policy.set (M6-01)"
+      (let* ((recorded (make-requests))
+             (session (make-session #:request (recording-request recorded)
+                                    #:close (lambda () #t))))
+        (session-publish-policy! session)
+        (let* ((requests (filter (lambda (request)
+                                   (equal? "policy.set" (car request)))
+                                 (recorded-requests recorded)))
+               (params (and (pair? requests) (cdr (car requests)))))
+          (assert-length #:expect 1 #:got requests
+            #:name "the bundle is one policy.set request")
+          (assert-equal #:expect 1 #:got (assoc-ref params "version")
+            #:name "it carries the bundle's version")
+          (assert-true (vector? (assoc-ref params "intercept"))
+            #:name "and its intercept rules, which are the blocklist's wire form")
+          (assert-true (vector? (assoc-ref params "content"))
+            #:name "with the rest of the seven sections"))))
+
+    (test "M6-01 a mode that compiles rules republishes the bundle when enabled"
+      (let* ((recorded (make-requests))
+             (session (make-session #:request (recording-request recorded)
+                                    #:close (lambda () #t)
+                                    #:send (lambda (message) #t)))
+             (registry (session-modes session)))
+        (define-mode registry 'blocker
+                     "Block one host."
+                     #:intercept (lambda (session buffer mode)
+                                   (list (list (cons "action" "block")
+                                               (cons "pattern" "ads.example.com")))))
+        (enable-mode session 'blocker)
+        (let* ((requests (filter (lambda (request)
+                                   (equal? "policy.set" (car request)))
+                                 (recorded-requests recorded)))
+               (params (and (pair? requests) (cdr (car requests))))
+               (rules (and params (assoc-ref params "intercept"))))
+          (assert-length #:expect 1 #:got requests
+            #:name "enabling the mode sends one more policy.set")
+          (assert-equal #:expect "ads.example.com"
+            #:got (assoc-ref (vector-ref rules 0) "pattern")
+            #:name "and the new rule is in the bundle the host receives"))))
+
     (test "M-3-06 a reload reports the policy sections it changed"
       (call-with-config-file
        "(anansi! 'theme 'light)\n"

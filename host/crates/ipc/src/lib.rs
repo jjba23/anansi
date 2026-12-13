@@ -124,6 +124,7 @@ pub const METHODS: &[&str] = &[
     "download.cancel",
     "download.open",
     "download.reveal",
+    "policy.set",
     "quit",
 ];
 

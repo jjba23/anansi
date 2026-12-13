@@ -38,7 +38,8 @@
 //!
 //! The load path (`load`, `load_failure`, `reload`), evaluation and its refusal,
 //! input, a frame at the presented size, a find's count and its survival across a
-//! scroll, and the two refusals every engine owes.  Not yet here: `stop` needs a driver
+//! scroll, the two refusals every engine owes, and a site-data clear that answers
+//! counts for the origin the driver serves.  Not yet here: `stop` needs a driver
 //! that can hold a page open, so the CEF probe covers it today (M1-04), and a download
 //! is not a method of *this* contract -- it is the control plane's own report
 //! (`anansi_view::DownloadUpdate`, M4-09), so its path is proved by the host's download
@@ -89,9 +90,10 @@ pub struct Find {
 
 /// What one engine is expected to do, written down by the driver.
 ///
-/// The suite uses it for the three questions a contract test cannot answer on its
-/// own: which URL to load, what title that page reports, and which script to evaluate
-/// with which answer.  A driver that does not know one of them leaves it `None` and
+/// The suite uses it for the four questions a contract test cannot answer on its
+/// own: which URL to load, what title that page reports, which script to evaluate
+/// with which answer, and which page a site-data clear can reach.  A driver that
+/// does not know one of them leaves it `None` and
 /// the check that needs it is skipped with a reason -- which is honest, because a
 /// suite that invented a title would be asserting its own invention.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +109,13 @@ pub struct Scenario {
     /// The find the suite makes, and the count it should report, when the driver knows
     /// what the page contains.
     pub find: Option<Find>,
+    /// A page the driver can serve on a real origin, for the site-data clear.
+    ///
+    /// A clear is per origin, and an engine that claims `storage` can only reach the
+    /// origin its view is showing.  A driver with a page of its own names it here; one
+    /// without leaves it `None`, and the suite clears the double's canonical example
+    /// origin, which the double accepts without a page.
+    pub storage_url: Option<String>,
 }
 
 impl Scenario {
@@ -119,7 +128,15 @@ impl Scenario {
             script: script.into(),
             answer: None,
             find: None,
+            storage_url: None,
         }
+    }
+
+    /// The same scenario, with a page the driver can serve for the storage check.
+    #[must_use]
+    pub fn with_storage_url(mut self, url: impl Into<String>) -> Self {
+        self.storage_url = Some(url.into());
+        self
     }
 
     /// The same scenario, whose page reports `title`.
@@ -1111,9 +1128,28 @@ fn proxy(driver: &dyn Driver) -> Outcome {
 fn storage(driver: &dyn Driver) -> Outcome {
     let mut engine = driver.engine();
     let claimed = driver.capabilities().supports(EngineCapability::Storage);
+    let scenario = driver.scenario();
+    // A real engine clears the origin its view is showing; the double accepts any
+    // origin.  The driver that serves a page names it, and the suite navigates there
+    // before asking for the clear.
+    let origin = scenario
+        .storage_url
+        .as_deref()
+        .map_or_else(|| "https://example.org".to_owned(), origin_of);
     settle((|| {
         let id = attached(engine.as_mut(), 13)?;
-        match engine.clear_storage(id, "https://example.org") {
+        if let Some(url) = scenario.storage_url.as_deref() {
+            engine.navigate(id, url).map_err(|error| {
+                format!(
+                    "navigating to the storage page {url} failed: {}",
+                    describe(error)
+                )
+            })?;
+            // The driver settles the engine inside `drain_events`; the clear runs only
+            // after the page's origin is the one the check names.
+            events_of(engine.as_mut());
+        }
+        match engine.clear_storage(id, &origin) {
             Ok(_) if claimed => {}
             Ok(_) => {
                 return Err(
@@ -1132,7 +1168,7 @@ fn storage(driver: &dyn Driver) -> Outcome {
         }
         if claimed {
             let again = engine
-                .clear_storage(id, "https://example.org")
+                .clear_storage(id, &origin)
                 .map_err(|error| format!("a second site-data clear failed: {}", describe(error)))?;
             if !again.is_empty() {
                 return Err(format!(
@@ -1146,6 +1182,15 @@ fn storage(driver: &dyn Driver) -> Outcome {
             .map_err(|error| format!("destroying {id} failed: {}", describe(error)))?;
         Ok(())
     })())
+}
+
+/// The origin of a URL: scheme, host and optional port, with no path or query.
+fn origin_of(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    format!("{scheme}://{}", &rest[..end])
 }
 
 fn unknown_view(driver: &dyn Driver) -> Outcome {

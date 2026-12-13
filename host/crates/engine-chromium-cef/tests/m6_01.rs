@@ -274,6 +274,175 @@ fn blocklist_check(engine: &mut ChromiumEngine) -> Result<(), String> {
     Ok(())
 }
 
+/// A listener that serves one page with a cookie, local storage, a Cache
+/// Storage entry and a service worker, so the test can clear a real origin and
+/// not a model of one.
+fn storage_origin() -> io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let request = String::from_utf8_lossy(&request);
+            let path = request.split_whitespace().nth(1).unwrap_or("/");
+            if path.starts_with("/sw.js") {
+                let worker = "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', event => event.waitUntil(self.clients.claim()));";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\nService-Worker-Allowed: /\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{worker}",
+                    worker.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                continue;
+            }
+            let body = r#"<title>storage</title><p>site data</p><script>
+localStorage.setItem('one', '1');
+localStorage.setItem('two', '2');
+if (window.caches) {
+  caches.open('anansi-m6-01')
+    .then(cache => cache.put('/entry', new Response('entry')))
+    .then(() => { window.__anansiCacheReady = true; })
+    .catch(error => { window.__anansiCacheError = String(error); });
+} else {
+  window.__anansiCacheReady = true;
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => { window.__anansiWorkerReady = true; })
+    .catch(error => { window.__anansiWorkerError = String(error); });
+} else {
+  window.__anansiWorkerError = 'no service worker support';
+}
+</script>"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: anansi=m6-01; Path=/\r\nSet-Cookie: anansi2=m6-01; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(port)
+}
+
+/// Wait until a page expression answers `expected`, or fail with both.
+fn wait_for(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    expression: &str,
+    expected: &str,
+) -> Result<(), String> {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let answer = engine
+            .evaluate(view, expression)
+            .map_err(|error| format!("evaluating {expression} failed: {error}"))?;
+        if answer == expected {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{expression} answered {answer:?}, not {expected:?}, within {DEADLINE:?}"
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Clear a real origin's cookies, local storage, Cache Storage and workers.
+fn storage_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    let port = storage_origin().map_err(|error| format!("storage listener: {error}"))?;
+    let origin = format!("http://127.0.0.1:{port}");
+    let view = ViewId::new(4);
+    load(engine, view, &format!("{origin}/"))?;
+    if let Err(reason) = wait_for(
+        engine,
+        view,
+        "String(window.__anansiCacheReady === true)",
+        "true",
+    ) {
+        let error = engine
+            .evaluate(view, "String(window.__anansiCacheError || '')")
+            .unwrap_or_default();
+        return Err(format!("{reason}; the page reported {error:?}"));
+    }
+    if let Err(reason) = wait_for(
+        engine,
+        view,
+        "String(window.__anansiWorkerReady === true)",
+        "true",
+    ) {
+        let error = engine
+            .evaluate(view, "String(window.__anansiWorkerError || '')")
+            .unwrap_or_default();
+        return Err(format!("{reason}; the worker reported {error:?}"));
+    }
+
+    let report = engine
+        .clear_storage(view, &origin)
+        .map_err(|error| format!("clearing {origin} failed: {error}"))?;
+    if report.cookies() != 2 {
+        return Err(format!(
+            "the clear removed {} cookies, not 2: {report:?}",
+            report.cookies()
+        ));
+    }
+    if report.local_storage() != 2 {
+        return Err(format!(
+            "the clear removed {} local-storage keys, not 2: {report:?}",
+            report.local_storage()
+        ));
+    }
+    if report.cache() == 0 {
+        return Err(format!(
+            "the clear removed no Cache Storage entries: {report:?}"
+        ));
+    }
+    if report.service_workers() != 1 {
+        return Err(format!(
+            "the clear removed {} service workers, not 1: {report:?}",
+            report.service_workers()
+        ));
+    }
+    let local = engine
+        .evaluate(view, "String(localStorage.length)")
+        .map_err(|error| format!("reading localStorage after the clear failed: {error}"))?;
+    if local != "0" {
+        return Err(format!(
+            "the page still has {local} local-storage keys after the clear"
+        ));
+    }
+    let cookies = engine
+        .evaluate(view, "document.cookie")
+        .map_err(|error| format!("reading document.cookie after the clear failed: {error}"))?;
+    if !cookies.is_empty() {
+        return Err(format!(
+            "the page still sees cookies after the clear: {cookies:?}"
+        ));
+    }
+    let again = engine
+        .clear_storage(view, &origin)
+        .map_err(|error| format!("the second clear of {origin} failed: {error}"))?;
+    if !again.is_empty() {
+        return Err(format!(
+            "a second clear reported {} entries, but the first left nothing: {again:?}",
+            again.total()
+        ));
+    }
+    engine
+        .destroy(view)
+        .map_err(|error| format!("destroying {view} failed: {error}"))?;
+    println!(
+        "a storage clear removed {} cookies, {} local-storage keys, {} cache entries and {} workers",
+        report.cookies(),
+        report.local_storage(),
+        report.cache(),
+        report.service_workers()
+    );
+    Ok(())
+}
+
 fn main() {
     if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
@@ -300,6 +469,10 @@ fn main() {
         eprintln!("FAIL: the Chromium engine does not claim the proxy capability");
         std::process::exit(1);
     }
+    if !engine.capabilities().supports(EngineCapability::Storage) {
+        eprintln!("FAIL: the Chromium engine does not claim the storage capability");
+        std::process::exit(1);
+    }
     let mut failed = 0;
     if let Err(reason) = proxy_check(&mut engine) {
         eprintln!("FAIL: {reason}");
@@ -309,9 +482,13 @@ fn main() {
         eprintln!("FAIL: {reason}");
         failed += 1;
     }
+    if let Err(reason) = storage_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
     if failed > 0 {
         eprintln!("{failed} M6-01 check(s) did not pass");
         std::process::exit(1);
     }
-    println!("the Chromium M6-01 proxy and blocklist checks passed");
+    println!("the Chromium M6-01 proxy, blocklist and storage checks passed");
 }

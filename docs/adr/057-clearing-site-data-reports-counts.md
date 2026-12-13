@@ -19,8 +19,8 @@ cache and service-worker registrations live in the engine's profile. The core
 owns policy -- which origin to clear, and what to say about it -- and the engine
 owns the store and the deletion. That is the same split as the proxy context
 (M5-04), and this adapter matrix is not symmetric: the scripted double can
-model a store, Chromium needs a storage protocol this adapter does not speak
-yet, and an engine that cannot must say so by name.
+model a store, Chromium needed a storage protocol this adapter did not speak at
+the time, and an engine that cannot must say so by name.
 
 Downloads are files on disk that the host chose the name and directory for. The
 core reads the host's report, the host holds the opener, and a client can reach
@@ -55,14 +55,15 @@ any request, and a window with no view has no engine to ask. The command is
 explicit and does not open a confirmation prompt; its docstring says that it
 signs the person out, and history, bookmarks and passwords are untouched.
 
-**The mock proves the path; Chromium reports the gap.** The scripted double
-seeds site data with `MockEngine::with_site_data`, empties it on a clear,
+**The mock proves the contract; Chromium clears a real origin.** The scripted
+double seeds site data with `MockEngine::with_site_data`, empties it on a clear,
 records the origin and answers the counts; a second clear answers zero. The
 conformance suite checks that an engine claiming `storage` accepts a canonical
-origin and that a refused engine names `storage`. The CEF adapter has no
-Chromium storage protocol in this snapshot, so it declares `storage` as `No`
-with a sentence and refuses `clear_storage` with the same sentence. M6-01 closes
-that gap.
+origin and that a refused engine names `storage`. The CEF adapter clears the
+view's cookies through its request context and the page's local storage, Cache
+Storage and service workers through a page script, and answers the four counts
+(M6-01). The `cache` count is Cache Storage, not the profile's HTTP cache; the
+amendment at the end of this note records why.
 
 **An executable download is refused twice.** `(anansi download)` has a closed
 list of executable and installer extensions and a `download-safe-to-open?`
@@ -93,18 +94,55 @@ the file's directory, where the person decides.
 
 - A clear is immediate and per origin. There is no "clear everything" command
   and no allow list for executable downloads.
-- Chromium refuses a clear by name until M6-01. This snapshot has no in-browser
-  per-site clear there -- the address bar does not accept Chromium's internal
-  settings scheme, and the profile is anansi's own -- so the only way to remove
-  the data is to quit anansi and delete its whole Chromium profile, which clears
-  every site. The manual says so.
+- Chromium clears one origin in the browser: cookies through the request
+  context's cookie manager, and local storage, Cache Storage and service workers
+  through a page script. Cache Storage is the `cache` row. The profile's HTTP
+  cache has one instance for every site, so this clear leaves it alone; quitting
+  anansi and deleting the whole Chromium profile remains the way to remove it,
+  and that clears every site. The manual says so.
 - A download's extension is the safe name the host wrote, not the server's
   `Content-Type`. A file renamed after download is outside the rule, because
   the browser no longer controls it.
-- The blocklist's rules reach the bundle and its prompt lists them. The CEF
-  adapter now applies a rule in its resource request handler, and a real
-  Chromium test proves that a blocked subresource never reaches its listener
-  (M6-01). The host does not yet carry the decoded bundle from the mode to
-  `Engine::set_intercept_rules`, so the configured blocklist still does not
-  block in the running browser. That transport is the remaining M6-01 wire, and
-  this note does not claim a blocklist that blocks.
+- The blocklist's rules reach the bundle and its prompt lists them. The core
+  sends the decoded bundle to the host as `policy.set` after the handshake and
+  after each config reload; the host applies it to open, new and resumed views
+  before their first navigation. The CEF adapter applies a rule in its resource
+  request handler, and real tests prove that a blocked subresource never reaches
+  its listener and that the policy request arrives before the first view
+  (M6-01).
+
+## Amendment: M6-01 clears a real origin (2026-12-13)
+
+This note originally said a Chromium clear was refused by name and that the
+blocklist's bundle did not reach the engine. M6-01 changed both. The clear now
+runs in the browser: cookies are visited and deleted through the view's request
+context, and the page clears its own local storage, Cache Storage entries and
+service-worker registrations. The four counts are the engine's answers.
+
+The `cache` row is **Cache Storage**, not the HTTP cache. The note's alternatives
+and the early wording named "the HTTP cache", but Chromium has no per-origin API
+for its HTTP cache: one profile cache holds every site, and clearing it would
+reach sites the person did not name. The implementation therefore counts and
+deletes the per-origin store that a page can enumerate, and the manual states
+that the profile HTTP cache is untouched.
+
+The proof is a real Chromium test that serves a page on a local origin with two
+cookies, two local-storage keys, one Cache Storage entry and one service worker;
+it requires the clear to answer `2, 2, 1, 1`, the page to hold no local storage
+or cookie afterwards, and a second clear to be empty. The conformance check now
+loads that page's origin instead of asking a blank view to clear
+`https://example.org`. The clear names each cookie as well as passing the URL:
+CEF's URL-only delete removes host cookies but not domain cookies, and both are
+the site's data.
+
+The blocklist's decoded bundle now travels as the closed `policy.set` method
+from the core to the host, after the handshake and again after `reload-config`.
+A mode enable or disable, and a focus move, also send it when the intercept
+rules change; a session with no intercept rules sends no extra policy traffic.
+The host stores the rules and gives them to open, new and resumed views, and the
+CEF adapter applies them in its resource handler.
+
+The Tor exit was checked with a temporary Tor 0.4.8 daemon on
+`127.0.0.1:9050`: `maak tor-exit` reached `check.torproject.org` through the
+exit and required `"IsTor":true`. With no daemon the task still prints its named
+skip and exits 0, so the check is not claimed when it did not run.

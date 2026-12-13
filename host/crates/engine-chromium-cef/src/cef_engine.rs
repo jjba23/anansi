@@ -29,10 +29,6 @@ use anansi_view::{
 
 use crate::Bitmap;
 
-/// Why this adapter refuses to clear site data until M6-01.
-const STORAGE_UNSUPPORTED: &str = "this adapter does not speak Chromium's storage protocol, so it cannot clear cookies, local \
-     storage, cache and service workers for one origin (M6-01)";
-
 /// The engine's name, as [`Engine::name`], `--doctor` and the protocol spell it.
 pub const NAME: &str = "chromium";
 
@@ -249,6 +245,63 @@ wrap_render_handler! {
                     known.painted = Some(Paint { size, bytes });
                 }
             });
+        }
+    }
+}
+
+wrap_cookie_visitor! {
+    struct OriginCookieVisitor {
+        finished: Rc<Cell<bool>>,
+        names: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl CookieVisitor {
+        /// Count the cookies the manager offers for one origin's URL, and keep
+        /// their names: `DeleteCookies(url, None)` removes host cookies but not
+        /// domain cookies, so the clear names each cookie it removes.
+        ///
+        /// CEF calls this once per cookie with a zero-based `count`; the last
+        /// call has `count + 1 == total`.  A store with no cookies calls it not
+        /// at all, so the caller's short wait is what turns "nothing visited"
+        /// into zero.
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            count: i32,
+            total: i32,
+            _delete_cookie: Option<&mut i32>,
+        ) -> i32 {
+            let total = u64::try_from(total).unwrap_or(0);
+            if let Some(cookie) = cookie {
+                let name = cookie.name.to_string();
+                if !name.is_empty() {
+                    self.names.borrow_mut().push(name);
+                }
+            }
+            if u64::try_from(count).unwrap_or(0) + 1 >= total {
+                self.finished.set(true);
+            }
+            1
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    struct OriginCookieDelete {
+        deleted: Rc<Cell<i64>>,
+        pending: Rc<Cell<usize>>,
+        unknown: Rc<Cell<bool>>,
+    }
+
+    impl DeleteCookiesCallback {
+        /// One named delete finished; -1 means CEF cannot count it.
+        fn on_complete(&self, num_deleted: i32) {
+            if num_deleted < 0 {
+                self.unknown.set(true);
+            } else {
+                self.deleted.set(self.deleted.get() + i64::from(num_deleted));
+            }
+            self.pending.set(self.pending.get().saturating_sub(1));
         }
     }
 }
@@ -1073,6 +1126,220 @@ fn pump_until(done: impl Fn() -> bool) -> bool {
     done()
 }
 
+/// A JavaScript string literal for an origin.
+///
+/// Origins are canonical ASCII (`scheme://host[:port]`), but they pass through a
+/// script source, so quotes and backslashes are escaped rather than trusted.
+fn js_string(value: &str) -> String {
+    let mut quoted = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\u{2028}' => quoted.push_str("\\u2028"),
+            '\u{2029}' => quoted.push_str("\\u2029"),
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// One number a page answered, or the refusal that says what it said instead.
+fn js_count(answer: &str, store: &str) -> Result<u64, EngineError> {
+    answer.trim().parse().map_err(|_| EngineError::Refused {
+        reason: format!("the page answered {answer:?} when asked for its {store} count"),
+    })
+}
+
+/// Count and clear the origin's cookies through its view's request context.
+///
+/// CEF's cookie manager is per request context, and this adapter gives every view
+/// its own.  `visit_url_cookies` lists the cookies the origin would send; each
+/// name is then deleted with the origin's URL.  A name is required: CEF's
+/// `DeleteCookies` with only a URL removes host cookies but not domain cookies,
+/// and a site's domain cookie is the site's data too.  The delete callbacks'
+/// numbers are authoritative when CEF states them.
+fn clear_origin_cookies(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    origin: &str,
+) -> Result<u64, EngineError> {
+    let context = {
+        let state = engine.state.borrow();
+        state
+            .views
+            .get(&view)
+            .map(|known| known._context.clone())
+            .ok_or(EngineError::NoView { view })?
+    };
+    let manager = context
+        .cookie_manager(None)
+        .ok_or_else(|| EngineError::Refused {
+            reason: format!("CEF has no cookie manager for {view}, so it cannot clear {origin}"),
+        })?;
+    let url = CefString::from(origin);
+
+    let finished = Rc::new(Cell::new(false));
+    let names = Rc::new(RefCell::new(Vec::new()));
+    let mut visitor = OriginCookieVisitor::new(Rc::clone(&finished), Rc::clone(&names));
+    if manager.visit_url_cookies(Some(&url), 1, Some(&mut visitor)) != 1 {
+        return Err(EngineError::Refused {
+            reason: format!("CEF refused to list the cookies for {origin}"),
+        });
+    }
+    // A store with no cookies calls the visitor not at all; a short wait turns
+    // that absence into zero instead of waiting for a callback CEF will not make.
+    let visit_deadline = Instant::now() + Duration::from_secs(1);
+    while !finished.get() && Instant::now() < visit_deadline {
+        cef::do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let mut names = names.borrow().clone();
+    names.sort();
+    names.dedup();
+    if names.is_empty() {
+        return Ok(0);
+    }
+    let visited = u64::try_from(names.len()).unwrap_or(0);
+    let deleted = Rc::new(Cell::new(0_i64));
+    let pending = Rc::new(Cell::new(names.len()));
+    let unknown = Rc::new(Cell::new(false));
+    for name in &names {
+        let mut callback = OriginCookieDelete::new(
+            Rc::clone(&deleted),
+            Rc::clone(&pending),
+            Rc::clone(&unknown),
+        );
+        let name = CefString::from(name.as_str());
+        if manager.delete_cookies(Some(&url), Some(&name), Some(&mut callback)) != 1 {
+            return Err(EngineError::Refused {
+                reason: format!("CEF refused to delete a cookie for {origin}"),
+            });
+        }
+    }
+    if !pump_until(|| pending.get() == 0) {
+        return Err(EngineError::Refused {
+            reason: format!("CEF did not finish deleting the cookies for {origin}"),
+        });
+    }
+    if unknown.get() {
+        // CEF can delete without being able to count; the visit is the answer then.
+        Ok(visited)
+    } else {
+        Ok(u64::try_from(deleted.get()).unwrap_or(0))
+    }
+}
+
+/// The script that counts and clears the origin's local-storage keys.
+const LOCAL_STORAGE_CLEAR: &str = r#"(function(){
+  if (location.origin !== @ORIGIN@) {
+    throw new Error('the view is showing ' + location.origin + ', not ' + @ORIGIN@);
+  }
+  const count = localStorage.length;
+  localStorage.clear();
+  return count;
+})()"#;
+
+/// Count and clear the origin's local-storage keys in the page itself.
+///
+/// Local storage is per origin and has no CEF API, so the page that owns it is
+/// the one that can count and clear it.  `evaluate` answers the number, which
+/// means the clear finished before this function returns.
+fn clear_local_storage(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    origin: &str,
+) -> Result<u64, EngineError> {
+    let script = LOCAL_STORAGE_CLEAR.replace("@ORIGIN@", &js_string(origin));
+    let answer = engine.evaluate(view, &script)?;
+    js_count(&answer, "local storage")
+}
+
+/// The script that clears Cache Storage and service workers and reports both.
+///
+/// The report's `cache` row is Cache Storage -- the per-origin cache a page can
+/// count and delete -- and not the profile's HTTP cache, which CEF cannot scope to
+/// one origin.  Clearing the HTTP cache here would delete another site's entries.
+const PAGE_STORES_CLEAR: &str = r#"(function(){
+  if (location.origin !== @ORIGIN@) {
+    throw new Error('the view is showing ' + location.origin + ', not ' + @ORIGIN@);
+  }
+  window.__anansiStorageClear = 'pending';
+  (async function(){
+    try {
+      let cacheEntries = 0;
+      if (window.caches) {
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name);
+          cacheEntries += (await cache.keys()).length;
+          await caches.delete(name);
+        }
+      }
+      let workers = 0;
+      if (navigator.serviceWorker) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        workers = registrations.length;
+        for (const registration of registrations) {
+          await registration.unregister();
+        }
+      }
+      window.__anansiStorageClear = 'done:' + cacheEntries + ':' + workers;
+    } catch (error) {
+      window.__anansiStorageClear = 'error:' + ((error && error.message) || String(error));
+    }
+  })();
+  return 'started';
+})()"#;
+
+/// Clear Cache Storage and service-worker registrations for the origin.
+///
+/// Both APIs are asynchronous, and CEF's `evaluate` answers only a synchronous
+/// value.  The page therefore starts the work, writes the result on a window
+/// marker, and this loop pumps the message loop and reads the marker until it
+/// says done, fails, or the deadline passes.
+fn clear_page_stores(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    origin: &str,
+) -> Result<(u64, u64), EngineError> {
+    let script = PAGE_STORES_CLEAR.replace("@ORIGIN@", &js_string(origin));
+    let started = engine.evaluate(view, &script)?;
+    if started != "started" {
+        return Err(EngineError::Refused {
+            reason: format!(
+                "the page answered {started:?} instead of starting the cache and worker clear"
+            ),
+        });
+    }
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let answer = engine.evaluate(view, "String(window.__anansiStorageClear || '')")?;
+        if let Some(rest) = answer.strip_prefix("done:") {
+            let mut parts = rest.split(':');
+            let cache = js_count(parts.next().unwrap_or_default(), "cache")?;
+            let workers = js_count(parts.next().unwrap_or_default(), "service worker")?;
+            return Ok((cache, workers));
+        }
+        if let Some(reason) = answer.strip_prefix("error:") {
+            return Err(EngineError::Refused {
+                reason: format!("the page could not clear its cache and workers: {reason}"),
+            });
+        }
+        if Instant::now() >= deadline {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "the page did not finish clearing its cache and workers within {DEADLINE:?}"
+                ),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 impl Engine for ChromiumEngine {
     fn name(&self) -> &'static str {
         NAME
@@ -1096,9 +1363,7 @@ impl Engine for ChromiumEngine {
                 reason: "this adapter does not export the page's accessibility tree yet",
             },
             EngineCapability::Proxy => Support::Yes,
-            EngineCapability::Storage => Support::No {
-                reason: STORAGE_UNSUPPORTED,
-            },
+            EngineCapability::Storage => Support::Yes,
         })
     }
 
@@ -1465,15 +1730,21 @@ impl Engine for ChromiumEngine {
         Ok(())
     }
 
-    fn clear_storage(
-        &mut self,
-        _view: ViewId,
-        _origin: &str,
-    ) -> Result<StorageReport, EngineError> {
-        Err(EngineError::Unsupported {
-            capability: EngineCapability::Storage,
-            reason: STORAGE_UNSUPPORTED,
-        })
+    fn clear_storage(&mut self, view: ViewId, origin: &str) -> Result<StorageReport, EngineError> {
+        if origin.is_empty() {
+            return Err(EngineError::Refused {
+                reason: "a site-data clear needs an origin, and this request named none".to_owned(),
+            });
+        }
+        let local_storage = clear_local_storage(self, view, origin)?;
+        let (cache, service_workers) = clear_page_stores(self, view, origin)?;
+        let cookies = clear_origin_cookies(self, view, origin)?;
+        Ok(StorageReport::new(
+            cookies,
+            local_storage,
+            cache,
+            service_workers,
+        ))
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {

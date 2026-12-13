@@ -251,7 +251,7 @@ exist, CI runs, and the conformance suite passes.
 | request blocking / header rewrite | request interception | content filters | network hooks |
 | downloads | handler | native | partial |
 | permissions | yes | native | partial |
-| cookies / clear storage / proxy | request contexts | data manager | partial |
+| cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager | partial |
 | print / PDF / screenshot | yes | yes | partial |
 | devtools | CEF window | Web Inspector | no |
 | accessibility tree | yes | yes | partial |

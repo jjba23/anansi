@@ -1,3 +1,64 @@
+* v0.19.0 -- M6-01 is finished: a real clear, the blocklist on the wire, a checked Tor exit
+
+This is =v0.19.0=, the M6-01 finish.  Chromium now clears one origin's site
+data and answers the four counts, the configured blocklist's decoded bundle
+reaches the engine, and the Tor exit check ran against a real daemon.
+
+** A site-data clear in Chromium
+
+=M-x clear-storage= in Chromium removes the focused page's cookies, local
+storage, Cache Storage entries and service-worker registrations.  Cookies go
+through the view's request context's cookie manager; a page script counts and
+clears the other three.  The =cache= row is Cache Storage, not the profile's
+HTTP cache: Chromium has one HTTP cache for every site, and clearing it would
+reach a site the person did not name.  The manual says this, and ADR-057 has an
+amendment that records the correction.
+
+The real test serves a page on a local origin with two cookies, two local-storage
+keys, a Cache Storage entry and a service worker.  It requires the clear to
+answer =2 cookies, 2 local-storage keys, 1 cache entries and 1 workers=, the
+page to hold no local storage or cookie afterwards, and a second clear to be
+empty.  Cookies are deleted by name as well as URL: CEF's URL-only delete
+removes host cookies but not domain cookies.  The conformance storage check also
+loads a real origin now instead of asking a blank view to clear
+=https://example.org=; Chromium passed 13 checks with 1 skipped for a named
+reason.
+
+** The blocklist reaches the engine
+
+The core sends the whole decoded bundle as the closed =policy.set= method after
+the handshake, after =reload-config=, and after a mode enable or disable or a
+focus move when the intercept rules changed.  A session with no intercept rules
+sends nothing extra, so a focus move alone is not traffic.  The host decodes it,
+maps its =intercept= section to request rules, stores them, and gives them to
+open, new and resumed views before their first navigation.  The core test
+requires the policy request before the first =view.create= and a new rule after
+=blocklist-toggle=; the host test now requires the decoded rule in the engine;
+and the adapter test proves a blocked subresource never reaches its listener.
+
+** The Tor exit is checked
+
+=maak tor-exit= loaded =https://check.torproject.org/api/ip= through a temporary
+Tor 0.4.8 daemon at =127.0.0.1:9050= and required ="IsTor":true=; the exit
+answered through the proxy.  With the daemon stopped, the same task prints its
+named skip and exits 0, so a green line does not mean an exit was checked when
+no daemon was there.  The adapter's listener probe now runs after =bootstrap=:
+before CEF starts, the sandbox makes loopback unreachable and the test could not
+name the real reason.
+
+** Version and checks
+
+The tree is =0.19.0= and =anansi --version= answers =anansi-core 0.19.0=.  =maak
+ci= is green (formatting, clippy, sift, the pin check, the docs gate, the build,
+the Scheme suites, the Rust suites and the siblings): 39 files, 45 suites, 621
+tests and 2,886 assertions, plus 106 sibling tests.  =maak conformance-chromium=
+passed 13 checks with 1 skipped.  The M6-01 adapter test passed all three checks
+(proxy, blocklist and storage) against the pinned 158.0.6 cache.
+
+M6-01's three open rows are done.  The rest of M6 -- request prompts, the
+remaining engine rows, and the follow-ups in issues #2 and #4-#7 -- is still
+open.
+
 * v0.18.2 -- the version survives a warm cache
 
 This is =v0.18.2=.  It fixes a report the release itself caught: on a machine

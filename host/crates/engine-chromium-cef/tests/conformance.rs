@@ -33,6 +33,8 @@
 //! distribution's libraries cannot reach this `main` at all: the task looks for a
 //! distribution before it builds or runs anything.
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 use anansi_conformance::{Driver, Scenario, run};
@@ -78,6 +80,37 @@ const FIND_MATCHES: u32 = 1;
 /// A page whose own load finishes while a subframe in it fails.
 const FRAMED: &str = "data:text/html,<title>anansi framed</title><h1>page</h1><iframe src='https://anansi.invalid/frame'></iframe>";
 
+/// The page the storage check loads, on a real origin.
+///
+/// A site-data clear is per origin, and an engine can only reach the origin its view
+/// is showing.  This page sets a cookie in its response and two kinds of storage in
+/// the document, so the clear runs against a page that has something to remove.
+const STORAGE_BODY: &str = "<title>storage</title><script>localStorage.setItem('one','1');caches.open('conformance').then(cache => cache.put('/entry', new Response('entry')));</script>";
+
+/// A one-page HTTP origin for the storage check, and the URL to load.
+fn storage_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("storage page: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("storage page: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: conformance=1; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                STORAGE_BODY.len(),
+                STORAGE_BODY
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
 /// How long the harness waits for a load a check asked for.
 const LOAD_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -99,7 +132,8 @@ impl ChromiumDriver {
             scenario: Scenario::new(URL, SCRIPT)
                 .with_title(TITLE)
                 .with_answer(ANSWER)
-                .with_find(FIND_QUERY, FIND_MATCHES),
+                .with_find(FIND_QUERY, FIND_MATCHES)
+                .with_storage_url(storage_page()?),
         })
     }
 }
