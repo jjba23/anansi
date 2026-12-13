@@ -396,6 +396,9 @@
                ;; service workers, and say what the engine removed.  An engine
                ;; that cannot clear refuses by name.
                clear-storage
+               ;; M6-01: save the focused page as a PDF or a BMP screenshot.  The
+               ;; path's suffix chooses the writer; the host writes the file.
+               save-page
                ;; M3-08: the command registry a mode file defines its commands
                ;; in.  A mode adds commands through `define-command', and this is
                ;; the registry the session dispatches against.
@@ -637,7 +640,7 @@
 ;;          point adds a link row and a selected-text row when the page has them.
 
 (define %version
-  "0.24.0")
+  "0.25.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

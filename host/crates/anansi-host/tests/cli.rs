@@ -223,6 +223,27 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
             row.table(),
             "{row:?} keeps the table's wording"
         );
+        if row == anansi_view::Section36::Downloads {
+            // The row that the real M6-01 download check closed: the report must
+            // carry that answer and the evidence, not a default from the table.
+            assert_eq!(entry["support"], "yes");
+            assert!(
+                entry["evidence"]
+                    .as_str()
+                    .is_some_and(|evidence| evidence.contains("download")),
+                "the download row names the real check: {entry}"
+            );
+        }
+        if row == anansi_view::Section36::PrintPdfScreenshot {
+            // The row that the real print check closed, for the same reason.
+            assert_eq!(entry["support"], "yes");
+            assert!(
+                entry["evidence"]
+                    .as_str()
+                    .is_some_and(|evidence| evidence.contains("PDF")),
+                "the print row names the real check: {entry}"
+            );
+        }
         let support = entry["support"].as_str().expect("one word");
         assert!(
             matches!(support, "yes" | "negotiated" | "no"),

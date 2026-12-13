@@ -202,6 +202,21 @@ impl PartialEq for Engines {
 
 impl Eq for Engines {}
 
+/// Why a save-page call did not write a file.
+///
+/// The two answers are different facts: this host has no engine that can save a
+/// page, or the engine it drives refused the write it was asked for.  The command
+/// arm maps the first to the protocol's named capability refusal and the second to
+/// the engine's own sentence, so a missing engine is not reported as a bad request.
+#[derive(Debug)]
+pub(crate) enum SavePageError {
+    /// This host has no engine that can write a page.
+    Unavailable(String),
+    /// The engine answered with its own refusal.
+    #[cfg_attr(not(feature = "cef-runtime"), allow(dead_code))]
+    Engine(anansi_view::EngineError),
+}
+
 impl Engines {
     /// Install the bundle's request rules in the engine this host drives.
     ///
@@ -356,6 +371,49 @@ impl Engines {
             Self::Absent { name, reason } => Err(anansi_view::EngineError::Refused {
                 reason: format!("{name} has no engine process to cancel a download: {reason}"),
             }),
+        }
+    }
+
+    /// Save one view as a PDF or a BMP screenshot.
+    ///
+    /// The two formats are one control-plane action with one destination: the core
+    /// chooses the kind from the path's suffix and this host passes both to the
+    /// adapter, so there is no second place where a `.pdf` path can become a BMP.
+    /// The scripted double has no page to save and refuses by name rather than
+    /// writing a placeholder that would look like a capture.
+    ///
+    /// # Errors
+    ///
+    /// [`SavePageError::Unavailable`] when this host has no engine that can save,
+    /// or [`SavePageError::Engine`] when the adapter refuses the write it was asked
+    /// for.
+    pub(crate) fn save_page(
+        &mut self,
+        view: ViewId,
+        kind: &str,
+        path: &Path,
+    ) -> Result<(), SavePageError> {
+        // The arguments are unused without the CEF feature: the double refuses and
+        // an absent engine is refused before this method is called.
+        let _ = (view, kind, path);
+        match self {
+            Self::Mock(_) => Err(SavePageError::Unavailable(
+                "the scripted double has no page to save; run the Chromium engine to write a PDF or a screenshot"
+                    .to_owned(),
+            )),
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(engine) => match kind {
+                "pdf" => engine.print_pdf(view, path).map_err(SavePageError::Engine),
+                "screenshot" => engine.save_screenshot(view, path).map_err(SavePageError::Engine),
+                other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
+                    reason: format!(
+                        "the Chromium adapter has no save format called {other}; use pdf or screenshot"
+                    ),
+                })),
+            },
+            Self::Absent { name, reason } => Err(SavePageError::Unavailable(format!(
+                "{name} has no engine process to save a page: {reason}"
+            ))),
         }
     }
 }
@@ -1767,10 +1825,49 @@ impl Browser {
                     "serviceWorkers": report.service_workers(),
                 }))
             }
+            "save-page" => {
+                let kind = text(&arguments, "kind", "save-page")?;
+                let path = text(&arguments, "path", "save-page")?;
+                let expected = match kind.as_str() {
+                    "pdf" => ".pdf",
+                    "screenshot" => ".bmp",
+                    other => {
+                        return Err(ErrorBody::new(
+                            ErrorKind::Malformed,
+                            format!(
+                                "save-page needs kind to be pdf or screenshot, not {other:?}"
+                            ),
+                        )
+                        .with_reason("kind"));
+                    }
+                };
+                if !path.to_ascii_lowercase().ends_with(expected) {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!(
+                            "save-page writes a {kind} only to a path ending in {expected}, not {path:?}"
+                        ),
+                    )
+                    .with_reason("path"));
+                }
+                announce(&format!("view.command {handle} save-page {kind} {path}"));
+                let id = view.id;
+                self.engine
+                    .save_page(id, &kind, Path::new(&path))
+                    .map_err(|error| match error {
+                        SavePageError::Unavailable(sentence) => ErrorBody::new(
+                            ErrorKind::CapabilityMissing,
+                            format!("{handle} cannot save a page: {sentence}"),
+                        )
+                        .with_reason("save-page"),
+                        SavePageError::Engine(error) => refused(&handle, &error),
+                    })?;
+                Ok(json!({}))
+            }
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate, find, proxy and clear-storage"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate, find, proxy, clear-storage and save-page"
                 ),
             )
             .with_reason("command")),
@@ -6194,5 +6291,58 @@ mod tests {
         assert_eq!(refused.reason.as_deref(), Some("download.open"));
 
         let _ = std::fs::remove_dir_all(anansi_engine_mock::MOCK_DOWNLOAD_ROOT);
+    }
+
+    #[test]
+    fn save_page_checks_the_format_and_suffix_before_it_asks_the_engine() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        browser.create().expect("the double can attach a view");
+        let mut events = Vec::new();
+
+        let bad_kind = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "save-page",
+                    "arguments": { "kind": "png", "path": "/tmp/page.png" }
+                }),
+                &mut events,
+            )
+            .expect_err("png is not one of the two writers");
+        assert_eq!(bad_kind.kind, ErrorKind::Malformed);
+        assert_eq!(bad_kind.reason.as_deref(), Some("kind"));
+
+        let bad_path = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "save-page",
+                    "arguments": { "kind": "pdf", "path": "/tmp/page.txt" }
+                }),
+                &mut events,
+            )
+            .expect_err("a PDF cannot be named .txt");
+        assert_eq!(bad_path.kind, ErrorKind::Malformed);
+        assert_eq!(bad_path.reason.as_deref(), Some("path"));
+
+        let double = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "save-page",
+                    "arguments": { "kind": "pdf", "path": "/tmp/page.pdf" }
+                }),
+                &mut events,
+            )
+            .expect_err("the scripted double has no page to write");
+        assert_eq!(double.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(double.reason.as_deref(), Some("save-page"));
+        assert!(
+            double
+                .message
+                .contains("scripted double has no page to save"),
+            "the refusal names the engine, got {double}"
+        );
     }
 }

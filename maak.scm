@@ -557,8 +557,9 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "ANANSI_GUILE=" (core-interpreter))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
                #:verbose? #t)
-          ;; M6-01: the proxy and block rules in a real browser, with a SOCKS5
-          ;; server and a listener the test owns, so the check needs no network.
+          ;; M6-01: proxy, block, storage, download, cancel, print and screenshot
+          ;; checks in a real browser, with local listeners the test owns, so the
+          ;; check needs no network.
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "m6_01" "-p" "anansi-engine-chromium-cef"
@@ -567,6 +568,17 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m6_01"))
+               #:verbose? #t)
+          ;; The same two writers through the host: `view.command save-page` must
+          ;; reach the adapter, not only the adapter's own test.
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "cef_capture" "-p" "anansi-host"
+                             "--" "--nocapture"))
+               #:env (list (string-append "ANANSI_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_capture"))
                #:verbose? #t)
           ;; The packaged `find.js' in a real page: the host's own script file,
           ;; evaluated by the browser the suite just drove.

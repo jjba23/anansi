@@ -32,12 +32,15 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.24.0=, the first M6-01 audit: every
-row of Section 3.6 now has a concrete answer and a test, and =anansi
---capabilities= prints the table as this build answers it.  Six rows are =yes=,
-downloads is =negotiated=, and seven are =no= with a named sentence; the report
-says whether the adapter can actually run, so a declaration is not mistaken for
-a working engine.  =v0.23.1= was which-key over the page: after
+🧪 *Experimental.*  The last tag is =v0.25.0=, the M6-01 capture release:
+=M-x save-page= writes the focused page as a PDF or a BMP through Chromium, and
+the download row has a real browser check.  The report answers eight rows =yes=
+and six =no=; no row is =negotiated=.  =v0.24.0= was the first M6-01 audit:
+every row of Section 3.6 has a concrete answer and a test, and =anansi
+--capabilities= prints the table as this build answers it.  At that tag, six
+rows were =yes=, downloads was =negotiated=, and seven were =no= with a named
+sentence; the report says whether the adapter can actually run, so a declaration
+is not mistaken for a working engine.  =v0.23.1= was which-key over the page: after
 a pause on a prefix such as =C-x=, a panel over the page's corner shows the
 keys that can follow and the command each one runs.  It keeps the window at
 its size, ignores a bare pointer motion, and lets a click through to the page.

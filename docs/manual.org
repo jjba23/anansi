@@ -1550,6 +1550,20 @@ default); that clears every site and signs you out everywhere.  The command does
 not ask for confirmation: it is explicit, and it signs you out of the site.
 History, bookmarks and saved passwords are not touched.
 
+** Saving a page as a PDF or a screenshot
+
+=M-x save-page= asks for one destination path and saves the focused page.  The
+suffix chooses the writer: =.pdf= prints the page with the engine's PDF writer,
+and =.bmp= saves the next painted frame as a 24-bit bitmap.  Any other suffix is
+refused before the engine is asked, because a file whose name promises a format
+it does not hold is worse than no file.  The host writes the file; the core
+never resolves the path or opens it.
+
+Chromium performs both writes in a real page.  The PDF starts with =%PDF-=, and
+the BMP has the view's size and more than one colour, so a blank frame is not
+reported as a screenshot.  The scripted double has no page to save and refuses
+by name.  A window with no page view refuses before it opens the path prompt.
+
 ** Environment variables
 
 The launcher sets these for its children; you can override them from your shell.

@@ -1229,7 +1229,7 @@
                               find-in-page find-next find-previous
                               find-toggle-case find-toggle-regex
                               switch-engine
-                              proxy-tor proxy-direct proxy-state clear-storage
+                              proxy-tor proxy-direct proxy-state clear-storage save-page
                               bookmark-add bookmark-add-folder bookmark-delete
                               bookmark-rename bookmark-move bookmark-list
                               bookmark-save bookmark-import bookmark-export

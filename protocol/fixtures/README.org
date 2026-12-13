@@ -22,7 +22,10 @@ commands M5 adds to a view: the proxy command's two shapes (a SOCKS5 endpoint fo
 one view and the direct route that clears it) and a site-data clear that answers
 its four counts.  =invalid-m5.jsonl= is those commands refused three ways: a
 proxy with no =kind=, a clear whose origin carries a path, and a clear with no
-origin.
+origin.  =valid-m6.jsonl= is the save-page command in both formats; the host
+writes the file, so the answer is the same empty object a stop answers with.
+=invalid-m6.jsonl= refuses a format outside the two, a save with no path, and a
+path that is empty.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message

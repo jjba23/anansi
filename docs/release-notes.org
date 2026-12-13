@@ -1,3 +1,46 @@
+* v0.25.0 -- M6-01 capture: save a page as a PDF or a BMP, and downloads pass
+
+This is =v0.25.0=.  M6-01's two open capability rows are closed by real Chromium
+checks, and the browser gains one command for both writers.
+
+=M-x save-page= asks for one destination path.  A path ending in =.pdf= prints
+the focused page through Chromium's PDF writer; a path ending in =.bmp= saves
+the next painted frame as a 24-bit bitmap.  The core chooses the writer from the
+suffix and never opens the file; the host checks the same suffix and sends
+=view.command save-page= with the kind and the path.  A suffix outside the two
+is refused before the engine is asked, and a host that cannot save answers
+=capability-missing= with =save-page= as the reason.  The protocol has a ninth
+=view.command= and a fixture for both formats.
+
+The download row is =yes=: the M6-01 real check writes two downloads to distinct
+files in the chosen directory, keeps the page's path separators out of their
+names, and cancels a slow transfer while it runs.
+
+The report now answers eight rows =yes= and six =no=; downloads and
+print/PDF/screenshot are no longer =negotiated= or =no=.  The six named gaps are
+back and forward, document-start preload, header rewrite, permissions, DevTools
+and the accessibility tree.
+
+** The two halves of the proof
+
+The adapter's M6-01 check prints a loaded page to a PDF that starts with =%PDF-=
+and writes a BMP with the view's size, 24-bit pixels and more than one colour.
+The host check runs the same command through =Browser::command= with a real
+Chromium engine, and checks the bytes, the empty answer and the screenshot's
+format.  A mock-only test would prove the dispatch and not the file; this release
+has both.
+
+** Checks
+
+The tree is =0.25.0=.  =maak ci= is green: 41 files, 48 suites, 648 tests and
+3,007 assertions, plus 106 sibling tests.  =maak conformance-chromium= passed:
+13 checks, 1 named skip, the real M6-01 proxy, blocklist, storage, download,
+cancel, print and screenshot checks, and the host's save-page check, which wrote
+an 11,295-byte PDF and a 1280 by 800 BMP.
+
+M6-01 stays open for the six named gaps; this release closes the two rows it
+could prove in a real browser.
+
 * v0.24.0 -- M6-01 starts: every Section 3.6 row has a test and a report
 
 This is =v0.24.0=.  M6-01's remaining checkbox asked that every row of Section

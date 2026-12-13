@@ -3,14 +3,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Two rows of Section 3.6, proven by a real browser:
+//! Five rows of Section 3.6, proven by a real browser:
 //!
 //! - a view's own proxy context reaches the network through the proxy, not
 //!   around it: the SOCKS5 server in this test is the only server the page can
 //!   reach, and it answers with a page no other route could produce;
 //! - a block rule stops a request before it leaves the view: the subresource
 //!   the page asks for is counted by a real listener, and after the rule is
-//!   installed the count does not move.
+//!   installed the count does not move;
+//! - a download writes the page's bytes into the directory the browser chose,
+//!   with a safe name, and a second download of the same name does not overwrite
+//!   the first; a slow download is cancelled while it is still running and says
+//!   so;
+//! - a loaded page prints to a PDF that starts with `%PDF-`, and the painted
+//!   frame saves as a 24-bit BMP with the view's size and more than one colour.
 //!
 //! A `harness = false` binary because CEF owns the thread that called
 //! [`bootstrap`] and libtest runs its cases on threads it spawns.
@@ -19,8 +25,10 @@
 //! exits successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
 //! runs it only when a distribution is named.
 
+use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -28,8 +36,8 @@ use std::time::{Duration, Instant};
 
 use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
 use anansi_view::{
-    Engine, EngineCapability, LoadState, ProxyConfig, Rect, RequestAction, RequestRule, Scale,
-    Size, ViewEvent, ViewId,
+    DownloadStatus, DownloadUpdate, Engine, EngineCapability, LoadState, ProxyConfig, Rect,
+    RequestAction, RequestRule, Scale, Size, ViewEvent, ViewId,
 };
 
 /// How long a load or a proxied page gets to answer.
@@ -37,6 +45,31 @@ const DEADLINE: Duration = Duration::from_secs(30);
 
 /// The point the view is presented at.
 const RECT: Rect = Rect::from_size(Size::new(320, 240));
+
+/// A temporary directory that removes itself when the check ends.
+struct TempRoot {
+    path: std::path::PathBuf,
+}
+
+impl TempRoot {
+    fn new(label: &str) -> io::Result<Self> {
+        let path =
+            std::env::temp_dir().join(format!("anansi-m6-01-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path)?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
 
 /// Attach a view and wait for the load of `url` to end.
 fn load(engine: &mut ChromiumEngine, view: ViewId, url: &str) -> Result<Vec<ViewEvent>, String> {
@@ -443,12 +476,342 @@ fn storage_check(engine: &mut ChromiumEngine) -> Result<(), String> {
     Ok(())
 }
 
+/// The bytes the download listener writes, so the test can compare the file.
+const DOWNLOAD_BODY: &[u8] = b"anansi m6-01 download\n";
+
+/// A listener that answers every request with an attachment.
+///
+/// The suggested name is a path (`../../anansi m6-01.txt`) on purpose: a page
+/// may propose one, and the browser must still write inside its own directory.
+fn download_origin() -> io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                 Content-Disposition: attachment; filename=\"../../anansi m6-01.txt\"\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                DOWNLOAD_BODY.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(DOWNLOAD_BODY);
+        }
+    });
+    Ok(port)
+}
+
+/// Start one download in `view` and wait for its terminal report.
+fn download_once(
+    engine: &mut ChromiumEngine,
+    port: u16,
+    view: ViewId,
+) -> Result<DownloadUpdate, String> {
+    // A late report from an earlier download must not be read as this one's.
+    let _ = engine.take_downloads();
+    engine
+        .attach(view, RECT, Scale::ONE)
+        .map_err(|error| format!("attaching {view} for a download failed: {error}"))?;
+    let url = format!("http://127.0.0.1:{port}/file");
+    engine
+        .navigate(view, &url)
+        .map_err(|error| format!("navigating {view} to {url} failed: {error}"))?;
+    let deadline = Instant::now() + DEADLINE;
+    let mut events = Vec::new();
+    loop {
+        // Draining the view events also pumps CEF's loop; `take_downloads` alone
+        // does not, and a download that is never pumped never reports again.
+        engine.drain_events(&mut events);
+        for report in engine.take_downloads() {
+            if report.status().is_terminal() {
+                engine
+                    .destroy(view)
+                    .map_err(|error| format!("destroying {view} failed: {error}"))?;
+                return Ok(report);
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = engine.destroy(view);
+            return Err(format!(
+                "the download of {url} did not end within {DEADLINE:?}; view events: {events:?}"
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The file a completed download wrote, and the checks that it is the right file.
+fn download_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    let root = std::env::var_os("ANANSI_DOWNLOAD_DIR")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "the test did not set ANANSI_DOWNLOAD_DIR".to_owned())?;
+    let port = download_origin().map_err(|error| format!("download listener: {error}"))?;
+
+    let first = download_once(engine, port, ViewId::new(5))?;
+    if first.status() != DownloadStatus::Completed {
+        return Err(format!(
+            "the download ended as {:?} with {:?}, not completed",
+            first.status(),
+            first.reason()
+        ));
+    }
+    if first.path().parent() != Some(root.as_path()) {
+        return Err(format!(
+            "the download wrote {} outside the chosen directory {}",
+            first.path().display(),
+            root.display()
+        ));
+    }
+    if Path::new(first.name()).components().count() != 1 {
+        return Err(format!(
+            "the page's path became a path in the name: {:?}",
+            first.name()
+        ));
+    }
+    if first.received() != DOWNLOAD_BODY.len() as u64 {
+        return Err(format!(
+            "the download wrote {} bytes, not {}",
+            first.received(),
+            DOWNLOAD_BODY.len()
+        ));
+    }
+    let bytes = fs::read(first.path())
+        .map_err(|error| format!("reading {} failed: {error}", first.path().display()))?;
+    if bytes != DOWNLOAD_BODY {
+        return Err(format!(
+            "the file holds {:?}, not {:?}",
+            String::from_utf8_lossy(&bytes),
+            String::from_utf8_lossy(DOWNLOAD_BODY)
+        ));
+    }
+
+    let second = download_once(engine, port, ViewId::new(6))?;
+    if second.status() != DownloadStatus::Completed {
+        return Err(format!(
+            "the second download ended as {:?} with {:?}, not completed",
+            second.status(),
+            second.reason()
+        ));
+    }
+    if second.path() == first.path() {
+        return Err(format!(
+            "the second download overwrote {}",
+            first.path().display()
+        ));
+    }
+    if second.path().parent() != Some(root.as_path()) {
+        return Err(format!(
+            "the second download wrote {} outside {}",
+            second.path().display(),
+            root.display()
+        ));
+    }
+    let second_bytes = fs::read(second.path())
+        .map_err(|error| format!("reading {} failed: {error}", second.path().display()))?;
+    if second_bytes != DOWNLOAD_BODY {
+        return Err(format!(
+            "the second file holds {:?}, not the page's bytes",
+            String::from_utf8_lossy(&second_bytes)
+        ));
+    }
+    println!(
+        "a download wrote {} and a second wrote {} without overwriting it",
+        first.path().display(),
+        second.path().display()
+    );
+    Ok(())
+}
+
+/// A listener whose download does not end on its own, so a cancel has time to land.
+fn cancel_origin() -> io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                            Content-Disposition: attachment; filename=\"slow.txt\"\r\n\
+                            Content-Length: 10000000\r\nConnection: close\r\n\r\n";
+            if stream.write_all(response.as_bytes()).is_err() {
+                continue;
+            }
+            // Slow enough that CEF reports progress and the test can ask to cancel,
+            // and short enough that an uncancelled transfer still ends.
+            for _ in 0..200 {
+                if stream.write_all(&[b'x'; 1024]).is_err() {
+                    break;
+                }
+                if stream.flush().is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    });
+    Ok(port)
+}
+
+/// Start a slow download and cancel it while it is still running.
+fn cancel_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    let port = cancel_origin().map_err(|error| format!("cancel listener: {error}"))?;
+    let view = ViewId::new(8);
+    engine
+        .attach(view, RECT, Scale::ONE)
+        .map_err(|error| format!("attaching {view} for a cancel failed: {error}"))?;
+    let url = format!("http://127.0.0.1:{port}/slow");
+    engine
+        .navigate(view, &url)
+        .map_err(|error| format!("navigating {view} to {url} failed: {error}"))?;
+    let deadline = Instant::now() + DEADLINE;
+    let mut asked = false;
+    let mut events = Vec::new();
+    loop {
+        engine.drain_events(&mut events);
+        for report in engine.take_downloads() {
+            if report.status() == DownloadStatus::InProgress && !asked {
+                engine
+                    .cancel_download(report.id())
+                    .map_err(|error| format!("cancelling {} failed: {error}", report.id()))?;
+                asked = true;
+            }
+            if report.status().is_terminal() {
+                let _ = engine.destroy(view);
+                if report.status() != DownloadStatus::Cancelled {
+                    return Err(format!(
+                        "the download ended as {:?} with {:?}, not cancelled",
+                        report.status(),
+                        report.reason()
+                    ));
+                }
+                if !asked {
+                    return Err("the download ended before the test could cancel it".to_owned());
+                }
+                println!(
+                    "a running download was cancelled before it finished and reported {:?}",
+                    report.status()
+                );
+                return Ok(());
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = engine.destroy(view);
+            return Err(format!(
+                "the download of {url} did not answer a cancel within {DEADLINE:?}; view events: {events:?}"
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Print the loaded page and save its painted frame.
+fn print_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    let root = TempRoot::new("print").map_err(|error| format!("the print directory: {error}"))?;
+    let view = ViewId::new(7);
+    let url = "data:text/html,<style>body{background:white;color:black}</style>\
+               <title>anansi print</title><h1>anansi</h1><p>M6-01</p>";
+    load(engine, view, url)?;
+
+    let pdf = root.path().join("page.pdf");
+    let screenshot = root.path().join("frame.bmp");
+    // The load event can arrive before the first OSR paint of the page's content.
+    thread::sleep(Duration::from_millis(250));
+    let saved = engine
+        .print_pdf(view, &pdf)
+        .and_then(|()| engine.save_screenshot(view, &screenshot));
+    let _ = engine.destroy(view);
+    saved.map_err(|error| format!("printing and saving {view} failed: {error}"))?;
+
+    let pdf_bytes =
+        fs::read(&pdf).map_err(|error| format!("reading {} failed: {error}", pdf.display()))?;
+    if !pdf_bytes.starts_with(b"%PDF-") {
+        return Err(format!(
+            "the PDF starts with {:?}, not %PDF-",
+            pdf_bytes.get(..8).unwrap_or(&pdf_bytes)
+        ));
+    }
+    if pdf_bytes.len() < 500 {
+        return Err(format!(
+            "the PDF is {} bytes, too small to be a printed page",
+            pdf_bytes.len()
+        ));
+    }
+
+    let bmp = fs::read(&screenshot)
+        .map_err(|error| format!("reading {} failed: {error}", screenshot.display()))?;
+    if bmp.len() < 54 || !bmp.starts_with(b"BM") {
+        return Err(format!(
+            "the screenshot starts with {:?}, not a BMP file header",
+            bmp.get(..2).unwrap_or(&bmp)
+        ));
+    }
+    let width = i32::from_le_bytes(
+        bmp[18..22]
+            .try_into()
+            .map_err(|_| "the BMP's width is not four bytes".to_owned())?,
+    );
+    let height = i32::from_le_bytes(
+        bmp[22..26]
+            .try_into()
+            .map_err(|_| "the BMP's height is not four bytes".to_owned())?,
+    );
+    if width != i32::try_from(RECT.width()).unwrap_or(0)
+        || height != i32::try_from(RECT.height()).unwrap_or(0)
+    {
+        return Err(format!(
+            "the screenshot is {width} by {height}, not {} by {}",
+            RECT.width(),
+            RECT.height()
+        ));
+    }
+    let stride = ((usize::try_from(width).unwrap_or(0) * 3) + 3) & !3;
+    let expected = 54 + stride * usize::try_from(height).unwrap_or(0);
+    if bmp.len() != expected {
+        return Err(format!(
+            "the screenshot is {} bytes, not the {expected} a {width} by {height} BMP needs",
+            bmp.len()
+        ));
+    }
+    let mut darkest = 255u8;
+    let mut lightest = 0u8;
+    for row in 0..usize::try_from(height).unwrap_or(0) {
+        let start = 54 + row * stride;
+        for byte in &bmp[start..start + usize::try_from(width).unwrap_or(0) * 3] {
+            darkest = darkest.min(*byte);
+            lightest = lightest.max(*byte);
+        }
+    }
+    if darkest == lightest {
+        return Err(format!(
+            "the screenshot is one colour ({darkest}), not the painted page"
+        ));
+    }
+    println!(
+        "a page printed {} bytes of PDF and saved a {} by {} BMP",
+        pdf_bytes.len(),
+        width,
+        height
+    );
+    Ok(())
+}
+
 fn main() {
     if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
             "skipped: ANANSI_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041)"
         );
         return;
+    }
+    let download_root = TempRoot::new("download").expect("the test's download directory");
+    // SAFETY: no CEF thread exists yet, and no other thread is reading the
+    // environment: the test is still before `bootstrap` and has not started a
+    // listener. It sets the one variable the adapter's download handler reads.
+    unsafe {
+        std::env::set_var("ANANSI_DOWNLOAD_DIR", download_root.path());
     }
     match bootstrap() {
         Ok(Some(exit)) => std::process::exit(exit),
@@ -486,9 +849,23 @@ fn main() {
         eprintln!("FAIL: {reason}");
         failed += 1;
     }
+    if let Err(reason) = download_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
+    if let Err(reason) = cancel_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
+    if let Err(reason) = print_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
     if failed > 0 {
         eprintln!("{failed} M6-01 check(s) did not pass");
         std::process::exit(1);
     }
-    println!("the Chromium M6-01 proxy, blocklist and storage checks passed");
+    println!(
+        "the Chromium M6-01 proxy, blocklist, storage, download, cancel, print and screenshot checks passed"
+    );
 }

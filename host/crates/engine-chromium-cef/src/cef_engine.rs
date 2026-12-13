@@ -12,6 +12,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,11 +21,11 @@ use cef::args::Args;
 use cef::*;
 
 use anansi_view::{
-    DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineCapability, EngineError,
-    FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState,
-    Modifiers, PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction,
-    RequestRule, Scale, ScrollEvent, Size, StorageReport, Support, TabDisposition, ViewEvent,
-    ViewId, WheelEvent, device_size, download_directory, safe_file_name, unique_download_path,
+    DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError, FindRequest, Frame,
+    FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction,
+    PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale, ScrollEvent,
+    Size, StorageReport, TabDisposition, ViewEvent, ViewId, WheelEvent, device_size,
+    download_directory, safe_file_name, unique_download_path,
 };
 
 use crate::Bitmap;
@@ -347,6 +348,23 @@ wrap_find_handler! {
                     final_update: final_update != 0,
                 });
             });
+        }
+    }
+}
+
+wrap_pdf_print_callback! {
+    struct NavigatorPdfPrint {
+        finished: Rc<Cell<Option<bool>>>,
+    }
+
+    impl PdfPrintCallback {
+        /// CEF has written the PDF, or has failed to.
+        ///
+        /// The callback is the only answer a print gets: CEF writes the file on its
+        /// own thread and hands back one `ok`, so the adapter keeps it and the caller
+        /// waits for that one answer rather than for a file to appear.
+        fn on_pdf_print_finished(&self, _path: Option<&CefString>, ok: i32) {
+            self.finished.set(Some(ok != 0));
         }
     }
 }
@@ -1102,6 +1120,182 @@ impl ChromiumEngine {
     pub const fn supports_downloads(&self) -> bool {
         true
     }
+
+    /// Print `view`'s page to `path` as a PDF, and wait until CEF has written it.
+    ///
+    /// This is the engine's own interface and not [`Engine`]'s: a saved file is a
+    /// control-plane action, not a view event, and the renderer seam must not grow a
+    /// method that only one adapter has (README.org, Section 3.1; M6-01).  CEF writes
+    /// the file on its own thread, so the wait pumps the message loop and returns only
+    /// when the print callback answers.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoView`] when this adapter has no `view`; [`EngineError::Refused`]
+    /// when CEF reports that it did not write the file, or does not answer within the
+    /// engine's deadline.
+    pub fn print_pdf(&mut self, view: ViewId, path: &Path) -> Result<(), EngineError> {
+        let host = self.host(view)?;
+        let finished = Rc::new(Cell::new(None));
+        let mut callback = NavigatorPdfPrint::new(Rc::clone(&finished));
+        // CEF zeroes every setting but the struct's size; a scale of zero is not a
+        // page, so the adapter names the ordinary US Letter page it prints.
+        let settings = PdfPrintSettings {
+            scale: 1.0,
+            paper_width: 8.5,
+            paper_height: 11.0,
+            print_background: 1,
+            margin_type: PdfPrintMarginType::DEFAULT,
+            ..PdfPrintSettings::default()
+        };
+        host.print_to_pdf(
+            Some(&CefString::from(path.to_string_lossy().as_ref())),
+            Some(&settings),
+            Some(&mut callback),
+        );
+        let deadline = Instant::now() + DEADLINE;
+        while finished.get().is_none() {
+            cef::do_message_loop_work();
+            if Instant::now() >= deadline {
+                return Err(EngineError::Refused {
+                    reason: format!(
+                        "printing {view} to {} did not finish within {DEADLINE:?}",
+                        path.display()
+                    ),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if finished.get() != Some(true) {
+            return Err(EngineError::Refused {
+                reason: format!("CEF did not write the PDF for {view} to {}", path.display()),
+            });
+        }
+        Ok(())
+    }
+
+    /// Write the next frame of `view` to `path` as a 24-bit BMP, and wait for a paint.
+    ///
+    /// This is the engine's own interface for the reason [`ChromiumEngine::print_pdf`]
+    /// is: a saved screenshot is a control-plane file, and the pixels are CEF's output
+    /// in CEF's layout (the same reason [`ChromiumEngine::take_bitmap`] exists).  The
+    /// view is resized and invalidated first so a page that has already painted still
+    /// produces a fresh frame to save.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoView`] when this adapter has no `view`; [`EngineError::Refused`]
+    /// when CEF paints no frame within the engine's deadline, or the file cannot be
+    /// written.
+    pub fn save_screenshot(&mut self, view: ViewId, path: &Path) -> Result<(), EngineError> {
+        let host = self.host(view)?;
+        // Drop a paint that was already waiting: it is the frame before this save,
+        // not the one the resize below asks CEF for.  OSR paints only after a resize
+        // and an invalidation, not an invalidation alone (the same rule
+        // `set_view_rect` follows).
+        let _ = Engine::take_frame(self, view)?;
+        host.was_resized();
+        host.invalidate(PaintElementType::VIEW);
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            if let Some(frame) = Engine::take_frame(self, view)? {
+                let Some(bitmap) = self.take_bitmap(view, frame.serial()) else {
+                    return Err(EngineError::Refused {
+                        reason: format!("CEF painted {view} without pixels to save"),
+                    });
+                };
+                return write_bmp(path, &bitmap).map_err(|reason| EngineError::Refused { reason });
+            }
+            if Instant::now() >= deadline {
+                return Err(EngineError::Refused {
+                    reason: format!(
+                        "saving {view} to {} waited for a frame for {DEADLINE:?}",
+                        path.display()
+                    ),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Write `bitmap` to `path` as a 24-bit BMP.
+///
+/// BMP is the one image format a frame can be written to without a new dependency: the
+/// file is a small fixed header and rows of BGR bytes.  A 24-bit row has no alpha, so a
+/// transparent pixel is composited over white rather than written as black.  BMP rows
+/// are bottom-up and padded to four bytes, so the encoder reverses the frame and pads
+/// each row rather than writing CEF's top-down stride.
+fn write_bmp(path: &Path, bitmap: &Bitmap) -> Result<(), String> {
+    let size = bitmap.size();
+    let width = usize::try_from(size.width)
+        .map_err(|_| format!("the frame's width {} does not fit this machine", size.width))?;
+    let height = usize::try_from(size.height).map_err(|_| {
+        format!(
+            "the frame's height {} does not fit this machine",
+            size.height
+        )
+    })?;
+    let row = width
+        .checked_mul(3)
+        .ok_or_else(|| format!("a {size} frame's row is too long"))?;
+    let stride = row
+        .checked_add(3)
+        .map(|padded| padded & !3)
+        .ok_or_else(|| format!("a {size} frame's row is too long"))?;
+    let image_size = stride
+        .checked_mul(height)
+        .ok_or_else(|| format!("a {size} frame's pixels are too many"))?;
+    let file_size = image_size
+        .checked_add(54)
+        .ok_or_else(|| format!("a {size} frame's file is too large"))?;
+    let file_size = u32::try_from(file_size)
+        .map_err(|_| format!("a {size} frame's file is larger than a BMP can name"))?;
+    let width_i32 = i32::try_from(width)
+        .map_err(|_| format!("the frame's width {width} is too wide for a BMP"))?;
+    let height_i32 = i32::try_from(height)
+        .map_err(|_| format!("the frame's height {height} is too tall for a BMP"))?;
+    let image_size = u32::try_from(image_size)
+        .map_err(|_| format!("a {size} frame's pixels are larger than a BMP can name"))?;
+
+    let mut bytes = Vec::with_capacity(usize::try_from(file_size).unwrap_or(0));
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&file_size.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&54u32.to_le_bytes());
+    bytes.extend_from_slice(&40u32.to_le_bytes());
+    bytes.extend_from_slice(&width_i32.to_le_bytes());
+    bytes.extend_from_slice(&height_i32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&24u16.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&image_size.to_le_bytes());
+    bytes.extend_from_slice(&2_835u32.to_le_bytes());
+    bytes.extend_from_slice(&2_835u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+
+    let pixels = bitmap.bytes();
+    let padding = stride - row;
+    for y in (0..height).rev() {
+        let start = y * width * 4;
+        for x in 0..width {
+            let pixel = start + x * 4;
+            // A 24-bit BMP has no alpha, and CEF's pixels are premultiplied, so a
+            // transparent pixel is composited over the white a page is printed on
+            // rather than becoming the black that dropping the channel would give.
+            let alpha = pixels[pixel + 3];
+            let over_white = |channel: u8| channel.saturating_add(255u8.saturating_sub(alpha));
+            bytes.extend_from_slice(&[
+                over_white(pixels[pixel]),
+                over_white(pixels[pixel + 1]),
+                over_white(pixels[pixel + 2]),
+            ]);
+        }
+        bytes.resize(bytes.len() + padding, 0);
+    }
+    std::fs::write(path, bytes)
+        .map_err(|error| format!("writing {} failed: {error}", path.display()))
 }
 
 /// The id the protocol and the core know a CEF download by.

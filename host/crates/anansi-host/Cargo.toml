@@ -39,6 +39,16 @@ path = "src/bin/anansi.rs"
 doc = false
 
 [[test]]
+# M6-01's host half: the `view.command save-page` path reaches Chromium's PDF and
+# screenshot writers through `Browser`, with no mock in the way.  The feature is
+# required for the same reason as the content check: `maak ci` must not build a
+# target that needs the pinned distribution.
+name = "cef_capture"
+path = "tests/cef_capture.rs"
+harness = false
+required-features = ["cef-runtime"]
+
+[[test]]
 # M1-09's real popup path: a CEF `on_before_popup` request crosses the real host
 # and the real core and becomes a second tab.  `harness = false` because the test
 # supervises a process tree and CEF owns the thread it runs on.  The target is

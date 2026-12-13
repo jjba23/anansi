@@ -88,10 +88,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::Downloads => Answer {
             row,
-            support: Support::Negotiated {
-                reason: "the download handler reports progress and the adapter can cancel a transfer, but the pinned-CEF download path has no release check",
-            },
-            evidence: "the handler is in the adapter; only the scripted double has a download test",
+            support: Support::Yes,
+            evidence: "the M6-01 real check downloads a page's bytes into the chosen directory, keeps the page's path separators out of the name, gives a second download its own file instead of overwriting the first, and cancels a slow transfer while it is still running",
         },
         Section36::Permissions => Answer {
             row,
@@ -107,10 +105,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::PrintPdfScreenshot => Answer {
             row,
-            support: Support::No {
-                reason: "the adapter presents frames but has no print, PDF or saved-screenshot command",
-            },
-            evidence: "no print or capture method exists; a presented frame is not a saved capture",
+            support: Support::Yes,
+            evidence: "the M6-01 real check and the host's save-page check print a loaded page to a PDF that starts with %PDF-, and save the painted frame as a 24-bit BMP with the view's size and more than one colour",
         },
         Section36::Devtools => Answer {
             row,
@@ -224,10 +220,10 @@ mod tests {
         find_with_match_count_is_implemented => FindWithMatchCount, "yes";
         zoom_viewport_scale_is_implemented => ZoomViewportScale, "yes";
         request_blocking_header_rewrite_names_the_gap => RequestBlockingHeaderRewrite, "no";
-        downloads_is_negotiated => Downloads, "negotiated";
+        downloads_is_implemented => Downloads, "yes";
         permissions_is_named => Permissions, "no";
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
-        print_pdf_screenshot_is_named => PrintPdfScreenshot, "no";
+        print_pdf_screenshot_is_implemented => PrintPdfScreenshot, "yes";
         devtools_is_named => Devtools, "no";
         accessibility_tree_is_named => AccessibilityTree, "no";
     }

@@ -1,0 +1,4 @@
+{"id":95,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"pdf","path":"/tmp/anansi-page.pdf"}}}
+{"id":95,"ok":true,"value":{}}
+{"id":96,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"screenshot","path":"/tmp/anansi-page.bmp"}}}
+{"id":96,"ok":true,"value":{}}

@@ -237,7 +237,7 @@ the set, not the walk."
     proxy-context-port proxy-context-direct? proxy-context-description
     make-proxy-context proxy-direct-context proxy-tor-context
     proxy-context-arguments session-proxy-context
-    proxy-tor proxy-direct proxy-state clear-storage
+    proxy-tor proxy-direct proxy-state clear-storage save-page
     ;; M3-02: a hook is a value a mode defines -- ordered handlers, a per-second
     ;; budget and strict mode -- the session owns its registry, and the two
     ;; writers add and remove a handler.  Dispatching stays internal: events run

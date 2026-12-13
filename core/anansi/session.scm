@@ -319,6 +319,7 @@
             proxy-direct
             proxy-state
             clear-storage
+            save-page
             check-bookmarks
             checks
             apply-buffer-zoom!
@@ -1741,6 +1742,78 @@ nothing to the engine and opens no socket."
                              origin
                              (ipc-error-message error))))))
 
+;; ====== Saving a page as a PDF or a screenshot (M6-01) ======
+
+;; The protocol's command name, spelled once: the host answers an unknown command
+;; with `malformed`, which is a slow way to learn that a string was misspelled.
+(define %save-page
+  "save-page")
+
+;; The suffix chooses the format, before any engine is asked.  The core never opens
+;; a file, but it does decide which of the two capture methods a path means; the
+;; host checks the same suffix again, so a client cannot write a PDF named .bmp.
+(define (save-page-kind procedure path)
+  (when (string-null? path)
+    (refuse-command procedure "saving a page needs a file name"))
+  (let ((lower (string-downcase path)))
+    (cond
+      [(string-suffix? ".pdf" lower) "pdf"]
+      [(string-suffix? ".bmp" lower) "screenshot"]
+      [else
+        (refuse-command procedure
+                        (string-append
+                         "save-page writes a PDF or a BMP screenshot: "
+                         "end the path with .pdf or .bmp, not ~s")
+                        path)])))
+
+(define (save-page-send! session procedure view kind path)
+  (catch 'ipc-error
+         (lambda ()
+           (ask session
+                %view-command
+                (list (cons "view" view)
+                      (cons "command" %save-page)
+                      (cons "arguments" (list (cons "kind" kind)
+                                              (cons "path" path))))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (refuse-command procedure
+                             "the page could not be saved to ~a: ~a"
+                             path
+                             (ipc-error-message error))))))
+
+(define (save-page session)
+  "Save the focused page as a PDF or a BMP screenshot.
+
+This is the `save-page` command.  It asks for one destination path, and the
+suffix chooses the format: `.pdf` prints the page with the engine's PDF writer,
+while `.bmp` saves the next painted frame as a 24-bit bitmap.  Any other suffix
+is refused before the engine is asked, because a file whose name promises a
+format it does not hold is worse than no file.  The host writes the file; the
+core never resolves the path or opens it (invariant 12).
+
+The engine must claim the print/PDF/screenshot capability.  Chromium writes a
+PDF and a BMP in a real page check (M6-01); the scripted double has no page to
+save and refuses by name.  A window with no view has no page to save, so the
+command refuses before it opens a prompt.
+
+@example
+(save-page session)
+@end example"
+  (let ((view (session-page-view session 'save-page)))
+    (show-input-prompt!
+     session
+     "Save page to: a .pdf or .bmp path"
+     (lambda (session text)
+       (let* ((path (string-trim-both text))
+              (kind (save-page-kind 'save-page path)))
+         (save-page-send! session 'save-page view kind path)
+         (session-say! session
+                       (format #f "saved the page to ~a as a ~a"
+                               path
+                               (if (equal? kind "pdf") "PDF" "BMP screenshot"))))))))
+
 (define (clear-storage session)
   "Clear the focused page's cookies, local storage, cache and service workers (M5-05).
 
@@ -3118,6 +3191,12 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
     (define-command registry 'clear-storage '()
                     "Clear cookies, local storage, cache and service workers for this page."
                     clear-storage
+                    #:interactive '())
+    ;; Saving the page (M6-01).  One command asks for one path; its suffix chooses
+    ;; the PDF or BMP writer, so a person does not choose a format twice.
+    (define-command registry 'save-page '()
+                    "Save the focused page as a PDF or a BMP screenshot."
+                    save-page
                     #:interactive '())
     ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it
     ;; needs in a prompt instead: a name, a folder or a path is chosen from a list
