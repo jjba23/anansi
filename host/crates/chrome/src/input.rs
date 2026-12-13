@@ -52,6 +52,13 @@ use crate::window::{Pane, Placement};
 /// can hand to the engine (ADR-045).
 pub(crate) const INPUT_PREFIX: &str = "input ";
 
+/// The prefix that makes a line a prompt row the person clicked.
+///
+/// The window's GTK labels do the hit test, so the line carries the row's id and
+/// nothing else.  It is not a page input: there is no view under a row, and the host
+/// routes it to the core's open prompt.
+pub(crate) const PROMPT_PREFIX: &str = "prompt ";
+
 /// The window's one writer to the host.
 ///
 /// Every line the window says -- `ready`, `closed`, an error and every input event --
@@ -78,6 +85,22 @@ impl Outbox {
         output
             .write_all(format!("{line}\n").as_bytes())
             .and_then(|()| output.flush())
+    }
+
+    /// Write the prompt row a click chose, as the line the host reads.
+    ///
+    /// The row's id is JSON-quoted because an id is an arbitrary string and the line
+    /// is one line.  The id, not the position, is what survives a prompt refresh.
+    pub(crate) fn prompt_row(&self, id: &str) {
+        let Ok(id) = serde_json::to_string(id) else {
+            return;
+        };
+        let _ = self.line(&format!("{PROMPT_PREFIX}{id}"));
+    }
+
+    /// Write a click outside every prompt row, as the line the host reads.
+    pub(crate) fn prompt_outside(&self) {
+        let _ = self.line(&format!("{PROMPT_PREFIX}outside"));
     }
 
     /// Write one input event, as the line the host reads (ADR-045).
@@ -280,6 +303,10 @@ pub(crate) fn connect_controllers(
                 return;
             };
             let Some((view, point)) = pane_at(&click_panes.borrow(), x, y) else {
+                // The page area can have background around the frame or between
+                // panes.  It is still outside a page, and a click there must close
+                // an open prompt; the host ignores this when no prompt is open.
+                click_outbox.prompt_outside();
                 return;
             };
             *held.borrow_mut() = Some(view);

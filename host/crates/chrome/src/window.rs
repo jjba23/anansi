@@ -110,8 +110,8 @@ use anansi_view::{FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
 use crate::inbox::{Inbox, Message};
-use crate::input::{INPUT_PREFIX, Outbox, connect_controllers};
-use crate::native::NativeChrome;
+use crate::input::{INPUT_PREFIX, Outbox, PROMPT_PREFIX, connect_controllers};
+use crate::native::{NativeChrome, PromptChoice};
 use crate::page::{PageFrame, PageSurface};
 use crate::page_input::PageInput;
 use crate::repaint::Chrome;
@@ -128,6 +128,22 @@ pub const WINDOW_TITLE: &str = "anansi";
 
 /// The window program: a binary beside the host (`target/debug/anansi-window`).
 const WINDOW_PROGRAM: &str = "anansi-window";
+
+/// One thing the window process saw and the host routes.
+///
+/// Most of these are page input, addressed to a view.  A prompt row is not: the
+/// prompt is drawn in the chrome, the row widgets did the hit test, and the core
+/// owns the row's action.  Keeping the two kinds one value is what lets one reader
+/// preserve the order in which the person typed and clicked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WindowInput {
+    /// The page area saw this event, for one view.
+    Page(PageInput),
+    /// The person clicked the prompt row with this id.
+    PromptRow(String),
+    /// The person clicked the chrome outside every prompt row, so the prompt closes.
+    PromptOutside,
+}
 
 /// The argument that names the directory the host's page surfaces live in.
 ///
@@ -433,7 +449,7 @@ impl ChromeWindow {
     pub fn open(
         pages_root: &Path,
         on_close: impl FnOnce() + Send + 'static,
-        on_input: impl Fn(PageInput) + Send + 'static,
+        on_input: impl Fn(WindowInput) + Send + 'static,
     ) -> Result<Self, ChromeError> {
         let program = window_program()?;
         // The page surfaces come first: the window is told where to read its frames in
@@ -605,8 +621,8 @@ enum WindowLine {
     Ready,
     /// The user closed the window.
     Closed,
-    /// An input event from the page area.
-    Input(PageInput),
+    /// An input event from the page area, or a prompt row a click chose.
+    Input(WindowInput),
     /// An `input ` line this host cannot read, with what it said.
     ///
     /// It is not an unknown word: the window said it was an event, so a mismatch here is
@@ -628,11 +644,25 @@ fn parse_line(line: &str) -> Option<WindowLine> {
     match line {
         READY => Some(WindowLine::Ready),
         CLOSED => Some(WindowLine::Closed),
-        _ => line.strip_prefix(INPUT_PREFIX).map(|json| {
-            serde_json::from_str(json)
-                .map(WindowLine::Input)
-                .unwrap_or_else(|error| WindowLine::Malformed(format!("{error}: {json}")))
-        }),
+        _ => {
+            if let Some(json) = line.strip_prefix(INPUT_PREFIX) {
+                return Some(
+                    serde_json::from_str::<PageInput>(json)
+                        .map(|input| WindowLine::Input(WindowInput::Page(input)))
+                        .unwrap_or_else(|error| WindowLine::Malformed(format!("{error}: {json}"))),
+                );
+            }
+            line.strip_prefix(PROMPT_PREFIX).map(|choice| {
+                let choice = choice.trim();
+                if choice == "outside" {
+                    return WindowLine::Input(WindowInput::PromptOutside);
+                }
+                match serde_json::from_str::<String>(choice) {
+                    Ok(id) => WindowLine::Input(WindowInput::PromptRow(id)),
+                    Err(error) => WindowLine::Malformed(format!("{error}: prompt {choice}")),
+                }
+            })
+        }
     }
 }
 
@@ -647,7 +677,7 @@ fn watch(
     output: ChildStdout,
     ready: SyncSender<Result<(), String>>,
     on_close: impl FnOnce(),
-    on_input: impl Fn(PageInput),
+    on_input: impl Fn(WindowInput),
 ) {
     let mut lines = BufReader::new(output).lines();
     match lines.next() {
@@ -883,7 +913,16 @@ fn build(
     // Top chrome, page, bottom chrome: the bar owns the one window assembly, so
     // the strip cannot drift below the page in one caller and stay above it in
     // another.  The page is the one widget this window adds.
-    let (bar, window) = NativeChrome::page_window(&area).ok()?;
+    let (mut bar, window) = NativeChrome::page_window(&area).ok()?;
+    // A prompt row's click is chrome input, not a page event: the labels hit-test
+    // themselves, so the line names the row id and the host sends it to the core's
+    // open prompt.  The callback holds the window's one writer, so an
+    // outside click on the page and a row click preserve their order.
+    let row_outbox = Rc::clone(&outbox);
+    bar.connect_prompt_click(move |choice| match choice {
+        PromptChoice::Row(id) => row_outbox.prompt_row(&id),
+        PromptChoice::Outside => row_outbox.prompt_outside(),
+    });
 
     connect_controllers(&window, &area, &panes, &outbox, closed, main_loop);
 
@@ -935,8 +974,8 @@ mod tests {
     use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{
-        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WindowLine, WindowState, WireState,
-        page_directory, parse_line, read_states,
+        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WindowInput, WindowLine, WindowState,
+        WireState, page_directory, parse_line, read_states,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -1185,9 +1224,28 @@ mod tests {
             serde_json::to_string(&input).expect("a page input is serializable")
         );
         match parse_line(&line) {
-            Some(WindowLine::Input(parsed)) => assert_eq!(parsed, input, "the event comes back"),
+            Some(WindowLine::Input(WindowInput::Page(parsed))) => {
+                assert_eq!(parsed, input, "the event comes back");
+            }
             other => panic!("the input line was read as {other:?}"),
         }
+        match parse_line("prompt \"context:reload\"") {
+            Some(WindowLine::Input(WindowInput::PromptRow(id))) => {
+                assert_eq!(id, "context:reload", "a row click carries the row id");
+            }
+            other => panic!("the prompt line was read as {other:?}"),
+        }
+        assert!(
+            matches!(
+                parse_line("prompt outside"),
+                Some(WindowLine::Input(WindowInput::PromptOutside))
+            ),
+            "an outside click is its own choice"
+        );
+        assert!(
+            matches!(parse_line("prompt three"), Some(WindowLine::Malformed(_))),
+            "a prompt line without an id is reported, not dropped"
+        );
         assert!(
             matches!(
                 parse_line("input {\"kind\":\"teleport\"}"),

@@ -633,10 +633,11 @@
 ;;          bundle changes, refusing document-start by name; reader and small-web
 ;;          are shipped modes with their own sheets and toggle keys.  The same
 ;;          slice adds `context-menu': a right click's event opens the command's
-;;          prompt, and `M-x context-menu' opens it from the keyboard.
+;;          prompt, `M-x context-menu' opens it from the keyboard, and the click
+;;          point adds a link row and a selected-text row when the page has them.
 
 (define %version
-  "0.20.0")
+  "0.21.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -648,6 +649,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.20.0\"
+@result{} \"0.21.0\"
 @end example"
   %version)

@@ -3852,6 +3852,12 @@
                        (member "context:commands" ids)
                        #t)
           #:name "with page actions and the whole command registry")
+        (assert-equal #:expect '()
+          #:got (filter (lambda (id)
+                          (member id '("context:open-link-new-tab"
+                                       "context:search-selection")))
+                        ids)
+          #:name "a keyboard menu has no target rows, because it has no target")
         (assert-true (and (session-command session 'context-menu) #t)
           #:name "and M-x can run the command itself")
         (let ((reload (find (lambda (row)
@@ -3866,6 +3872,71 @@
         (assert-equal #:expect '()
           #:got (filter (lambda (id) (equal? id "context:reader")) ids)
           #:name "a mode toggle is absent when the mode is not installed")))
+
+    (test "a right-click target adds a link row and a selection row that act"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (start (session-buffer session))
+             (link "https://example.org/linked")
+             (selection "guile scheme"))
+        (session-dispatch session 'open-url (list "https://example.org/start"))
+        (let* ((prompt (context-menu session #:link link #:selection selection))
+               (rows (prompt-rows prompt))
+               (ids (map prompt-row-id rows))
+               (link-row (find (lambda (row)
+                                 (equal? "context:open-link-new-tab"
+                                         (prompt-row-id row)))
+                               rows))
+               (selection-row (find (lambda (row)
+                                      (equal? "context:search-selection"
+                                              (prompt-row-id row)))
+                                    rows)))
+          (assert-equal #:expect '("context:open-link-new-tab"
+                                   "context:search-selection")
+            #:got (take ids 2)
+            #:name "the target rows come first")
+          (assert-equal #:expect "Open link in new tab"
+            #:got (and link-row (prompt-row-title link-row))
+            #:name "the link row says what it does")
+          (assert-equal #:expect link
+            #:got (and link-row (prompt-row-detail link-row))
+            #:name "and names the address the page gave")
+          (assert-equal #:expect "Search selected text"
+            #:got (and selection-row (prompt-row-title selection-row))
+            #:name "the selection row says what it does")
+          (assert-equal #:expect selection
+            #:got (and selection-row (prompt-row-detail selection-row))
+            #:name "and names the text the page selected"))
+        (session-submit-prompt! session #:row-id "context:open-link-new-tab")
+        (assert-equal #:expect 2 #:got (length (session-buffers session))
+          #:name "the link row leaves the original tab and opens a second")
+        (assert-equal #:expect #t #:got (and (memq start (session-buffers session)) #t)
+          #:name "the page the click was on is still open")
+        (assert-equal #:expect link
+          #:got (buffer-url (session-buffer session))
+          #:name "the new tab shows the link")
+        (context-menu session #:selection selection)
+        (session-submit-prompt! session #:row-id "context:search-selection")
+        (assert-equal #:expect "https://duckduckgo.com/?q=guile%20scheme"
+          #:got (buffer-url (session-buffer session))
+          #:name "the selection row searches the selected text")
+        (context-menu session #:selection "example.org")
+        (session-submit-prompt! session #:row-id "context:search-selection")
+        (assert-equal #:expect "https://duckduckgo.com/?q=example.org"
+          #:got (buffer-url (session-buffer session))
+          #:name "a selection that looks like an address is still a search")))
+
+    (test "the context menu ignores an empty or non-string target"
+      (let* ((session (quiet-session))
+             (rows ((@@ (anansi session) context-menu-actions)
+                    session #:link "  " #:selection 42))
+             (ids (map prompt-row-id rows)))
+        (assert-equal #:expect '()
+          #:got (filter (lambda (id)
+                          (member id '("context:open-link-new-tab"
+                                       "context:search-selection")))
+                        ids)
+          #:name "a target that is not text adds no row")))
 
     (test "a session publishes, ticks and closes its prompt through #:send"
       (let* ((conversation (make-conversation))
@@ -3985,6 +4056,37 @@
           #:name "RET opens the URL the prompt showed")
         (assert-false (session-prompt-buffer session)
           #:name "and closes the prompt")))
+
+    (test "a prompt row input runs exactly the row a pointer clicked"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (ran '())
+             (prompt (make-prompt #:title "Click")))
+        (prompt-add-source!
+         prompt 'rows
+         (lambda (query deliver)
+           (list (make-prompt-row
+                  #:id "first"
+                  #:title "First"
+                  #:action (lambda (row)
+                             (set! ran (cons 'first ran))))
+                 (make-prompt-row
+                  #:id "second"
+                  #:title "Second"
+                  #:action (lambda (row)
+                             (set! ran (cons 'second ran)))))))
+        (prompt-refresh! prompt)
+        (session-show-prompt! session prompt)
+        (session-prompt-input! session "row" "second")
+        (assert-equal #:expect '(second)
+          #:got ran
+          #:name "the clicked id runs that row, not the selected first row")
+        (assert-false (session-prompt-buffer session)
+          #:name "and the prompt closes after the action")
+        (session-prompt-input! session "row" "first")
+        (assert-equal #:expect '(second)
+          #:got ran
+          #:name "a row input after the close is ignored, not an error")))
 
     (test "M-3 M-x lists every reachable command and runs a chosen one"
       (let* ((conversation (make-conversation))

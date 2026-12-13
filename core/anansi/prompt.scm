@@ -55,6 +55,7 @@
             prompt-marked?
             prompt-marks
             prompt-run!
+            prompt-run-id!
             prompt-close!
             prompt-open?
             prompt-event
@@ -699,6 +700,32 @@ marks the selected row is run.  The results are a list in the same order."
                  (prompt-row-id row))))
      targets)
     (map (lambda (row) ((prompt-row-action row) row)) targets)))
+
+(define (prompt-run-id! prompt id)
+  "Select the visible row with ID and run exactly that row's action.
+
+This is a pointer's choice: unlike @code{prompt-run!}, a mark does not redirect
+it to another row, and the id still names the row after a refresh has moved it.
+The row is selected first, so the prompt shows what ran, and the action is checked
+before it runs.  An id the prompt no longer offers refuses by name, because running
+the row now in that position could be a different command.  The result is a
+one-element list, the same shape @code{prompt-run!} answers with."
+  (let ((row (find (lambda (candidate)
+                     (equal? id (prompt-row-id candidate)))
+                   (prompt-rows prompt))))
+    (unless row
+      (refuse 'prompt-run-id!
+              "the prompt no longer offers the row ~s"
+              id))
+    (prompt-select! prompt
+                    (list-index (lambda (candidate)
+                                  (equal? id (prompt-row-id candidate)))
+                                (prompt-rows prompt)))
+    (unless (procedure? (prompt-row-action row))
+      (refuse 'prompt-run-id!
+              "the prompt row ~s has no action to run"
+              id))
+    (list ((prompt-row-action row) row))))
 
 (define (prompt-close! prompt)
   "Close PROMPT and return it.

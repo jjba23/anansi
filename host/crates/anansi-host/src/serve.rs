@@ -86,7 +86,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
-use anansi_chrome::{ChromeWindow, PageInput};
+use anansi_chrome::{ChromeWindow, WindowInput};
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use anansi_ipc::{
     Accepted, BindError, Endpoint, EndpointError, ErrorBody, EventName, HandshakeError, Listener,
@@ -284,7 +284,7 @@ pub async fn run_windowed(
     endpoint: &Endpoint,
     window: ChromeWindow,
     mut closed: oneshot::Receiver<()>,
-    inputs: tokio::sync::mpsc::UnboundedReceiver<PageInput>,
+    inputs: tokio::sync::mpsc::UnboundedReceiver<WindowInput>,
 ) -> Result<Ended, HostError> {
     let listener = Listener::bind(endpoint).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
@@ -510,7 +510,7 @@ async fn pump(
     browser: &RefCell<Browser>,
     jobs: &Jobs,
     outgoing: &tokio::sync::mpsc::Sender<Outgoing>,
-    mut inputs: Option<tokio::sync::mpsc::UnboundedReceiver<PageInput>>,
+    mut inputs: Option<tokio::sync::mpsc::UnboundedReceiver<WindowInput>>,
 ) {
     let mut outbox = Outbox::new(OUTGOING_EVENTS);
     let mut interval = tokio::time::interval(FRAME_INTERVAL);
@@ -533,7 +533,15 @@ async fn pump(
         // drops its events in `Browser::input`; nothing here needs the outcome.
         if let Some(inputs) = inputs.as_mut() {
             while let Ok(input) = inputs.try_recv() {
-                browser.input(&input);
+                match input {
+                    WindowInput::Page(input) => browser.input(&input),
+                    WindowInput::PromptRow(id) => {
+                        browser.prompt_row(&id);
+                    }
+                    WindowInput::PromptOutside => {
+                        browser.prompt_outside();
+                    }
+                }
             }
         }
     }

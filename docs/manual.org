@@ -639,12 +639,18 @@ number of matches.
 | =history-search= | every visit in the visit tree, with its site and visit count |
 | =bookmark-jump= | every bookmark link, with the folder in the detail and the site in the annotation |
 | =consult= | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
-| =context-menu= | Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
+| =context-menu= | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
 
 =context-menu= is a right click or =M-x context-menu=.  It is a prompt like every
-other menu, so typing narrows it and the arrows choose.  A row runs the command
-it names, which is the same command a key runs; a mode's toggle is a row only
-when that mode is installed.  The last row opens =M-x=, so the menu is a way into
+other menu, so typing narrows it and the arrows choose.  The right click asks the
+page what is under the point: if it is a link, the first row is =Open link in new
+tab=; if the page has selected text, another early row is =Search selected text=.
+Those rows act on what you clicked, and the page-level rows follow.  =M-x=
+context-menu= has no point, so it has no target rows.  A click on a row runs that
+row; a click on the page, including its background, or on the chrome's labels
+outside the rows closes the menu.  A row runs the command it names,
+which is the same command a key runs; a mode's toggle is a row only when that
+mode is installed.  The last row opens =M-x=, so the menu is a way into
 every command and not a fixed list.  Right-clicking the page no longer opens
 Chromium's own menu: the page's actions are the core's, as its other policy is.
 A click in one pane of a split focuses that pane before the menu opens, so its

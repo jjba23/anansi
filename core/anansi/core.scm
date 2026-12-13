@@ -1001,12 +1001,17 @@
       ;; prompt `M-x context-menu` opens; a page action that fails is a sentence in
       ;; the echo area, not the end of the session.
       [(equal? name "view.context-menu")
-       (catch 'command-error
-              (lambda () (context-menu-for-view session view))
-              (lambda (key procedure message arguments data)
-                (trace "view.context-menu ~a was refused: ~a"
-                       view
-                       (apply format #f message arguments))))
+       (let ((link (assoc-ref event "link"))
+             (selection (assoc-ref event "selection")))
+         (catch 'command-error
+                (lambda ()
+                  (context-menu-for-view session view
+                                         #:link link
+                                         #:selection selection))
+                (lambda (key procedure message arguments data)
+                  (trace "view.context-menu ~a was refused: ~a"
+                         view
+                         (apply format #f message arguments)))))
        #f]
       [else #f])))
 

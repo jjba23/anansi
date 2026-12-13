@@ -1,3 +1,55 @@
+* v0.21.0 -- M6-05's mouse menu, with link and selection rows
+
+This is =v0.21.0=, the second half of M6-05's UI slice.  The context menu is now
+usable with a mouse, and it uses the right-click point: a link under the point
+opens in a new tab, and the page's selected text is searched.  The rows are still
+core commands, and the keyboard path is unchanged.
+
+** A context menu row is a click target
+
+The context menu's rows are now usable with a mouse.  The window's GTK labels
+hit-test the click and write one =prompt "row id"= line to the host; the host sends
+the reliable =prompt.input= event with kind =row= and the row's id.  The core
+selects that row and runs exactly its action, whatever is marked, then closes the
+prompt.  An id, not a position, is what survives a refresh that moves a row; an id
+the prompt no longer offers sends nothing.  A click on the page while a prompt is
+open sends =ESC= and is swallowed, so the menu closes without acting on the page
+behind it; a click on the page background outside every pane, or on a chrome label
+outside the rows, does the same.  The keyboard path is unchanged: text narrows,
+the arrows choose, Return runs and ESC closes.  ADR-060 has the amendment.
+
+** The click point chooses the target rows
+
+On the secondary press the host asks the page what is under the point.  One
+=evaluate= runs =document.elementFromPoint= and =window.getSelection=, and the
+answer is a JSON string with the nearest link's absolute address and the selected
+text.  The event's two new optional fields, =link= and =selection=, carry them
+with the view and point.  The probe waits at most half a second, because the menu
+is on the input path; a page with no frame, a busy main thread, an engine that
+cannot evaluate, or an answer that is not JSON is no target, and the ordinary
+menu still opens.  The host trims and bounds both strings.
+
+The core puts =Open link in new tab= and =Search selected text= before the
+page-level rows.  The link row runs =tab-new= with the address; the selection row
+runs =open-url= with =search-url= of the text, so a selection that looks like an
+address is searched rather than opened.  The rows capture the target they were
+built for, so a refresh cannot make a link row act on a later selection.  =M-x
+context-menu= has no point and therefore no target rows.
+
+** Checks
+
+The tree is =0.21.0=.  =maak ci= is green: 39 files, 45 suites, 630 tests and
+2,929 assertions, plus 106 sibling tests.  The host tests require a right click to
+send =view.context-menu= with the link and selection, to keep both halves of the
+click from the engine, to trim and bound the answer, and to keep the host's bound
+equal to the schema's.  The Scheme tests run both target rows: the link row opens
+a second tab and leaves the original, the selection row opens the DuckDuckGo
+search, and a selection that looks like an address is still searched.  The real
+Chromium check loads a page with a link and a paragraph at known points, selects
+the paragraph, runs the same probe, and requires the link address and the selected
+words.  The protocol corpus has a
+=view.context-menu= line with both fields.
+
 * v0.20.0 -- M6-05's reading modes, a content path, and a Lisp context menu
 
 This is =v0.20.0=, the first half of M6-05, and it adds the context menu.  The

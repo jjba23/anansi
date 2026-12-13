@@ -67,6 +67,9 @@
 //! GTK the chrome is the `page` backend (README.org, Sections 3.4, M10-03 and M11-03),
 //! which is a different backend in a different crate -- not a branch in this one.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gtk::prelude::*;
 use gtk4 as gtk;
 
@@ -157,6 +160,22 @@ const PROMPT_INPUT: &str = "anansi-prompt-input";
 /// The CSS class the prompt's preview carries.
 const PROMPT_PREVIEW: &str = "anansi-prompt-preview";
 
+/// Report a click on a chrome widget that is not a prompt row as `Outside`.
+///
+/// The widgets are siblings of the row list, not its ancestors, so a row click never
+/// bubbles through these and never sends both a row and a dismissal.
+fn connect_outside_click(widget: &impl IsA<gtk::Widget>, clicked: &PromptClick) {
+    let clicked = Rc::clone(clicked);
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    click.connect_released(move |_gesture, _presses, _x, _y| {
+        if let Some(callback) = clicked.borrow().as_ref() {
+            callback(PromptChoice::Outside);
+        }
+    });
+    widget.add_controller(click);
+}
+
 /// The text a tab row draws: indentation, pin, active marker, then the title.
 ///
 /// It is a function rather than a few lines inside the widget loop so the order
@@ -224,7 +243,30 @@ struct PromptRowWidgets {
     container: gtk::Box,
     text: gtk::Label,
     annotation: gtk::Label,
+    /// The core's id for the row currently drawn in this position.  The row widgets
+    /// are reused when a prompt refreshes, so a gesture reads the current id instead
+    /// of the one that was there when the widget was built.
+    id: Rc<RefCell<String>>,
 }
+
+/// What a click in the prompt area chose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PromptChoice {
+    /// The row with this id, as the core stated it.  An id survives a refresh that
+    /// moves the row, and a row that is gone is not run.
+    Row(String),
+    /// A chrome area outside every row: the title, the input, the preview, the tab
+    /// strip, the mode line, the echo area -- or the page, which the host handles as
+    /// page input.
+    Outside,
+}
+
+/// The callback a prompt area's gestures run, shared with rows built later.
+///
+/// The outer `Rc` is the bar's one cell; the inner `Rc` is the callback itself, so a
+/// gesture can clone the cell and a later `connect_prompt_click` replaces what every
+/// existing widget calls.
+type PromptClick = Rc<RefCell<Option<Rc<dyn Fn(PromptChoice)>>>>;
 
 /// A chrome backend that draws with GTK 4.
 ///
@@ -248,6 +290,10 @@ pub struct NativeChrome {
     echo: gtk::Label,
     tab_labels: Vec<gtk::Label>,
     prompt_rows: Vec<PromptRowWidgets>,
+    /// The callback a prompt-row click runs, installed by the window process after
+    /// the widgets exist.  Every row's gesture holds this cell, so a row created by a
+    /// later render sees a callback installed before it too.
+    prompt_click: PromptClick,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
     /// The provider installed for the core's stylesheet (M3-06), kept so a
@@ -344,6 +390,13 @@ impl NativeChrome {
         for label in [&prompt_title, &prompt_input, &prompt_preview] {
             label.set_xalign(0.0);
         }
+        let prompt_click: PromptClick = Rc::new(RefCell::new(None));
+        connect_outside_click(&tabs, &prompt_click);
+        connect_outside_click(&prompt_title, &prompt_click);
+        connect_outside_click(&prompt_input, &prompt_click);
+        connect_outside_click(&prompt_preview, &prompt_click);
+        connect_outside_click(&mode_line, &prompt_click);
+        connect_outside_click(&echo, &prompt_click);
         prompt_title.add_css_class(PROMPT_ROW);
         prompt_title.add_css_class(PROMPT_TITLE);
         prompt_input.add_css_class(PROMPT_ROW);
@@ -375,6 +428,7 @@ impl NativeChrome {
             echo,
             tab_labels: Vec::new(),
             prompt_rows: Vec::new(),
+            prompt_click,
             mode_labels: Vec::new(),
             presented: false,
             provider: None,
@@ -477,13 +531,27 @@ impl NativeChrome {
         }
     }
 
+    /// Run `callback` for a click in the prompt area: the row it chose, or outside.
+    ///
+    /// The row widgets do the hit test, so no window coordinates and no prompt
+    /// geometry cross the process boundary.  The chrome's non-row widgets report
+    /// `Outside`, and so does a row when the click is not on it.  This method is for
+    /// the window process: it writes the choice to its host, and a bar without a
+    /// callback simply ignores clicks.  Every gesture reads the shared cell, so a row
+    /// built after this call works the same as one built before it.
+    pub fn connect_prompt_click(&mut self, callback: impl Fn(PromptChoice) + 'static) {
+        *self.prompt_click.borrow_mut() = Some(Rc::new(callback));
+    }
+
     /// Show `prompt` above the mode line, or hide the whole area when there is none.
     ///
     /// Every row gets a title label and an annotation label, reused across
     /// renders.  The annotation is aligned to the row's end, so a long title cannot
     /// push it away.  The selected row and every marked row carry text markers as
     /// well as classes, because a theme is not guaranteed; the preview is hidden
-    /// when the core has none.
+    /// when the core has none.  A row's container is also the click target: the
+    /// gesture names the row it was built for, and the shared callback carries that
+    /// index to the window process.
     fn show_prompt(&mut self, prompt: Option<&Prompt>) {
         let Some(prompt) = prompt else {
             self.prompt.set_visible(false);
@@ -511,16 +579,34 @@ impl NativeChrome {
                     annotation.add_css_class(PROMPT_ANNOTATION);
                     container.append(&text);
                     container.append(&annotation);
+                    let clicked = Rc::clone(&self.prompt_click);
+                    let id: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+                    let clicked_id = Rc::clone(&id);
+                    let click = gtk::GestureClick::new();
+                    // A primary click runs a row; a right or middle click on the
+                    // menu is not a menu action.
+                    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+                    click.connect_released(move |_gesture, _presses, _x, _y| {
+                        if let Some(callback) = clicked.borrow().as_ref() {
+                            let id = clicked_id.borrow().clone();
+                            if !id.is_empty() {
+                                callback(PromptChoice::Row(id));
+                            }
+                        }
+                    });
+                    container.add_controller(click);
                     self.prompt_list.append(&container);
                     let widgets = PromptRowWidgets {
                         container,
                         text,
                         annotation,
+                        id,
                     };
                     self.prompt_rows.push(widgets.clone());
                     widgets
                 }
             };
+            widgets.id.replace(row.id().to_string());
             let selected = index == prompt.selected();
             widgets.text.set_text(&prompt_row_text(row, selected));
             widgets.annotation.set_text(row.annotation());

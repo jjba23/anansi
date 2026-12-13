@@ -30,12 +30,14 @@
 //! private display: a pointer enters the left pane, Ctrl+Shift-click presses there, the
 //! pointer moves into the right pane and releases (the release must stay with the left
 //! pane and be clamped into it), a plain click lands in the right pane, and Ctrl+wheel
-//! over it reaches that pane.  Finally the two rectangles swap under the stationary
+//! over it reaches that pane.  Then the two rectangles swap under the stationary
 //! pointer: a wheel-up must follow the pane now under it, not the view it last entered
 //! or the one with the keyboard.  A final gap between narrower panes is then closed
 //! under the pointer, so the wheel must remember the pointer's place while it is over
-//! no pane.  Every event is read from the host's own `on_input` callback, so the
-//! assertion is about the lines the window actually wrote.
+//! no pane.  A prompt is shown last: a real click on one of its rows must carry that
+//! row's id, a right click must not, and clicks on its chrome and on the page
+//! background must report an outside choice.  Every event is read from the host's own
+//! `on_input` callback, so the assertion is about the lines the window actually wrote.
 //!
 //! # Why this has its own `main` (`harness = false`)
 //!
@@ -74,7 +76,8 @@ use std::time::{Duration, Instant};
 
 use anansi_chrome::window::WINDOW_TITLE;
 use anansi_chrome::{
-    ChromeState, ChromeWindow, PageEvent, PageFrame, PageInput, Pane, WindowState,
+    ChromeState, ChromeWindow, PageEvent, PageFrame, PageInput, Pane, Prompt, PromptRow,
+    WindowInput, WindowState,
 };
 use anansi_view::{
     FrameSerial, LoadState, Modifiers, Point, PointerAction, PointerButton, Rect, Size, ViewId,
@@ -381,6 +384,7 @@ fn run() -> Result<(), String> {
             .store(SECOND_VIEW.get(), RIGHT_FRAME, &solid(0, 0, 255, 640, 800))
             .map_err(|error| format!("the right pane's page could not be written: {error}"))?;
         exercise_input(&window, &inputs, &screen)?;
+        exercise_prompt(&window, &inputs)?;
     }
 
     Ok(())
@@ -399,7 +403,7 @@ fn run() -> Result<(), String> {
 /// send one of those wheels to the wrong pane.
 fn exercise_input(
     window: &ChromeWindow,
-    inputs: &Receiver<PageInput>,
+    inputs: &Receiver<WindowInput>,
     screen: &Screen,
 ) -> Result<(), String> {
     let input = XTest::open(None)?;
@@ -488,6 +492,145 @@ fn exercise_input(
 
     let events = collect(inputs, INPUT_QUIET)?;
     prove_input(&events)
+}
+
+/// Show a prompt, click one of its rows with a real XTest click, then click the
+/// chrome and the page background outside it.
+///
+/// The row's place on the display depends on the theme's font metrics, so the proof
+/// scans a short vertical column of the prompt area instead of hard-coding a pixel.
+/// The first row it hits is the click a person would make; the assertion names that
+/// row's id, which the window carries rather than its position.
+fn exercise_prompt(window: &ChromeWindow, inputs: &Receiver<WindowInput>) -> Result<(), String> {
+    let input = XTest::open(None)?;
+    let prompt = Prompt::new(
+        "Mouse proof",
+        "",
+        0,
+        vec![
+            PromptRow::new("context:first", "First row"),
+            PromptRow::new("context:second", "Second row"),
+        ],
+    )
+    .with_total(2);
+    window.show(WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the prompt paths",
+            LoadState::Finished,
+        )
+        .with_prompt(Some(prompt)),
+        vec![Pane::new(VIEW, LEFT_RECT, true).showing(Some(THIRD))],
+    ));
+    sleep(Duration::from_millis(300));
+
+    // A column through the prompt's title, input and rows.  The exact rows start
+    // below the page, so click through the lower part of the window; a click on the
+    // title or input is an outside choice and leaves the prompt showing in this
+    // process, which never runs a host.
+    let mut clicked = None;
+    let mut row_y = None;
+    let mut saw_outside = false;
+    for y in (820..=980).step_by(8) {
+        input.motion(60, y)?;
+        input.button(1, true)?;
+        input.button(1, false)?;
+        sleep(Duration::from_millis(40));
+        let events = collect_window(inputs, Duration::from_millis(40))?;
+        saw_outside |= events
+            .iter()
+            .any(|event| matches!(event, WindowInput::PromptOutside));
+        if let Some(id) = events.iter().find_map(|event| match event {
+            WindowInput::PromptRow(id) => Some(id.clone()),
+            _ => None,
+        }) {
+            clicked = Some(id);
+            row_y = Some(y);
+            break;
+        }
+    }
+    let id = clicked.ok_or_else(|| {
+        "a real click never reached a prompt row in the scanned column".to_owned()
+    })?;
+    let row_y = row_y.expect("a clicked row has the point that clicked it");
+    if id != "context:first" && id != "context:second" {
+        return Err(format!("a click ran the unexpected prompt row {id:?}"));
+    }
+
+    // A right click on the same row is not a menu action.
+    input.motion(60, row_y)?;
+    input.button(3, true)?;
+    input.button(3, false)?;
+    let secondary = collect_window(inputs, Duration::from_millis(80))?;
+    if secondary
+        .iter()
+        .any(|event| matches!(event, WindowInput::PromptRow(_)))
+    {
+        return Err(format!(
+            "a right click on a prompt row ran it; it wrote {secondary:#?}"
+        ));
+    }
+
+    // The scan crosses the prompt's title or input line before its rows; either is
+    // chrome outside the rows, and the state still names the prompt because this
+    // process has no core to close it.
+    if !saw_outside {
+        return Err(
+            "a real click on the prompt's chrome did not report an outside choice".to_owned(),
+        );
+    }
+
+    // A click in the page background between the two panes is outside every page,
+    // and must report the same choice even though no pane's pointer path saw it.
+    window.show(WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the prompt paths",
+            LoadState::Finished,
+        )
+        .with_prompt(Some(
+            Prompt::new(
+                "Mouse proof",
+                "",
+                0,
+                vec![PromptRow::new("context:first", "First row")],
+            )
+            .with_total(1),
+        )),
+        vec![
+            Pane::new(VIEW, GAP_LEFT_RECT, true).showing(Some(THIRD)),
+            Pane::new(SECOND_VIEW, GAP_RIGHT_RECT, false).showing(Some(RIGHT_FRAME)),
+        ],
+    ));
+    sleep(Duration::from_millis(300));
+    input.motion(600, 400)?;
+    input.button(1, true)?;
+    input.button(1, false)?;
+    let page_outside = collect_window(inputs, Duration::from_millis(80))?;
+    if !page_outside
+        .iter()
+        .any(|event| matches!(event, WindowInput::PromptOutside))
+    {
+        return Err(format!(
+            "a click in the page background did not report an outside choice; it wrote {page_outside:#?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Collect every window input until the window is quiet for `patience`.
+fn collect_window(
+    inputs: &Receiver<WindowInput>,
+    patience: Duration,
+) -> Result<Vec<WindowInput>, String> {
+    let mut events = Vec::new();
+    loop {
+        match inputs.recv_timeout(patience) {
+            Ok(input) => events.push(input),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(events),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(events),
+        }
+    }
 }
 
 /// Assert the lines the window actually wrote, in the order it saw them.
@@ -743,7 +886,7 @@ fn find(
 }
 
 /// Read the input lines until the window has been quiet for one patience period.
-fn collect(inputs: &Receiver<PageInput>, patience: Duration) -> Result<Vec<PageInput>, String> {
+fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<PageInput>, String> {
     let mut events = Vec::new();
     let deadline = Instant::now() + INPUT_PATIENCE;
     loop {
@@ -753,7 +896,10 @@ fn collect(inputs: &Receiver<PageInput>, patience: Duration) -> Result<Vec<PageI
             ));
         }
         match inputs.recv_timeout(patience) {
-            Ok(input) => events.push(input),
+            Ok(WindowInput::Page(input)) => events.push(input),
+            // This collector is about the page area's controllers; the prompt
+            // proof collects its own choices through `collect_window`.
+            Ok(WindowInput::PromptRow(_) | WindowInput::PromptOutside) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(events),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return if events.is_empty() {

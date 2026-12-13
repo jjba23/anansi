@@ -6,8 +6,10 @@ newline-delimited JSON, one message per line, exactly as it would appear on the
 wire (README.org, Section 5.3), and every line is validated against
 =protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
 files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
-one prompt snapshot, two =prompt.input= edits, a close, one =prompt.rank=
-request and answer, and the find request and the =view.find-changed= reports it
+one prompt snapshot, three =prompt.input= edits (text, a key and a clicked row),
+a close, one =view.context-menu= event with a link and a selection, one
+=prompt.rank= request and answer, and the find request and the =view.find-changed=
+reports it
 causes, because the prompt events need no request and the ranking needs no open
 prompt.  =valid-m4.jsonl= is the derived index's traffic in one file: the
 =tree.append= events the core sends, the three queries and the rebuild the host
@@ -97,8 +99,10 @@ core's prompt is where text becomes one.
 * valid-m2.jsonl
 
 The M2 prompt corpus: one =prompt= snapshot with a title, input, selected index,
-a total count, a marked row with an annotation and an attribute, and a preview; two =prompt.input= edits carrying
-typed text and then =RET=; and =prompt.close=.  The snapshot is what the core's
+a total count, a marked row with an annotation and an attribute, and a preview;
+three =prompt.input= edits carrying typed text, then =RET=, then the id of the
+row a pointer clicked; a =view.context-menu= with the link and selected text a
+right click found; and =prompt.close=.  The snapshot is what the core's
 `prompt-event' builds and the host's `prompt' handler reads, the inputs are the
 host's edits and each is followed by a fresh snapshot in a real session, and the
 close is how the area goes away.  An empty =rows= array is deliberately

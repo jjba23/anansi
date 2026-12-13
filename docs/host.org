@@ -151,8 +151,9 @@ documentation map in the README says which file holds which section.
   a =view.new-tab-request= event (=target=_blank=, popups), and the core decides
   where it lands (=open-new-tab-policy=).  A secondary click is the host's: it
   consumes the press and release, so Chromium's own menu never opens, and sends
-  =view.context-menu= with the click's point; the core opens its context menu
-  prompt for that page.  =tab-unload= and the idle policy both
+  =view.context-menu= with the click's point, the link under it and the page's
+  selected text when they exist; the core opens its context menu prompt for that
+  page and puts the link and selection rows first.  =tab-unload= and the idle policy both
   send =view.suspend=; activation sends =view.resume= for the handles the tab
   kept.
 
@@ -175,7 +176,7 @@ core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks",
 host -> core   {"event":"job.progress","job":"j2","done":120,"total":480}
 host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
 host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://example.org/x","disposition":"foreground"}
-host -> core   {"event":"view.context-menu","view":"v7","x":320,"y":180}
+host -> core   {"event":"view.context-menu","view":"v7","x":320,"y":180,"link":"https://example.org/a-link","selection":"selected words"}
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
@@ -308,19 +309,28 @@ press and its release and text are consumed for a bound chord, so the page never
 sees a =g= that reloaded; everything the snapshot does not claim takes the
 direct-to-engine path above.  A prefix alone is held, not sent.
 
-While the core has a prompt open, the host takes the chrome/prompt row: text and
-the named editing keys are reliable =prompt.input= events, and every other key is
-consumed so the page cannot see what was meant for the prompt.  The core owns the
-input, selection and actions; the host only names what was typed.
+While the core has a prompt open, the host takes the chrome/prompt row: text,
+the named editing keys and a clicked row are reliable =prompt.input= events, and
+every other key is consumed so the page cannot see what was meant for the prompt.
+The core owns the input, selection and actions; the host only names what was
+typed or clicked.
 
 #+begin_example
 {"event":"prompt.input","kind":"text","value":"code"}
 {"event":"prompt.input","kind":"key","value":"RET"}
+{"event":"prompt.input","kind":"row","value":"context:reload"}
 #+end_example
 
-=kind= is =text= to append =value=, or =key= with one of =RET=, =ESC=, =BS=,
-=UP= and =DOWN=.  =RET= runs the selected or marked rows and closes the prompt,
-=ESC= closes it, =BS= removes one character and the arrows move the selection.
+=kind= is =text= to append =value=, =key= with one of =RET=, =ESC=, =BS=, =UP=
+and =DOWN=, or =row= with the id of a visible row.  =RET= runs the selected or
+marked rows and closes the prompt, =row= runs exactly the clicked row and closes
+it, =ESC= closes it, =BS= removes one character and the arrows move
+the selection.  The window's prompt labels hit-test the click, so the host never
+computes a row rectangle.  A pointer press in the page area while a prompt is
+open sends =ESC= and is swallowed; a press on the page background outside or
+between its panes reports the same outside choice.  The chrome's title, input,
+preview, tab strip, mode line and echo area report it too, so a click outside the
+rows closes the prompt without acting on the page behind.
 Each edit is followed by a fresh =prompt= snapshot from the core, so the host
 never edits a prompt the core has not stated.  The prompt input has no cursor yet:
 typing appends, =BS= removes from the end, and the Delete key is consumed and does

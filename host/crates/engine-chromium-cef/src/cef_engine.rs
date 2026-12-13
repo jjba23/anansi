@@ -1115,7 +1115,12 @@ fn download_id(id: u32) -> String {
 
 /// Pump CEF's message loop until `done` answers true or the deadline passes.
 fn pump_until(done: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + DEADLINE;
+    pump_until_for(done, DEADLINE)
+}
+
+/// Pump CEF's message loop until `done` answers true or `within` passes.
+fn pump_until_for(done: impl Fn() -> bool, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
     while Instant::now() < deadline {
         cef::do_message_loop_work();
         if done() {
@@ -1558,6 +1563,15 @@ impl Engine for ChromiumEngine {
     /// alternative -- an evaluation API that reports parse errors as values -- belongs
     /// to the engine's richer control plane, not this seam.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError> {
+        self.evaluate_within(view, script, DEADLINE)
+    }
+
+    fn evaluate_within(
+        &mut self,
+        view: ViewId,
+        script: &str,
+        within: Duration,
+    ) -> Result<String, EngineError> {
         let frame = self.view(view)?.main_frame().ok_or(EngineError::Refused {
             reason: "the browser has no main frame yet, so there is nothing to evaluate in"
                 .to_owned(),
@@ -1580,17 +1594,17 @@ impl Engine for ChromiumEngine {
             Some(&CefString::from("anansi:evaluate")),
             0,
         );
-        let answered = pump_until(|| {
-            let state = self.state.borrow();
-            state.answers.iter().any(|(answer, _)| answer == &marker)
-                || state.errors.iter().any(|(answer, _)| answer == &marker)
-        });
+        let answered = pump_until_for(
+            || {
+                let state = self.state.borrow();
+                state.answers.iter().any(|(answer, _)| answer == &marker)
+                    || state.errors.iter().any(|(answer, _)| answer == &marker)
+            },
+            within,
+        );
         if !answered {
             return Err(EngineError::Refused {
-                reason: format!(
-                    "the page did not answer {script:?} within {} seconds",
-                    DEADLINE.as_secs()
-                ),
+                reason: format!("the page did not answer {script:?} within {within:?}"),
             });
         }
         let mut state = self.state.borrow_mut();

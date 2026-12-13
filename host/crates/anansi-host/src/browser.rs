@@ -77,6 +77,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -924,6 +925,16 @@ impl Browser {
                         return;
                     }
                 }
+                PageEvent::Pointer(event) => {
+                    // The prompt is drawn in the chrome above the page, so a
+                    // pointer event here is a click outside it.  A press dismisses
+                    // the prompt and both halves are swallowed, so the page does
+                    // not receive a click that was meant to close a menu.
+                    if event.action == PointerAction::Pressed {
+                        self.send_prompt_input("key", "ESC");
+                    }
+                    return;
+                }
                 _ => return,
             }
         }
@@ -936,7 +947,8 @@ impl Browser {
             match event.action {
                 PointerAction::Pressed => {
                     self.context_release = Some(view);
-                    self.send_context_menu(view, event.position);
+                    let target = self.context_target(view, event.position);
+                    self.send_context_menu(view, event.position, &target);
                     return;
                 }
                 PointerAction::Released if self.context_release == Some(view) => {
@@ -1329,15 +1341,39 @@ impl Browser {
         }
     }
 
+    /// Ask the page what is under the point a secondary click named.
+    ///
+    /// The answer is a hint, not a new state: a page with no stack, a frame that is
+    /// not ready, a busy main thread, or an engine that cannot evaluate answers
+    /// nothing, and the menu opens its ordinary rows.  The wait is short because the
+    /// menu is on the input path; the script reads the page without changing it.
+    fn context_target(&mut self, view: ViewId, position: Point) -> ContextTarget {
+        let Some(open) = self.views.iter_mut().find(|open| open.id == view) else {
+            return ContextTarget::default();
+        };
+        let script = context_target_script(position);
+        match open
+            .engine
+            .evaluate_within(view, &script, CONTEXT_TARGET_PATIENCE)
+        {
+            Ok(answer) => parse_context_target(&answer).unwrap_or_default(),
+            Err(_) => ContextTarget::default(),
+        }
+    }
+
     /// Send the point a secondary click asked about, when a serving loop is there.
-    fn send_context_menu(&self, view: ViewId, position: Point) {
+    fn send_context_menu(&self, view: ViewId, position: Point, target: &ContextTarget) {
         let Some(commands) = self.commands.as_ref() else {
             return;
         };
-        let _ = commands.send(Outgoing::new(
-            EventName::ViewContextMenu,
-            json!({ "view": view_handle(view), "x": position.x, "y": position.y }),
-        ));
+        let mut payload = json!({ "view": view_handle(view), "x": position.x, "y": position.y });
+        if let Some(link) = target.link.as_ref() {
+            payload["link"] = json!(link);
+        }
+        if let Some(selection) = target.selection.as_ref() {
+            payload["selection"] = json!(selection);
+        }
+        let _ = commands.send(Outgoing::new(EventName::ViewContextMenu, payload));
     }
 
     /// Send one prompt edit to the core, when there is a serving loop to send it to.
@@ -2278,6 +2314,40 @@ impl Browser {
     #[must_use]
     pub fn prompt(&self) -> Option<&Prompt> {
         self.prompt.as_ref()
+    }
+
+    /// Run the prompt row a pointer clicked, and answer whether it was sent.
+    ///
+    /// The window hit-tests its own GTK labels and names the row by the core's id.
+    /// The core owns the row's action; this host checks that the prompt it last stated
+    /// still offers that id and sends one reliable @code{prompt.input} with kind
+    /// @code{row}, which runs exactly that row even when another is marked.  An id the
+    /// prompt no longer offers does nothing: a click can race a refresh that removed
+    /// the row, and running the row now in that position would be the wrong command.
+    pub fn prompt_row(&mut self, id: &str) -> bool {
+        let Some(prompt) = self.prompt.as_ref() else {
+            return false;
+        };
+        if !prompt.rows().iter().any(|row| row.id() == id) {
+            return false;
+        }
+        self.send_prompt_input("row", id);
+        true
+    }
+
+    /// Dismiss the open prompt because a click landed outside its rows.
+    ///
+    /// The window reports a click on the prompt's title, input, preview, tab strip,
+    /// mode line or echo area; the page area reports its own pointer on the input
+    /// path.  Both end here, so both send the same reliable @code{prompt.input} with
+    /// @code{ESC}.  A prompt that has already closed answers no, and a click with no
+    /// prompt open is not forwarded to the page as an escape key.
+    pub fn prompt_outside(&mut self) -> bool {
+        if self.prompt.is_none() {
+            return false;
+        }
+        self.send_prompt_input("key", "ESC");
+        true
     }
 
     /// Whether the named view is currently in the window, or [`None`] when this host
@@ -3261,6 +3331,85 @@ pub const CONTENT_CLEANUP: &str = "(function(){const key='__anansiContentSheets'
      for(const s of document.querySelectorAll('style[data-anansi-content]'))s.remove();\
      window[key]={};return 'ok';})()";
 
+/// The longest link or selection the context menu carries.
+///
+/// The protocol's fields have the same bound.  A page can select a whole article,
+/// and an event that carried it would be a line the host has to buffer; the menu
+/// can still search a useful prefix and the page keeps the full selection.
+pub const CONTEXT_TARGET_LIMIT: usize = 8192;
+
+/// How long a secondary press waits for the page's target answer.
+///
+/// The menu is on the input path, so a page whose main thread is busy gives up its
+/// target rows after half a second and still opens; the engine's ordinary deadline
+/// is for callers that can wait.
+const CONTEXT_TARGET_PATIENCE: Duration = Duration::from_millis(500);
+
+/// What a real page has under a secondary click.
+///
+/// Both fields are optional because a click is usually on neither a link nor a
+/// selection.  The host reads them from the page at the click's point; the core
+/// decides which menu rows they become.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContextTarget {
+    /// The absolute address of the nearest link under the point.
+    pub link: Option<String>,
+    /// The page's selected text, when it has one.
+    pub selection: Option<String>,
+}
+
+/// The script that reads the link and selection at `position`.
+///
+/// The result is one JSON string, because [`Engine::evaluate`](anansi_view::Engine)
+/// answers text and a JSON string is the one shape that can carry two optional
+/// fields without a second parse on the page.  `elementFromPoint` uses the same
+/// logical coordinates the pointer event carried.  The script changes nothing.
+#[must_use]
+pub fn context_target_script(position: Point) -> String {
+    format!(
+        "(function () {{\n\
+         const element = document.elementFromPoint({x}, {y});\n\
+         const link = element && typeof element.closest === 'function'\n\
+           ? element.closest('a[href]') : null;\n\
+         const selection = window.getSelection ? String(window.getSelection()) : '';\n\
+         return JSON.stringify({{\n\
+           link: link ? (link.href || link.getAttribute('href')) : null,\n\
+           selection: selection\n\
+         }});\n\
+         }})()",
+        x = position.x,
+        y = position.y
+    )
+}
+
+/// Read the answer [`context_target_script`] produced.
+///
+/// `None` is a page that did not answer JSON, or answered a shape this host does
+/// not know; an empty or whitespace-only link or selection is no target.  A text
+/// longer than [`CONTEXT_TARGET_LIMIT`] is cut to that many characters, which is
+/// the protocol's bound and not an error: a person can select far more than a menu
+/// should carry.
+#[must_use]
+pub fn parse_context_target(answer: &str) -> Option<ContextTarget> {
+    let value: Value = serde_json::from_str(answer).ok()?;
+    if !value.is_object() {
+        return None;
+    }
+    Some(ContextTarget {
+        link: context_target_text(value.get("link")),
+        selection: context_target_text(value.get("selection")),
+    })
+}
+
+/// One optional string from the page's answer, trimmed and bounded.
+fn context_target_text(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.chars().take(CONTEXT_TARGET_LIMIT).collect())
+}
+
 /// One content rule as the JavaScript that applies it.
 ///
 /// A sheet is a constructable `CSSStyleSheet` added to `document.adoptedStyleSheets`,
@@ -3321,7 +3470,10 @@ mod tests {
         Size, TabDisposition, ViewId, WheelEvent,
     };
 
-    use super::{Browser, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX, set_engine_url, window_rect};
+    use super::{
+        Browser, CONTEXT_TARGET_LIMIT, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX,
+        context_target_script, parse_context_target, set_engine_url, window_rect,
+    };
 
     /// The double this host drives, as a handle a test can read beside the browser.
     fn double() -> MockEngine {
@@ -4326,6 +4478,176 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_row_click_names_the_row_and_a_page_click_dismisses_the_prompt() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.create().expect("the double attaches a view");
+        browser
+            .apply_event(
+                EventName::Prompt,
+                &json!({
+                    "event": "prompt",
+                    "title": "Context menu",
+                    "input": "",
+                    "selected": 0,
+                    "rows": [
+                        { "id": "context:back", "title": "Back" },
+                        { "id": "context:reload", "title": "Reload" }
+                    ]
+                }),
+            )
+            .expect("a prompt with two rows is accepted");
+
+        assert!(
+            browser.prompt_row("context:reload"),
+            "the clicked row is a row the host can send"
+        );
+        let clicked = routed.try_recv().expect("the row click reached the core");
+        assert_eq!(clicked.name, EventName::PromptInput);
+        assert_eq!(
+            clicked.payload,
+            json!({ "kind": "row", "value": "context:reload" })
+        );
+        assert!(
+            !browser.prompt_row("context:gone"),
+            "an id the prompt does not have is not sent"
+        );
+        assert!(
+            routed.try_recv().is_err(),
+            "a stale row click sends nothing"
+        );
+
+        let before = control.record().entries().len();
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(
+                Point::new(4, 5),
+                PointerButton::Primary,
+            )),
+        ));
+        let dismissed = routed
+            .try_recv()
+            .expect("the outside click reached the core");
+        assert_eq!(dismissed.name, EventName::PromptInput);
+        assert_eq!(dismissed.payload, json!({ "kind": "key", "value": "ESC" }));
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page must not see the click that closed the prompt"
+        );
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::released(
+                Point::new(4, 5),
+                PointerButton::Primary,
+            )),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "the release after a dismiss is swallowed too"
+        );
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page must not see the release either"
+        );
+    }
+
+    #[test]
+    fn a_secondary_click_carries_the_link_and_selection_under_it() {
+        let answer = r#"{"link":"https://example.org/a-link","selection":"selected words"}"#;
+        let script = context_target_script(Point::new(12, 34));
+        let engine = MockEngine::new(
+            Script::new()
+                .answering_any_url()
+                .with_answer(&script, answer),
+        );
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.create().expect("the double attaches a view");
+        let before = control.record().entries().len();
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(
+                Point::new(12, 34),
+                PointerButton::Secondary,
+            )),
+        ));
+        let asked = routed.try_recv().expect("the click reached the core");
+        assert_eq!(asked.name, EventName::ViewContextMenu);
+        assert_eq!(
+            asked.payload,
+            json!({
+                "view": "v1",
+                "x": 12,
+                "y": 34,
+                "link": "https://example.org/a-link",
+                "selection": "selected words"
+            })
+        );
+        assert_eq!(
+            control.record().entries().len(),
+            before + 1,
+            "the host asked the page exactly once and still sent nothing to the page"
+        );
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::released(
+                Point::new(12, 34),
+                PointerButton::Secondary,
+            )),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "the release is not a second probe or menu"
+        );
+    }
+
+    #[test]
+    fn the_context_target_bound_is_the_protocols() {
+        let schema = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../protocol/schema.json"
+        ))
+        .expect("the protocol schema is in the tree");
+        let schema: serde_json::Value =
+            serde_json::from_str(&schema).expect("the protocol schema is JSON");
+        let event = &schema["$defs"]["events"]["view.context-menu"]["properties"];
+        for field in ["link", "selection"] {
+            assert_eq!(
+                event[field]["maxLength"].as_u64(),
+                Some(CONTEXT_TARGET_LIMIT as u64),
+                "{field}'s protocol bound and the host's agree"
+            );
+        }
+    }
+
+    #[test]
+    fn a_context_target_is_trimmed_and_bounded() {
+        let long = "x".repeat(CONTEXT_TARGET_LIMIT + 20);
+        let answer = json!({"link": " https://example.org/ ", "selection": long}).to_string();
+        let target = parse_context_target(&answer).expect("the answer is JSON");
+        assert_eq!(target.link.as_deref(), Some("https://example.org/"));
+        assert_eq!(
+            target.selection.as_deref().map(str::len),
+            Some(CONTEXT_TARGET_LIMIT),
+            "a whole-article selection is cut to the protocol's bound"
+        );
+        assert_eq!(
+            parse_context_target(r#"{"link":"  ","selection":""}"#),
+            Some(super::ContextTarget::default()),
+            "whitespace is no target"
+        );
+        assert_eq!(parse_context_target("not json"), None);
+    }
+
+    #[test]
     fn a_secondary_click_opens_the_context_menu_and_never_reaches_the_page() {
         let engine = double();
         let control = engine.clone();
@@ -4347,8 +4669,8 @@ mod tests {
         assert_eq!(asked.payload, json!({ "view": "v1", "x": 12, "y": 34 }));
         assert_eq!(
             control.record().entries().len(),
-            before,
-            "the page must not see the right press"
+            before + 1,
+            "the probe asks the page one question; the page sees no right press"
         );
 
         browser.input(&PageInput::new(
@@ -4364,7 +4686,7 @@ mod tests {
         );
         assert_eq!(
             control.record().entries().len(),
-            before,
+            before + 1,
             "the page must not see the right release either"
         );
 

@@ -36,7 +36,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anansi_chrome::{ChromeWindow, PageInput};
+use anansi_chrome::{ChromeWindow, WindowInput};
 use anansi_host::cli;
 use anansi_host::serve::{self, Ended, HostError, Start};
 use anansi_ipc::Served;
@@ -176,7 +176,7 @@ fn pages_root(endpoint: &anansi_ipc::Endpoint) -> PathBuf {
 type OpenedWindow = (
     ChromeWindow,
     oneshot::Receiver<()>,
-    tokio::sync::mpsc::UnboundedReceiver<PageInput>,
+    tokio::sync::mpsc::UnboundedReceiver<WindowInput>,
 );
 
 /// The chrome window the environment asked for, and the other halves of its handle.

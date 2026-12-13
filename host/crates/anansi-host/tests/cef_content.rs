@@ -6,7 +6,9 @@
 //! M6-01's smallest content-script slice: the find script is a file packaged
 //! with the host (`find.js`), and a real Chromium page runs it.  The page is a
 //! `data:` URL, so the check needs no server; the script's own count is the
-//! answer, and a second run advances the match instead of starting again.
+//! answer, and a second run advances the match instead of starting again.  The
+//! same real engine answers the context menu's target probe: a link under the
+//! point and the page's selected text arrive as the two rows the core can build.
 //!
 //! A `harness = false` binary because CEF owns the thread that bootstrapped it.
 //! Run directly without `ANANSI_CEF`, this binary prints the named skip and
@@ -18,15 +20,22 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
-use anansi_host::browser::{CONTENT_CLEANUP, content_script};
+use anansi_host::browser::{
+    CONTENT_CLEANUP, content_script, context_target_script, parse_context_target,
+};
 use anansi_host::find::{content_script as find_script, parse_answer};
 use anansi_host::policy::Bundle;
-use anansi_view::{Engine, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
+use anansi_view::{Engine, LoadState, Point, Rect, Scale, Size, ViewEvent, ViewId};
 use serde_json::{Value, json};
 
 /// The page: two rendered matches of `needle`, no title match, and a strict style
 /// policy -- the content path must work when a site refuses inline styles.
 const PAGE: &str = "data:text/html,<meta http-equiv='Content-Security-Policy' content=\"style-src 'none'\"><title>content</title><p>needle and needle</p>";
+
+/// A page whose link and paragraph sit at points the test can name.  The body has
+/// no margin, so the link's rectangle starts at (10, 10) and the paragraph at
+/// (10, 100), and both are in the first viewport.
+const CONTEXT_PAGE: &str = "data:text/html,<style>body{margin:0;font:16px sans-serif}a{position:absolute;left:10px;top:10px;width:220px;height:40px}p{position:absolute;left:10px;top:100px}</style><a href='https://example.org/a-link'>target link</a><p id='sel'>selected words</p>";
 
 /// How long the page gets to finish loading.
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -57,7 +66,9 @@ fn main() {
         eprintln!("FAIL: {reason}");
         std::process::exit(1);
     }
-    println!("the find script, the host content path and reader mode ran in a real Chromium page");
+    println!(
+        "the find script, the host content path, reader mode and the context target ran in a real Chromium page"
+    );
 }
 
 /// Load PAGE into VIEW and wait for its finished event.
@@ -120,9 +131,56 @@ fn check(engine: &mut ChromiumEngine) -> Result<(), String> {
     }
     check_injected_content(engine, view)?;
     check_reader(engine, view)?;
+    check_context_target(engine, view)?;
     engine
         .destroy(view)
         .map_err(|error| format!("destroying {view} failed: {error}"))?;
+    Ok(())
+}
+
+/// The context menu's target on a real page: the same `elementFromPoint` and
+/// `getSelection` probe the host runs after a secondary click finds the link and
+/// the selected text, and no link where the page has only text.
+fn check_context_target(engine: &mut ChromiumEngine, view: ViewId) -> Result<(), String> {
+    load_page(engine, view, CONTEXT_PAGE)?;
+    let link_answer = engine
+        .evaluate(view, &context_target_script(Point::new(40, 30)))
+        .map_err(|error| format!("the link probe did not run: {error}"))?;
+    let link_target = parse_context_target(&link_answer)
+        .ok_or_else(|| format!("the link probe answered {link_answer:?}, not JSON"))?;
+    if link_target.link.as_deref() != Some("https://example.org/a-link") {
+        return Err(format!(
+            "the page's link target was {:?}, not https://example.org/a-link",
+            link_target.link
+        ));
+    }
+
+    engine
+        .evaluate(
+            view,
+            "(function(){const range=document.createRange();\
+             range.selectNodeContents(document.getElementById('sel'));\
+             const selection=window.getSelection();selection.removeAllRanges();\
+             selection.addRange(range);return 'selected';})()",
+        )
+        .map_err(|error| format!("the page could not select its paragraph: {error}"))?;
+    let selection_answer = engine
+        .evaluate(view, &context_target_script(Point::new(40, 120)))
+        .map_err(|error| format!("the selection probe did not run: {error}"))?;
+    let selection_target = parse_context_target(&selection_answer)
+        .ok_or_else(|| format!("the selection probe answered {selection_answer:?}, not JSON"))?;
+    if selection_target.selection.as_deref() != Some("selected words") {
+        return Err(format!(
+            "the page's selected text was {:?}, not selected words",
+            selection_target.selection
+        ));
+    }
+    if selection_target.link.is_some() {
+        return Err(format!(
+            "the selection point reported the link {:?} as well",
+            selection_target.link
+        ));
+    }
     Ok(())
 }
 

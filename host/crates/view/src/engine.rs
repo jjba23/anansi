@@ -39,6 +39,7 @@
 //! the engine's own richer trait, which the engine adapters own (M0-06 onwards).
 
 use std::fmt;
+use std::time::Duration;
 
 use crate::capabilities::Support;
 use crate::frame::Frame;
@@ -917,6 +918,22 @@ pub trait Engine: fmt::Debug {
 
     /// Run `script` in `view`'s page and answer with the result, as text.
     fn evaluate(&mut self, view: ViewId, script: &str) -> Result<String, EngineError>;
+
+    /// Run `script` and answer within `within`, when the adapter can stop waiting.
+    ///
+    /// A caller that is on the input path uses this when a page that does not answer
+    /// must not hold the host for the engine's full deadline.  The default ignores
+    /// the bound and calls [`Engine::evaluate`]; an adapter that can interrupt its
+    /// own wait overrides it.
+    fn evaluate_within(
+        &mut self,
+        view: ViewId,
+        script: &str,
+        within: Duration,
+    ) -> Result<String, EngineError> {
+        let _ = within;
+        self.evaluate(view, script)
+    }
 
     /// Search `view`'s page for `request`'s text and report the matches.
     ///

@@ -157,7 +157,7 @@
   #:use-module (anansi policy)
   #:use-module (anansi command)
   #:use-module ((anansi internal lenkesamler)
-                #:select (absolute-url? url-or-search))
+                #:select (absolute-url? search-url url-or-search))
   ;; The bookmark tree and its two file ends (M4-05, M4-06).  The session owns one
   ;; tree and the commands below are its only writer, which is what Section 4.5's
   ;; rule 3 asks for; the file itself is `(anansi bookmark)'s.
@@ -1804,8 +1804,27 @@ engine to ask.
    #:detail detail
    #:action (lambda (row) (session-dispatch session command '()))))
 
-(define (context-menu-actions session)
+;; The longest link or selection the menu carries, matching the protocol's fields.
+(define %context-target-limit 8192)
+
+;; A target string from the host, trimmed and bounded.  The host already bounds it,
+;; but the core does not trust a peer for a value it is about to put in a prompt:
+;; whitespace is no target, and a whole-article selection is cut to a useful prefix.
+(define (context-menu-target value)
+  (and (string? value)
+    (let ((text (string-trim-both value)))
+      (and (not (string-null? text))
+        (if (> (string-length text) %context-target-limit)
+          (substring text 0 %context-target-limit)
+          text)))))
+
+(define* (context-menu-actions session #:key link selection)
   "Return the rows the context menu offers for SESSION's focused buffer.
+
+LINK and SELECTION are what the right click found in the page: a link under the
+point and the page's selected text.  A link becomes a row that opens that address
+in a new tab; a selection becomes a row that searches for it in the focused tab.
+They come first because they are about the page the person clicked.
 
 A command the session does not know -- a mode toggle when that mode is not
 installed -- is left out rather than offered and refused on Return.  A new tab
@@ -1813,6 +1832,27 @@ row carries the page's own address, because a context menu is about this page;
 the browser's composed pages (`anansi:...') have no address to open in a tab."
   (let* ((buffer (session-buffer session))
          (url (and buffer (buffer-url buffer)))
+         (link (context-menu-target link))
+         (selection (context-menu-target selection))
+         (target-rows
+          (append
+           (if (and link (session-command session 'tab-new))
+             (list (make-prompt-row
+                    #:id "context:open-link-new-tab"
+                    #:title "Open link in new tab"
+                    #:detail link
+                    #:action (lambda (row)
+                               (session-dispatch session 'tab-new (list link)))))
+             '())
+           (if (and selection (session-command session 'open-url))
+             (list (make-prompt-row
+                    #:id "context:search-selection"
+                    #:title "Search selected text"
+                    #:detail selection
+                    #:action (lambda (row)
+                               (session-dispatch session 'open-url
+                                                 (list (search-url selection))))))
+             '())))
          (fixed (filter-map
                  (lambda (entry)
                    (let ((id (list-ref entry 0))
@@ -1837,43 +1877,49 @@ the browser's composed pages (`anansi:...') have no address to open in a tab."
                     #:detail "M-x"
                     #:action (lambda (row)
                                (call-interactively session 'execute-extended-command)))))
-    (append fixed (if new-tab (list new-tab) '()) (list commands))))
+    (append target-rows fixed (if new-tab (list new-tab) '()) (list commands))))
 
-(define (context-menu session)
+(define* (context-menu session #:key link selection)
   "Open the context menu for SESSION's focused page.
 
 This is the `context-menu` command.  A secondary click opens it through the host's
 `view.context-menu` event; `M-x context-menu` opens it from the keyboard.  The
 rows are ordinary commands, so Back, Reload, Find in page, Reader mode and the
-rest run exactly as their keys do.  The menu is a prompt: typing narrows it, the
-arrows choose, Return runs, and ESC closes it.
+rest run exactly as their keys do.  A LINK under the click and a SELECTION in the
+page become the first rows, because they act on what the person pointed at.  The
+menu is a prompt: typing narrows it, the arrows choose, Return runs, and ESC
+closes it.
 
 @example
 (context-menu session)
 @end example"
   (show-command-prompt! session "Context menu" 'context-menu
-                        (lambda (query) (context-menu-actions session))
+                        (lambda (query)
+                          (context-menu-actions session #:link link #:selection selection))
                         #:limit 15))
 
-(define (context-menu-for-view session view)
+(define* (context-menu-for-view session view #:key link selection)
   "Open SESSION's context menu for the buffer shown in VIEW.
 
-The host's @code{view.context-menu} event names the view the secondary click was in,
-because a split shows more than one page and a menu for the wrong one would act
-on a page the person did not click.  The buffer is focused first (its tab becomes
-active and its pane focused when they were not), then the ordinary `context-menu`
-opens the rows.  An unknown view falls back to the focused page rather than
-refusing the click: the view may have closed between the click and the event."
+The host's @code{view.context-menu} event names the view the secondary click was in
+and, when the page has them there, the LINK under the point and the SELECTION it
+shows.  A split shows more than one page, so the buffer is focused first (its tab
+becomes active and its pane focused when they were not), then the ordinary
+`context-menu` opens the rows.  An unknown view falls back to the focused page
+rather than refusing the click: the view may have closed between the click and
+the event, and a menu for the page that is there beats no menu."
   (let ((buffer (session-buffer-for-view session view)))
     (when buffer
       (switch-to-buffer session buffer)))
-  (context-menu session))
+  (context-menu session #:link link #:selection selection))
 
-(define (session-submit-prompt! session)
-  "Run the selected row of SESSION's open prompt, close it, and return the action's results.
+(define* (session-submit-prompt! session #:key row-id)
+  "Run a row of SESSION's open prompt, close it, and return the action's results.
 
-With a mark the prompt's own `prompt-run!' runs every marked row; with no mark it
-runs the selected one.  A session with no open prompt refuses by name.  The prompt
+With no ROW-ID, a mark makes the prompt's own `prompt-run!' run every marked row;
+with no mark it runs the selected one.  A ROW-ID runs exactly that row, whatever
+is marked, because a pointer click names the row it chose and its id survives a
+refresh that moves it.  A session with no open prompt refuses by name.  The prompt
 is closed only after the action returns, so an action that navigates and then
 throws leaves the prompt open for the person to retry rather than swallowing the
 failure."
@@ -1881,7 +1927,9 @@ failure."
     (unless prompt
       (refuse-command 'session-submit-prompt!
                       "there is no open prompt to submit"))
-    (let ((results (prompt-run! prompt)))
+    (let ((results (if row-id
+                     (prompt-run-id! prompt row-id)
+                     (prompt-run! prompt))))
       ;; Close the prompt this call captured.  An action may have opened a new
       ;; one, and closing whatever is current would close that instead.
       (when (eq? prompt (%session-prompt-buffer session))
@@ -1902,10 +1950,12 @@ failure."
 (define (session-prompt-input! session kind value)
   "Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
 
-KIND is @code{text} to append VALUE to the prompt's input, or @code{key} with
-VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN}.
-@code{RET} runs the selected or marked rows and closes the prompt; @code{ESC}
-closes it; @code{BS} removes one character; the arrows move the selection.  A
+KIND is @code{text} to append VALUE to the prompt's input, @code{key} with
+VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN}, or
+@code{row} with VALUE the id of a visible row.  @code{RET} runs the selected or
+marked rows and closes the prompt; @code{row} runs exactly the row a pointer
+clicked; @code{ESC} closes it; @code{BS} removes one character; the arrows move
+the selection.  A
 session with no open prompt ignores the edit rather than refusing a keystroke that
 raced a close.  The refreshed prompt is published, so the host draws the new rows
 and input from the same value the core will act on.
@@ -1961,6 +2011,19 @@ prompt is edited exactly as it was before M2-04."
             (prompt-next! prompt)
             (publish-prompt! session)]
            [else #f])]
+        [(equal? kind "row")
+         (catch 'prompt-error
+                (lambda ()
+                  (catch 'command-error
+                         (lambda ()
+                           (session-submit-prompt! session #:row-id value))
+                         (lambda (key procedure message arguments data)
+                           (%set-session-echo!
+                            session
+                            (append (%session-echo session)
+                                    (list (apply format #f message arguments))))
+                           #f)))
+                (lambda (key . arguments) #f))]
         [else #f])))
   session)
 

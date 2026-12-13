@@ -212,6 +212,42 @@
           #:got (prompt-open? prompt)
           #:name "close! closes the prompt")))
 
+    (test "a pointer's row run selects the clicked row and ignores marks"
+      (let* ((prompt (make-prompt #:title "Click" #:limit 10))
+             (rows-source (source (list (row "a" "Alpha"
+                                             #:action (lambda (row)
+                                                        (string-append "ran "
+                                                                       (prompt-row-id row))))
+                                        (row "b" "Beta"
+                                             #:action (lambda (row)
+                                                        (string-append "ran "
+                                                                       (prompt-row-id row))))
+                                        (row "c" "Gamma"
+                                             #:action (lambda (row)
+                                                        (prompt-row-title row)))))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (prompt-toggle-mark! prompt)
+        (assert-equal #:expect '("a")
+          #:got (prompt-marks prompt)
+          #:name "a marked row is not what a click names")
+        (assert-equal #:expect '("Gamma")
+          #:got (prompt-run-id! prompt "c")
+          #:name "the clicked row runs even though another row is marked")
+        (assert-equal #:expect 2
+          #:got (prompt-selected-index prompt)
+          #:name "the clicked row becomes the selection")
+        (assert-equal #:expect '("a")
+          #:got (prompt-marks prompt)
+          #:name "the mark is left as the person made it")
+        (assert-equal #:expect "the prompt no longer offers the row \"gone\""
+          #:got (refusal-message (lambda () (prompt-run-id! prompt "gone")))
+          #:name "an id the prompt no longer has refuses by name")
+        (prompt-set-input! prompt "beta")
+        (assert-equal #:expect '("ran b")
+          #:got (prompt-run-id! prompt "b")
+          #:name "an id still names its row after a refresh moves it")))
+
     (test "orderless words match in any order and the title outranks the detail"
       (let* ((prompt (make-prompt #:title "Orderless" #:limit 10))
              (rows-source
