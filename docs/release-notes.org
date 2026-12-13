@@ -1,3 +1,38 @@
+* v0.23.1 -- the which-key panel stays over the page
+
+This is =v0.23.1=, a patch for =v0.23.0=.  A real window showed two problems
+with the panel: the window grew while a prefix waited and stayed taller after
+the hint hid, and the pointer motion GTK sent with that resize ended the prefix
+before the next chord.  The panel is now a bounded overlay at the focused
+pane's bottom-left.  It wraps a long row, caps a long list at twelve rows with a
+footer that counts the rest, keeps the window and the page at their sizes, and
+passes a click through to the page.  The window places it with the same
+`Placement` that centres the core's frame, so a window larger than the frame
+keeps the panel on the page.
+
+A bare pointer motion or leave no longer ends a prefix; a button press, the
+wheel, a scroll, a focus change or a prompt still does.  The host test keeps
+=C-x= pending after a moved and a left event, and the chrome tests check the
+row cap, the group marker and the footer.
+
+** The Wayland check
+
+The same sequence ran in a real GTK window on niri, on its native Wayland
+backend, with the scripted double.  =C-x= showed the panel, =t= moved it to
+=C-x t=, and a click on the panel hid it.  No tab command ran, and the window
+stayed 1280 by 889 throughout.  The click reached the page through the panel
+rather than acting on a row; the host test covers the bare-motion rule.  A
+second run in a fullscreen window put the panel at the centred frame's
+bottom-left, and a click there hid it too, with the window still 1805 by 1203.
+
+** Checks
+
+The tree is =0.23.1=.  =maak ci= is green: 40 files, 47 suites, 643 tests and
+2,990 assertions, plus 106 sibling tests.  The Rust suites carry the new tests:
+the row cap and its footer, the group marker, the prefix that survives a bare
+pointer motion, and the panel's placement at the focused pane.  The windowed
+check above ran against the built window; the pixels are not in the tree.
+
 * v0.23.0 -- which-key shows a pending prefix's choices
 
 This is =v0.23.0=.  A key sequence with a prefix is half a thought: =C-x= waits

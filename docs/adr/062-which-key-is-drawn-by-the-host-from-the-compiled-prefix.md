@@ -1,6 +1,6 @@
 # ADR-062: which-key is drawn by the host from the compiled prefix
 
-Status: accepted
+Status: accepted; amended after the v0.23.0 windowed review
 Date: 2026-12-13
 Milestone: M6, after M6-06
 
@@ -53,7 +53,26 @@ as enabled after 600 milliseconds.  A delay above the core's bound is refused by
 the host as a disagreement, not silently clamped in the data; the displayed
 duration is capped at five seconds.  Rows show command names, not docstrings:
 the snapshot already carries the names, and a description belongs to `C-h k`.
-The panel is a label in the bottom bar, not an overlay, so it cannot cover the
-page and needs no new window geometry.  The prefix state, the pause and the
-candidate selection are tested without a display; the GTK drawing is compiled
-and covered by the gate, but not viewed in this environment.
+The original decision made the panel a label in the bottom bar, not an overlay,
+so it could not cover the page and needed no new window geometry.  The
+amendment below replaces that shape; the rest of this section still holds.  The
+prefix state, the pause and the candidate selection are tested without a
+display; the GTK drawing is compiled and covered by the gate.
+
+## Amendment: the panel is an overlay
+
+The v0.23.0 windowed review found two things a headless check could not see.  A
+bar row made the window taller while a prefix waited, and the window stayed
+taller after the hint hid, leaving a blank strip below the page.  GTK also sent
+a pointer motion when the row changed the window's allocation; the host ended a
+prefix on any pointer event, so that motion hid the panel before the next chord
+could continue it.
+
+The panel is now a bounded `GtkOverlay` at the focused pane's bottom-left
+corner.  It accepts no pointer events, so a click on it is a click on the page,
+and it neither resizes the window nor moves the page.  The window places it with
+the same `Placement` that centres the core's frame, so a window larger than the
+frame keeps the panel on the pane and not in the empty room around it.  The host
+ends a prefix on a pointer button, wheel or scroll, not on a bare motion.  The
+rest of this record is unchanged except the paragraph above that describes the
+bottom bar.

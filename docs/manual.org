@@ -452,8 +452,10 @@ C-x
 #+end_example
 
 A row that says =+ more= is another prefix: press that key and the next panel
-shows its choices.  Completing the sequence, pressing a key the prefix does not
-know, clicking the page, moving focus, or opening a prompt hides the panel.
+shows its choices.  The panel floats over the page's bottom-left corner, so it
+neither resizes the window nor moves the page.  Completing the sequence,
+pressing a key the prefix does not know, clicking the page, moving focus, or
+opening a prompt hides the panel.
 
 The pause is 600 milliseconds by default.  These rows change it:
 

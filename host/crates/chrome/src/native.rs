@@ -148,6 +148,34 @@ const ECHO_ERROR: &str = "anansi-error";
 /// The CSS class the which-key panel carries.
 const WHICH_KEY: &str = "anansi-which-key";
 
+/// The most characters a which-key row may ask for before it wraps.
+///
+/// A command name can be long, and an overlay child is otherwise given its full
+/// natural width.  Capping the request makes the label wrap inside the page
+/// instead of drawing one clipped line across it.
+const WHICH_KEY_MAX_CHARS: i32 = 72;
+
+/// The most choices the which-key panel draws before it says how many it left
+/// out.
+///
+/// A user keymap can put many commands under one prefix.  The cap keeps the
+/// overlay from covering most of the page; the footer says there is more, and
+/// the keys still work without being listed.
+const WHICH_KEY_MAX_ROWS: usize = 12;
+
+/// The most lines the which-key panel may draw, wrapped rows included.
+///
+/// A few very long command names can turn twelve rows into many more lines, so
+/// the row cap alone is not a height bound.  Past this many lines the label
+/// ellipsizes, which keeps the overlay to about a third of the page.
+const WHICH_KEY_MAX_LINES: i32 = 14;
+
+/// The space between the which-key panel and the focused pane's edge, in points.
+///
+/// The window's placement arithmetic uses the same inset, so the panel sits at
+/// the pane's bottom-left in a window of any size.
+pub(crate) const WHICH_KEY_INSET: i32 = 12;
+
 /// The CSS class the mode line's box carries.
 const MODE_LINE: &str = "anansi-mode-line";
 
@@ -177,6 +205,29 @@ fn connect_outside_click(widget: &impl IsA<gtk::Widget>, clicked: &PromptClick) 
         }
     });
     widget.add_controller(click);
+}
+
+/// The text the which-key panel draws: the prefix, one line per choice, and a
+/// footer when the choice list is longer than the panel may grow.
+///
+/// It is a function rather than a few lines inside the render so the row cap and
+/// the group marker can be asserted without a display.  The wrap itself is the
+/// label's, and needs the toolkit to allocate a width.
+fn which_key_text(which: &WhichKey) -> String {
+    let mut text = which.prefix().to_owned();
+    let shown = which.rows().len().min(WHICH_KEY_MAX_ROWS);
+    for row in &which.rows()[..shown] {
+        text.push('\n');
+        text.push_str("  ");
+        text.push_str(row.key());
+        text.push_str("  ");
+        text.push_str(if row.group() { "+ more" } else { row.command() });
+    }
+    let hidden = which.rows().len() - shown;
+    if hidden > 0 {
+        text.push_str(&format!("\n  … {hidden} more"));
+    }
+    text
 }
 
 /// The text a tab row draws: indentation, pin, active marker, then the title.
@@ -455,6 +506,12 @@ impl NativeChrome {
     /// caller keeps the returned bar to feed it [`ChromeState`]s; the page widget
     /// belongs to the window once this returns.
     ///
+    /// The which-key panel floats over the page's bottom-left corner instead of
+    /// taking a row in the bottom bar.  A bar row grew the window when a prefix
+    /// paused and left a blank strip when the panel hid; the overlay keeps the page
+    /// at the size the core laid out and the window at the size the person gave it.
+    /// It accepts no pointer events, so a click on the panel is a click on the page.
+    ///
     /// # The window is resizable, and that is a decision about the compositor
     ///
     /// A window that refuses to be resized is a window with a fixed size hint -- the
@@ -478,8 +535,24 @@ impl NativeChrome {
         window.set_title(Some(WINDOW_TITLE));
         window.add_css_class(WINDOW);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let page_layer = gtk::Overlay::new();
+        page_layer.set_child(Some(page));
+        // The panel was built inside the bottom bar; the browser window puts the
+        // same label over the page instead, so it cannot resize the window.  The
+        // character cap is what makes a long row wrap rather than run past the
+        // page, and the row cap is what keeps a long list from covering it.
+        bar.which_key.unparent();
+        bar.which_key.set_max_width_chars(WHICH_KEY_MAX_CHARS);
+        bar.which_key.set_lines(WHICH_KEY_MAX_LINES);
+        bar.which_key.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        bar.which_key.set_halign(gtk::Align::Start);
+        bar.which_key.set_valign(gtk::Align::End);
+        bar.which_key.set_margin_start(WHICH_KEY_INSET);
+        bar.which_key.set_margin_bottom(WHICH_KEY_INSET);
+        bar.which_key.set_can_target(false);
+        page_layer.add_overlay(&bar.which_key);
         column.append(&bar.tabs);
-        column.append(page);
+        column.append(&page_layer);
         column.append(&bar.column);
         window.set_child(Some(&column));
         Ok((bar, window))
@@ -492,6 +565,17 @@ impl NativeChrome {
     #[must_use]
     pub fn window(&self) -> Option<&gtk::Window> {
         self.window.as_ref()
+    }
+
+    /// The which-key label, for the window's placement arithmetic.
+    ///
+    /// The label is an overlay child whose margins put it at the focused pane's
+    /// bottom-left.  The window owns that arithmetic because it owns
+    /// [`crate::window::Placement`]; this accessor is the one hand-off, and it
+    /// hands out the toolkit's own reference-counted handle.
+    #[must_use]
+    pub(crate) fn which_key_label(&self) -> gtk::Label {
+        self.which_key.clone()
     }
 
     /// Show `strip` in the tab row, reusing the labels that are already there.
@@ -655,15 +739,7 @@ impl NativeChrome {
             self.which_key.set_visible(false);
             return;
         };
-        let mut text = which.prefix().to_owned();
-        for row in which.rows() {
-            text.push('\n');
-            text.push_str("  ");
-            text.push_str(row.key());
-            text.push_str("  ");
-            text.push_str(if row.group() { "+ more" } else { row.command() });
-        }
-        self.which_key.set_text(&text);
+        self.which_key.set_text(&which_key_text(which));
         self.which_key.set_visible(true);
     }
 
@@ -808,8 +884,10 @@ impl ChromeBackend for NativeChrome {
                     self.presented = true;
                 }
             }
-            // A bar has no window to raise: its owner presented that once, and a repaint
-            // is a redraw of the strip and the bottom bar and nothing more.
+            // A bar has no window to raise: its owner presented that once.  A
+            // repaint queues the strip and the bottom bar; the which-key label is
+            // an overlay child in a browser window and invalidates itself when its
+            // text or visibility changes.
             None => {
                 self.tabs.queue_draw();
                 self.column.queue_draw();
@@ -853,8 +931,8 @@ mod tests {
     //! decided by the core's row.  The widget layout itself is checked where GTK
     //! and a display exist (`tests/native.rs`).
 
-    use super::{prompt_row_text, prompt_title_text, tab_row_text};
-    use crate::state::{Prompt, PromptRow, TabLifecycle, TabRow};
+    use super::{prompt_row_text, prompt_title_text, tab_row_text, which_key_text};
+    use crate::state::{Prompt, PromptRow, TabLifecycle, TabRow, WhichKey, WhichKeyRow};
 
     #[test]
     fn the_active_row_starts_with_a_star() {
@@ -915,6 +993,44 @@ mod tests {
     fn an_older_prompt_without_a_total_keeps_its_plain_title() {
         let prompt = Prompt::new("Open URL", "", 0, vec![]);
         assert_eq!(prompt_title_text(&prompt), "Open URL");
+    }
+
+    #[test]
+    fn which_key_rows_mark_a_group_and_draw_the_prefix_once() {
+        let panel = WhichKey::new(
+            "C-x",
+            vec![
+                WhichKeyRow::new("C-f", "open", false),
+                WhichKeyRow::new("t", "", true),
+            ],
+        );
+        assert_eq!(which_key_text(&panel), "C-x\n  C-f  open\n  t  + more");
+    }
+
+    #[test]
+    fn a_long_which_key_list_is_capped_and_says_how_many_it_left_out() {
+        let rows = (0..20)
+            .map(|index| WhichKeyRow::new(format!("k{index}"), format!("command-{index}"), false))
+            .collect();
+        let panel = WhichKey::new("C-x", rows);
+        let text = which_key_text(&panel);
+        assert_eq!(
+            text.lines().count(),
+            14,
+            "the prefix, 12 rows and the footer"
+        );
+        assert!(
+            text.contains("  k11  command-11"),
+            "the last drawn row is k11"
+        );
+        assert!(
+            !text.contains("command-12"),
+            "a row past the cap is not drawn"
+        );
+        assert!(
+            text.ends_with("  … 8 more"),
+            "the footer counts the rest: {text}"
+        );
     }
 
     #[test]

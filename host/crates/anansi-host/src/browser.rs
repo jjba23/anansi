@@ -906,13 +906,15 @@ impl Browser {
         if !self.views.iter().any(|open| open.id == view) {
             return;
         }
-        // A pointer, wheel or scroll belongs to the page, so it ends a keyboard
-        // prefix there.  Without this, a click after C-x would leave C-x pending
-        // and the next key would complete a sequence the person abandoned.
-        if matches!(
-            input.event(),
-            PageEvent::Pointer(_) | PageEvent::Wheel(_) | PageEvent::Scroll(_)
-        ) {
+        // A pointer button, wheel or scroll belongs to the page, so it ends a
+        // keyboard prefix there.  Without this, a click after C-x would leave C-x
+        // pending and the next key would complete a sequence the person abandoned.
+        // A bare motion is not a gesture: GTK sends one when the which-key panel
+        // changes the window's allocation, and cancelling on it ended the very
+        // prefix the panel describes before the next chord could continue it.
+        if matches!(input.event(), PageEvent::Wheel(_) | PageEvent::Scroll(_))
+            || matches!(input.event(), PageEvent::Pointer(event) if event.button.is_some())
+        {
             self.cancel_key_prefix();
         }
         // An open prompt owns the keyboard.  Text reaches it as text, the named
@@ -4984,7 +4986,7 @@ mod tests {
     }
 
     #[test]
-    fn which_key_ends_when_the_pointer_or_a_focus_change_takes_the_keyboard() {
+    fn which_key_ends_when_a_click_or_a_focus_change_takes_the_keyboard() {
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -5049,16 +5051,38 @@ mod tests {
             "a page click forgets the pending prefix, not only its panel"
         );
 
-        // A focus change is the same: the next key belongs to the new owner.
-        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_x)));
+        // A bare motion or a leave is not a gesture.  GTK sends one when the panel
+        // changes the window's allocation, so cancelling on it would end the prefix
+        // the panel describes before the next chord can continue it.
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(control_x.clone()),
+        ));
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::moved(Point::new(4, 5))),
+        ));
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::left(Point::new(4, 5))),
+        ));
         assert!(
             states
                 .borrow()
                 .last()
                 .and_then(|state| state.chrome().which_key().cloned())
                 .is_some(),
-            "the prefix is shown again for the focus test"
+            "a bare pointer motion keeps the prefix hint"
         );
+        assert!(
+            browser
+                .router
+                .as_ref()
+                .is_some_and(|router| router.pending() == Some("C-x")),
+            "a bare pointer motion keeps the pending prefix"
+        );
+
+        // A focus change is the same: the next key belongs to the new owner.
         browser
             .apply_event(
                 EventName::ViewFocus,

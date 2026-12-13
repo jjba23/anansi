@@ -21,9 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.23.0 adds Emacs which-key: a pending prefix shows its keys and commands in
-# the chrome bar after a pause, and the `which-key' and `which-key-delay' config
-# rows turn it off or move the pause.  0.22.1 is M6-06: `anansi crawl` walks one
+# 0.23.1 keeps the which-key panel over the page: it is a bounded overlay at
+# the page's bottom-left, a bare pointer motion no longer ends the prefix, and
+# a click passes through to the page.  0.23.0 added Emacs which-key: a pending
+# prefix shows its keys and commands in a panel over the page after a pause,
+# and the `which-key' and `which-key-delay' config rows turn it off or move the
+# pause.  0.22.1 is M6-06: `anansi crawl` walks one
 # site into a digest-checked outline
 # and a sitemap, obeys robots.txt and the crawl delay, and keeps the pages it
 # fetched when a person cancels it.  0.22.1 makes that cancel reach the crawl
@@ -43,7 +46,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.23.0"
+version = "0.23.1"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

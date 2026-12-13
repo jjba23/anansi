@@ -32,9 +32,11 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.23.0=, which-key: after a pause on a
-prefix such as =C-x=, the chrome bar shows the keys that can follow and the
-command each one runs.  It is on by default; =(anansi! 'which-key #f)= turns it
+🧪 *Experimental.*  The last tag is =v0.23.1=, which-key over the page: after
+a pause on a prefix such as =C-x=, a panel over the page's corner shows the
+keys that can follow and the command each one runs.  It keeps the window at
+its size, ignores a bare pointer motion, and lets a click through to the page.
+It is on by default; =(anansi! 'which-key #f)= turns it
 off and =(anansi! 'which-key-delay 250)= moves the 600 ms pause.  =v0.22.1= was
 M6-06: =anansi crawl= walks one site into a digest-checked outline and a sitemap.  It asks robots.txt before
 every page, waits the host's crawl delay, lists a canonical URL once and keeps a

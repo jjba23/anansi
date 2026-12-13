@@ -111,7 +111,7 @@ use anansi_view::{FrameSerial, Rect, Size, ViewId};
 use crate::backend::ChromeError;
 use crate::inbox::{Inbox, Message};
 use crate::input::{INPUT_PREFIX, Outbox, PROMPT_PREFIX, connect_controllers};
-use crate::native::{NativeChrome, PromptChoice};
+use crate::native::{NativeChrome, PromptChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
 use crate::page_input::PageInput;
 use crate::repaint::Chrome;
@@ -211,6 +211,22 @@ impl Placement {
     pub(crate) fn point_in_frame(self, x: f64, y: f64) -> (f64, f64) {
         (x - f64::from(self.x), y - f64::from(self.y))
     }
+}
+
+/// The margins that put the which-key panel at `pane`'s bottom-left.
+///
+/// The panel is an overlay child of the page area, anchored to the area's start
+/// and end; the frame is centred by [`Placement`], so a margin measured from
+/// the area's corner is not the page's corner.  The left margin is the pane's
+/// left in area points plus the panel's inset, and the bottom margin is the
+/// room between the pane's bottom and the area's bottom plus the same inset.  A
+/// pane clipped by a smaller area gives a non-negative margin, so the panel
+/// stays at the edge that is still visible.
+fn which_key_margins(width: i32, height: i32, pane: Rect) -> (i32, i32) {
+    let (x, y) = Placement::new(width, height).origin();
+    let left = x as i32 + pane.x + WHICH_KEY_INSET;
+    let bottom = height - (y as i32 + pane.y + pane.height() as i32) + WHICH_KEY_INSET;
+    (left.max(0), bottom.max(0))
 }
 
 /// How often the window looks for a new state, in milliseconds.
@@ -902,18 +918,36 @@ fn build(
 
     let panes: Rc<RefCell<Vec<Pane>>> = Rc::new(RefCell::new(Vec::new()));
     let textures = Rc::new(RefCell::new(Textures::new(pages.map(Path::to_path_buf))));
-    {
-        let panes = Rc::clone(&panes);
-        let textures = Rc::clone(&textures);
-        area.set_draw_func(move |_area, context, width, height| {
-            draw_page(context, width, height, &panes.borrow(), &textures.borrow());
-        });
-    }
 
     // Top chrome, page, bottom chrome: the bar owns the one window assembly, so
     // the strip cannot drift below the page in one caller and stay above it in
     // another.  The page is the one widget this window adds.
     let (mut bar, window) = NativeChrome::page_window(&area).ok()?;
+    let which_key = bar.which_key_label();
+    {
+        let panes = Rc::clone(&panes);
+        let textures = Rc::clone(&textures);
+        area.set_draw_func(move |_area, context, width, height| {
+            draw_page(context, width, height, &panes.borrow(), &textures.borrow());
+            // The panel belongs to the focused pane, not to the room the window
+            // has around the core's frame.  A draw is where the page area's real
+            // size is known; the guard keeps a settled panel from resizing the
+            // overlay on every frame.
+            let margins = panes
+                .borrow()
+                .iter()
+                .find(|pane| pane.focused())
+                .map_or((WHICH_KEY_INSET, WHICH_KEY_INSET), |pane| {
+                    which_key_margins(width, height, pane.rect())
+                });
+            if which_key.margin_start() != margins.0 {
+                which_key.set_margin_start(margins.0);
+            }
+            if which_key.margin_bottom() != margins.1 {
+                which_key.set_margin_bottom(margins.1);
+            }
+        });
+    }
     // A prompt row's click is chrome input, not a page event: the labels hit-test
     // themselves, so the line names the row id and the host sends it to the core's
     // open prompt.  The callback holds the window's one writer, so an
@@ -975,7 +1009,7 @@ mod tests {
 
     use super::{
         PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WindowInput, WindowLine, WindowState,
-        WireState, page_directory, parse_line, read_states,
+        WireState, page_directory, parse_line, read_states, which_key_margins,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -1102,6 +1136,32 @@ mod tests {
         let smaller = Placement::new(640, 400);
         assert_eq!(smaller.origin(), (0.0, 0.0));
         assert_eq!(smaller.point_in_frame(12.0, 34.0), (12.0, 34.0));
+    }
+
+    #[test]
+    fn the_which_key_panel_follows_the_focused_pane() {
+        let frame = Rect::from_size(Size::new(PAGE_WIDTH as u32, PAGE_HEIGHT as u32));
+        assert_eq!(
+            which_key_margins(PAGE_WIDTH, PAGE_HEIGHT, frame),
+            (12, 12),
+            "the window at the frame's size keeps the original inset"
+        );
+        let right = Rect::new(640, 0, Size::new(640, 800));
+        assert_eq!(
+            which_key_margins(1280, 800, right),
+            (652, 12),
+            "a split's focused pane moves the panel to that pane's left edge"
+        );
+        assert_eq!(
+            which_key_margins(1804, 1203, frame),
+            (274, 214),
+            "a bigger window centres the frame, and the panel follows it"
+        );
+        assert_eq!(
+            which_key_margins(640, 400, frame),
+            (12, 0),
+            "a clipped frame keeps the panel at the one edge that is visible"
+        );
     }
 
     #[test]
