@@ -39,6 +39,11 @@
 //! background must report an outside choice.  Every event is read from the host's own
 //! `on_input` callback, so the assertion is about the lines the window actually wrote.
 //!
+//! The which-key panel is shown after that: a real C-x and t go through the window's
+//! keyboard controller, the panel's pixels appear at the pane's bottom-left and change
+//! with the prefix, the window's size does not move, and a click on the panel reaches
+//! the page instead of being swallowed by the label.
+//!
 //! # Why this has its own `main` (`harness = false`)
 //!
 //! The test needs a display and a real window process, not a thread under libtest.
@@ -55,7 +60,8 @@
 //!
 //! A machine with no `Xvfb` or ImageMagick cannot run either half; a machine without
 //! XTest still runs the resize proof and is told that only the input half is skipped.
-//! Each says so by name and exits successfully, as README.org Section 9 asks.  A display
+//! `ANANSI_XVFB` names an Xvfb that is not on `PATH`, as the film task already does.
+//! Each skip says so by name and exits successfully, as README.org Section 9 asks.  A display
 //! that starts but a window that does not is a failure: that is the code, not the
 //! machine.  The parent also keeps the child's stderr and fails on the window's own
 //! `anansi: ...` error line: a page read that *errors* instead of skipping keeps the
@@ -76,13 +82,15 @@ use std::time::{Duration, Instant};
 
 use anansi_chrome::window::WINDOW_TITLE;
 use anansi_chrome::{
-    ChromeState, ChromeWindow, PageEvent, PageFrame, PageInput, Pane, Prompt, PromptRow,
-    WindowInput, WindowState,
+    ChromeState, ChromeWindow, Faces, PageEvent, PageFrame, PageInput, Pane, Prompt, PromptRow,
+    WhichKey, WhichKeyRow, WindowInput, WindowState,
 };
 use anansi_view::{
-    FrameSerial, LoadState, Modifiers, Point, PointerAction, PointerButton, Rect, Size, ViewId,
+    FrameSerial, KeyState, LoadState, Modifiers, Point, PointerAction, PointerButton, Rect, Size,
+    ViewId,
 };
 use libloading::Library;
+use serde_json::json;
 
 /// The variable that tells a re-run of this binary that it is the window's host.
 const CHILD_MARKER: &str = "ANANSI_WINDOWED_TEST_CHILD";
@@ -154,6 +162,10 @@ const INPUT_SETTLE: Duration = Duration::from_millis(120);
 const XK_CONTROL_L: c_ulong = 0xffe3;
 const XK_SHIFT_L: c_ulong = 0xffe1;
 
+/// The keysyms the which-key proof presses after Control.
+const XK_X: c_ulong = 0x78;
+const XK_T: c_ulong = 0x74;
+
 /// The private display's size: the window is 1280 by 800, so this is outside it.
 const OUTSIDE_X: c_int = 1350;
 const OUTSIDE_Y: c_int = 950;
@@ -201,7 +213,8 @@ fn parent() -> ExitCode {
         Ok(None) => {
             println!(
                 "windowed resize race and input paths skipped: `Xvfb` is not on PATH and \
-                 this test owns its display so the window's position is known"
+                 ANANSI_XVFB names none, and this test owns its display so the window's \
+                 position is known"
             );
             return ExitCode::SUCCESS;
         }
@@ -385,6 +398,7 @@ fn run() -> Result<(), String> {
             .map_err(|error| format!("the right pane's page could not be written: {error}"))?;
         exercise_input(&window, &inputs, &screen)?;
         exercise_prompt(&window, &inputs)?;
+        exercise_which_key(&window, &inputs, &screen)?;
     }
 
     Ok(())
@@ -616,6 +630,195 @@ fn exercise_prompt(window: &ChromeWindow, inputs: &Receiver<WindowInput>) -> Res
         ));
     }
     Ok(())
+}
+
+/// Show the which-key panel after real C-x and t presses, then click it.
+///
+/// The keys go through the window's keyboard controller, so the lines the window writes
+/// prove the prefix reached it.  The panel's pixels prove it was drawn over the page, and
+/// the state that follows the panel is the same one the host would send.  The window's
+/// size must not move when the panel appears, and the click on the panel must reach the
+/// page: the label accepts no pointer events.
+fn exercise_which_key(
+    window: &ChromeWindow,
+    inputs: &Receiver<WindowInput>,
+    screen: &Screen,
+) -> Result<(), String> {
+    let input = XTest::open(None)?;
+
+    window.show(which_key_state(None));
+    wait_for(
+        screen,
+        100,
+        400,
+        "the left pane under the panel",
+        Pixel::is_green,
+    )?;
+    wait_for(
+        screen,
+        800,
+        400,
+        "the right pane under the panel",
+        Pixel::is_blue,
+    )?;
+    let size = input.window_size()?;
+    let crop_height = size.1.saturating_sub(280).max(1);
+    let page_bottom = page_bottom(screen, size.1.saturating_sub(20))?;
+
+    // A click gives the page the keyboard.  The lines it writes are not this proof's;
+    // drain them so the prefix assertions below start from a quiet pipe.
+    input.motion(800, 400)?;
+    input.focus()?;
+    input.button(1, true)?;
+    input.button(1, false)?;
+    let _ = collect(inputs, INPUT_QUIET)?;
+
+    let before = screen.signature(600, 250, 500, crop_height)?;
+
+    input.key(XK_CONTROL_L, true)?;
+    input.key(XK_X, true)?;
+    input.key(XK_X, false)?;
+    input.key(XK_CONTROL_L, false)?;
+    let keys = collect(inputs, INPUT_QUIET)?;
+    if !keys.iter().any(|input| {
+        matches!(input.event(), PageEvent::Key(event)
+            if event.key == "x"
+                && event.state == KeyState::Pressed
+                && event.modifiers.control)
+    }) {
+        return Err(format!(
+            "C-x did not reach the page through the window's keyboard controller; \
+             it wrote: {keys:#?}"
+        ));
+    }
+
+    window.show(which_key_state(Some(c_x_panel())));
+    wait_for_panel(screen, 660, page_bottom)?;
+    let shown = screen.signature(600, 250, 500, crop_height)?;
+    if shown == before {
+        return Err(
+            "the which-key panel was not drawn: the page's pixels did not change".to_owned(),
+        );
+    }
+    if input.window_size()? != size {
+        return Err(format!(
+            "the which-key panel resized the window: {size:?} became {:?}",
+            input.window_size()?
+        ));
+    }
+
+    input.key(XK_T, true)?;
+    input.key(XK_T, false)?;
+    let keys = collect(inputs, INPUT_QUIET)?;
+    if !keys.iter().any(|input| {
+        matches!(input.event(), PageEvent::Key(event)
+            if event.key == "t" && event.state == KeyState::Pressed)
+    }) {
+        return Err(format!(
+            "t did not reach the page while the C-x panel was up; it wrote: {keys:#?}"
+        ));
+    }
+
+    window.show(which_key_state(Some(c_x_t_panel())));
+    let panel_bottom = wait_for_panel(screen, 660, page_bottom)?;
+    let moved = screen.signature(600, 250, 500, crop_height)?;
+    if moved == shown {
+        return Err("pressing t did not change the panel's text".to_owned());
+    }
+    if input.window_size()? != size {
+        return Err(format!(
+            "the C-x t panel resized the window: {size:?} became {:?}",
+            input.window_size()?
+        ));
+    }
+
+    // The page must see the click at the point the panel covers.  The panel is on the
+    // focused right pane, so the event names view 2 and the point inside that pane.
+    let click = (660, panel_bottom.saturating_sub(20));
+    input.motion(click.0 as c_int, click.1 as c_int)?;
+    input.button(1, true)?;
+    input.button(1, false)?;
+    let clicks = collect(inputs, INPUT_QUIET)?;
+    let reached = clicks.iter().any(|input| {
+        input.view() == SECOND_VIEW
+            && matches!(input.event(), PageEvent::Pointer(event)
+                if event.action == PointerAction::Pressed
+                    && event.button == Some(PointerButton::Primary)
+                    && event.position.x == 20
+                    && event.position.y < 800)
+    });
+    if !reached {
+        return Err(format!(
+            "a click at ({}, {}) on the which-key panel did not reach the page; \
+             the window wrote: {clicks:#?}",
+            click.0, click.1
+        ));
+    }
+
+    // The host hides the panel after the click; the pixel it covered is the pane again.
+    window.show(which_key_state(None));
+    wait_for(
+        screen,
+        click.0,
+        click.1,
+        "the right pane again after the panel hid",
+        Pixel::is_blue,
+    )?;
+    if input.window_size()? != size {
+        return Err(format!(
+            "the window changed size after the panel hid: {size:?} became {:?}",
+            input.window_size()?
+        ));
+    }
+    println!(
+        "which-key panel: C-x, t, the focused pane's corner, an unchanged size and a click \
+         reached the page"
+    );
+    Ok(())
+}
+
+/// The page's bottom row: the last green row at `x`, found by scanning up from below.
+fn page_bottom(screen: &Screen, from: u32) -> Result<u32, String> {
+    let mut y = from;
+    while y > 100 {
+        if screen.pixel(100, y)?.is_green() {
+            return Ok(y);
+        }
+        y = y.saturating_sub(2);
+    }
+    Err(format!(
+        "the page's bottom edge was not found below y={from}"
+    ))
+}
+
+/// The bottom of the which-key panel on the focused pane: the first dark row above the
+/// page's bottom edge.
+///
+/// The panel sits at the focused pane's bottom-left, not the page area's corner.  Scanning
+/// up from just above the page's bottom finds it in the focused pane's inset column; a
+/// panel on the page's corner, the other pane or the top is not in this place.
+fn wait_for_panel(screen: &Screen, x: u32, page_bottom: u32) -> Result<u32, String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut last = 0;
+    loop {
+        let mut y = page_bottom.saturating_sub(14);
+        while y > 300 {
+            let pixel = screen.pixel(x, y)?;
+            if pixel.is_panel() {
+                return Ok(y);
+            }
+            last = y;
+            y = y.saturating_sub(4);
+        }
+        if Instant::now() >= deadline {
+            let pixel = screen.pixel(x, last.max(300))?;
+            return Err(format!(
+                "the which-key panel never appeared at x={x} above y={page_bottom}; \
+                 the last sample at ({x}, {last}) was {pixel:?}"
+            ));
+        }
+        sleep(Duration::from_millis(50));
+    }
 }
 
 /// Collect every window input until the window is quiet for `patience`.
@@ -912,6 +1115,61 @@ fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<Pag
     }
 }
 
+/// The which-key proof's one pane, with the core's dark sheet and `which` when given.
+fn which_key_state(which: Option<WhichKey>) -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the which-key path",
+            LoadState::Finished,
+        )
+        .with_faces(which_key_faces())
+        .with_which_key(which),
+        vec![
+            Pane::new(VIEW, LEFT_RECT, false).showing(Some(THIRD)),
+            Pane::new(SECOND_VIEW, RIGHT_RECT, true).showing(Some(RIGHT_FRAME)),
+        ],
+    )
+}
+
+/// The core's dark which-key face, as the host decodes `faces.changed`.
+fn which_key_faces() -> Faces {
+    serde_json::from_value(json!({
+        "theme": "dark",
+        "light": ".anansi-which-key { color: #333333; background-color: #f7f9fc; padding: 4px 8px; border: 1px solid #c9d6e8; }",
+        "dark": ".anansi-which-key { color: #cccccc; background-color: #20262e; padding: 4px 8px; border: 1px solid #3a5f8a; }"
+    }))
+    .expect("the sheet is the shape the core sends")
+}
+
+/// The choices under C-x in the emacs scheme, as the host draws them.
+fn c_x_panel() -> WhichKey {
+    WhichKey::new(
+        "C-x",
+        vec![
+            WhichKeyRow::new("C-f", "open", false),
+            WhichKeyRow::new("t", "", true),
+            WhichKeyRow::new("2", "split-window-below", false),
+        ],
+    )
+}
+
+/// The choices under C-x t, as a second panel that is taller than the first.
+fn c_x_t_panel() -> WhichKey {
+    WhichKey::new(
+        "C-x t",
+        vec![
+            WhichKeyRow::new("0", "tab-close", false),
+            WhichKeyRow::new("2", "tab-new", false),
+            WhichKeyRow::new("O", "tab-previous", false),
+            WhichKeyRow::new("U", "tab-unload", false),
+            WhichKeyRow::new("m", "tab-move", false),
+            WhichKeyRow::new("o", "tab-next", false),
+            WhichKeyRow::new("p", "tab-pin", false),
+        ],
+    )
+}
+
 /// A window state with one focused pane showing `frame` at `rect`.
 fn state(frame: PageFrame, rect: Rect) -> WindowState {
     WindowState::new(
@@ -1023,6 +1281,12 @@ impl Pixel {
     fn is_blue(self) -> bool {
         self.blue > 180 && self.red < 80 && self.green < 80
     }
+
+    /// The which-key panel's dark background (#20262e), with room for rounding.  The
+    /// full green page and the chrome's own labels are not this colour.
+    fn is_panel(self) -> bool {
+        self.red < 80 && self.green < 80 && self.blue < 90
+    }
 }
 
 /// The one screenshot file this run uses, and the display it captures.
@@ -1065,6 +1329,35 @@ impl Screen {
             ));
         }
         parse_pixel(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    /// A signature of the pixels in one rectangle, so two states can be compared without
+    /// keeping either image.  ImageMagick's signature is its SHA-256 over the crop.
+    fn signature(&self, x: u32, y: u32, width: u32, height: u32) -> Result<String, String> {
+        capture(None, &self.shot)?;
+        let mut command = Command::new("convert");
+        command.arg(&self.shot).args([
+            "-crop",
+            &format!("{width}x{height}+{x}+{y}"),
+            "+repage",
+            "-format",
+            "%#",
+            "info:",
+        ]);
+        let output = output_within(command, TOOL_PATIENCE)
+            .map_err(|error| format!("the panel's pixels could not be read: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "the panel's pixels could not be read: convert ended {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let signature = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if signature.is_empty() {
+            return Err("the panel's pixels have no signature".to_owned());
+        }
+        Ok(signature)
     }
 }
 
@@ -1233,6 +1526,28 @@ struct XTest {
     fake_motion: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_ulong) -> c_int,
     fake_button: unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int,
     fake_key: unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int,
+    default_root: unsafe extern "C" fn(*mut c_void) -> c_ulong,
+    query_tree: unsafe extern "C" fn(
+        *mut c_void,
+        c_ulong,
+        *mut c_ulong,
+        *mut c_ulong,
+        *mut *mut c_ulong,
+        *mut c_uint,
+    ) -> c_int,
+    get_geometry: unsafe extern "C" fn(
+        *mut c_void,
+        c_ulong,
+        *mut c_ulong,
+        *mut c_int,
+        *mut c_int,
+        *mut c_uint,
+        *mut c_uint,
+        *mut c_uint,
+        *mut c_uint,
+    ) -> c_int,
+    free: unsafe extern "C" fn(*mut c_void) -> c_int,
+    set_input_focus: unsafe extern "C" fn(*mut c_void, c_ulong, c_int, c_ulong) -> c_int,
     flush: unsafe extern "C" fn(*mut c_void) -> c_int,
     close_display: unsafe extern "C" fn(*mut c_void) -> c_int,
     // The libraries outlive every function pointer above; `Drop` closes the display
@@ -1267,6 +1582,11 @@ impl XTest {
         let fake_motion = symbol(&xtst, b"XTestFakeMotionEvent")?;
         let fake_button = symbol(&xtst, b"XTestFakeButtonEvent")?;
         let fake_key = symbol(&xtst, b"XTestFakeKeyEvent")?;
+        let default_root = symbol(&x11, b"XDefaultRootWindow")?;
+        let query_tree = symbol(&x11, b"XQueryTree")?;
+        let get_geometry = symbol(&x11, b"XGetGeometry")?;
+        let free = symbol(&x11, b"XFree")?;
+        let set_input_focus = symbol(&x11, b"XSetInputFocus")?;
         let name = match display_name {
             Some(name) => Some(
                 CString::new(name)
@@ -1297,6 +1617,11 @@ impl XTest {
             fake_motion,
             fake_button,
             fake_key,
+            default_root,
+            query_tree,
+            get_geometry,
+            free,
+            set_input_focus,
             flush,
             close_display,
             _x11: x11,
@@ -1342,6 +1667,84 @@ impl XTest {
         self.settle()
     }
 
+    /// Give the window the keyboard, so the key events below go to its controllers.
+    fn focus(&self) -> Result<(), String> {
+        let window = self.window()?;
+        // RevertToParent (2) is the focus the private display's only client wants.
+        if unsafe { (self.set_input_focus)(self.display, window, 2, 0) } == 0 {
+            return Err("XSetInputFocus refused the window".to_owned());
+        }
+        self.settle()
+    }
+
+    /// The size of the display's one client window, in points.
+    fn window_size(&self) -> Result<(u32, u32), String> {
+        self.geometry(self.window()?)
+    }
+
+    /// The largest top-level window on this display: the test's only client.
+    fn window(&self) -> Result<c_ulong, String> {
+        let root = unsafe { (self.default_root)(self.display) };
+        let (mut root_return, mut parent_return) = (0, 0);
+        let mut children = ptr::null_mut();
+        let mut count = 0;
+        if unsafe {
+            (self.query_tree)(
+                self.display,
+                root,
+                &mut root_return,
+                &mut parent_return,
+                &mut children,
+                &mut count,
+            )
+        } == 0
+        {
+            return Err("XQueryTree refused the root window".to_owned());
+        }
+        let mut best: Option<(u32, u32, c_ulong)> = None;
+        for index in 0..count {
+            let window = unsafe { *children.add(index as usize) };
+            let Ok((width, height)) = self.geometry(window) else {
+                continue;
+            };
+            if width > 100
+                && height > 100
+                && best.is_none_or(|(best_width, best_height, _)| {
+                    width.saturating_mul(height) > best_width.saturating_mul(best_height)
+                })
+            {
+                best = Some((width, height, window));
+            }
+        }
+        unsafe { (self.free)(children.cast()) };
+        best.map(|(_, _, window)| window)
+            .ok_or_else(|| "the display has no window larger than a decoration".to_owned())
+    }
+
+    /// One X window's width and height, in points.
+    fn geometry(&self, window: c_ulong) -> Result<(u32, u32), String> {
+        let (mut root, mut x, mut y) = (0, 0, 0);
+        let (mut width, mut height) = (0, 0);
+        let (mut border, mut depth) = (0, 0);
+        if unsafe {
+            (self.get_geometry)(
+                self.display,
+                window,
+                &mut root,
+                &mut x,
+                &mut y,
+                &mut width,
+                &mut height,
+                &mut border,
+                &mut depth,
+            )
+        } == 0
+        {
+            return Err("XGetGeometry refused a window".to_owned());
+        }
+        Ok((width, height))
+    }
+
     /// Flush the request and let the toolkit's loop see it before the next event.
     fn settle(&self) -> Result<(), String> {
         unsafe { (self.flush)(self.display) };
@@ -1377,6 +1780,10 @@ impl Display {
     /// Start an Xvfb on the first free number, or answer `None` when there is none on
     /// this machine.
     fn start() -> Result<Option<Self>, String> {
+        let named = env::var_os("ANANSI_XVFB").filter(|value| !value.is_empty());
+        let program = named
+            .clone()
+            .map_or_else(|| PathBuf::from("Xvfb"), PathBuf::from);
         for number in FIRST_DISPLAY..=LAST_DISPLAY {
             let name = format!(":{number}");
             // A socket is the display the server left behind (a live one or a stale
@@ -1384,7 +1791,7 @@ impl Display {
             if Path::new(&format!("/tmp/.X11-unix/X{number}")).exists() {
                 continue;
             }
-            let child = match Command::new("Xvfb")
+            let child = match Command::new(&program)
                 .arg(&name)
                 .args(["-screen", "0", "1400x1000x24", "-nolisten", "tcp"])
                 .stdin(Stdio::null())
@@ -1393,9 +1800,14 @@ impl Display {
                 .spawn()
             {
                 Ok(child) => child,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && named.is_none() => {
+                    return Ok(None);
+                }
                 Err(error) => {
-                    return Err(format!("a private display could not be started: {error}"));
+                    return Err(format!(
+                        "the X server `{}` could not be started: {error}",
+                        program.display()
+                    ));
                 }
             };
             let mut display = Self {

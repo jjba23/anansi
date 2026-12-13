@@ -86,6 +86,7 @@ pub mod frame;
 pub mod geometry;
 pub mod ids;
 pub mod input;
+pub mod section36;
 
 pub use backend::{Attachment, Attachments, BackendError, ViewBackend};
 pub use capabilities::{BackendCapabilities, Capability, Support};
@@ -104,3 +105,4 @@ pub use input::{
     ImeEvent, KeyEvent, KeyState, Modifiers, PointerAction, PointerButton, PointerEvent,
     ScrollEvent, ScrollPhase, WheelEvent,
 };
+pub use section36::Section36;

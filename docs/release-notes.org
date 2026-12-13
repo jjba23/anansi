@@ -1,3 +1,56 @@
+* v0.24.0 -- M6-01 starts: every Section 3.6 row has a test and a report
+
+This is =v0.24.0=.  M6-01's remaining checkbox asked that every row of Section
+3.6 be implemented or be a tested, named error.  This release starts that audit:
+all fourteen rows now have one answer, one test, and an =anansi --capabilities=
+report that a person and a script can read.
+
+Six rows are =yes=: create/destroy a view, URL/title/load events, inject CSS,
+find with a match count, zoom/viewport/scale, and cookies/clear storage/proxy.
+Downloads is =negotiated=: the handler reports progress and can cancel, but the
+pinned-CEF download path has no release check.  Seven rows are =no= with a
+sentence: the row that bundles navigation with back and forward, the row that
+bundles evaluate with a document-start preload, request blocking with header
+rewrite, permissions, print/PDF/screenshot, devtools, and the accessibility
+tree.  A mixed row names the part that works: the adapter navigates, reloads and
+stops a view; it has no engine-level back or forward; it evaluates a script, but
+cannot preload one at document start; its block rules stop a real image, but no
+rule rewrites a header.
+
+** A declaration is not a running engine
+
+The report keeps two questions apart.  =available= is the same runtime probe
+=--engines= gives, so a build without =cef-runtime= says Chromium is absent.
+=rows= are the adapter's declarations, each with the test, probe or missing path
+behind it.  WebKit and Servo have no adapter in this tree, so they have no rows
+and one sentence each: the table's columns for them are the target, not a claim.
+
+The rows live beside the Chromium adapter, not in the CLI, and each has its own
+test.  The one Chromium capability table is now a free function that both the
+=Engine= implementation and the report read, so the view contract and the
+Section 3.6 audit cannot drift without a test failing.
+
+** The report
+
+=anansi --capabilities= prints =source=, =note= and an =engines= array.  The
+Chromium entry holds fourteen =rows= of =capability=, =row=, =support=,
+=reason= and =evidence=.  =support= is =yes=, =negotiated= or =no=; a =yes= has
+no reason to invent, and a =no= or =negotiated= cannot omit one.  The launcher
+forwards the flag, so =anansi --capabilities= and =anansi-host --capabilities=
+are one report.
+
+** Checks
+
+The tree is =0.24.0=.  =maak ci= is green: 40 files, 47 suites, 643 tests and
+2,990 assertions, plus 106 sibling tests.  The Rust suites carry the new tests:
+sixteen in the Chromium adapter (one per row, the table-order check and the
+overlap check), one in the view crate, and the CLI's end-to-end report test.
+=anansi --capabilities= printed all fourteen rows and exited 0; the launcher
+forwarding test ran the same report through =anansi=.
+
+M6-01 stays open for the seven named gaps.  This release is the audit that makes
+them countable, not a claim that they are gone.
+
 * v0.23.1 -- the which-key panel stays over the page
 
 This is =v0.23.1=, a patch for =v0.23.0=.  A real window showed two problems

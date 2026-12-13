@@ -1351,25 +1351,7 @@ impl Engine for ChromiumEngine {
     }
 
     fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities::declare(|capability| match capability {
-            EngineCapability::Navigate
-            | EngineCapability::Reload
-            | EngineCapability::Stop
-            | EngineCapability::Zoom
-            | EngineCapability::Evaluate
-            | EngineCapability::Find
-            | EngineCapability::ForwardedInput
-            | EngineCapability::Frames => Support::Yes,
-            EngineCapability::Video => Support::Negotiated {
-                reason: "OSR playback exists, but the codecs are the pinned distribution's and \
-                         the pacing is the host's compositor",
-            },
-            EngineCapability::AccessibilityTree => Support::No {
-                reason: "this adapter does not export the page's accessibility tree yet",
-            },
-            EngineCapability::Proxy => Support::Yes,
-            EngineCapability::Storage => Support::Yes,
-        })
+        crate::capabilities::engine_capabilities()
     }
 
     fn attach(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {

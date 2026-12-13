@@ -67,7 +67,8 @@
 //!   session, and the exit code says which one it was.
 //! - *No session flags beyond configuration.*  `--config`, `--check-config`,
 //!   `--print-config` and `--dump-default-config` are M3-04's; `--version`,
-//!   `--engines` and `--doctor` belong to the host program (M0-09), because they
+//!   `--engines`, `--capabilities` and `--doctor` belong to the host program
+//!   (M0-09, M6-01), because they
 //!   describe the platform rather than a session.
 //! - *No logging framework.*  It prints a sentence to stderr when something
 //!   fails and nothing when it works, because the two lines that describe a
@@ -254,6 +255,7 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
         Action::Version => run_config_action("version", None),
         Action::Doctor => run_host_action("--doctor"),
         Action::Engines => run_host_action("--engines"),
+        Action::Capabilities => run_host_action("--capabilities"),
         Action::CheckBookmarks { file, results } => run_check_bookmarks(file, results),
         Action::Crawl {
             ref url,

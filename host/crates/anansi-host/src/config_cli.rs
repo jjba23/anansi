@@ -82,6 +82,8 @@ pub enum Action {
     Doctor,
     /// Print the engine report (M6-03).
     Engines,
+    /// Print Section 3.6's engine capability matrix (M6-01).
+    Capabilities,
     /// Crawl one site into an outline and a sitemap (M6-06).  The job child.
     Crawl {
         /// The seed URL the walk starts from.
@@ -130,6 +132,7 @@ usage: anansi [--config FILE]
        anansi --version
        anansi --doctor
        anansi --engines
+       anansi --capabilities
        anansi check-bookmarks [--file FILE] [--results FILE]
        anansi crawl URL [--outline FILE] [--sitemap FILE] [--max-urls N]
                         [--max-depth N] [--delay SECONDS] [--include PATTERN]
@@ -148,6 +151,7 @@ usage: anansi [--config FILE]
   --version                print the core's version and the pinned siblings
   --doctor                 print the host's platform and capability report (JSON)
   --engines                print which engines this build can drive (JSON)
+  --capabilities           print Section 3.6's engine capability matrix (JSON)
   check-bookmarks          check every link the bookmarks file holds (a job child)
   crawl                    crawl one site into an outline and a sitemap (a job child)
   repl                   evaluate Scheme in the running core's REPL socket
@@ -357,6 +361,7 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
         [flag] if flag == "--version" => Ok(Action::Version),
         [flag] if flag == "--doctor" => Ok(Action::Doctor),
         [flag] if flag == "--engines" => Ok(Action::Engines),
+        [flag] if flag == "--capabilities" => Ok(Action::Capabilities),
         [command, rest @ ..] if command == "check-bookmarks" => parse_check_bookmarks(rest),
         [command, rest @ ..] if command == "crawl" => parse_crawl(rest),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
@@ -544,6 +549,7 @@ mod tests {
         assert_eq!(parse_ok(&["--dump-default-config"]), Action::Dump);
         assert_eq!(parse_ok(&["--doctor"]), Action::Doctor);
         assert_eq!(parse_ok(&["--engines"]), Action::Engines);
+        assert_eq!(parse_ok(&["--capabilities"]), Action::Capabilities);
         assert_eq!(parse_ok(&["--dump-policy"]), Action::Policy(None));
         assert_eq!(
             parse_ok(&["--dump-policy", "mine.scm"]),

@@ -37,6 +37,7 @@
              (gnu packages networking)
              (gnu packages pkg-config)
              (gnu packages rust)
+             (gnu packages xorg)
              (gnu packages version-control)
              ((jointhefreeworld packages applications)
               #:select (maak sift))
@@ -97,6 +98,12 @@
        ;; skips that one test with a named reason, so this entry is what makes
        ;; the pinned environment able to produce the transcript.
        socat
+
+       ;; The windowed test starts a private Xvfb, so the gate can draw a real
+       ;; window on a machine with no desktop.  Without this entry the test
+       ;; names its skip; with it the which-key regression test runs in the
+       ;; pinned gate.
+       xorg-server
 
        ;; What the tasks shell out to.
        coreutils

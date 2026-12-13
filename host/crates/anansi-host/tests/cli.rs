@@ -183,6 +183,104 @@ fn a_distribution_without_the_adapter_is_still_reported_absent() {
 }
 
 #[test]
+fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter() {
+    let report = printed_json(&["--capabilities"]);
+    assert_eq!(report["source"], "docs/architecture.org#3.6");
+    assert!(
+        report["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("declarations")),
+        "the report separates a declaration from a running engine"
+    );
+    let entries = report["engines"].as_array().expect("a list of engines");
+    assert_eq!(
+        entries.len(),
+        anansi_host::cli::ENGINES.len(),
+        "one entry per engine of the table"
+    );
+    for (entry, (name, _)) in entries.iter().zip(anansi_host::cli::ENGINES) {
+        assert_eq!(entry["engine"], *name);
+    }
+
+    let chromium = entries
+        .iter()
+        .find(|entry| entry["engine"] == "chromium")
+        .expect("chromium has an adapter, so it has rows");
+    let rows = chromium["rows"].as_array().expect("chromium's rows");
+    assert_eq!(
+        rows.len(),
+        anansi_view::Section36::ALL.len(),
+        "every Section 3.6 row is answered"
+    );
+    for (entry, row) in rows.iter().zip(anansi_view::Section36::ALL) {
+        assert_eq!(
+            entry["capability"],
+            row.name(),
+            "{row:?} is named as the report names it"
+        );
+        assert_eq!(
+            entry["row"],
+            row.table(),
+            "{row:?} keeps the table's wording"
+        );
+        let support = entry["support"].as_str().expect("one word");
+        assert!(
+            matches!(support, "yes" | "negotiated" | "no"),
+            "{row:?} answers with a capability word: {support}"
+        );
+        assert!(
+            entry["evidence"]
+                .as_str()
+                .is_some_and(|evidence| !evidence.is_empty()),
+            "{row:?} must name the evidence behind its answer"
+        );
+        if support == "yes" {
+            assert!(
+                entry.get("reason").is_none(),
+                "a yes needs no excuse: {entry}"
+            );
+        } else {
+            assert!(
+                entry["reason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty()),
+                "{row:?} must say what is missing"
+            );
+        }
+    }
+
+    for name in ["webkit", "servo"] {
+        let entry = entries
+            .iter()
+            .find(|entry| entry["engine"] == name)
+            .unwrap_or_else(|| panic!("{name} is in the report"));
+        assert_eq!(entry["available"], false, "{name} is not in this build");
+        assert!(
+            entry["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty()),
+            "{name} says what is missing"
+        );
+        assert!(
+            entry.get("rows").is_none(),
+            "an engine with no adapter has no row answers"
+        );
+    }
+
+    // The availability column is the same answer `--engines` gives, not a copy.
+    let engines = printed_json(&["--engines"]);
+    for entry in engines.as_array().expect("a list of engines") {
+        let name = entry["name"].as_str().expect("an engine name");
+        let capability = entries
+            .iter()
+            .find(|each| each["engine"] == name)
+            .expect("the same engine table");
+        assert_eq!(capability["available"], entry["available"]);
+        assert_eq!(capability["reason"], entry["reason"]);
+    }
+}
+
+#[test]
 fn doctor_reports_the_tier_the_paths_the_services_the_backends_and_the_engines() {
     let report = printed_json(&["--doctor"]);
 
@@ -563,7 +661,7 @@ fn the_launcher_forwards_the_host_reports() {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&home).expect("an empty home");
-    for flag in ["--doctor", "--engines"] {
+    for flag in ["--doctor", "--engines", "--capabilities"] {
         let output = Command::new(env!("CARGO_BIN_EXE_anansi"))
             .arg(flag)
             .env("ANANSI_HOST", env!("CARGO_BIN_EXE_anansi-host"))
@@ -585,10 +683,15 @@ fn the_launcher_forwards_the_host_reports() {
                 report["cef"]["pinned"].as_str().is_some(),
                 "the doctor names the pinned CEF release"
             );
-        } else {
+        } else if flag == "--engines" {
             assert!(
                 report.as_array().is_some(),
                 "the engine report is forwarded"
+            );
+        } else {
+            assert!(
+                report["engines"].as_array().is_some(),
+                "the capability report is forwarded"
             );
         }
     }
@@ -634,6 +737,7 @@ fn a_report_is_json_a_script_can_read_and_every_flag_exits_zero() {
         &["--version"][..],
         &["--engines"][..],
         &["--doctor"][..],
+        &["--capabilities"][..],
         &["--help"][..],
     ] {
         let output = run(arguments);

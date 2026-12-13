@@ -67,6 +67,7 @@ mod bitmap;
 
 pub use bitmap::{Bitmap, BitmapError};
 
+pub mod capabilities;
 pub mod distribution;
 
 #[cfg(feature = "cef-runtime")]

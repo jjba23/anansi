@@ -258,7 +258,19 @@ exist, CI runs, and the conformance suite passes.
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per
-engine *version* and are probed at startup, not assumed.  =anansi --doctor=
+engine *version* and are probed at startup, not assumed.
+
+=anansi --capabilities= prints this table as *this build* answers it, one row
+at a time, with evidence for a =yes= and a sentence for a =no= or a
+=negotiated=.  Every row has a test: the tests live beside the Chromium adapter
+and one of them asserts each answer, so a row cannot disappear into a default.
+The report also says whether the engine can actually run here; the rows are the
+adapter's declarations, and =available= is the runtime probe.  WebKit and Servo
+have no adapter in this tree, so they have no rows and one sentence each: the
+columns above are the target, not a claim about an engine this build cannot
+drive.  A row the adapter does not implement is a named gap, not a blank.
+
+=anansi --doctor=
 (the host's report, forwarded by the launcher) names the CEF release this build
 pins, the oldest release the adapter loads, the root it probed and the version
 that distribution states; a version below the floor is refused by name before

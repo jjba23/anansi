@@ -19,6 +19,10 @@
 //! - `--doctor` asks the whole host: the platform tier, the resolved directories,
 //!   every platform service with its reason, the view backends compiled in, the
 //!   engines discovered, and the versions this build can report without guessing.
+//! - `--capabilities` prints Section 3.6's engine capability matrix as this build
+//!   answers it: one row per line, with evidence for a `yes` and a sentence for a
+//!   `no` (M6-01).  `--engines` says whether Chromium can be driven here; this
+//!   report says what the adapter declares once it is.
 //! - `--rebuild-index FILE [--database PATH]` rebuilds the derived SQLite index
 //!   from a canonical history file and prints how many nodes it wrote.  The index
 //!   is derived from the core's trees, so this is the whole of losing it: delete
@@ -60,6 +64,8 @@ pub enum Mode {
     Engines,
     /// Print the whole host report, as JSON.
     Doctor,
+    /// Print Section 3.6's engine capability matrix, as JSON.
+    Capabilities,
     /// Rebuild the derived index from a canonical history file, and print how many
     /// nodes it wrote (M4-03).
     RebuildIndex {
@@ -121,6 +127,10 @@ pub const OPTIONS: &[(&str, &str)] = &[
     ),
     ("--doctor", "print the whole host report, as JSON"),
     (
+        "--capabilities",
+        "print Section 3.6's engine capability matrix, as JSON",
+    ),
+    (
         "--rebuild-index FILE",
         "rebuild the derived index from a canonical history file",
     ),
@@ -151,6 +161,7 @@ pub fn parse(arguments: &[String]) -> Result<Option<Mode>, CliError> {
             "--version" => Mode::Version,
             "--engines" => Mode::Engines,
             "--doctor" => Mode::Doctor,
+            "--capabilities" => Mode::Capabilities,
             "--help" | "-h" => Mode::Help,
             "--rebuild-index" => return rebuild_index(&mut rest).map(Some),
             other => {
@@ -306,6 +317,53 @@ pub struct CapabilityEntry {
     pub reason: Option<String>,
 }
 
+/// The whole `--capabilities` report.
+///
+/// The rows are the table in `docs/architecture.org` Section 3.6, and the one
+/// engine that answers them in this tree is Chromium.  WebKit and Servo are listed
+/// without rows: a table of what an absent adapter might do would be a projection,
+/// not a capability (invariant 6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CapabilitiesReport {
+    /// Where the row names come from.
+    pub source: &'static str,
+    /// How to read a row beside `available`: a declaration is not a running engine.
+    pub note: &'static str,
+    /// One entry per engine this build knows, in [`ENGINES`]'s order.
+    pub engines: Vec<CapabilitiesEngine>,
+}
+
+/// One engine in the `--capabilities` report.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CapabilitiesEngine {
+    /// The engine's name, as `--engines` spells it.
+    pub engine: String,
+    /// Whether this build can drive it, from the same probe `--engines` uses.
+    pub available: bool,
+    /// Why it cannot, when it cannot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Every Section 3.6 row, when an adapter in this build answers them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Vec<Section36Entry>>,
+}
+
+/// One Section 3.6 row's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Section36Entry {
+    /// The row's kebab-case name, stable across reports.
+    pub capability: String,
+    /// The row's wording in the table.
+    pub row: String,
+    /// The one word the adapter answers: `yes`, `negotiated` or `no`.
+    pub support: String,
+    /// The sentence behind a `no` or a `negotiated`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The test, probe or absent path behind the answer.
+    pub evidence: String,
+}
+
 /// The whole `--doctor` report.
 ///
 /// The platform half is the platform crate's own [`Doctor`], flattened rather
@@ -454,6 +512,42 @@ fn entry_for(backend: &dyn ViewBackend) -> BackendEntry {
     }
 }
 
+/// Section 3.6's matrix, as this build answers it.
+///
+/// Chromium's rows come from the adapter's own audit, not from a copy here; the
+/// availability column comes from [`engines`], so this report and `--engines`
+/// cannot disagree about whether the engine can run.  WebKit and Servo have no
+/// adapter in this tree, so they have no rows and one sentence each.
+#[must_use]
+pub fn capabilities() -> CapabilitiesReport {
+    let rows: Vec<Section36Entry> = anansi_engine_chromium_cef::capabilities::section36()
+        .into_iter()
+        .map(|answer| Section36Entry {
+            capability: answer.row.name().to_owned(),
+            row: answer.row.table().to_owned(),
+            support: answer.support.state().to_owned(),
+            reason: answer.support.reason().map(str::to_owned),
+            evidence: answer.evidence.to_owned(),
+        })
+        .collect();
+    CapabilitiesReport {
+        source: "docs/architecture.org#3.6",
+        note: "rows are the adapter's declarations; available says whether this build can drive the engine",
+        engines: engines()
+            .into_iter()
+            .map(|engine| {
+                let rows = (engine.name == "chromium").then(|| rows.clone());
+                CapabilitiesEngine {
+                    engine: engine.name,
+                    available: engine.available,
+                    reason: engine.reason,
+                    rows,
+                }
+            })
+            .collect(),
+    }
+}
+
 /// The whole report for this process.
 #[must_use]
 pub fn report() -> Report {
@@ -486,6 +580,7 @@ pub fn run(mode: Mode) -> ExitCode {
         Mode::Version => println!("{} {}", crate::NAME, crate::version()),
         Mode::Engines => println!("{}", render(&engines())),
         Mode::Doctor => println!("{}", render(&report())),
+        Mode::Capabilities => println!("{}", render(&capabilities())),
         Mode::Help => print!("{}", usage()),
         Mode::RebuildIndex { file, database } => return rebuild(&file, database.as_deref()),
     }
@@ -553,6 +648,7 @@ mod tests {
         assert_eq!(parse_of(&["--version"]), Ok(Some(Mode::Version)));
         assert_eq!(parse_of(&["--engines"]), Ok(Some(Mode::Engines)));
         assert_eq!(parse_of(&["--doctor"]), Ok(Some(Mode::Doctor)));
+        assert_eq!(parse_of(&["--capabilities"]), Ok(Some(Mode::Capabilities)));
         assert_eq!(parse_of(&["--help"]), Ok(Some(Mode::Help)));
         assert_eq!(parse_of(&[]), Ok(None), "no argument means serve");
     }
