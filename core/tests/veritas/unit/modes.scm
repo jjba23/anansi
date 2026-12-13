@@ -3,7 +3,8 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; M3-08's *done when* is five modes, each a file that loads in a headless core
+;; M3-08's *done when* is five modes, each a file that loads in a headless core,
+;; plus M6-05's reader and small-web modes.  Seven files, seven modes.
 ;; with its own tests.  So this file starts a session with no host, no display and
 ;; no engine -- a `view.create' that answers a made-up handle, a `send' that
 ;; records nothing -- installs the shipped modes the way the program does, and
@@ -131,12 +132,12 @@
 
 (define modes-suite
   (suite "the shipped modes are files, and a mode is a file"
-    (test "the five modes install into a headless session, each with its commands"
+    (test "the seven modes install into a headless session, each with its commands"
       (let* ((session (mode-session))
              (registry (session-modes session)))
-        (assert-equal #:expect '(blocklist dark force-https user-css zoom)
+        (assert-equal #:expect '(blocklist dark force-https reader small-web user-css zoom)
           #:got (map mode-name (mode-registry-modes registry))
-          #:name "installing the shipped modes defines the five, in file order")
+          #:name "installing the shipped modes defines the seven, in file order")
         (assert-equal #:expect (shipped-mode-names)
           #:got (map mode-name (mode-registry-modes registry))
           #:name "and the catalogue's names are the registry's")
@@ -149,7 +150,7 @@
                                              "-toggle")))))
              (assert-true (and command (command? command))
                #:name (format #f "~a defined its toggle command" name))))
-         '(blocklist dark force-https user-css))
+         '(blocklist dark force-https reader small-web user-css))
         (assert-equal #:expect "(mode-documentation mode) is never blank"
           #:got (if (every (lambda (mode)
                              (> (string-length (mode-documentation mode)) 0))
@@ -249,6 +250,58 @@
           (assert-equal #:expect "dark"
             #:got (assoc-ref (car rules) "mode")
             #:name "attributed to the dark mode"))))
+
+    (test "reader mode compiles a scoped sheet and the script that chooses it"
+      (let ((session (mode-session)))
+        (enable-mode session 'reader)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 2
+            #:got (length rules)
+            #:name "a sheet and a script")
+          (assert-equal #:expect '("css" "script")
+            #:got (map (lambda (rule) (assoc-ref rule "kind")) rules)
+            #:name "in that order, so the sheet is there when the script runs")
+          (assert-equal #:expect '("reader" "reader")
+            #:got (map (lambda (rule) (assoc-ref rule "mode")) rules)
+            #:name "both attributed to the reader mode")
+          (assert-matches #:pattern (make-regexp "data-anansi-reader")
+            #:got (assoc-ref (car rules) "text")
+            #:name "the sheet is scoped to the state the script sets")
+          (assert-matches #:pattern (make-regexp "400")
+            #:got (assoc-ref (cadr rules) "text")
+            #:name "the script uses the documented text minimum")
+          (assert-matches #:pattern (make-regexp "refused")
+            #:got (assoc-ref (cadr rules) "text")
+            #:name "and a page without an article gets a named state, not a blank one"))))
+
+    (test "small-web mode compiles one sheet and touches no script"
+      (let ((session (mode-session)))
+        (enable-mode session 'small-web)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "css"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "a sheet")
+          (assert-equal #:expect "small-web"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the small-web mode")
+          (assert-matches #:pattern (make-regexp "max-width: 44rem")
+            #:got (assoc-ref (car rules) "text")
+            #:name "with the small web's measure"))))
+
+    (test "the context menu offers the reading modes that are installed"
+      (let* ((session (mode-session))
+             (prompt (context-menu session))
+             (ids (map prompt-row-id (prompt-rows prompt))))
+        (assert-true (and (member "context:reader" ids)
+                       (member "context:small-web" ids)
+                       (member "context:dark" ids)
+                       #t)
+          #:name "reader, small web and dark are rows when their commands exist")
+        (assert-true (and (member "context:back" ids) #t)
+          #:name "and the page actions are still there")))
 
     (test "the user CSS mode compiles a file path, and nothing when the row is empty"
       (let* ((config (config-with "(anansi! 'user-css \"/tmp/my.css\")\n"))

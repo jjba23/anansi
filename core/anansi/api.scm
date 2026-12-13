@@ -423,6 +423,7 @@
                history-search
                bookmark-jump
                consult
+               context-menu
                execute-extended-command
                reload
                stop
@@ -627,9 +628,15 @@
 ;;   M6-03   the engine's version, probed before its library is loaded: the host
 ;;          reports the pin, the floor and the discovered version in `--doctor'.
 ;;          The core itself reads no version; the report belongs to the host.
+;;   M6-05   the content path and the two reading modes: the host applies the
+;;          bundle's sheets and document-end scripts after a load and when a
+;;          bundle changes, refusing document-start by name; reader and small-web
+;;          are shipped modes with their own sheets and toggle keys.  The same
+;;          slice adds `context-menu': a right click's event opens the command's
+;;          prompt, and `M-x context-menu' opens it from the keyboard.
 
 (define %version
-  "0.19.0")
+  "0.20.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
@@ -641,6 +648,6 @@ the checkout are talking about one thing.
 
 @example
 (anansi-version)
-@result{} \"0.19.0\"
+@result{} \"0.20.0\"
 @end example"
   %version)

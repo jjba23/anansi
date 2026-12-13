@@ -107,6 +107,7 @@
   #:use-module ((anansi tree) #:select (tree-node-count))
   #:use-module ((anansi session)
                 #:select (make-session call-interactively session-dispatch session-buffer
+                                       context-menu-for-view
                                        session-history
                                        session-buffer-for-view
                                        session-view-tab-unloaded?
@@ -995,6 +996,18 @@
                            view
                            (ipc-error-message error)))))
          #f)]
+      ;; The host consumed a secondary click and reported where it happened.  The
+      ;; core owns the menu's rows and their actions, so the event opens the same
+      ;; prompt `M-x context-menu` opens; a page action that fails is a sentence in
+      ;; the echo area, not the end of the session.
+      [(equal? name "view.context-menu")
+       (catch 'command-error
+              (lambda () (context-menu-for-view session view))
+              (lambda (key procedure message arguments data)
+                (trace "view.context-menu ~a was refused: ~a"
+                       view
+                       (apply format #f message arguments))))
+       #f]
       [else #f])))
 
 ;; Apply one event and then run the hooks named for it.  The core's own work comes

@@ -156,9 +156,9 @@
         (assert-matches #:pattern (make-regexp "anansi-url")
           #:got (assoc-ref (policy-chrome policy) "light")
           #:name "and the stylesheet the faces render to")
-        (assert-equal #:expect 8
+        (assert-equal #:expect 9
           #:got (vector-length (policy-events policy))
-          #:name "with no mode declaring one, the protocol's eight events are forwarded")
+          #:name "with no mode declaring one, the protocol's nine events are forwarded")
         (assert-equal #:expect #f
           #:got (policy-prompt policy)
           #:name "a session with no prompt open carries #f")
@@ -178,7 +178,7 @@
                      #:capabilities '(clipboard network))
         (enable-mode session 'watcher)
         (let ((policy (session-policy session)))
-          (assert-equal #:expect 8
+          (assert-equal #:expect 9
             #:got (vector-length (policy-events policy))
             #:name "a declaration that names a forwarded event changes no byte")
           (assert-equal #:expect '("clipboard" "network")
@@ -249,7 +249,7 @@
         (assert-matches #:pattern (make-regexp "^keys: normal; bindings ")
           #:got (list-ref rows 1)
           #:name "the keys row has the mode and the counts")
-        (assert-matches #:pattern (make-regexp "^events: 8 forwarded -- command")
+        (assert-matches #:pattern (make-regexp "^events: 9 forwarded -- command")
           #:got (list-ref rows 2)
           #:name "the events row lists the protocol's set")
         (assert-equal #:expect "prompt: none"

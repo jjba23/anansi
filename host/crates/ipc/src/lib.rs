@@ -148,6 +148,7 @@ pub const EVENTS: &[&str] = &[
     "view.find-changed",
     "command",
     "prompt.input",
+    "view.context-menu",
     "view.show",
     "view.focus",
     "keymap.changed",

@@ -32,12 +32,22 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.19.0=, which finishes M6-01 in
-Chromium: =M-x clear-storage= clears one origin's cookies, local storage, Cache
-Storage and service-worker registrations and answers the four counts, the
-configured blocklist's decoded bundle travels from the core to the engine after
-the handshake (and again after a config reload), and =maak tor-exit= passed
-against a Tor daemon.  =v0.18.2= keeps the engine's version a probed fact:
+🧪 *Experimental.*  The last tag is =v0.20.0=, the first half of M6-05: the
+host applies the policy's content rules, so the dark, user CSS, reader and
+small-web modes change a real page.  Reader mode (=C-c R=) gives an article a
+quiet column, says so on the page when it finds no article, and never replaces
+the DOM; small-web mode (=C-c W=) gives every page a 44rem measure and a serif.
+A right click opens the core's context menu -- Back, Reload, Find in page, the
+reading modes and =All commands…= -- and =M-x context-menu= opens it from the
+keyboard.  The page never sees the right click, so Chromium's own menu stays
+closed.
+A mode toggle reaches a page that is already open, and a =document-start= rule is
+refused by name because Chromium cannot inject before the document starts.
+=v0.19.0= finished M6-01: =M-x clear-storage= clears one origin's cookies, local
+storage, Cache Storage and service-worker registrations and answers the four
+counts, the configured blocklist's decoded bundle travels from the core to the
+engine after the handshake (and again after a config reload), and =maak tor-exit=
+passed against a Tor daemon.  =v0.18.2= keeps the engine's version a probed fact:
 =anansi --doctor= names the pinned CEF release, the minimum this adapter speaks
 and the version the discovered distribution states, and a distribution older
 than the floor is refused with its version in one sentence before the library is

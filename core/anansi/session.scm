@@ -334,6 +334,8 @@
             history-search
             bookmark-jump
             consult
+            context-menu
+            context-menu-for-view
             execute-extended-command
             reload
             stop
@@ -537,9 +539,9 @@
                  ;; commands refuse by name instead of reading a file of their
                  ;; own or inventing a secret.
                  password-backend
-                 ;; The intercept rules the host was last sent (M6-01), so a
-                 ;; focus move, mode or reload that compiles the same rules
-                 ;; sends nothing.
+                 ;; The intercept and content rules the host was last sent (M6-01,
+                 ;; M6-05), so a focus move, mode or reload that compiles the same
+                 ;; rules sends nothing.
                  policy-sent)
   %session?
   (request %session-request)
@@ -860,7 +862,7 @@ is reachable through `session-workspace' and the policy through
                                  config config-file '() 'unseen #f
                                  faces theme #f '() #f
                                  privacy privacy-file #f
-                                 password-backend '())))
+                                 password-backend (list '() '()))))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1775,6 +1777,97 @@ engine to ask.
     (prompt-refresh! prompt)
     (session-show-prompt! session prompt)
     prompt))
+
+;; The context menu's fixed rows.  Each is a command the core already ships, so a
+;; row cannot drift from what it does; a mode's toggle is a row only when the
+;; mode is installed, which is why every entry is filtered through the registry.
+(define %context-menu-actions
+  '(("context:back" "Back" "the visit before this page" back)
+    ("context:forward" "Forward" "the visit after this page" forward)
+    ("context:reload" "Reload" "load this page again" reload)
+    ("context:stop" "Stop" "cancel the load in progress" stop)
+    ("context:find" "Find in page" "search this page" find-in-page)
+    ("context:bookmark" "Bookmark this page" "add this page to the bookmark tree" bookmark-add)
+    ("context:open" "Open address…" "type an address or search text" open)
+    ("context:reader" "Reader mode" "read the article in a quiet column" reader-toggle)
+    ("context:small-web" "Small web" "a narrow, serif page" small-web-toggle)
+    ("context:dark" "Dark mode" "dark colours on this page" dark-toggle)
+    ("context:close-tab" "Close tab" "close this tab" tab-close)))
+
+;; One row that runs COMMAND with no arguments.  The action is the ordinary
+;; `session-dispatch', so a context menu is another way to run the command a key
+;; or `M-x' runs, not a second implementation of it.
+(define (context-menu-row session id title detail command)
+  (make-prompt-row
+   #:id id
+   #:title title
+   #:detail detail
+   #:action (lambda (row) (session-dispatch session command '()))))
+
+(define (context-menu-actions session)
+  "Return the rows the context menu offers for SESSION's focused buffer.
+
+A command the session does not know -- a mode toggle when that mode is not
+installed -- is left out rather than offered and refused on Return.  A new tab
+row carries the page's own address, because a context menu is about this page;
+the browser's composed pages (`anansi:...') have no address to open in a tab."
+  (let* ((buffer (session-buffer session))
+         (url (and buffer (buffer-url buffer)))
+         (fixed (filter-map
+                 (lambda (entry)
+                   (let ((id (list-ref entry 0))
+                         (title (list-ref entry 1))
+                         (detail (list-ref entry 2))
+                         (command (list-ref entry 3)))
+                     (and (session-command session command)
+                       (context-menu-row session id title detail command))))
+                 %context-menu-actions))
+         (new-tab (and (string? url)
+                    (not (string-prefix? "anansi:" url))
+                    (session-command session 'tab-new)
+                    (make-prompt-row
+                     #:id "context:new-tab"
+                     #:title "Open in new tab"
+                     #:detail url
+                     #:action (lambda (row)
+                                (session-dispatch session 'tab-new (list url))))))
+         (commands (make-prompt-row
+                    #:id "context:commands"
+                    #:title "All commands…"
+                    #:detail "M-x"
+                    #:action (lambda (row)
+                               (call-interactively session 'execute-extended-command)))))
+    (append fixed (if new-tab (list new-tab) '()) (list commands))))
+
+(define (context-menu session)
+  "Open the context menu for SESSION's focused page.
+
+This is the `context-menu` command.  A secondary click opens it through the host's
+`view.context-menu` event; `M-x context-menu` opens it from the keyboard.  The
+rows are ordinary commands, so Back, Reload, Find in page, Reader mode and the
+rest run exactly as their keys do.  The menu is a prompt: typing narrows it, the
+arrows choose, Return runs, and ESC closes it.
+
+@example
+(context-menu session)
+@end example"
+  (show-command-prompt! session "Context menu" 'context-menu
+                        (lambda (query) (context-menu-actions session))
+                        #:limit 15))
+
+(define (context-menu-for-view session view)
+  "Open SESSION's context menu for the buffer shown in VIEW.
+
+The host's @code{view.context-menu} event names the view the secondary click was in,
+because a split shows more than one page and a menu for the wrong one would act
+on a page the person did not click.  The buffer is focused first (its tab becomes
+active and its pane focused when they were not), then the ordinary `context-menu`
+opens the rows.  An unknown view falls back to the focused page rather than
+refusing the click: the view may have closed between the click and the event."
+  (let ((buffer (session-buffer-for-view session view)))
+    (when buffer
+      (switch-to-buffer session buffer)))
+  (context-menu session))
 
 (define (session-submit-prompt! session)
   "Run the selected row of SESSION's open prompt, close it, and return the action's results.
@@ -2746,6 +2839,10 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
                     "Search buffers, bookmarks, history and commands in one prompt."
                     consult
                     #:interactive '())
+    (define-command registry 'context-menu '()
+                    "Open the context menu for the focused page."
+                    context-menu
+                    #:interactive '())
     (define-command registry 'reload '()
                     "Load the focused window's URL again, replacing the page it shows."
                     reload
@@ -3621,26 +3718,29 @@ redefining one.  The rows are left in the echo area and returned."
 (define (session-publish-policy! session)
   "Send @var{session}'s compiled policy bundle to the host (M6-01).
 
-This is the core's hand-off of the blocklist: `intercept' is the rules the focused
-buffer's enabled modes compiled, and the host installs them in the engine.  It is
-a request, so a host that cannot execute the bundle answers with a sentence and
-nothing is half-applied.  `main' sends it after the handshake; a successful
-`reload-config', a mode enable or disable, and a focus move send it again
-when the rules differ, because each can change them."
+This is the core's hand-off of the modes' rules: `intercept' is what the focused
+buffer's enabled modes compile for requests, `content' is what they compile for
+pages, and the host installs both.  It is a request, so a host that cannot
+execute the bundle answers with a sentence and nothing is half-applied.  `main'
+sends it after the handshake; a successful `reload-config', a mode enable or
+disable, and a focus move send it again when the rules differ, because each can
+change them."
   ;; A session with no host (a test, or a core built without a connection) keeps
   ;; the bundle as a value and sends nothing.
-  (let ((rules (session-mode-rules session 'intercept)))
+  (let ((rules (list (session-mode-rules session 'intercept)
+                     (session-mode-rules session 'content))))
     (when (%session-request session)
       (ask session %policy-set (policy->alist (session-policy session)))
       (%set-session-policy-sent! session rules))))
 
-;; Send the policy only when the intercept rules the host holds are stale.
+;; Send the policy only when the rules the host holds are stale.
 ;;
 ;; A focus move between two buffers that compile the same rules -- the common
-;; case, and every buffer with no blocklist mode -- must not send the whole bundle
-;; again; the host's copy is unchanged (M6-01).
+;; case, and every buffer with no blocklist or content mode -- must not send the
+;; whole bundle again; the host's copy is unchanged (M6-01, M6-05).
 (define (session-publish-policy-if-changed! session)
-  (unless (equal? (session-mode-rules session 'intercept)
+  (unless (equal? (list (session-mode-rules session 'intercept)
+                        (session-mode-rules session 'content))
                   (%session-policy-sent session))
     (session-publish-policy! session)))
 
@@ -5004,8 +5104,8 @@ file uses to prepare a tab it is not showing.
         (unless (memq enabled-name current)
           (set-buffer-modes! buffer (append current (list enabled-name)))))
       (session-publish-keymap! session)
-      ;; A mode can compile intercept rules, so the host's copy is stale until
-      ;; the bundle is sent again (M6-01).  A hidden buffer's modes are not in the
+      ;; A mode can compile request or content rules, so the host's copy is stale
+      ;; until the bundle is sent again (M6-01, M6-05).  A hidden buffer's modes are not in the
       ;; focused bundle; the focus move publishes when it is shown.  A session
       ;; with no window has nobody to tell.
       (when (and (%session-send session)
@@ -5299,7 +5399,7 @@ it."
   ;; so a pane that gains the keyboard is where the compiled map may change
   ;; without a mode changing.  The publication compares snapshots, so a focus
   ;; move between two buffers with the same modes sends nothing.  The same move
-  ;; changes whose modes compile the intercept rules, so the policy follows.
+  ;; changes whose modes compile the request and content rules, so the policy follows.
   (when focused
     (session-publish-keymap! session)
     (when (%session-send session)

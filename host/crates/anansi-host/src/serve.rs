@@ -459,7 +459,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         // silently drop a tab the person clicked.  `view.hide` is the core's to
         // send and never reaches this outbox, but the name is still in the
         // schema's list and the match is exhaustive.
-        EventName::ViewNewTabRequest => None,
+        EventName::ViewNewTabRequest | EventName::ViewContextMenu => None,
         // A find's report echoes the query it belongs to, so the core can drop the
         // one it has typed past itself: coalescing here by view would replace a
         // report for one query with a report for another, and two integers are

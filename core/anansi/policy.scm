@@ -101,6 +101,7 @@
 (define %forwarded-events
   '("command"
     "prompt.input"
+    "view.context-menu"
     "view.crashed"
     "view.find-changed"
     "view.load-changed"

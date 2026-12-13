@@ -24,6 +24,8 @@
   #:use-module (anansi modes blocklist)
   #:use-module (anansi modes dark)
   #:use-module (anansi modes force-https)
+  #:use-module (anansi modes reader)
+  #:use-module (anansi modes small-web)
   #:use-module (anansi modes user-css)
   #:use-module (anansi modes zoom)
   #:export (shipped-modes
@@ -37,6 +39,8 @@
   (list (cons 'blocklist define-blocklist-mode!)
         (cons 'dark define-dark-mode!)
         (cons 'force-https define-force-https-mode!)
+        (cons 'reader define-reader-mode!)
+        (cons 'small-web define-small-web-mode!)
         (cons 'user-css define-user-css-mode!)
         (cons 'zoom define-zoom-mode!)))
 
@@ -50,7 +54,7 @@
 This is what the core's program passes as `make-session''s `#:install-modes'.  Each
 installer defines its mode, its commands and its hooks; the modes are *not* enabled
 here, because enabling is the configuration's row or the user's command, and a
-browser that turned five modes on by itself would be a browser doing work nobody
+browser that turned seven modes on by itself would be a browser doing work nobody
 asked for."
   (for-each (lambda (entry) ((cdr entry) session)) shipped-modes)
   session)

@@ -167,7 +167,7 @@
       "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "policy.set", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fourteen travel host to core and thirteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a secondary click that asks for the context menu, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Thirteen travel host to core and thirteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -177,6 +177,7 @@
         "view.find-changed",
         "command",
         "prompt.input",
+        "view.context-menu",
         "view.show",
         "view.focus",
         "keymap.changed",
@@ -468,6 +469,7 @@
         { "$ref": "#/$defs/events/chrome.mode-line" },
         { "$ref": "#/$defs/events/chrome.rows" },
         { "$ref": "#/$defs/events/view.new-tab-request" },
+        { "$ref": "#/$defs/events/view.context-menu" },
         { "$ref": "#/$defs/events/view.hide" },
         { "$ref": "#/$defs/events/view.suspend" },
         { "$ref": "#/$defs/events/view.resume" },
@@ -1382,6 +1384,19 @@
             "enum": ["foreground", "background"],
             "description": "Whether the engine asked for the tab in front of the page that made the request (foreground) or behind it (background). The core's policy decides the tab's parent; the disposition decides whether it is activated."
           }
+        }
+      },
+      "view.context-menu": {
+        "description": "The person asked for a context menu. The host consumes the secondary click and reports the view and the point in the view's own coordinates; the core opens its context menu prompt for that view, so the menu's rows and actions are Lisp and a mode can be offered beside reload and back. Reliable, not coalescible: each request opens a menu.",
+        "direction": "host-to-core",
+        "coalescible": false,
+        "type": "object",
+        "required": ["event", "view", "x", "y"],
+        "properties": {
+          "event": { "const": "view.context-menu" },
+          "view": { "$ref": "#/$defs/viewId" },
+          "x": { "type": "integer", "minimum": 0, "description": "The click's horizontal position in the view, in whole logical points." },
+          "y": { "type": "integer", "minimum": 0, "description": "The click's vertical position in the view, in whole logical points." }
         }
       },
       "view.hide": {

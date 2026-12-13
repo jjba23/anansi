@@ -21,16 +21,20 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.19.0 finishes M6-01: Chromium clears one origin's cookies, local storage,
-# Cache Storage and service workers and answers four counts; the decoded
-# blocklist bundle reaches the engine after the handshake; and the Tor exit was
-# checked against a temporary daemon.  0.18.2 keeps the version honest through
+# 0.20.0 finishes M6-05's first half: the host applies the policy's content
+# rules, so dark, user CSS, reader and small-web modes change a real page; the
+# reader marks a page it cannot read instead of blanking it, a mode toggle
+# reaches a page that is already open, and a right click opens a context menu
+# whose rows are Lisp commands.  0.19.0 finished M6-01: Chromium clears
+# one origin's cookies, local storage, Cache Storage and service workers and
+# answers four counts; the decoded blocklist bundle reaches the engine after the
+# handshake; and the Tor exit was checked against a temporary daemon.  0.18.2 keeps the version honest through
 # a warm Guile cache, 0.18.0 probes the engine's version, and 0.17.0 was the
 # first M6 slice: a real Chromium page runs a packaged content script, every
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.19.0"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

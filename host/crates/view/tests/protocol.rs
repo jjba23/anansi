@@ -68,13 +68,14 @@ fn schema_enum(pointer: &str) -> Vec<String> {
 #[test]
 fn the_event_name_constants_are_the_protocols_host_to_core_events() {
     // The protocol also carries core-to-host events (view.show, view.focus,
-    // keymap.changed), and a host-to-core `command` that is a routed key rather
-    // than an engine report.  This crate produces the `view.*` reports, so its
-    // mirror is the `view.*` half of the host-to-core table, not all of it.
+    // keymap.changed), a host-to-core `command` that is a routed key rather than
+    // an engine report, and `view.context-menu`, which the host's input produces
+    // rather than an engine.  This crate produces the engine's `view.*` reports,
+    // so its mirror is that half of the host-to-core table, not all of it.
     let host_to_core: Vec<&str> =
         anansi_ipc::EventName::in_direction(anansi_ipc::EventDirection::HostToCore)
             .map(anansi_ipc::EventName::as_str)
-            .filter(|name| name.starts_with("view."))
+            .filter(|name| name.starts_with("view.") && *name != "view.context-menu")
             .collect();
     assert_eq!(
         EVENT_NAMES.as_slice(),

@@ -113,6 +113,7 @@ pub struct Script {
     pages: Vec<Page>,
     answers: Vec<(String, String)>,
     any_page: bool,
+    any_script: bool,
 }
 
 impl Script {
@@ -124,6 +125,7 @@ impl Script {
             pages: Vec::new(),
             answers: Vec::new(),
             any_page: false,
+            any_script: false,
         }
     }
 
@@ -184,6 +186,18 @@ impl Script {
         self.any_page
     }
 
+    /// The same script, answering every evaluation with `ok`.
+    ///
+    /// A host that injects content builds its JavaScript at the call site, so a test
+    /// cannot name the expression in advance.  This is the scripted double's answer to
+    /// that: every evaluation succeeds, and the record still names the exact script the
+    /// host sent.
+    #[must_use]
+    pub const fn answering_any_script(mut self) -> Self {
+        self.any_script = true;
+        self
+    }
+
     /// What evaluating `expression` answers, if the script says.
     #[must_use]
     pub fn answer(&self, expression: &str) -> Option<&str> {
@@ -191,6 +205,7 @@ impl Script {
             .iter()
             .find(|(known, _)| known == expression)
             .map(|(_, value)| value.as_str())
+            .or_else(|| self.any_script.then_some("ok"))
     }
 
     /// How many pages the script knows.

@@ -74,6 +74,7 @@
 //! double's shape.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
 
@@ -89,14 +90,14 @@ use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
 use anansi_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use anansi_view::{
     Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, KeyEvent, KeyState,
-    LoadState, RecordingSurface, Rect, RequestAction, RequestRule, Scale, Size, ViewBackend as _,
-    ViewEvent, ViewId,
+    LoadState, Point, PointerAction, PointerButton, RecordingSurface, Rect, RequestAction,
+    RequestRule, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use anansi_view_native::NativeBackend;
 
 use crate::NAME;
 use crate::downloads::Downloads;
-use crate::policy::{Action as PolicyAction, Bundle};
+use crate::policy::{Action as PolicyAction, Bundle, ContentKind, ContentRule, When};
 
 /// How many engine events a view holds before the frame clock sends them to the core.
 ///
@@ -631,6 +632,10 @@ pub struct Browser {
     /// never saw the press.  The identity is the view plus the hardware code when there
     /// is one, and the key's name otherwise -- the same rule the window uses.
     consumed: Vec<ConsumedKey>,
+    /// The view whose secondary release belongs to a context menu the host opened.  A
+    /// right click is the host's now, so both halves are consumed and the page never
+    /// sees a native menu it did not draw.
+    context_release: Option<ViewId>,
     /// Whether the next text event belongs to a key a command swallowed.  A character
     /// key sends a key event and then its text; the page must get neither when the
     /// character selected a command, and `g` is exactly that kind of key.
@@ -642,6 +647,10 @@ pub struct Browser {
     /// Empty is a policy with no intercept rules, which clears an engine the same
     /// way a bundle with an empty `intercept` section does.
     intercept: Vec<RequestRule>,
+    /// The page sheets and scripts the last `policy.set` carried (M6-05).  The host
+    /// injects them after a document finishes and again when the bundle changes, so
+    /// a mode can be toggled on a page that is already open.
+    content: Vec<ContentRule>,
     /// The core's horizontal strip.  The host draws it in the chrome bar and never
     /// chooses a row: `active`, `pinned` and `depth` are the core's answers, and a
     /// newer `tab.strip` replaces the whole value.
@@ -742,8 +751,10 @@ impl Browser {
             router: None,
             commands: None,
             consumed: Vec::new(),
+            context_release: None,
             swallow_text: false,
             intercept: Vec::new(),
+            content: Vec::new(),
             strip: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
@@ -916,6 +927,25 @@ impl Browser {
                 _ => return,
             }
         }
+        // A right click is a menu, not a page gesture (M6-05's UI slice).  The host
+        // consumes both halves so Chromium never opens its own menu, and reports the
+        // point to the core, which owns the rows and their actions.
+        if let PageEvent::Pointer(event) = input.event()
+            && event.button == Some(PointerButton::Secondary)
+        {
+            match event.action {
+                PointerAction::Pressed => {
+                    self.context_release = Some(view);
+                    self.send_context_menu(view, event.position);
+                    return;
+                }
+                PointerAction::Released if self.context_release == Some(view) => {
+                    self.context_release = None;
+                    return;
+                }
+                _ => {}
+            }
+        }
         if let PageEvent::Key(event) = input.event() {
             match event.state {
                 KeyState::Pressed => {
@@ -997,6 +1027,22 @@ impl Browser {
             )
             .with_reason("policy")
         })?;
+        let engine = self.engine.name().to_owned();
+        if let Some(rule) = bundle
+            .content()
+            .iter()
+            .find(|rule| rule.when() == Some(When::DocumentStart))
+        {
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!(
+                    "the {engine} engine cannot inject content before the document starts; \
+                     the {} mode must use document-end",
+                    rule.mode()
+                ),
+            )
+            .with_reason("content"));
+        }
         let rules: Vec<RequestRule> = bundle
             .intercept()
             .iter()
@@ -1009,7 +1055,6 @@ impl Browser {
                 RequestRule::new(action, rule.pattern(), rule.to().map(str::to_owned))
             })
             .collect();
-        let engine = self.engine.name().to_owned();
         self.engine.set_intercept_rules(&rules).map_err(|error| {
             ErrorBody::new(
                 ErrorKind::CapabilityMissing,
@@ -1018,7 +1063,49 @@ impl Browser {
             .with_reason("intercept")
         })?;
         self.intercept = rules;
+        let content = bundle.content().to_vec();
+        let content_changed = self.content != content;
+        self.content = content;
+        if content_changed {
+            for index in 0..self.views.len() {
+                self.apply_content(index, true);
+            }
+        }
         Ok(json!({}))
+    }
+
+    /// Put the policy's content rules into one open view (M6-05).
+    ///
+    /// A sheet becomes a `<style>` element with the mode's name on it, so a later
+    /// bundle can remove the sheets it no longer carries; a script is evaluated in
+    /// the page, after the document has finished.  A file a `url` rule names is read
+    /// now and not when the policy arrived, because the person may edit it between
+    /// two navigations.  A page-level failure is not a policy failure: one bad
+    /// script must not leave the browser without the rules it did apply.
+    fn apply_content(&mut self, index: usize, cleanup: bool) {
+        let Some(view) = self.views.get(index) else {
+            return;
+        };
+        if view.suspended {
+            return;
+        }
+        let id = view.id;
+        if cleanup && let Err(error) = self.views[index].engine.evaluate(id, CONTENT_CLEANUP) {
+            eprintln!("anansi-host: the old content sheets could not be removed: {error}");
+        }
+        let rules = self.content.clone();
+        for (position, rule) in rules.iter().enumerate() {
+            let Some(text) = content_text(rule) else {
+                continue;
+            };
+            let script = content_script(rule, position, &text);
+            if let Err(error) = self.views[index].engine.evaluate(id, &script) {
+                eprintln!(
+                    "anansi-host: the {} mode's content did not apply: {error}",
+                    rule.mode()
+                );
+            }
+        }
     }
 
     /// Answer `view.create` from its parameters: read the engine the core asked
@@ -1240,6 +1327,17 @@ impl Browser {
             }
             None => false,
         }
+    }
+
+    /// Send the point a secondary click asked about, when a serving loop is there.
+    fn send_context_menu(&self, view: ViewId, position: Point) {
+        let Some(commands) = self.commands.as_ref() else {
+            return;
+        };
+        let _ = commands.send(Outgoing::new(
+            EventName::ViewContextMenu,
+            json!({ "view": view_handle(view), "x": position.x, "y": position.y }),
+        ));
     }
 
     /// Send one prompt edit to the core, when there is a serving loop to send it to.
@@ -2457,6 +2555,7 @@ impl Browser {
         if pending.is_empty() {
             return false;
         }
+        let mut finished = false;
         for event in &pending {
             // The window's facts are the engine's own: the same event that tells the core
             // the title also tells the mode line, so the two cannot disagree.
@@ -2465,6 +2564,7 @@ impl Browser {
                 ViewEvent::LoadChanged { state, url, .. } => {
                     set_engine_url(view, url);
                     view.load = Some(*state);
+                    finished = *state == LoadState::Finished;
                 }
                 ViewEvent::TitleChanged { title, .. } => view.title.clone_from(title),
                 ViewEvent::UrlChanged { url, .. } => set_engine_url(view, url),
@@ -2488,6 +2588,9 @@ impl Browser {
                 pending.pop_front();
             }
             pending.push_back(outgoing(event));
+        }
+        if finished {
+            self.apply_content(index, false);
         }
         true
     }
@@ -3127,6 +3230,65 @@ pub(crate) fn announce(message: &str) {
     let _ = io::stdout().flush();
 }
 
+/// The text a content rule injects: its own, or the file its `url` names.
+fn content_text(rule: &ContentRule) -> Option<String> {
+    if let Some(text) = rule.text() {
+        return Some(text.to_owned());
+    }
+    let url = rule.url()?;
+    match fs::read_to_string(url) {
+        Ok(text) => Some(text),
+        Err(error) => {
+            eprintln!(
+                "anansi-host: the {} mode's content file {url} cannot be read: {error}",
+                rule.mode()
+            );
+            None
+        }
+    }
+}
+
+/// The script that removes every content sheet a previous bundle installed.
+///
+/// The registry is on the page: a sheet is kept by its id, and cleanup drops every
+/// registered sheet from `document.adoptedStyleSheets`.  A `<style>` element from an
+/// older host is removed too, so an upgrade does not leave a stale sheet behind.
+pub const CONTENT_CLEANUP: &str = "(function(){const key='__anansiContentSheets';\
+     const sheets=window[key]||{};\
+     const drop=Object.keys(sheets).map(function(k){return sheets[k];});\
+     document.adoptedStyleSheets=document.adoptedStyleSheets.filter(\
+       function(s){return drop.indexOf(s)<0;});\
+     for(const s of document.querySelectorAll('style[data-anansi-content]'))s.remove();\
+     window[key]={};return 'ok';})()";
+
+/// One content rule as the JavaScript that applies it.
+///
+/// A sheet is a constructable `CSSStyleSheet` added to `document.adoptedStyleSheets`,
+/// not a `style` element: a strict `style-src` policy blocks an inserted element and
+/// would silently disable every mode, while an adopted sheet is allowed.  A script is
+/// wrapped in a function because the engine's `evaluate` takes one expression, so its
+/// statements are valid.  Both run after the document has finished (M6-05).
+pub fn content_script(rule: &ContentRule, position: usize, text: &str) -> String {
+    match rule.kind() {
+        ContentKind::Css => {
+            let id = json!(format!("anansi-content-{}-{position}", rule.mode())).to_string();
+            let text = json!(text).to_string();
+            format!(
+                "(function(){{const id={id};const css={text};\
+                 const key='__anansiContentSheets';\
+                 const sheets=window[key]||(window[key]={{}});\
+                 let sheet=sheets[id];\
+                 if(!sheet){{sheet=new CSSStyleSheet();sheets[id]=sheet;}}\
+                 sheet.replaceSync(css);\
+                 if(!document.adoptedStyleSheets.includes(sheet)){{\
+                   document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];\
+                 }}return 'ok';}})()"
+            )
+        }
+        ContentKind::Script => format!("(function(){{{text}\n}})()"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! M1-01's host clauses, proved against the display backend and the engine the
@@ -3155,8 +3317,8 @@ mod tests {
     use anansi_engine_mock::{Input, MockEngine, Received, Script};
     use anansi_ipc::{ErrorKind, EventName};
     use anansi_view::{
-        KeyEvent, LoadState, Modifiers, Point, PointerEvent, Rect, ScrollEvent, Size,
-        TabDisposition, ViewId, WheelEvent,
+        KeyEvent, LoadState, Modifiers, Point, PointerButton, PointerEvent, Rect, ScrollEvent,
+        Size, TabDisposition, ViewId, WheelEvent,
     };
 
     use super::{Browser, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX, set_engine_url, window_rect};
@@ -3210,6 +3372,81 @@ mod tests {
             1,
             "a refused bundle leaves the installed rules in force"
         );
+    }
+
+    #[test]
+    fn a_policy_bundle_injects_its_content_rules() {
+        let engine = MockEngine::new(Script::new().answering_any_url().answering_any_script());
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser
+            .create_from(&json!({ "engine": "mock" }))
+            .expect("a view is open before the bundle arrives");
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["content"] = json!([
+            {
+                "kind": "css",
+                "mode": "dark",
+                "text": "body { background: #101010; }"
+            },
+            {
+                "kind": "script",
+                "mode": "reader",
+                "text": "document.body.dataset.anansiReader = 'on';"
+            }
+        ]);
+        browser
+            .set_policy(&bundle)
+            .expect("the bundle with content decodes");
+        assert_eq!(browser.content.len(), 2, "both rules are kept");
+        let scripts: Vec<String> = engine
+            .record()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Received::Evaluated { script, .. } => Some(script.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            scripts
+                .iter()
+                .any(|script| script.contains("background: #101010")),
+            "the sheet reaches the page: {scripts:?}"
+        );
+        assert!(
+            scripts
+                .iter()
+                .any(|script| script.contains("anansiReader = 'on'")),
+            "the script reaches the page: {scripts:?}"
+        );
+        assert!(
+            scripts
+                .iter()
+                .any(|script| script.contains("data-anansi-content")),
+            "a new bundle clears the sheets the old one installed"
+        );
+    }
+
+    #[test]
+    fn a_document_start_content_rule_is_refused_by_name() {
+        let mut browser = mock();
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["content"] = json!([{
+            "kind": "script",
+            "mode": "early",
+            "when": "document-start",
+            "text": "window.early = true;"
+        }]);
+        let refused = browser
+            .set_policy(&bundle)
+            .expect_err("the host cannot inject before the document starts");
+        assert_eq!(refused.kind, ErrorKind::CapabilityMissing);
+        assert_eq!(refused.reason.as_deref(), Some("content"));
+        assert!(refused.message.contains("document-end"), "{refused:?}");
     }
 
     #[test]
@@ -4085,6 +4322,62 @@ mod tests {
                     .iter()
                     .any(|entry| matches!(entry, Received::Input { .. })),
             "an unconsumed release still reaches the page"
+        );
+    }
+
+    #[test]
+    fn a_secondary_click_opens_the_context_menu_and_never_reaches_the_page() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.create().expect("the double attaches a view");
+        let before = control.record().entries().len();
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(
+                Point::new(12, 34),
+                PointerButton::Secondary,
+            )),
+        ));
+        let asked = routed.try_recv().expect("the click reached the core");
+        assert_eq!(asked.name, EventName::ViewContextMenu);
+        assert_eq!(asked.payload, json!({ "view": "v1", "x": 12, "y": 34 }));
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page must not see the right press"
+        );
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::released(
+                Point::new(12, 34),
+                PointerButton::Secondary,
+            )),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "the release is not a second menu"
+        );
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page must not see the right release either"
+        );
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(
+                Point::new(1, 2),
+                PointerButton::Primary,
+            )),
+        ));
+        assert!(
+            control.record().entries().len() > before,
+            "a primary click still belongs to the page"
         );
     }
 

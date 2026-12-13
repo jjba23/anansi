@@ -1,3 +1,99 @@
+* v0.20.0 -- M6-05's reading modes, a content path, and a Lisp context menu
+
+This is =v0.20.0=, the first half of M6-05, and it adds the context menu.  The
+host now applies the policy bundle's =content= rules, so the dark, user CSS,
+reader and small-web modes change a real page; reader and small-web ship as two
+new modes.  A right click opens a menu whose rows are Lisp commands.
+
+** The content section is applied
+
+After a document finishes, the host turns each =css= rule into a constructable
+stylesheet in =document.adoptedStyleSheets= and evaluates each =script= rule in
+the page as a function body.  An adopted sheet is used instead of a =style=
+element because a strict =style-src= policy blocks the element and would
+silently disable every mode; the real check serves such a page and requires the
+sheet to apply.  A =url= rule's file is read when the rule is applied, so an
+edited user stylesheet takes effect on the next page.  A new bundle removes the
+sheets the old one installed before it applies the new ones, which is what makes
+a mode toggle act on a page that is already open.  A file that cannot be read is
+reported and skipped, and an injection failure is named on the host's log; one
+bad rule does not blank the page.
+
+Chromium can evaluate only after a frame exists, so a =document-start= rule is
+refused by name with =capability-missing= and =content= in the reason before any
+part of the bundle is applied.  A =document-end= rule, or one with no =when=, is
+the supported form.  The engine trait is unchanged: the host uses =evaluate=,
+gives a script rule a function wrapper so statements are valid, and ADR-059
+records why the preload API is a later task.
+
+The core sends the bundle again when either section changes.  Before this it
+compared only the intercept rules, so enabling a content-only mode compiled a
+new bundle the host never received; =session-publish-policy!= now caches both
+sections.
+
+** Reader and small web
+
+=reader= (=C-c R=) injects a sheet and a script.  The script finds an =article=,
+=main= or =role="main"= element with at least 400 characters, then marks the
+root =data-anansi-reader="on"= or ="refused"=.  The sheet styles a quiet column
+only in the =on= state; the =refused= state shows a small sentence instead of a
+blank page.  A mutation observer repeats the choice when the body changes, so an
+article a single-page app renders after the load is read too.  The DOM is never
+replaced, so disabling the mode removes the sheet and restores the page.
+=small-web= (=C-c W=) is one sheet: a 44rem measure, a serif, a quiet
+background, and images no wider than the column.
+
+** A context menu the core owns
+
+A right click no longer reaches Chromium's own menu.  The host consumes the press
+and the release, so a native menu cannot open, and sends the closed
+=view.context-menu= event with the view and the click's point.  The core opens
+=context-menu=, a prompt titled "Context menu", and the prompt path is the one
+=M-x= uses: typing narrows it, the arrows choose, and Return runs the row.  The
+command is also =M-x context-menu=, so the menu does not need a mouse.  A click
+in one pane of a split focuses that pane's buffer first, so the rows act on the
+page that was clicked.  ADR-060 records the decision.
+
+The rows are ordinary commands: Back, Forward, Reload, Stop, Find in page,
+Bookmark this page, Open address, Reader mode, Small web, Dark mode, Open in new
+tab (with the page's own address), Close tab, and =All commands…=, which opens
+=M-x=.  A mode toggle is a row only when its command exists, so a session without
+that mode does not offer a row that would refuse.  A new tab row is absent on an
+=anansi:= page, because there is no page address to open.  The protocol's event
+list grows by one, =view.context-menu=; the schema, the codec constant and the
+policy's forwarded-event list agree.
+
+The rows are page-level.  The event carries the click's point, but this slice does
+not yet ask the page for the link, image or selection under it, so there is no row
+that claims to act on one.  The menu is also keyboard-driven: a pointer click does
+not choose a row, as with every prompt.  Link and selection rows, and prompt mouse
+selection, are later work and are not claimed here.
+
+** Checks
+
+The tree is =0.20.0=.  =maak ci= is green: 39 files, 45 suites, 626 tests and
+2,908 assertions, plus 106 sibling tests.  The host test requires a right click to send
+=view.context-menu= with its point, to suppress both halves from the page, and to
+leave a primary click alone.  The context menu itself is a Scheme test: the same
+prompt opens from the command, its rows name ordinary commands, and a mode's
+toggle appears only when installed.  =context-menu-for-view= uses the event's
+view to focus that pane before the rows are built.  The host test for content requires both
+kinds in the engine's record and a document-start refusal by name.  The real
+Chromium check proves the content path under =style-src 'none'=: an inserted
+=style= element is blocked, the adopted sheet changes =body='s computed
+background, a script leaves a DOM marker, and the cleanup removes the sheet.  It
+then loads the reader's real sheet and script from =reader.scm= with Guile: an
+article page is marked =on= with a 672px measure and its header hidden, and a
+page without an article is marked =refused= with the reader's sentence visible.
+The reader and small-web rules also have their own =(veritas unit modes)=
+tests.
+
+The content path, reader and small-web rules are in place.  The M6-05 row that
+asks a mode to hook a core-delivered event is not part of this slice: the host
+applies content after a load, and the reader watches the DOM itself.  The rest
+of M6 -- that row, request prompts, the remaining engine rows, and the
+follow-ups in issues #2 and #4-#7 -- is still open.
+
 * v0.19.0 -- M6-01 is finished: a real clear, the blocklist on the wire, a checked Tor exit
 
 This is =v0.19.0=, the M6-01 finish.  Chromium now clears one origin's site

@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.20.0= | M6-05's first half: the content path, the reading modes, a Lisp context menu | no |
 | =0.19.0= | the M6-01 finish: a real per-site clear, the blocklist on the wire, a checked Tor exit | no |
 | =0.18.2= | the version is read at runtime, so a warm Guile cache cannot keep an old one | no |
 | =0.18.1= | the report says what the loader can use, and the launcher forwards it | no |

@@ -268,7 +268,10 @@ the frame the next state names (ADR-046).
 The page in the window is a page you can use.  Clicking a link follows it, clicking
 a field puts the page's own caret in it, the wheel or a trackpad scrolls the pane
 under the pointer, and typing goes to the focused pane and to the focused field
-(ADR-045).  The keyboard is the core's too: the window sends every key to the host,
+(ADR-045).  A right click opens anansi's context menu instead of Chromium's: the
+host consumes both halves of the click and the core opens a prompt with the
+page's actions.  The same menu is =M-x context-menu=, so a keyboard user can open
+it without a mouse.  The keyboard is the core's too: the window sends every key to the host,
 and the host routes it through the compiled keymap the core pushed, so =g= and =F5=
 run =reload= in the focused pane, =C-g= runs =stop=, =H= and =L= walk the visit
 tree, =C-x h= shows it, =C-x 2= splits and =C-x C-c= quits.  A key the
@@ -441,10 +444,10 @@ A mode is a file that gives a buffer behaviour and keys without touching the
 core.  It is a value, not a service: a name, a docstring, an optional keymap
 built with the same =define-key= a user uses, a whole-number priority, the
 events it wants delivered, the capabilities it may ask for, the rules it compiles
-for the host, and optional =enable= and =disable= procedures.  Five modes ship --
-blocklist, dark, force-HTTPS, user CSS and zoom -- and each is a file under
-=core/anansi/modes/=.  This section is what a mode file uses and what =M-x
-describe-mode= shows.
+for the host, and optional =enable= and =disable= procedures.  Seven modes ship --
+blocklist, dark, force-HTTPS, reader, small web, user CSS and zoom -- and each is
+a file under =core/anansi/modes/=.  This section is what a mode file uses and
+what =M-x describe-mode= shows.
 
 #+begin_src scheme
 (define keys (make-keymap 'blocklist))
@@ -472,6 +475,21 @@ be a *producer*, a procedure called with =(session buffer mode)= when the policy
 bundle is compiled -- that is how the blocklist reads its =blocklist= row and the
 user CSS mode its =user-css= file -- and it must be pure: it is read when a
 bundle is compiled, never per keystroke.
+
+The host applies the content rules after a document has finished.  A =css= rule
+becomes a constructable stylesheet in =document.adoptedStyleSheets=, and a
+=script= rule is evaluated in the page as a function body, so its statements are
+valid.  An adopted sheet is used instead of a =style= element because a strict
+=style-src= policy blocks the element and would silently disable every mode; the
+sheet survives that policy.  A =url= rule's file is read when the rule is
+applied, so an edited sheet takes effect on the next page.  A new bundle removes
+the sheets the old one installed before it applies the new ones, which is what
+makes a mode toggle act on an open page.  A script's own effects are not undone:
+disabling a mode removes its sheet, not the DOM a script changed.  Chromium cannot inject
+before the document starts, so a rule whose =when= is =document-start= is
+refused by name when the bundle arrives, and the page is left as it was rather
+than half-styled.  A file that cannot be read is reported and skipped; one bad
+rule does not blank the page.
 
 #+begin_src scheme
 (define (blocklist-rules session buffer mode)
@@ -516,7 +534,15 @@ the conflicts composition resolved; the same rows are left in the echo area.
 *The modes that ship.*  =blocklist= compiles one =block= rule per pattern in the
 =blocklist= row (a list of host patterns) and opens its own prompt with those
 patterns.  =dark= injects a small =color-scheme= sheet so a page that ignores the
-platform's preference is still dark.  =force-HTTPS= compiles one =upgrade= rule
+platform's preference is still dark.  =reader= (=C-c R=) injects a sheet and a
+script: the script looks for an =article=, =main= or =role="main"= element with
+at least 400 characters, marks the root as =data-anansi-reader="on"= or
+="refused"=, and the sheet then gives the article a quiet column.  It watches
+the body for later changes, so an article a single-page app renders after the
+load is read too.  It does not replace the DOM, so disabling it removes the
+sheet and restores the page; a page with no article keeps its design and shows a
+small refusal instead of a blank page.  =small-web= (=C-c W=) injects one sheet: a 44rem measure, a serif, a
+quiet background and no image wider than the column.  =force-HTTPS= compiles one =upgrade= rule
 for every request, and hooks =view.url-changed= so a page that *landed* on
 =http://= anyway is navigated once to its =https://= address; a per-buffer guard
 remembers the address it last upgraded, so a site that redirects back cannot
@@ -613,6 +639,16 @@ number of matches.
 | =history-search= | every visit in the visit tree, with its site and visit count |
 | =bookmark-jump= | every bookmark link, with the folder in the detail and the site in the annotation |
 | =consult= | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
+| =context-menu= | Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
+
+=context-menu= is a right click or =M-x context-menu=.  It is a prompt like every
+other menu, so typing narrows it and the arrows choose.  A row runs the command
+it names, which is the same command a key runs; a mode's toggle is a row only
+when that mode is installed.  The last row opens =M-x=, so the menu is a way into
+every command and not a fixed list.  Right-clicking the page no longer opens
+Chromium's own menu: the page's actions are the core's, as its other policy is.
+A click in one pane of a split focuses that pane before the menu opens, so its
+rows act on the page that was clicked.
 
 =consult= is =M-x consult=; it has no key of its own yet.  Choosing a row runs
 the same action the dedicated command runs, so a buffer activates its tab, a
@@ -1291,8 +1327,9 @@ M6 work, and until it lands a page's Chromium prompt is still Chromium's.  The
 blocklist mode's rules reach the policy bundle and its prompt lists the
 configured patterns; the core sends that decoded bundle to the host after the
 handshake, and again when a config reload, mode change or focus move changes the
-intercept rules.  The host applies it to open, new and resumed views before their
-first navigation.  Storage clearing and download
+request or content rules.  The host applies the request rules to open, new and
+resumed views before their first navigation, and the content rules after a
+document finishes.  Storage clearing and download
 safety are documented below, with the password backend and the proxy contexts.
 
 ** Passwords: fill, save and list

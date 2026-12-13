@@ -1201,7 +1201,7 @@
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
           #:expect '(open-url open switch-buffer history-search bookmark-jump
-                              execute-extended-command consult
+                              execute-extended-command consult context-menu
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
@@ -3838,6 +3838,35 @@
                        #t)
           #:name "a key sequence finds the command it runs")))
 
+    (test "the context menu is a prompt of ordinary commands (M6 context menu)"
+      (let* ((session (quiet-session))
+             (prompt (context-menu session))
+             (rows (prompt-rows prompt))
+             (ids (map prompt-row-id rows)))
+        (assert-equal #:expect "Context menu"
+          #:got (prompt-title prompt)
+          #:name "the command opens the menu prompt")
+        (assert-true (and (member "context:back" ids)
+                       (member "context:reload" ids)
+                       (member "context:find" ids)
+                       (member "context:commands" ids)
+                       #t)
+          #:name "with page actions and the whole command registry")
+        (assert-true (and (session-command session 'context-menu) #t)
+          #:name "and M-x can run the command itself")
+        (let ((reload (find (lambda (row)
+                              (equal? "context:reload" (prompt-row-id row)))
+                            rows)))
+          (assert-equal #:expect "Reload"
+            #:got (prompt-row-title reload)
+            #:name "a row is titled by what it does")
+          (assert-equal #:expect "load this page again"
+            #:got (prompt-row-detail reload)
+            #:name "and says what that is"))
+        (assert-equal #:expect '()
+          #:got (filter (lambda (id) (equal? id "context:reader")) ids)
+          #:name "a mode toggle is absent when the mode is not installed")))
+
     (test "a session publishes, ticks and closes its prompt through #:send"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
@@ -5668,6 +5697,29 @@
           (assert-equal #:expect "ads.example.com"
             #:got (assoc-ref (vector-ref rules 0) "pattern")
             #:name "and the new rule is in the bundle the host receives"))))
+
+    (test "M6-05 a mode that compiles only content still republishes the bundle"
+      (let* ((recorded (make-requests))
+             (session (make-session #:request (recording-request recorded)
+                                    #:close (lambda () #t)
+                                    #:send (lambda (message) #t)))
+             (registry (session-modes session)))
+        (define-mode registry 'quiet
+                     "Give the page a quiet sheet."
+                     #:content (lambda (session buffer mode)
+                                 (list (list (cons "kind" "css")
+                                             (cons "text" "body { color: #222; }")))))
+        (enable-mode session 'quiet)
+        (let* ((requests (filter (lambda (request)
+                                   (equal? "policy.set" (car request)))
+                                 (recorded-requests recorded)))
+               (params (and (pair? requests) (cdr (car requests))))
+               (rules (and params (assoc-ref params "content"))))
+          (assert-length #:expect 1 #:got requests
+            #:name "enabling a content mode sends the bundle, although it blocks nothing")
+          (assert-equal #:expect "body { color: #222; }"
+            #:got (assoc-ref (vector-ref rules 0) "text")
+            #:name "and the new sheet is in the bundle the host receives"))))
 
     (test "M-3-06 a reload reports the policy sections it changed"
       (call-with-config-file
