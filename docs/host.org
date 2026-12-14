@@ -61,7 +61,10 @@ executes policy) the policy bundle -- is [[file:port-contract.org][port-contract
 
 - Transport: private socket in the runtime directory (Unix domain socket, or
   named pipe/loopback on Windows), mode =0600=, and a handshake token of 32
-  random bytes written as 64 lowercase hex characters.  The socket's mode keeps
+  random bytes written as 64 lowercase hex characters.  The socket itself is the
+  platform crate's (M8-02): =anansi-ipc= binds and connects through
+  =Platform::bind_local= and =Platform::connect_local_stream= and holds only the
+  portable =LocalStream=, so the protocol crate names no OS type.  The socket's mode keeps
   other users out and the token proves the process that connected is the one the
   launcher started; they are two independent gates on purpose.  Peer-credential
   verification is the third gate and is *not* in v0: it is a per-OS syscall, so

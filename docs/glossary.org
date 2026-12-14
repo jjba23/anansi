@@ -39,6 +39,12 @@
   clamp, docs).
 - *SchemeValue*: the owned Rust enum a Scheme value becomes at the boundary.
 - *tier*: a support level with its own engines, budgets and CI.
+- *platform crate*: one tier's implementation of the =Platform= trait
+  (=platform-linux=, =platform-macos=, =platform-windows=); the host names it
+  where it names its dependencies, never in a conditional.
+- *local transport*: the socket two anansi processes speak the protocol over.
+  The platform crate binds and connects it; =anansi-ipc= holds the portable
+  =LocalStream= and the framing.
 - *visit*: one navigation; a node in the visit tree with a parent, a URL, a
   canonical URL, a time and a visit count.
 - *visit tree*: the tree of visits (browsing history).  A buffer's back and
