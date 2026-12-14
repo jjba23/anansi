@@ -129,7 +129,7 @@ jobs:
       # package was built -- never a silent pass.  An image that means to
       # exercise this job needs `guix' (with the channels.scm pin cached) or
       # `nix' with flakes enabled.
-      tasks: maak-guix-package,maak-nix-package
+      tasks: maak-guix-package maak-nix-package
       poll-limit: "1500"
       timeout-minutes: 180
     secrets: inherit
