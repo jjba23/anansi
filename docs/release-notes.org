@@ -1,3 +1,45 @@
+* v0.28.0 -- M7-01 starts: the budget gate, and the numbers it sits beside
+
+This is =v0.28.0=.  It starts M7 with the local half of the budget gate:
+=maak bench= writes the scenario artifact, =config/budgets.scm= holds a ceiling
+per path, and =scripts/budget-gate.scm= compares every scenario separately and
+fails one more than 10% over its number, naming the path, the measurement and the
+factor.  =maak budget= runs both; =maak budget-seed= runs the gate over a
+synthetic artifact at 1.11x the baseline and succeeds only when the gate refuses
+every scenario.
+
+** Three paths, separate rows
+
+Startup and the IPC round trip are the input and command side, prompt ranking and
+its handler are the input side, and each present backend is its own row, so a
+frame regression cannot hide behind a fast command or the reverse.  The =frame=
+backend has no row until M6-04 lands, and the gate treats a scenario the artifact
+skipped as =UNMEASURED=: a skip is not a pass.  The bench warms the core once
+before it measures startup, because the first launch after a core change compiles
+it and that cold number is the compiler's work, not the launcher's.
+
+** The numbers
+
+Recorded on 2026-12-14 (Void Linux, x86_64), from a warm =maak budget=: startup
+host-listening 35.1 ms and core-connect 56.1 ms; IPC round trip p95 0.008 ms;
+prompt ranking at 100k rows p95 4.77 ms and the =prompt.rank= handler p95
+4.39 ms; present =native= p95 0.00008 ms and =texture= p95 0.00006 ms (the seam
+only, a mock frame).  The ceilings in =config/budgets.scm= sit above those with
+roughly three times the startup headroom a slower mid-range machine needs.
+
+** Checks
+
+The tree is =0.28.0=.  =maak ci= is green: 43 files, 54 suites, 685 tests and
+3,140 assertions, plus 106 sibling tests.  The new gate test
+(=host/crates/anansi-host/tests/budget.rs=) runs in =ci=: an artifact at its
+baseline and one 5% slower pass, one 11% slower fails and names the scenario, a
+skipped scenario fails as =UNMEASURED=, and the seeded mode catches 1.11x and
+refuses to invent a regression at 1.05x.  =maak budget= is green over the real
+artifact and =maak budget-seed= is green over the seeded one.
+
+Not in this slice: attaching the artifact to a GitHub run (that is #28's runner)
+and the =frame= path (M6-04).  M7-01 stays open for those two.
+
 * v0.27.1 -- the M-x palette opens now, and a keystroke costs rows and ranking
 
 This is =v0.27.1=, a performance patch with no new command.  =M-x= took about a

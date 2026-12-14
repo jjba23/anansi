@@ -53,9 +53,9 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench bench-memory browse build cef cef-fetch cef-stop ci
-           conformance conformance-chromium demo docs fmt fmt-check gif lint tor-exit
-           siblings siblings-fetch siblings-test unit window)
+  #:export (bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
+           cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
+           lint tor-exit siblings siblings-fetch siblings-test unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -754,6 +754,41 @@ load `(json)'."
   (run (list "cargo" "run" "--release" "--locked" "--example" "bench"
              "-p" "anansi-host")
        #:env (list (string-append "ANANSI_GUILE=" (core-interpreter)))
+       #:verbose? #t))
+
+(define %budget-gate
+  "scripts/budget-gate.scm")
+
+(define (budget)
+  "Measure the walking skeleton and fail when a scenario is over its budget.
+
+This is M7-01's local gate.  It runs `bench' -- the artifact M0-10 writes --
+and then `scripts/budget-gate.scm', which compares every scenario separately
+against `config/budgets.scm': startup and the IPC round trip on the input and
+command side, prompt ranking and its handler, and each present backend, so a
+regression names the path that moved instead of a summary.  A scenario more than
+10% over its number fails; the number is a ceiling, and a pull request that means
+to move it edits the baseline, which is the re-approval docs/quality.org Section
+7.5 asks for.
+
+It is not part of `ci': the gate runs on a machine with no browser and no reason
+to spend minutes on a release build, and attaching the artifact to a run is
+M6-02/#28's work.  This task is the half that runs where a person is measuring."
+  (bench)
+  (run (list (core-interpreter) %budget-gate)
+       #:env (list "GUILE_LOAD_PATH=./core:.")
+       #:verbose? #t))
+
+(define (budget-seed)
+  "Prove the budget gate refuses a seeded regression.
+
+The gate is run over a synthetic artifact whose every scenario is 1.11x its
+baseline -- the first value over the 10% tolerance (1.10 is the boundary and
+passes).  The task succeeds only when the gate fails every scenario: a gate that
+accepted the seeded artifact would be a gate that accepts a real regression, and
+this task is written to fail in exactly that case.  It needs no benchmark."
+  (run (list (core-interpreter) %budget-gate "--seed" "1.11" "--expect-failure")
+       #:env (list "GUILE_LOAD_PATH=./core:.")
        #:verbose? #t))
 
 (define (bench-memory)

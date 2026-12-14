@@ -21,21 +21,24 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.27.1 is a performance patch: the M-x palette composes the focused buffer's
-# keymap once per refresh instead of once per command, so it opens in ~20 ms and
-# a keystroke costs ~0.3 ms (it was ~1.4 s for each).  0.27.0 finished M6-07:
-# the crawl child reads a site's sitemap and the core offers its pages before any
-# page is fetched, falling back to the bounded walk when there is none.  0.26.0
-# finished M6-01: an intercept rule can rewrite a request header and Chromium
-# applies it; the permissions, DevTools and accessibility-tree rows are commands
-# that refuse by name; and the report answers nine rows yes, one negotiated and
-# four no.  0.25.0 closed M6-01's download and print/PDF/screenshot rows: a real
-# page downloads two files and cancels a slow one, and `M-x save-page` writes a
-# PDF or a BMP through the host's `view.command`.  0.24.0 started M6-01: Section
-# 3.6's fourteen engine rows each have a test and a named answer, `anansi
-# --capabilities` prints the matrix with evidence, and the report keeps the
-# adapter's declarations separate from whether this build can drive it.  0.23.1
-# kept the which-key panel over the page: a bounded overlay
+# 0.28.0 starts M7 with the budget gate: `maak bench` writes the artifact,
+# `config/budgets.scm` holds a ceiling per path, `maak budget` fails a scenario
+# more than 10% over it, and `maak budget-seed` proves the gate refuses a seeded
+# 1.11x artifact.  0.27.1 is a performance patch: the M-x palette composes the
+# focused buffer's keymap once per refresh instead of once per command, so it
+# opens in ~20 ms and a keystroke costs ~0.3 ms (it was ~1.4 s for each).  0.27.0
+# finished M6-07: the crawl child reads a site's sitemap and the core offers its
+# pages before any page is fetched, falling back to the bounded walk when there
+# is none.  0.26.0 finished M6-01: an intercept rule can rewrite a request header
+# and Chromium applies it; the permissions, DevTools and accessibility-tree rows
+# are commands that refuse by name; and the report answers nine rows yes, one
+# negotiated and four no.  0.25.0 closed M6-01's download and
+# print/PDF/screenshot rows: a real page downloads two files and cancels a slow
+# one, and `M-x save-page` writes a PDF or a BMP through the host's
+# `view.command`.  0.24.0 started M6-01: Section 3.6's fourteen engine rows each
+# have a test and a named answer, `anansi --capabilities` prints the matrix with
+# evidence, and the report keeps the adapter's declarations separate from whether
+# this build can drive it.  0.23.1 kept the which-key panel over the page: a bounded overlay
 # at the page's bottom-left, a bare pointer motion no longer ended the prefix, and
 # a click passed through to the page.  0.23.0 added Emacs which-key: a pending
 # prefix shows its keys and commands in a panel over the page after a pause,
@@ -60,7 +63,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.27.1"
+version = "0.28.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

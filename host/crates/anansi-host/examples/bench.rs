@@ -14,7 +14,10 @@
 //!    timestamps are taken from its own two observation lines: how long until the
 //!    socket was announced, and how long after that the core was connected.  This
 //!    is the honest half of "shell window visible": there is no window yet, and a
-//!    number for a window nobody opened would be a fiction.
+//!    number for a window nobody opened would be a fiction.  The first launch
+//!    after a core change is a *cold* one -- Guile compiles the core -- so the
+//!    harness warms the core once and measures the second launch, which is the
+//!    path a used checkout pays.
 //! 2. **IPC round trip.**  A client asks a real server a real question a few
 //!    hundred times over a real socket, and the histogram of those round trips is
 //!    reported.  It is the number every command path pays, so it is the one worth
@@ -525,6 +528,13 @@ fn main() {
         std::process::exit(1);
     }
 
+    // The first launch after a core change compiles the core (Guile's
+    // auto-compilation), which can take twenty seconds and is a *cold* number:
+    // it is the compiler's work, not the launcher's.  Warm the core once and
+    // measure the second launch, so the budget is about the path a person pays
+    // after a checkout has been used.
+    println!("bench: warming the core (a cold launch compiles it)");
+    let _ = startup();
     println!("bench: measuring startup (launcher + host + core)");
     let startup = startup();
     println!("bench: measuring {ROUND_TRIPS} IPC round trips");
