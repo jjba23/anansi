@@ -5,7 +5,9 @@
 
 # The same environment manifest.scm describes, for a machine that uses Nix:
 #
-#   nix develop
+#   nix develop          # the build shell the tasks run in
+#   nix build            # the package (`default.nix'), or `nix run .#anansi'
+#   nix flake check      # the smoke check: the built launcher answers its version
 #
 # It carries what the tasks need to *build*: the Rust toolchain the workspace is
 # written for, GTK 4 with its development files (the window and the chrome crate
@@ -17,10 +19,9 @@
 # - CEF is not here.  It is a pinned 340 MB runtime the `cef' crates fetch into a
 #   cache root of their own (ADR-041), and `maak cef-fetch' fills it; putting a
 #   browser in a dev shell would make `nix develop' a download nobody asked for.
-# - No `packages' output.  Installing anansi -- the launcher beside the host
-#   and the window, the core on a load path, a desktop file -- is M8-01's
-#   decision, and this flake does not guess at it.  `guix.scm' carries the same
-#   project as a package for the people who build with Guix.
+# - No test suite in the package's build (M8-01).  `cargo test --workspace'
+#   starts real processes and needs a display: `maak ci' is the gate, and
+#   `checks' here is the smoke test of the *installed* launcher, not the suite.
 
 {
   description = "anansi - a keyboard-driven, hackable browser where Guile Scheme stays in charge";
@@ -46,6 +47,56 @@
       };
     in
     {
+      # The package (M8-01): `default.nix`, the same tree `guix.scm` installs.
+      packages = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          anansi = pkgs.callPackage ./default.nix { };
+          default = self.packages.${system}.anansi;
+        });
+
+      # `nix run` starts the launcher; the host and the window are its siblings in
+      # the same store path, which is what the launcher looks for (ADR-043).
+      apps = forAllSystems (system: {
+        anansi = {
+          type = "app";
+          program = "${self.packages.${system}.anansi}/bin/anansi";
+        };
+        default = self.apps.${system}.anansi;
+      });
+
+      # The smoke test of the installed program, as a check: the packaged
+      # launcher answers its version, that version is the one the tree declares,
+      # and the host -- which the launcher runs as a sibling -- answers its own.
+      # It needs no display, no network and no engine: `maak nix-package' is the
+      # same check from the other side.
+      checks = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          anansi = self.packages.${system}.anansi;
+          declared = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
+        in
+        {
+          anansi-smoke = pkgs.runCommand "anansi-smoke-${anansi.version}" { } ''
+            set -eu
+            version="$(${anansi}/bin/anansi --version)"
+            echo "anansi --version: $version"
+            case "$version" in
+              *${declared}*) ;;
+              *) echo "the launcher says '$version' and Cargo.toml says '${declared}'" >&2; exit 1 ;;
+            esac
+            host_version="$(${anansi}/bin/anansi-host --version)"
+            echo "anansi-host --version: $host_version"
+            case "$host_version" in
+              *${declared}*) ;;
+              *) echo "the host says '$host_version' and Cargo.toml says '${declared}'" >&2; exit 1 ;;
+            esac
+            touch $out
+          '';
+        });
+
       devShells = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};

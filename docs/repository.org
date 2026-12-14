@@ -77,8 +77,11 @@ siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
 editors/emacs/              anansi.el and anansi-client.el (M13, ADR-049):
                             a remote control for a session, not a renderer
 config/                     default config, keymaps, modes, key table
-packaging/                  guix/ nix/ debian/ rpm/ arch/ void/ flatpak/
-                            macos/ windows/
+guix.scm default.nix        the package, one recipe for each of the two package
+                            managers (M8-01): the same tree under $out, the
+                            launcher wrapped, a smoke test each
+flake.nix                   the Nix dev shell and packages.anansi, plus the
+                            smoke check
 scripts/                    the tree's own tooling, run by =maak=:
                             portability-lint.scm (invariant 12's gate, wired
                             into =maak lint=), and the dev/bench/release helpers

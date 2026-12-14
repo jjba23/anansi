@@ -20,6 +20,7 @@
 (define-module (veritas unit siblings)
   #:use-module (veritas veritas)
   #:use-module (siblings pins)
+  #:use-module ((anansi core) #:select (pinned-sibling-rows))
   #:use-module (anansi internal araneola)
   #:use-module (anansi internal lenkesamler)
   #:use-module (srfi srfi-1)
@@ -212,5 +213,24 @@
              #:name (string-append "the " (symbol->string mode) " export is a document")))
          '(scheme html xbel org markdown csv json))))))
 
+(define version-suite
+  (suite "the version action names the pins it has, and nothing it has not"
+    (test "the rows are the pin file's two siblings, in order"
+      (assert-equal #:expect '(("lenkesamler" "v0.2.7") ("araneola" "v0.2.20"))
+        #:got (pinned-sibling-rows)
+        #:name "a checkout's version report carries both pinned tags"))
+
+    (test "a build with no pin file on the load path has no rows, and no crash"
+      ;; The packaged case (M8-01): `resolve-module' answers with an empty module
+      ;; for a name it cannot find, so a version report that asked it directly
+      ;; crashed with `no variable sibling-pins' instead of printing the version.
+      (assert-equal #:expect '()
+        #:got (pinned-sibling-rows '(no such sibling pin module))
+        #:name "a run without the pin file says only what it is")
+      (assert-equal #:expect '()
+        #:got (pinned-sibling-rows '(ice-9 match))
+        #:name "a module that exists but carries no pins is the same case"))))
+
 (define (spec)
-  (veritas-run siblings-suite))
+  (veritas-run siblings-suite)
+  (veritas-run version-suite))

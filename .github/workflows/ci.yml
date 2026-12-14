@@ -108,3 +108,28 @@ jobs:
       poll-limit: "900"
       timeout-minutes: 120
     secrets: inherit
+
+  packaging:
+    name: 📦 Packaging
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      project: anansi
+      branch-name: trunk
+      # The repository is public, so the HTTPS clone needs no credentials; the
+      # bridge hands the daemon no GitHub token either way.
+      clone-url: https://github.com/jjba23/anansi.git
+      # M8-01's smoke test of the installed program: `maak guix-package' builds
+      # `guix.scm' through the channel pin (`guix time-machine`, because the
+      # package needs Rust 1.92 or newer) and then runs the store's `anansi
+      # --version', `anansi-host --version' and `anansi --doctor'; `maak
+      # nix-package' does the same for `default.nix' through the flake.  Each
+      # task prints a named skip when its tool is absent from the image, so a
+      # runner with neither guix nor nix is green with a sentence saying no
+      # package was built -- never a silent pass.  An image that means to
+      # exercise this job needs `guix' (with the channels.scm pin cached) or
+      # `nix' with flakes enabled.
+      tasks: maak-guix-package,maak-nix-package
+      poll-limit: "1500"
+      timeout-minutes: 180
+    secrets: inherit

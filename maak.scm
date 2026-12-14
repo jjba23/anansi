@@ -13,6 +13,8 @@
 ;;   maak build     the gate's fourth step on its own
 ;;   maak tiers     the host compiled against each tier's platform crate (M8-02)
 ;;   maak unit      the gate's fifth step on its own
+;;   maak guix-package  build guix.scm and smoke the installed launcher (M8-01)
+;;   maak nix-package   build default.nix through the flake and smoke it (M8-01)
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
 ;;   maak gif       film the window and the config as one reproducible demo GIF
@@ -56,9 +58,12 @@
   #:declarative? #t
   #:export (api-docs bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
            cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
-           lint release release-check release-dry-run release-publish soak tiers
+           guix-package lint nix-package release release-check release-dry-run
+           release-publish soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit window)
+  #:use-module (ice-9 popen)
   #:use-module (ice-9 rdelim)
+  #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-13)
   #:use-module (maak maak))
 
@@ -1304,6 +1309,149 @@ Refuses unless the working tree is clean, the tag points at @code{HEAD} and the
 release does not exist yet; the release body is the notes @code{maak release}
 wrote."
   (release-step "publish"))
+
+;; ====== Packaging (M8-01) ======
+
+;; `guix.scm' and `default.nix' are the same program for two package managers,
+;; and both install the same tree: the three binaries beside each other, the core
+;; and the configuration vocabulary on Guile's site path, a desktop entry, and a
+;; launcher *wrapped* so that an installed `anansi' finds the store's core and the
+;; store's interpreter instead of looking for `core' in the current directory.
+;;
+;; Two tasks and one smoke test, because the two tools are not always both on a
+;; machine: each task prints a named skip when its tool is absent (README.org,
+;; Section 9 -- a skip that is silent is a pass nobody earned).
+;;
+;; What the smoke test is: the installed launcher's own answers.  `anansi
+;; --version' runs the *core* (`(anansi api)' reads `%version' at run time), so it
+;; fails unless the wrapper, the load path, guile and `(json)' are all right;
+;; `anansi-host --version' proves the sibling the launcher starts is installed
+;; beside it (ADR-043); and `anansi --doctor' prints the host's JSON report, which
+;; proves the report the tree derives from the platform trait still answers from a
+;; store path.  None of the three needs a display, an engine or a network.
+(define (declared-version)
+  "Return the version @code{[workspace.package]} in Cargo.toml names, or #f."
+  (let ((text (call-with-input-file "Cargo.toml" get-string-all)))
+    (let loop ((lines (string-split text #\newline)) (in-package? #f))
+      (cond
+        [(null? lines) #f]
+        [(string-prefix? "[" (string-trim-both (car lines)))
+         (loop (cdr lines)
+               (string=? (string-trim-both (car lines)) "[workspace.package]"))]
+        [(and in-package? (string-prefix? "version" (string-trim (car lines))))
+         (let* ((parts (string-split (car lines) #\")))
+           (and (>= (length parts) 2) (cadr parts)))]
+        [else (loop (cdr lines) in-package?)]))))
+
+(define (captured-line program . arguments)
+  "Run PROGRAM with ARGUMENTS and return its first line of output, trimmed.
+
+The exit status is not read: every caller here asks a program that answers or
+fails, and a failure falls through to the comparison that names both values --
+which is a better sentence than \"exit 1\"."
+  (let* ((port (apply open-pipe* OPEN_READ program arguments))
+         (line (read-line port)))
+    (close-pipe port)
+    (if (eof-object? line) "" (string-trim-both line))))
+
+(define (package-smoke package out)
+  "Check that the installed PACKAGE at OUT answers as this tree declares.
+
+Three questions, each of which fails for a different reason: the launcher's
+version (which runs the core, so it proves the wrapper and the load path), the
+host's version (which proves the sibling binary), and the doctor report (which
+proves the platform report answers from a store path)."
+  (let* ((anansi (string-append out "/bin/anansi"))
+         (host (string-append out "/bin/anansi-host"))
+         (expected (declared-version)))
+    (unless expected
+      (task-error "Cargo.toml names no version in [workspace.package]"
+                  #:hint "The package smoke test compares the installed launcher's version with it."))
+    (let ((launcher-version (captured-line anansi "--version"))
+          (host-version (captured-line host "--version")))
+      (unless (string-contains launcher-version expected)
+        (task-error (string-append package ": the installed launcher says \"" launcher-version
+                                   "\" and this tree is " expected)
+                    #:hint "The wrapper's ANANSI_CORE_DIR, ANANSI_GUILE or GUILE_LOAD_PATH is wrong, or the core was not installed."))
+      (unless (string-contains host-version expected)
+        (task-error (string-append package ": the installed host says \"" host-version
+                                   "\" and this tree is " expected)
+                    #:hint "anansi-host is installed beside the launcher from the same store path; check the install phase."))
+      (log-info "anansi --version: ~a" launcher-version)
+      (log-info "anansi-host --version: ~a" host-version))
+    (unless (zero? (status:exit-val (system* anansi "--doctor")))
+      (task-error (string-append package ": the installed `anansi --doctor` refused")
+                  #:hint "The doctor report is the host's; a refusal here is a sentence to read above."))
+    (log-info "anansi --doctor answered from ~a" out)))
+
+(define (guix-package)
+  "Build the Guix package and smoke the installed launcher.
+
+@code{guix time-machine --channels=channels.scm -- build -f guix.scm}, and not a
+plain @code{guix build}: the package needs Rust 1.92 or newer (gtk4-rs 0.11's
+MSRV), and a Guix release that still ships 1.85 stops in the build phase with
+\"rustc 1.85.1 is not supported\".  The pin in channels.scm is the same one
+@code{maak ci} runs in, so the package is built by the toolchain the gate uses.
+
+What it installs: @code{bin/anansi}, @code{bin/anansi-host} and
+@code{bin/anansi-window}; the core and the configuration vocabulary on Guile's
+site path under @code{share/guile/site/3.0}; a desktop entry and an icon; and a
+wrapper for the launcher that names the store's core, interpreter and load path.
+
+A machine without @code{guix} gets a named skip."
+  (if (not (program-on-path? "guix"))
+      (log-info "skipped: guix is not on PATH, so the Guix package cannot be built here (the recipe is guix.scm)~%")
+      (let* ((build-log "reports/packaging/guix-build.log")
+             (_ (system* "mkdir" "-p" "reports/packaging"))
+             (port (open-output-file build-log))
+             (status (parameterize ((current-output-port port)
+                                    (current-error-port port))
+                       (system* "guix" "time-machine" "--channels=channels.scm" "--"
+                                "build" "-f" "guix.scm" "-v1"))))
+        (close-output-port port)
+        (unless (zero? status)
+          (task-error "the Guix package did not build"
+                      #:hint (string-append "The whole build log is " build-log
+                                            "; the last lines it wrote are above.")))
+        (let* ((port (open-input-pipe "guix time-machine --channels=channels.scm -- build -f guix.scm"))
+               (out (string-trim-both (get-string-all port)))
+               (status (close-pipe port)))
+          (unless (zero? status)
+            (task-error "guix build did not answer with a store path"
+                        #:hint "The package built in the first step; the second call only names it (it is a cache hit)."))
+          (log-info "guix package: ~a" out)
+          (package-smoke "the Guix package" out)))))
+
+(define (nix-package)
+  "Build the Nix package and smoke the installed launcher.
+
+@code{nix build .#anansi} builds @code{default.nix} -- the same tree the Guix
+package installs -- and the smoke test is the same three questions.  The flake's
+own @code{checks.anansi-smoke} asks the first two from inside a derivation, so a
+machine that runs @code{nix flake check} gets them without this task.
+
+A machine without @code{nix} gets a named skip."
+  (if (not (program-on-path? "nix"))
+      (log-info "skipped: nix is not on PATH, so the Nix package cannot be built here (the recipe is default.nix, exposed by flake.nix)~%")
+      (let* ((build-log "reports/packaging/nix-build.log")
+             (_ (system* "mkdir" "-p" "reports/packaging"))
+             (port (open-output-file build-log))
+             (status (parameterize ((current-output-port port)
+                                    (current-error-port port))
+                       (system* "nix" "build" ".#anansi" "--no-link" "--print-out-paths"))))
+        (close-output-port port)
+        (unless (zero? status)
+          (task-error "the Nix package did not build"
+                      #:hint (string-append "The whole build log is " build-log
+                                            "; `nix build .#anansi' runs the same thing directly.")))
+        (let* ((port (open-input-pipe "nix build .#anansi --no-link --print-out-paths"))
+               (out (string-trim-both (get-string-all port)))
+               (status (close-pipe port)))
+          (unless (zero? status)
+            (task-error "nix build did not answer with a store path"
+                        #:hint "The package built in the first step; the second call only names it."))
+          (log-info "nix package: ~a" out)
+          (package-smoke "the Nix package" out)))))
 
 ;; ====== The toolchain the gate runs in ======
 

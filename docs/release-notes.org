@@ -1,3 +1,70 @@
+* v0.42.0 -- M8-01: anansi installs from Guix and from Nix
+
+This is =v0.42.0=.  It finishes M8 with packaging: the checkout is a package in
+two package managers, and a smoke test proves the installed program answers.
+
+** One tree, two recipes
+
+=guix.scm= and =default.nix= install the same layout, and the flake exposes the
+second as =packages.<system>.anansi= (and =default=, and =apps=):
+
+- =bin/anansi=, =bin/anansi-host=, =bin/anansi-window= -- the launcher and the
+  two siblings it starts (ADR-043);
+- =share/guile/site/3.0/anansi/= -- the core, as the =(anansi ...)= modules;
+- =share/guile/site/3.0/config/= -- the configuration vocabulary the core
+  imports (=(config key-specs)=, =(config budgets)=);
+- =share/applications/anansi.desktop= and an icon;
+- =share/doc/anansi/= -- the README and the licence.
+
+The launcher is *wrapped*: =ANANSI_CORE_DIR= names the store's core,
+=ANANSI_GUILE= the store's interpreter, and =GUILE_LOAD_PATH= carries the site
+directory plus =(json)=.  That is what makes an installed =anansi= run: without
+it the launcher looks for =core= relative to the working directory, which is
+right for a checkout and wrong for a store path.
+
+** What the builds needed that the tree had not said
+
+Two inputs that only a *packaged* build discovers: =sqlite=, because =rusqlite=
+links =-lsqlite3= when it is not compiled against its bundled copy, and a Rust
+1.92 or newer, because =gtk4-rs= 0.11 declares that as its minimum -- a Guix
+release that still ships 1.85 stops in the build phase, so =maak guix-package=
+builds through =guix time-machine --channels=channels.scm=, the same pin the
+gate runs in.  Both are written down beside the inputs that need them.
+
+** The smoke test, and where it runs
+
+=maak guix-package= and =maak nix-package= build the package and then ask the
+*installed* launcher three questions: =anansi --version= (which runs the core,
+so it fails unless the wrapper, the load path, the interpreter and =(json)= are
+right), =anansi-host --version= (the sibling the launcher starts), and =anansi
+--doctor= (the host's JSON report, from a store path).  Each task prints a named
+skip when its tool is absent.  The flake's =checks.anansi-smoke= asks the first
+two from inside a derivation, and a new *Packaging* job in the CI workflow runs
+both tasks.
+
+** Checks
+
+The tree is =0.42.0=.  =maak ci= is green: 45 files, 56 suites, 712 tests and
+3,245 assertions in the core (the two new ones are the version report's spec),
+plus 106 sibling tests.  =maak guix-package= and =maak nix-package= both pass on
+the machine that cut this release: each prints the store path it built, and the
+installed launcher answers =anansi-core 0.42.0= with both sibling pins beside it,
+=anansi-host 0.42.0=, and the host's JSON doctor report.  The version is still
+one number in four places (=Cargo.toml=, =core/anansi/api.scm=, =guix.scm=, the
+release-notes heading) and =default.nix= carries the same; =maak release-check=
+refuses any that disagrees.
+
+One bug the packaging found and this release fixes: =anansi --version= crashed in
+an installed build, because the version action asked =(siblings pins)= for its
+pin list and Guile answers with an *empty module* for a name it cannot find.  The
+lookup is now guarded (`pinned-sibling-rows`), the packages install
+=siblings/pins.scm=, and a spec asserts both the two rows a checkout answers and
+the empty answer for a build that has no pin file.
+
+Not in this slice: no distribution package beyond Guix and Nix (Debian, RPM,
+Arch, Void, Flatpak are #13's remaining asks), and the CEF runtime is still
+fetched into a cache by =maak cef-fetch= rather than packaged (ADR-041).
+
 * v0.41.0 -- M8-02: the ipc transport's socket becomes the platform's
 
 This is =v0.41.0=.  It closes the last OS seam between =anansi-host= and a

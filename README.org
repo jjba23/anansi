@@ -32,7 +32,12 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.41.0=, which continues M8-02: the socket
+🧪 *Experimental.*  The last tag is =v0.42.0=, which finishes M8 with packaging:
+=guix.scm= and =default.nix= (exposed by the flake as =packages.<system>.anansi=)
+install the three binaries, the core and the configuration vocabulary, wrap the
+launcher so =anansi= runs from the store, and =maak guix-package= / =maak
+nix-package= build each and smoke the installed =anansi --version= against the
+version this tree declares.  =v0.41.0= continued M8-02: the socket
 the protocol runs on is the platform crate's too, so =anansi-ipc= names no OS
 type -- =Platform= gains =bind_local= (the endpoint the host serves on) and
 =connect_local_stream= (the asynchronous connect the framing holds), with a
@@ -214,10 +219,37 @@ post-1.0.  No engine other than Chromium is required to build.
 :CUSTOM_ID: install
 :END:
 
-anansi is not packaged yet, so "install" means "get a checkout to build and
-run".  Two ways:
+anansi is packaged for Guix and for Nix (M8-01), and it is not in a distribution's
+repositories yet: "install" means one of these three.
 
-** With Guix (the environment the gate itself uses)
+** As a Guix package
+
+#+begin_src shell
+git clone https://github.com/jjba23/anansi
+cd anansi
+guix time-machine --channels=channels.scm -- install -f guix.scm
+#+end_src
+
+=guix.scm= installs the three binaries, the core and the configuration
+vocabulary on Guile's site path, a desktop entry, and a wrapper for the launcher
+that names the store's core and interpreter -- so =anansi= runs from anywhere.
+The =time-machine= is not decoration: the package needs Rust 1.92 or newer, and
+the pin in =channels.scm= is the toolchain the gate itself runs in.
+=maak guix-package= builds it and smokes the result.
+
+** As a Nix package
+
+#+begin_src shell
+nix build github:jjba23/anansi     # or, in a checkout: nix build .#anansi
+./result/bin/anansi
+nix flake check                    # the smoke check of the installed launcher
+#+end_src
+
+=default.nix= installs the same tree as the Guix package, and the flake exposes
+it as =packages.<system>.anansi= and =apps=.=anansi=.  =maak nix-package= builds
+it and runs the same three smoke questions.
+
+** With Guix, as the environment the gate itself uses
 
 #+begin_src shell
 git clone https://github.com/jjba23/anansi
@@ -310,6 +342,7 @@ scripts/              portability lint, docs gate, policy snapshot
 maak.scm              the one task file: fmt, lint, docs, build, unit, cef, browse
 manifest.scm          the Guix environment those tasks run in
 channels.scm          the channel pin that makes the gate reproducible
+guix.scm default.nix  the package for Guix and for Nix (the flake exposes it)
 #+end_example
 
 The full tree, and what each directory is allowed to know, is in

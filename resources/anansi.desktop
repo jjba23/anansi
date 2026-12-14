@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=anansi
+GenericName=Web Browser
+Comment=A keyboard-driven, hackable browser that puts a Lisp machine at the web
+Exec=anansi
+Icon=anansi
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/anansi;text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=false

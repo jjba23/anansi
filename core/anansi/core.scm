@@ -217,7 +217,10 @@
                           buffer-page-url
                           buffer-retired-page
                           set-buffer-load-state!))
-  #:export (main))
+  ;; `pinned-sibling-rows' is exported for the version action's own spec: the
+  ;; sibling pins are a file, and a packaged run that has no file must print the
+  ;; version and nothing else (M8-01).
+  #:export (main pinned-sibling-rows))
 
 ;; The variable that names the socket the host bound.
 (define %socket-variable
@@ -1736,6 +1739,37 @@ pages, and the finish path still writes the pages it has."
                         (apply format #f (cadr arguments) (caddr arguments))
                         "the crawl refused the request"))))))])))
 
+(define* (pinned-sibling-rows #:optional (module '(siblings pins)))
+  "Return the pinned siblings as @code{(NAME TAG)} rows, or @code{()} when there are none.
+
+@code{anansi --version} prints the core's own version and then the two sibling
+pins it was built against, because the siblings are Scheme and the core is the
+half that knows which tags it expects.  The pins are a *file* -- @code{siblings/
+pins.scm}, which a checkout has and which the packages install onto Guile's site
+path -- so a run that has neither (a store path built without it, a shell that
+unset the load path) has no rows, and the version prints only what it is.
+
+@code{resolve-module} makes a module object for a name it cannot find, so the
+lookup of @code{sibling-pins} is what has to be guarded: the whole answer is
+caught, and the catch turns every one of those cases into @code{()}.  A version
+that crashed because the file was absent would be a packaged browser that cannot
+say its own version (M8-01)."
+  (catch #t
+         (lambda ()
+           (let* ((resolved (resolve-module module #t #f))
+                  ;; The pin list is a procedure call in the module: `sibling-pins'
+                  ;; answers the list, and a module that has no such procedure has
+                  ;; no pins to name.
+                  (pins (and resolved (module-ref resolved 'sibling-pins)))
+                  (rows (and pins (pins))))
+             (if rows
+               (map (lambda (pin)
+                      (list ((module-ref resolved 'pin-name) pin)
+                            ((module-ref resolved 'pin-tag) pin)))
+                    rows)
+               '())))
+         (lambda _ '())))
+
 (define (main)
   "Run the core and return the process's exit code.
 
@@ -1809,16 +1843,14 @@ it returned; the launcher is what turns the number into a process status."
        ;; says only what it is.
        (display (string-append "anansi-core " (tree-version)))
        (newline)
-       (let ((pins (false-if-exception (resolve-module '(siblings pins) #t #f))))
-         (when pins
-           (for-each
-            (lambda (pin)
-              (display (string-append "  sibling "
-                                      ((module-ref pins 'pin-name) pin)
-                                      " "
-                                      ((module-ref pins 'pin-tag) pin)))
-              (newline))
-            ((module-ref pins 'sibling-pins)))))
+       (for-each
+        (lambda (row)
+          (display (string-append "  sibling "
+                                  (car row)
+                                  " "
+                                  (cadr row)))
+          (newline))
+        (pinned-sibling-rows))
        0]
       [(equal? action "dump")
        (display (config-default-text))

@@ -3,17 +3,16 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The checkout as a package, for the one thing a developer does with it:
+;; The checkout as a package (M8-01).  Two things a person does with this file:
 ;;
 ;;   guix time-machine --channels=channels.scm -- shell -D -f guix.scm
+;;   guix build -f guix.scm            # the package; `maak guix-package' smokes it
 ;;
-;; `-D' is "development inputs only", and that is the use this file is here for:
-;; the shell gets `pkg-config', GTK 4 and the Guile the core runs on, so `cargo'
-;; and `maak' find what they need without a second copy of manifest.scm's list.
-;; The `build' half is written to be honest rather than finished -- installing
-;; the three binaries and the core is not a planned layout yet, and M8-01 owns
-;; the release package -- so treat `guix build -f guix.scm' as the beginning of
-;; that work and not as a supported install today.
+;; `-D' is "development inputs only": that shell has `pkg-config', GTK 4 and the
+;; Guile the core runs on, so `cargo' and `maak' find what they need without a
+;; second copy of manifest.scm's list.  `build' is the release package, and
+;; `maak guix-package' builds it and then runs the installed launcher -- see
+;; "Installing the package" below for what a store path holds.
 ;;
 ;; Two things this file must not do: fetch CEF (it is a pinned 340 MB runtime the
 ;; crate downloads into a cache of its own, ADR-041, and `#:features' never turns
@@ -23,6 +22,23 @@
 ;; crate is `gtk4-rs' with its `v4_18' feature, so it needs GTK 4.18 or newer with
 ;; development files, and the pinned Guix carries 4.22.  A distribution whose GTK
 ;; is older cannot build this package whatever else is installed.
+;;
+;; # Installing the package
+;;
+;; Three binaries, one Guile tree, one desktop entry:
+;;
+;;   bin/anansi  bin/anansi-host  bin/anansi-window
+;;   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
+;;   share/guile/site/3.0/config/   the configuration vocabulary the core imports
+;;   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
+;;   share/doc/anansi/README.org, LICENSE
+;;
+;; The launcher is *wrapped*: `ANANSI_CORE_DIR' names the store's core,
+;; `ANANSI_GUILE' the store's interpreter, and `GUILE_LOAD_PATH' carries the site
+;; directory (so `(config key-specs)' resolves beside `(anansi ...)') plus the
+;; four's own `(json)'.  Without those three, an installed `anansi' would look
+;; for `core' in the current directory -- which is exactly what the checkout
+;; expects and an install must not.
 
 (use-modules (guix packages)
              (guix gexp)
@@ -31,16 +47,19 @@
              (guix build-system cargo)
              ((guix licenses)
               #:prefix license:)
+             (gnu packages bash)
              (gnu packages gtk)
              (gnu packages guile)
-             (gnu packages pkg-config))
+             (gnu packages pkg-config)
+             (gnu packages sqlite))
 
 ;; The pinned siblings (README.org, Section 11, task M4-01; Section 18).
 ;; `lenkesamler' and `araneola' are consumed from a checkout at these tags, not
 ;; vendored; `siblings/pins.scm' is the truth, `maak siblings' compares the two,
 ;; and this define is what makes the pins visible here rather than only in a
-;; comment.  They are not inputs of the package: the core loads them from the
-;; checkout a developer pinned, and M8-01 decides how a release ships them.
+;; comment.  They are not inputs of the package: the core carries the two
+;; wrappers it needs under `(anansi internal ...)' and loads the siblings only
+;; where a checkout has them.
 (define %sibling-pins
   '(("lenkesamler" . "v0.2.7")
     ("araneola" . "v0.2.20")))
@@ -51,7 +70,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "0.41.0")
+    (version "0.42.0")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -69,26 +88,82 @@
        #:phases
        (modify-phases %standard-phases
          (replace 'install
-           (lambda* (#:key outputs #:allow-other-keys)
-             (let ((out (assoc-ref outputs "out")))
+           (lambda* (#:key inputs outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    ;; Guile's site directory: the install phase puts the core
+                    ;; and the configuration vocabulary under it and the wrapper
+                    ;; points ANANSI_CORE_DIR and GUILE_LOAD_PATH there.
+                    (site (string-append out "/share/guile/site/3.0"))
+                    (bin (string-append out "/bin"))
+                    (launcher (string-append bin "/anansi")))
                ;; The launcher starts the host and the window as siblings, so
                ;; the three travel together: a launcher without them refuses the
                ;; session with a sentence (ADR-043).
                (for-each (lambda (binary)
                            (install-file (string-append "target/release/" binary)
-                                         (string-append out "/bin")))
+                                         bin))
                          '("anansi" "anansi-host" "anansi-window"))
-               (copy-recursively "core/anansi"
-                                 (string-append out "/share/guile/site/3.0/anansi"))
+               ;; The core (`(anansi ...)'), the configuration vocabulary it
+               ;; imports (`(config key-specs)'), and the pages it renders: all
+               ;; of it is Scheme read from a load path, so it is one tree.
+               (copy-recursively "core/anansi" (string-append site "/anansi"))
+               (mkdir-p (string-append site "/config"))
+               (for-each (lambda (module)
+                           (install-file module (string-append site "/config")))
+                         '("config/key-specs.scm" "config/budgets.scm"))
+               ;; The sibling pins are a file the core reads at run time, for
+               ;; `anansi --version' (M4-01, M8-01): a packaged run has no
+               ;; checkout, so the site directory carries it too.
+               (mkdir-p (string-append site "/siblings"))
+               (install-file "siblings/pins.scm" (string-append site "/siblings"))
+               (install-file "resources/anansi.desktop"
+                             (string-append out "/share/applications"))
+               (install-file "resources/anansi.jpeg"
+                             (string-append out
+                                            "/share/icons/hicolor/256x256/apps"))
                (install-file "README.org" (string-append out "/share/doc/anansi"))
-               (install-file "LICENSE" (string-append out "/share/doc/anansi"))))))))
+               (install-file "LICENSE" (string-append out "/share/doc/anansi"))
+               ;; The wrapper: where the core is, which interpreter runs it, and
+               ;; what that interpreter has to have on its load path.  `guile'
+               ;; and `guile-json' are inputs, so a store path is complete on its
+               ;; own -- a wrapper that read them from a profile would depend on
+               ;; a profile this package does not own.
+               ;;
+               ;; Written out rather than `wrap-program': that helper prefixes and
+               ;; suffixes a variable's value, and ANANSI_CORE_DIR and
+               ;; ANANSI_GUILE are *set* -- a launcher that appended the store's
+               ;; core to a user's ANANSI_CORE_DIR would run the wrong one.
+               (let ((guile (assoc-ref inputs "guile"))
+                     (json (assoc-ref inputs "guile-json"))
+                     (bash (assoc-ref inputs "bash-minimal"))
+                     (real (string-append bin "/anansi.real")))
+                 (rename-file launcher real)
+                 (call-with-output-file launcher
+                   (lambda (port)
+                     (format port "#!~a/bin/bash~%" bash)
+                     (format port "export ANANSI_CORE_DIR='~a/anansi'~%" site)
+                     (format port "export ANANSI_GUILE='~a/bin/guile'~%" guile)
+                     (format port
+                             "export GUILE_LOAD_PATH='~a:~a/share/guile/site/3.0:~a/share/guile/site/3.0'${GUILE_LOAD_PATH:+:$GUILE_LOAD_PATH}~%"
+                             site guile json)
+                     (format port
+                             "export GUILE_LOAD_COMPILED_PATH='~a/lib/guile/3.0/site-ccache:~a/lib/guile/3.0/site-ccache:~a/lib/guile/3.0/site-ccache'${GUILE_LOAD_COMPILED_PATH:+:$GUILE_LOAD_COMPILED_PATH}~%"
+                             out guile json)
+                     (format port "exec '~a' \"$@\"~%" real)))
+                 (chmod launcher #o755))))))))
     (native-inputs (list pkg-config))
     (inputs
      (append
       (cargo-inputs-from-lockfile "Cargo.lock")
       ;; gtk is the window and the chrome crate; guile-3.0 and guile-json are
       ;; what the core is: the launcher runs `guile' and the core loads `(json)'.
-      (list gtk guile-3.0 guile-json-4)))
+      ;; bash-minimal is what the wrapper script's shebang names.
+      ;;
+      ;; sqlite is the derived index (M4-03): `rusqlite' is built by Guix's
+      ;; crate package against the system library rather than its bundled copy,
+      ;; so the link step of the host's two binaries needs `-lsqlite3' and the
+      ;; build fails with "cannot find -lsqlite3" without it.
+      (list gtk guile-3.0 guile-json-4 bash-minimal sqlite)))
     (home-page "https://github.com/jjba23/anansi")
     (synopsis "A keyboard-driven, hackable browser that lets a real engine render")
     (description
