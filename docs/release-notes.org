@@ -1,3 +1,37 @@
+* v0.27.1 -- the M-x palette opens now, and a keystroke costs rows and ranking
+
+This is =v0.27.1=, a performance patch with no new command.  =M-x= took about a
+second and a half to appear, and again for every character typed into it: the
+palette's row builder asked for the focused buffer's composed keymap once per
+command, seventy-seven compositions of a map that had not changed.
+
+** One keymap per refresh, not one per command
+
+What this release does: the keymap is composed once and turned into a
+command-to-keys hash.  `M-x` builds that map when the prompt opens and passes it
+to the source, so the first refresh costs one composition (~20 ms) and a
+keystroke costs rows and ranking.  Measured on this machine with a session built
+by the suite:
+
+| path | before | after |
+|------+--------+-------|
+| first refresh | 1,410 ms | 20 ms |
+| one keystroke | 1,377 ms | 0.3 ms |
+| fifty keystrokes | ~69 s | 15 ms |
+
+The annotation is unchanged: a row still names the keys its command runs on
+(`reload` shows =F5, g=), and =M-x tab-new example.org= is still one argument
+line.
+
+** Checks
+
+The tree is =0.27.1=.  =maak ci= is green: 43 files, 54 suites, 685 tests and
+3,140 assertions, plus 106 sibling tests.  `(veritas unit palette)` is new and
+gates both shapes: ten uncached refreshes under two seconds (the old path takes
+about fourteen) and fifty prompt keystrokes under 500 ms (the old path about
+seventy).  The budgets are an order of magnitude above the measured cost, so a
+loaded runner is not a regression and a factor-of-hundred one cannot pass.
+
 * v0.27.0 -- M6-07: a site's sitemap is offered before any page is crawled
 
 This is =v0.27.0=.  It closes M6-07: given a site, the crawl job reads its

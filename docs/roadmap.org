@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.27.1= | M-x palette latency: one keymap per refresh instead of one per command | no |
 | =0.27.0= | M6-07: a site's sitemap is offered before any page is crawled | no |
 | =0.26.0= | M6-01 finishes: a request-header rewrite, and the rows without an adapter refuse by name | no |
 | =0.25.0= | M6-01 capture: =save-page= writes a PDF or a BMP, and downloads pass a real check | no |
