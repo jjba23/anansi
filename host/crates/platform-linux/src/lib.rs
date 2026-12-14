@@ -83,7 +83,8 @@ use std::path::Path;
 pub use doctor::{Doctor, PathsReport, Platform, ReportedPaths, ServiceReport, VersionReport};
 pub use paths::{DirKind, PathError, Paths};
 pub use services::{
-    Clipboard, LinuxClipboard, LinuxNotifications, Notifications, Service, ServiceError,
+    Clipboard, LinuxClipboard, LinuxNotifications, LinuxServices, Notifications, Service,
+    ServiceError,
 };
 
 /// The name this crate answers to, in a report and in a sentence.
@@ -146,7 +147,10 @@ impl anansi_platform::Platform for LinuxPlatform {
         Service::ALL
             .iter()
             .map(|service| {
-                anansi_platform::ServiceStatus::unavailable(service.name(), service.reason())
+                anansi_platform::ServiceStatus::unavailable(
+                    service.name(),
+                    crate::services::linux_reason(*service),
+                )
             })
             .collect()
     }
@@ -161,5 +165,21 @@ impl anansi_platform::Platform for LinuxPlatform {
 
     fn is_socket(&self, path: &Path) -> std::io::Result<bool> {
         crate::paths::is_socket(path)
+    }
+}
+
+impl Clipboard for LinuxPlatform {
+    fn text(&self) -> Result<String, ServiceError> {
+        LinuxClipboard::new().text()
+    }
+
+    fn set_text(&self, text: &str) -> Result<(), ServiceError> {
+        LinuxClipboard::new().set_text(text)
+    }
+}
+
+impl Notifications for LinuxPlatform {
+    fn notify(&self, summary: &str, body: &str) -> Result<(), ServiceError> {
+        LinuxNotifications::new().notify(summary, body)
     }
 }

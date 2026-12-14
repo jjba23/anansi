@@ -19,7 +19,8 @@
 //! environment, live in `tests/paths.rs` with a `main` of their own.
 
 use anansi_platform_linux::{
-    Clipboard, LinuxClipboard, LinuxNotifications, Notifications, Service, ServiceError,
+    Clipboard, LinuxClipboard, LinuxNotifications, LinuxServices, Notifications, Service,
+    ServiceError,
 };
 
 /// The shortest reason that could plausibly name a missing thing.
@@ -91,7 +92,7 @@ fn every_service_refuses_with_a_reason_that_names_something_missing() {
         );
         assert_eq!(
             refusal,
-            ServiceError::new(service),
+            ServiceError::new(service, service.reason()),
             "the two ways to ask for a refusal must agree"
         );
         assert!(

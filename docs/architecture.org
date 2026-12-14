@@ -222,11 +222,12 @@ canvas.
 - =platform-linux=, =platform-macos=, =platform-windows= implement one
   trait: paths, clipboard, IME, notifications, menus, URL scheme, single
   instance, file dialogs, fonts, dark mode, power events, signing hooks.
-  =anansi-platform= holds the trait (the platform identity, the service
-  inventory and the private-filesystem capabilities today); =platform-linux=
-  implements it, and =platform-macos= and =platform-windows= are compile-checked
-  stubs that refuse every service by name until the macOS (M10) and Windows
-  (M11) ports arrive.
+  =anansi-platform= holds the portable vocabulary (=Service=, =ServiceError=,
+  =Clipboard=, =Notifications=) and the trait (identity, service inventory,
+  private-filesystem capabilities, extending both service traits);
+  =platform-linux= implements it, and =platform-macos= and =platform-windows=
+  are compile-checked stubs that refuse every service by name until the macOS
+  (M10) and Windows (M11) ports arrive.
 - A missing service is a runtime error with a reason, reported by
   =--doctor=, never emulated by a different service with different semantics.
 - Core/host protocol is OS-neutral: newline-delimited JSON, UTF-8, explicit

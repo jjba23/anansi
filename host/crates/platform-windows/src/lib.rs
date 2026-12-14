@@ -18,7 +18,9 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
-use anansi_platform::{Platform, SERVICE_NAMES, ServiceStatus};
+use anansi_platform::{
+    Clipboard, Notifications, Platform, SERVICE_NAMES, Service, ServiceError, ServiceStatus,
+};
 
 /// The name this crate answers to, in a report and in a sentence.
 pub const NAME: &str = "anansi-platform-windows";
@@ -85,13 +87,31 @@ impl Platform for WindowsPlatform {
     }
 }
 
+impl Clipboard for WindowsPlatform {
+    fn text(&self) -> Result<String, ServiceError> {
+        Err(ServiceError::new(Service::Clipboard, REASONS[0]))
+    }
+
+    fn set_text(&self, _text: &str) -> Result<(), ServiceError> {
+        Err(ServiceError::new(Service::Clipboard, REASONS[0]))
+    }
+}
+
+impl Notifications for WindowsPlatform {
+    fn notify(&self, _summary: &str, _body: &str) -> Result<(), ServiceError> {
+        Err(ServiceError::new(Service::Notifications, REASONS[1]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The stub's own test: it answers the trait and covers the contract's
     //! inventory, with no other OS involved.
 
     use super::WindowsPlatform;
-    use anansi_platform::{Platform, SERVICE_NAMES, check_inventory};
+    use anansi_platform::{
+        Clipboard, Notifications, Platform, SERVICE_NAMES, Service, check_inventory,
+    };
 
     #[test]
     fn windows_answers_the_platform_trait_and_covers_the_inventory() {
@@ -110,5 +130,16 @@ mod tests {
                 status.name
             );
         }
+
+        let clipboard = platform.text().expect_err("Windows is a stub");
+        assert_eq!(clipboard.service, Service::Clipboard);
+        assert!(
+            clipboard.reason.contains("Win32 clipboard"),
+            "the refusal names the Windows API: {clipboard}"
+        );
+        let notified = platform
+            .notify("anansi", "ready")
+            .expect_err("Windows is a stub");
+        assert_eq!(notified.service, Service::Notifications);
     }
 }

@@ -22,8 +22,8 @@
 use std::path::PathBuf;
 
 use anansi_platform_linux::{
-    Clipboard, DirKind, Doctor, LinuxClipboard, Notifications, PathError, Paths, Platform, Service,
-    TIER, paths,
+    Clipboard, DirKind, Doctor, LinuxClipboard, LinuxServices, Notifications, PathError, Paths,
+    Platform, Service, TIER, paths,
 };
 use serde_json::{Value, json};
 

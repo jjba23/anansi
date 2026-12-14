@@ -17,3 +17,9 @@ publish = false
 [lib]
 name = "anansi_platform"
 path = "src/lib.rs"
+
+# serde is here because the service name is a JSON field in the doctor report:
+# `Service` writes itself as its kebab-case name, one spelling shared with
+# `Service::name` rather than a derive that could drift (M0-09, M8-02).
+[dependencies]
+serde.workspace = true

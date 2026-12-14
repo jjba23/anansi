@@ -48,248 +48,62 @@
 //! a build dependency this milestone does not need is worse than a sentence that
 //! says what is missing.
 
-use std::fmt;
+pub use anansi_platform::{Clipboard, Notifications, Service, ServiceError};
 
-use serde::{Serialize, Serializer};
-
-/// Every service this crate is responsible for, and whether this build has it.
+/// The Linux sentence for `service`, and the three questions built from it.
 ///
-/// The first eleven are README.org, Section 3.5's list minus paths -- paths are
-/// not a service that can be missing, because [`crate::paths`] implements them.
-/// [`Service::PeerCredentials`] is the twelfth because Section 5.3 assigns the
-/// socket's third gate to this crate, and a gate that is not in place is exactly
-/// the kind of absence `--doctor` exists to report.
-///
-/// The variants are the inventory, not a menu of what could be added later: adding
-/// one is adding a line to [`Service::ALL`] and a reason, which is the point of
-/// keeping the reasons in one place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Service {
-    /// The system clipboard: text in and out of the user's other programs.
-    Clipboard,
-    /// Desktop notifications: telling the user something happened.
-    Notifications,
-    /// Handling `anansi:` URLs from other programs.
-    UrlScheme,
-    /// Refusing to start a second copy of the browser.
-    SingleInstance,
-    /// Text composition for languages that need it.
-    Ime,
-    /// The window's menu bar.
-    Menus,
-    /// Open and save dialogs.
-    FileDialogs,
-    /// Enumerating fonts and resolving the fallback chain.
-    Fonts,
-    /// The desktop's light or dark preference.
-    DarkMode,
-    /// Sleep, resume and battery state.
-    PowerEvents,
-    /// The hook the packaging task signs releases through.
-    SigningHooks,
-    /// The syscall that proves which user is on the other end of the socket
-    /// (README.org, Section 5.3).
-    PeerCredentials,
-}
-
-impl Service {
-    /// Every service, in the order the doctor report prints them.
-    ///
-    /// The order is the design's: the services the user meets first, then the ones
-    /// that answer questions about the session, then the socket's gate.  A report
-    /// that reordered itself between runs would be a report nobody could diff.
-    pub const ALL: [Self; 12] = [
-        Self::Clipboard,
-        Self::Notifications,
-        Self::UrlScheme,
-        Self::SingleInstance,
-        Self::Ime,
-        Self::Menus,
-        Self::FileDialogs,
-        Self::Fonts,
-        Self::DarkMode,
-        Self::PowerEvents,
-        Self::SigningHooks,
-        Self::PeerCredentials,
-    ];
-
-    /// The service's name in a report, an error and a JSON field: kebab-case, one
-    /// word where it can be.
-    ///
-    /// This is the single source of the spelling: [`Service::serialize`] and
-    /// [`Display`](fmt::Display) both write it, so a report, an error and a test
-    /// cannot disagree about what a service is called.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Clipboard => "clipboard",
-            Self::Notifications => "notifications",
-            Self::UrlScheme => "url-scheme",
-            Self::SingleInstance => "single-instance",
-            Self::Ime => "ime",
-            Self::Menus => "menus",
-            Self::FileDialogs => "file-dialogs",
-            Self::Fonts => "fonts",
-            Self::DarkMode => "dark-mode",
-            Self::PowerEvents => "power-events",
-            Self::SigningHooks => "signing-hooks",
-            Self::PeerCredentials => "peer-credentials",
-        }
-    }
-
-    /// The sentence that says what this service still needs.
-    ///
-    /// Every service refuses today, so every arm is a sentence.  Each one names the
-    /// thing that is missing -- a backend, a portal, a toolkit, a syscall -- rather
-    /// than saying "not supported", because the reader of this string is either a
-    /// user filing a report or the next person implementing the service, and both
-    /// of them need to know what to install or write.
-    ///
-    /// The day a backend lands, its arm is what changes: the service returns
-    /// [`Ok`] from [`Service::availability`] and the reason moves into the module
-    /// documentation that explains why the emulation is still refused.
-    #[must_use]
-    pub const fn reason(self) -> &'static str {
-        match self {
-            Self::Clipboard => CLIPBOARD_REASON,
-            Self::Notifications => NOTIFICATIONS_REASON,
-            Self::UrlScheme => URL_SCHEME_REASON,
-            Self::SingleInstance => SINGLE_INSTANCE_REASON,
-            Self::Ime => IME_REASON,
-            Self::Menus => MENUS_REASON,
-            Self::FileDialogs => FILE_DIALOGS_REASON,
-            Self::Fonts => FONTS_REASON,
-            Self::DarkMode => DARK_MODE_REASON,
-            Self::PowerEvents => POWER_EVENTS_REASON,
-            Self::SigningHooks => SIGNING_HOOKS_REASON,
-            Self::PeerCredentials => PEER_CREDENTIALS_REASON,
-        }
-    }
+/// The portable [`Service`] enum and [`ServiceError`] live in `anansi-platform`;
+/// the Linux words for each service live here, beside the implementations that
+/// refuse with them.  This trait keeps the method names this crate has used since
+/// M0-04 (`reason`, `refusal`, `availability`) on the shared enum, so a caller in
+/// this crate writes `Service::Menus.reason()` without a free function.
+pub trait LinuxServices {
+    /// The sentence that says what this service still needs on Linux.
+    fn reason(self) -> &'static str;
 
     /// The refusal a call into this service returns today.
-    ///
-    /// A service implementation answers with this rather than with a sentence of
-    /// its own, so that the reason a caller sees and the reason the doctor reports
-    /// are the same bytes.  A [`ServiceError`] is found by the caller in the
-    /// `Result` of the call it made, and [`Service::availability`] is the way to ask
-    /// before making it.
-    #[must_use]
-    pub const fn refusal(self) -> ServiceError {
-        ServiceError {
-            service: self,
-            reason: self.reason(),
-        }
-    }
+    fn refusal(self) -> ServiceError;
 
     /// Whether this build can use the service, and, when it cannot, why.
-    ///
-    /// Every arm is `Err` today, and that is the honest report rather than a
-    /// placeholder: the clipboard has no backend, the notification client is not
-    /// written, there is no chrome to hold a menu and no portal client to ask.
-    /// The [`Ok`] arm exists because the doctor's question is "can this build use
-    /// it", which has two possible answers, and a signature that could not say
-    /// "yes" would have to be replaced the day the first backend lands.
-    pub fn availability(self) -> Result<(), ServiceError> {
+    fn availability(self) -> Result<(), ServiceError>;
+}
+
+impl LinuxServices for Service {
+    fn reason(self) -> &'static str {
+        linux_reason(self)
+    }
+
+    fn refusal(self) -> ServiceError {
+        ServiceError::new(self, linux_reason(self))
+    }
+
+    fn availability(self) -> Result<(), ServiceError> {
         Err(self.refusal())
     }
 }
 
-impl fmt::Display for Service {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
-    }
-}
-
-/// The name `Service::name` writes, and nothing else: no wrapper object, no
-/// variant tag, so that a report field reads `"clipboard"`.
+/// Return the Linux sentence that says what `service` still needs.
 ///
-/// The implementation is written out rather than derived with
-/// `#[serde(rename_all = "kebab-case")]` because the derive would be a *second*
-/// table of names beside [`Service::name`], and two tables of names drift.
-impl Serialize for Service {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
+/// Every arm is a sentence naming the missing thing -- a backend, a portal, a
+/// toolkit, a syscall -- rather than saying "not supported", because the reader
+/// of this string is either a user filing a report or the next person
+/// implementing the service.  The day a backend lands, its arm is what changes.
+#[must_use]
+pub const fn linux_reason(service: Service) -> &'static str {
+    match service {
+        Service::Clipboard => CLIPBOARD_REASON,
+        Service::Notifications => NOTIFICATIONS_REASON,
+        Service::UrlScheme => URL_SCHEME_REASON,
+        Service::SingleInstance => SINGLE_INSTANCE_REASON,
+        Service::Ime => IME_REASON,
+        Service::Menus => MENUS_REASON,
+        Service::FileDialogs => FILE_DIALOGS_REASON,
+        Service::Fonts => FONTS_REASON,
+        Service::DarkMode => DARK_MODE_REASON,
+        Service::PowerEvents => POWER_EVENTS_REASON,
+        Service::SigningHooks => SIGNING_HOOKS_REASON,
+        Service::PeerCredentials => PEER_CREDENTIALS_REASON,
     }
-}
-
-/// Why a call into a platform service failed: which service, and what it needs.
-///
-/// The type is the whole of the platform contract's error side.  It carries a
-/// `&'static str` reason because every reason in this build is a sentence compiled
-/// into the crate: a service that formed its reason at run time would be a service
-/// with a backend, and a backend would answer [`Ok`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServiceError {
-    /// The service that refused.
-    pub service: Service,
-    /// What the service still needs, in one sentence.
-    pub reason: &'static str,
-}
-
-impl ServiceError {
-    /// A refusal of `service`, in the words of [`Service::reason`].
-    ///
-    /// A service implementation writes `ServiceError::new(Service::Menus)` rather
-    /// than a sentence of its own, because the doctor report and the caller's error
-    /// must not be able to say different things about the same absence.
-    #[must_use]
-    pub const fn new(service: Service) -> Self {
-        service.refusal()
-    }
-}
-
-impl fmt::Display for ServiceError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The phrase is "the <service> service is not available: <reason>", which
-        // is what a user reads in `*Messages*` and what `--doctor` prints for the
-        // same service.
-        write!(
-            formatter,
-            "the {} service is not available: {}",
-            self.service, self.reason
-        )
-    }
-}
-
-impl std::error::Error for ServiceError {}
-
-/// Reading and replacing the system clipboard's text.
-///
-/// The trait exists so that a caller asks for the clipboard and not for a Linux
-/// clipboard: the host's chrome will call this, get [`Err`] from the only
-/// implementation that exists today, and report the degradation (invariant 6,
-/// "capabilities, not assumptions").  Two methods and no richer request type: the
-/// clipboard's own promise is "text in, text out", and a structure for MIME types,
-/// images or selections would be a promise this build cannot keep either.
-pub trait Clipboard {
-    /// The clipboard's current text.
-    ///
-    /// Fails with [`ServiceError`] when there is no clipboard to read, which is
-    /// every call in this build: the error's reason says what a backend would be.
-    fn text(&self) -> Result<String, ServiceError>;
-
-    /// Replace the clipboard's contents with `text`.
-    ///
-    /// Fails for the same reason [`Clipboard::text`] does.  A caller must treat a
-    /// refusal as "the clipboard is not available" and not as "the copy failed":
-    /// the two call for different words on screen.
-    fn set_text(&self, text: &str) -> Result<(), ServiceError>;
-}
-
-/// Posting a desktop notification.
-///
-/// Like [`Clipboard`], the trait is the portable half and the Linux
-/// implementation is the one that refuses today.  A notification is deliberately
-/// two strings: a summary and a body are what the notification's promise is about,
-/// and icons, urgency and actions belong to the backend that can honour them.
-pub trait Notifications {
-    /// Post a notification with a short `summary` and a longer `body`.
-    ///
-    /// Fails with [`ServiceError`] while there is no notification client, which is
-    /// every call in this build.  Nothing is printed to a terminal in its place: a
-    /// browser that logged a notification into its own stderr would be telling the
-    /// user something in a place they are not looking.
-    fn notify(&self, summary: &str, body: &str) -> Result<(), ServiceError>;
 }
 
 /// The Linux clipboard: declared, refusing, and honest about why.

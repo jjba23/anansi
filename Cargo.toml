@@ -21,6 +21,9 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.37.0 continues M8-02: `Service`, `ServiceError`, `Clipboard` and
+# `Notifications` move to `anansi-platform`, and `Platform` extends both service
+# traits; the Linux, macOS and Windows crates answer one vocabulary.
 # 0.36.0 continues M8-02: the socket's mode and the launcher's private runtime
 # directory go through the `Platform` trait (`make_private_directory`,
 # `make_private_socket`, `is_socket`), so no file mode is set outside
@@ -105,7 +108,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.36.0"
+version = "0.37.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

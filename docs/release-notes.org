@@ -1,3 +1,42 @@
+* v0.37.0 -- M8-02: the service vocabulary and the two service traits move to anansi-platform
+
+This is =v0.37.0=.  It continues M8-02 by moving the =Service= vocabulary out of
+=platform-linux= into =anansi-platform= and making the two traits M0-04 named --
+=Clipboard= and =Notifications= -- part of the portable contract.
+
+** One vocabulary for three tiers
+
+=anansi-platform= now holds =Service= (the twelve services, their order, their
+=name= and its =Serialize= spelling), =ServiceError= (which service refused and
+the platform's sentence), and the =Clipboard= and =Notifications= traits.  The
+=Platform= trait extends both, so one value answers the identity, the service
+inventory, the private-filesystem capabilities and the two service calls the
+host's chrome will make.  =platform-linux= re-exports the shared names and keeps
+its Linux sentences in a =LinuxServices= trait (=reason=, =refusal=,
+=availability=) and =linux_reason=, so its own code and tests keep the method
+names they had.
+
+** The three crates answer the trait
+
+=LinuxPlatform= implements =Clipboard= and =Notifications= by delegating to the
+refusing =LinuxClipboard= and =LinuxNotifications=.  The macOS and Windows stubs
+implement both traits with their own reasons (NSPasteboard and the Win32
+clipboard; UserNotifications and the WinRT toast API), and their tests assert the
+refusal names that API.  A fake platform in =anansi-platform='s own tests
+implements the whole trait with no operating system.
+
+** Checks
+
+The tree is =0.37.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions, plus 106 sibling tests.  =anansi-platform= asserts that
+=Service::ALL= names equal =SERVICE_NAMES=; =platform-linux= adds a test that the
+clipboard and notification calls refuse through the platform; the portability
+lint is clean; =anansi-host --version= is 0.37.0.
+
+Not in this slice: =Paths= is still a =platform-linux= type rather than a
+=Platform= capability, and the macOS and Windows stubs remain compile-checked
+refusals.
+
 * v0.36.0 -- M8-02: the last two OS permission calls go through the platform trait
 
 This is =v0.36.0=.  It continues M8-02: the two =std::os::unix::fs= uses that

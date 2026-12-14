@@ -7,7 +7,9 @@
 //! `anansi_platform::Platform` trait, and its service inventory matches the
 //! contract's canonical names in `anansi_platform::SERVICE_NAMES`.
 
-use anansi_platform::{Platform, SERVICE_NAMES, check_inventory};
+use anansi_platform::{
+    Clipboard, Notifications, Platform, SERVICE_NAMES, Service, check_inventory,
+};
 use anansi_platform_linux::LinuxPlatform;
 
 #[test]
@@ -84,4 +86,19 @@ fn linux_makes_directories_and_sockets_private() {
     assert_eq!(mode, 0o600, "the socket is mode 0600");
     drop(listener);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn linux_answers_the_clipboard_and_notification_traits_by_refusing() {
+    let platform = LinuxPlatform::new();
+    let clipboard = platform.text().expect_err("there is no clipboard backend");
+    assert_eq!(clipboard.service, Service::Clipboard);
+    let writing = platform
+        .set_text("a clipboard this build cannot write")
+        .expect_err("writing refuses the same way");
+    assert_eq!(writing, clipboard);
+    let notified = platform
+        .notify("anansi", "a download finished")
+        .expect_err("there is no notification client");
+    assert_eq!(notified.service, Service::Notifications);
 }

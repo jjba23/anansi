@@ -54,7 +54,7 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::paths::{PathError, Paths};
-use crate::services::{Service, ServiceError};
+use crate::services::{LinuxServices, Service, ServiceError};
 use crate::{NAME, PLATFORM, TIER, version};
 
 /// The platform this build is: the tier, and its name.

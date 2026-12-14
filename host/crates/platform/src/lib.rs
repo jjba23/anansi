@@ -36,8 +36,11 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+use std::fmt;
 use std::io;
 use std::path::Path;
+
+use serde::{Serialize, Serializer};
 
 /// The twelve services of Section 3.5 plus the socket's peer-credential gate, in
 /// the order every platform crate reports them.
@@ -59,6 +62,174 @@ pub const SERVICE_NAMES: [&str; 12] = [
     "signing-hooks",
     "peer-credentials",
 ];
+
+/// One platform service, as the portable vocabulary names it.
+///
+/// The variants and their order are the contract [`SERVICE_NAMES`] spells in
+/// strings: a platform crate maps a variant to its own reason, and a caller that
+/// wants a reason asks the platform (`Platform::services`), not the enum.  The
+/// enum lives here so three platform crates and the host name one vocabulary
+/// instead of three copies that could drift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Service {
+    /// The system clipboard: text in and out of the user's other programs.
+    Clipboard,
+    /// Desktop notifications: telling the user something happened.
+    Notifications,
+    /// Handling `anansi:` URLs from other programs.
+    UrlScheme,
+    /// Refusing to start a second copy of the browser.
+    SingleInstance,
+    /// Text composition for languages that need it.
+    Ime,
+    /// The window's menu bar.
+    Menus,
+    /// Open and save dialogs.
+    FileDialogs,
+    /// Enumerating fonts and resolving the fallback chain.
+    Fonts,
+    /// The desktop's light or dark preference.
+    DarkMode,
+    /// Sleep, resume and battery state.
+    PowerEvents,
+    /// The hook the packaging task signs releases through.
+    SigningHooks,
+    /// The syscall that proves which user is on the other end of the socket.
+    PeerCredentials,
+}
+
+impl Service {
+    /// Every service, in the order [`SERVICE_NAMES`] lists them.
+    pub const ALL: [Self; 12] = [
+        Self::Clipboard,
+        Self::Notifications,
+        Self::UrlScheme,
+        Self::SingleInstance,
+        Self::Ime,
+        Self::Menus,
+        Self::FileDialogs,
+        Self::Fonts,
+        Self::DarkMode,
+        Self::PowerEvents,
+        Self::SigningHooks,
+        Self::PeerCredentials,
+    ];
+
+    /// The service's name in a report, an error and a JSON field: kebab-case,
+    /// exactly as [`SERVICE_NAMES`] spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Clipboard => "clipboard",
+            Self::Notifications => "notifications",
+            Self::UrlScheme => "url-scheme",
+            Self::SingleInstance => "single-instance",
+            Self::Ime => "ime",
+            Self::Menus => "menus",
+            Self::FileDialogs => "file-dialogs",
+            Self::Fonts => "fonts",
+            Self::DarkMode => "dark-mode",
+            Self::PowerEvents => "power-events",
+            Self::SigningHooks => "signing-hooks",
+            Self::PeerCredentials => "peer-credentials",
+        }
+    }
+}
+
+impl fmt::Display for Service {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// The name `Service::name` writes, and nothing else: no wrapper object, no
+/// variant tag, so that a report field reads `"clipboard"`.
+///
+/// The implementation is written out rather than derived with
+/// `#[serde(rename_all = "kebab-case")]` because the derive would be a *second*
+/// table of names beside [`Service::name`], and two tables of names drift.
+impl Serialize for Service {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+/// Why a call into a platform service failed: which service, and what it needs.
+///
+/// The type is the portable error side of the platform contract.  A platform
+/// crate supplies the `&'static str` reason, because the sentence is that
+/// platform's and every reason in this build is compiled in: a service that
+/// formed its reason at run time would be a service with a backend, and a
+/// backend would answer `Ok`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceError {
+    /// The service that refused.
+    pub service: Service,
+    /// What the service still needs, in one sentence.
+    pub reason: &'static str,
+}
+
+impl ServiceError {
+    /// A refusal of `service` with the platform's sentence `reason`.
+    #[must_use]
+    pub const fn new(service: Service, reason: &'static str) -> Self {
+        Self { service, reason }
+    }
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The phrase is "the <service> service is not available: <reason>", which
+        // is what a user reads in `*Messages*` and what `--doctor` prints for the
+        // same service.
+        write!(
+            formatter,
+            "the {} service is not available: {}",
+            self.service, self.reason
+        )
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+/// Reading and replacing the system clipboard's text.
+///
+/// The trait exists so that a caller asks for the clipboard and not for one
+/// platform's clipboard: the host's chrome calls this on the `Platform`, gets
+/// `Err` from a backend-less tier, and reports the degradation (invariant 6,
+/// "capabilities, not assumptions").  Two methods and no richer request type: the
+/// clipboard's own promise is "text in, text out", and a structure for MIME types,
+/// images or selections would be a promise a backend-less tier cannot keep either.
+pub trait Clipboard {
+    /// The clipboard's current text.
+    ///
+    /// Fails with [`ServiceError`] when there is no clipboard to read: the error's
+    /// reason says what a backend would be.
+    fn text(&self) -> Result<String, ServiceError>;
+
+    /// Replace the clipboard's contents with `text`.
+    ///
+    /// Fails for the same reason [`Clipboard::text`] does.  A caller must treat a
+    /// refusal as "the clipboard is not available" and not as "the copy failed":
+    /// the two call for different words on screen.
+    fn set_text(&self, text: &str) -> Result<(), ServiceError>;
+}
+
+/// Posting a desktop notification.
+///
+/// Like [`Clipboard`], the trait is the portable half and each platform crate is
+/// the implementation.  A notification is deliberately two strings: a summary
+/// and a body are what the notification's promise is about, and icons, urgency
+/// and actions belong to the backend that can honour them.
+pub trait Notifications {
+    /// Post a notification with a short `summary` and a longer `body`.
+    ///
+    /// Fails with [`ServiceError`] while there is no notification client.
+    /// Nothing is printed to a terminal in its place: a browser that logged a
+    /// notification into its own stderr would be telling the user something in a
+    /// place they are not looking.
+    fn notify(&self, summary: &str, body: &str) -> Result<(), ServiceError>;
+}
 
 /// One service's state on one platform: its name and, when it is unavailable,
 /// the sentence saying what it still needs.
@@ -100,8 +271,10 @@ impl ServiceStatus {
 /// The host builds against one platform crate and asks it through this trait, so
 /// a caller writes `Platform` and not `LinuxPlatform`; the three crates are
 /// interchangeable at compile time, and the macOS and Windows ones are
-/// compile-checked stubs today.
-pub trait Platform {
+/// compile-checked stubs today.  The trait extends [`Clipboard`] and
+/// [`Notifications`], so one value answers the identity, the service inventory,
+/// the private-filesystem capabilities and the two service traits M0-04 named.
+pub trait Platform: Clipboard + Notifications {
     /// The platform's name, as the tier table spells it: `linux`, `macos` or
     /// `windows`.
     fn platform(&self) -> &'static str;
@@ -218,11 +391,39 @@ mod tests {
     //! The contract's own tests: a fake platform implements the trait without
     //! any operating system, which is what M8-02 asks of the platform trait.
 
-    use super::{Platform, SERVICE_NAMES, ServiceStatus, check_inventory};
+    use super::{
+        Clipboard, Notifications, Platform, SERVICE_NAMES, Service, ServiceError, ServiceStatus,
+        check_inventory,
+    };
 
     /// A platform nobody ships: it exists only to prove the trait is implementable
     /// and testable with no other OS.
     struct FakePlatform;
+
+    impl Clipboard for FakePlatform {
+        fn text(&self) -> Result<String, ServiceError> {
+            Err(ServiceError::new(
+                Service::Clipboard,
+                "the test platform has no clipboard",
+            ))
+        }
+
+        fn set_text(&self, _text: &str) -> Result<(), ServiceError> {
+            Err(ServiceError::new(
+                Service::Clipboard,
+                "the test platform has no clipboard",
+            ))
+        }
+    }
+
+    impl Notifications for FakePlatform {
+        fn notify(&self, _summary: &str, _body: &str) -> Result<(), ServiceError> {
+            Err(ServiceError::new(
+                Service::Notifications,
+                "the test platform has no notifications",
+            ))
+        }
+    }
 
     impl Platform for FakePlatform {
         fn platform(&self) -> &'static str {
@@ -243,6 +444,25 @@ mod tests {
                 .map(|name| ServiceStatus::unavailable(name, "the test platform has no service"))
                 .collect()
         }
+    }
+
+    #[test]
+    fn the_service_enum_names_match_the_string_contract() {
+        let names: Vec<&str> = Service::ALL.iter().map(|service| service.name()).collect();
+        assert_eq!(
+            names, SERVICE_NAMES,
+            "Service::ALL and SERVICE_NAMES must agree"
+        );
+        assert_eq!(
+            FakePlatform.text().unwrap_err().service,
+            Service::Clipboard,
+            "the clipboard refuses as the clipboard"
+        );
+        assert_eq!(
+            FakePlatform.notify("a", "b").unwrap_err().service,
+            Service::Notifications,
+            "a notification refuses as notifications"
+        );
     }
 
     #[test]
