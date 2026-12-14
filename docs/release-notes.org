@@ -1,3 +1,46 @@
+* v0.27.0 -- M6-07: a site's sitemap is offered before any page is crawled
+
+This is =v0.27.0=.  It closes M6-07: given a site, the crawl job reads its
+sitemap and offers the pages it lists without fetching one, and falls back to the
+bounded M6-06 walk when the site publishes none.
+
+** The sitemap is read by the crawl child
+
+=anansi crawl --sitemap-first= reads robots.txt for its =Sitemap:= lines,
+fetches the sitemap -- or the parts a sitemap index names, one level, at most
+sixteen documents -- and writes the same digest-checked outline a crawl writes.
+No page is fetched.  The outline's root says =source: sitemap=, and its children
+are the pages the sitemap named.  A site with no usable sitemap falls through to
+the bounded walk in the same child; that outline says =source: crawl=, so a
+reader can always tell which reading found the pages.
+
+The parser is =(anansi sitemap)=: pure, namespace-insensitive, and called only by
+the child.  It never sees a browser page, and the core's event loop never blocks
+on a fetch.  ADR-063 records the decision.
+
+** M-x sitemap offers the file the job wrote
+
+=M-x sitemap= starts that job for the focused page's site with an explicit outline
+path, records the job and the path, and on a clean end reads the outline and
+opens =Pages (sitemap)= or =Pages (crawl)=; choosing a row is an ordinary
+navigation.  A failed job says the host's sentence and opens no prompt, and an
+outline with no pages says so instead of opening an empty prompt.  The command
+and the source have docstrings, and the manual's crawl chapter documents the flag
+and the command.
+
+** Checks
+
+The tree is =0.27.0=.  =maak ci= is green: 42 files, 53 suites, 681 tests and
+3,131 assertions, plus 106 sibling tests.  The acceptance is tested at the door,
+with the real launcher, core and araneola against a local site: one with a
+sitemap is never crawled (only =/robots.txt= and =/sitemap.xml= are fetched, and
+both pages are in the outline) and one without falls back to the walk and writes
+the M6-06 sitemap.  The sitemap module carries 11 tests and 42 assertions.
+
+M6-02 (the Chromium suite as a required CI gate) and M6-04 (the headless frame
+backend) remain open, and #28 (the GitHub Gates runner has no =cargo=) is still
+an infrastructure problem rather than a check in this tree.
+
 * v0.26.0 -- M6-01 finishes: a header is rewritten, and three rows refuse by name
 
 This is =v0.26.0=.  It closes M6-01's remaining checkbox: every row of Section
