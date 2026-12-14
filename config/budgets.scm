@@ -13,12 +13,13 @@
 ;; file, which is the "re-approve" docs/quality.org Section 7.5 asks for.  The
 ;; measurements this baseline was set beside are recorded in that section.
 ;;
-;; *The three paths stay separate.*  `startup.*', `ipc_round_trip' and
-;; `prompt_rank*' are the input and command side; `present.native' and
-;; `present.texture' are Section 3.3's two frame backends, each its own number,
-;; so a frame regression cannot hide behind a fast command or the reverse.  The
-;; `frame' backend has no row until M6-04 lands, and the gate takes the absence
-;; as a named gap rather than a pass.
+;; *The paths stay separate.*  `startup.*', `ipc_round_trip' and
+;; `prompt_rank*' are the input and command side; `present.native',
+;; `present.texture' and `present.frame' are Section 3.3's three frame backends,
+;; each its own number, so a paint regression cannot hide behind a fast command or
+;; the reverse.  `present.frame' is the serialised-screen backend: the row exists
+;; because that backend presents and is measured now, and it measures the seam's
+;; presentation record, not a CDP screencast (M6-04's remaining body).
 ;;
 ;; *A floor where the measurement is noise.*  The present seam measures tens of
 ;; nanoseconds on the scripted engine; a budget of 1 ms there is a ceiling for
@@ -43,6 +44,7 @@
   ;; The chrome seam: a state with ten tabs and a ten-row prompt built, compared
   ;; with the last one and rendered through the headless chrome.  Not GTK's paint.
   ("chrome_render.p95_ms" . 1.0)
-  ;; The two frame seams, each separately.  A ceiling for the seam, not a frame.
+  ;; The three frame seams, each separately.  A ceiling for the seam, not a frame.
   ("present.native.p95_ms" . 1.0)
-  ("present.texture.p95_ms" . 1.0)))
+  ("present.texture.p95_ms" . 1.0)
+  ("present.frame.p95_ms" . 1.0)))

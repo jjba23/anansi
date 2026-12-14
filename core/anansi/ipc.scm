@@ -43,6 +43,15 @@
 ;; port had already read out of the kernel and was holding in its own buffer,
 ;; which is how a poll loop deadlocks against its own reader.
 ;;
+;; The line bound is held *before* the allocation, not after it.  A line is read
+;; one character at a time into a ceiling of `%max-line-length' characters, plus
+;; the single character that proves a line is longer than that; the rest of a
+;; refused line is discarded up to its newline, so the buffer a peer can make
+;; this process hold is fixed no matter what it sends.  The reader this replaced
+;; read the whole line and then checked its length, which had already paid the
+;; allocation the bound exists to refuse -- so the bound is a property of the
+;; reader now, and `next-message' is only where it is reported.
+;;
 ;; Nothing here runs on a frame or an input path.  This module is on the command
 ;; path only (Section 7.2): a keystroke, a scroll or a frame may not wait on it,
 ;; which is the same reason the module opens no thread and offers no callback.
@@ -61,7 +70,6 @@
   #:use-module (srfi srfi-1)
   #:use-module (ice-9 q)
   #:use-module (ice-9 poll)
-  #:use-module (ice-9 rdelim)
   #:use-module (json)
   #:use-module (anansi api)
   #:use-module ((anansi engines) #:select (engine-names engine-name?))
@@ -107,10 +115,14 @@
 (define %default-timeout
   5000)
 
-;; The longest line this module will hand to the JSON reader, in characters.
-;; The schema asks for messages to be size-bounded (Section 5.3); a message that
-;; names a buffer, a view and a script is a few kilobytes, so a line past this
-;; bound is not a message this core is going to read whatever it claims to be.
+;; The longest line this module will read, in characters.  The schema asks for
+;; messages to be size-bounded (Section 5.3); a message that names a buffer, a
+;; view and a script is a few kilobytes, so a line past this bound is not a
+;; message this core is going to read whatever it claims to be.
+;;
+;; It is a bound on what this module *holds*, not only on what it accepts: see
+;; `read-line-bounded' below, which stops at this many characters and reports the
+;; one that proved the line was longer instead of keeping the rest of it.
 (define %max-line-length
   (* 1024 1024))
 
@@ -306,6 +318,69 @@
                     "the host sent JSON that is not an anansi message"
                     line))))
 
+;; Read one line from PORT, holding at most LIMIT characters of it.
+;;
+;; The answer is one of three things, and the caller decides what each means:
+;;
+;; - `(cons 'line TEXT)' -- one line, without its newline, which is exactly what
+;;   `read-line' returned.  At end of file a partial line is still a line,
+;;   because that is what the reader this replaced did: a caller that receives a
+;;   truncated frame should hear it from the JSON reader, which names the line it
+;;   could not read;
+;; - `(cons 'too-long COUNT)' -- the line was longer than LIMIT characters.
+;;   COUNT is LIMIT + 1, the bound plus the one character that proved the line
+;;   was over it, and that character is the only part of an oversize line this
+;;   reader keeps; the rest is discarded (see `discard-line') so the stream is
+;;   left on a line boundary;
+;; - the eof object -- there was nothing left to read.
+;;
+;; The order of the conditions is the whole point: a character is written only
+;; when it is known to fit, so the buffer never grows past LIMIT, and the one
+;; character past the bound is held as a number rather than as memory.  A reader
+;; that collected the line and checked `string-length' afterwards -- the shape
+;; this replaced -- would have allocated the whole line first, which is the
+;; allocation a peer that never sends a newline is asking for.
+;;
+;; `(ice-9 rdelim)' is no longer imported here for the same reason: `read-line'
+;; has no bound, so a bounded line is a different reader and not a checked call
+;; to that one.
+(define (read-line-bounded port limit)
+  (let ((text (open-output-string)))
+    (let loop ((held 0))
+      (let ((character (read-char port)))
+        (cond
+          [(eof-object? character)
+           (if (zero? held)
+             character
+             (cons 'line (get-output-string text)))]
+          [(char=? character #\newline)
+           (cons 'line (get-output-string text))]
+          [(>= held limit)
+           (discard-line port)
+           (cons 'too-long (+ limit 1))]
+          [else
+            (write-char character text)
+            (loop (+ held 1))])))))
+
+;; Read and drop characters up to and including the next newline, or until the
+;; peer stops talking.
+;;
+;; A refused line must not leave the stream in the middle of itself: the next
+;; line is a new message, and a reader that stopped at the bound would hand the
+;; remains of the refused line to whoever read next.  The drain is why an
+;; oversize line costs a named fault and not a desynchronised conversation.  It
+;; holds one character at a time and nothing else, so a line that never ends
+;; costs memory of a constant size; it can still cost *time*, which is exactly
+;; the wait the unbounded reader this replaced had, against a peer the launcher
+;; started on a socket only its owner can open.
+(define (discard-line port)
+  (let loop ()
+    (let ((character (read-char port)))
+      (cond
+        [(eof-object? character) #t]
+        [(char=? character #\newline) #t]
+        [else (loop)]))))
+
 ;; Read the next message from the host, waiting at most until DEADLINE for it and
 ;; naming BUDGET in the message a timeout reports.
 ;;
@@ -328,8 +403,15 @@
         ;; caller that catches `ipc-error' would miss it.  The close is the
         ;; fact to report, so every failure to read an open-at-poll socket is
         ;; the named `closed' above.
-        (let ((line (catch #t
-                           (lambda () (read-line (connection-socket connection)))
+        ;;
+        ;; The bounded reader runs inside that catch, and it is the only reader
+        ;; this module has: the bound is enforced where the characters are kept,
+        ;; so there is no second path that could collect a line first and ask
+        ;; how long it was afterwards.
+        (let ((read (catch #t
+                           (lambda ()
+                             (read-line-bounded (connection-socket connection)
+                                                %max-line-length))
                            (lambda (key . arguments)
                              (unless (connection-closed connection)
                                (set-connection-closed! connection #t))
@@ -338,18 +420,27 @@
                               "the host's socket could not be read"
                               (system-error-detail arguments))))))
           (cond
-            [(eof-object? line)
+            [(eof-object? read)
              (set-connection-closed! connection #t)
              (raise-error
               'closed
               "the host closed the connection without answering" #f)]
-            [(> (string-length line) %max-line-length)
+            [(eq? (car read) 'too-long)
+             ;; The sentence names the bound rather than the line's true length,
+             ;; because the true length is the one number this core declined to
+             ;; learn: knowing it would mean holding the line it refused.  The
+             ;; reason says where reading stopped, so a log line distinguishes
+             ;; "the peer sent a wall of bytes" from "the peer sent a frame this
+             ;; side cannot parse".
              (report-fault
               connection
               'malformed
-              (format #f "the host sent a line of ~a characters" (string-length line))
-              "past the longest line this core reads")]
-            [else (decoded-line connection line)]))])))
+              (format #f "the host sent a line longer than ~a characters"
+                      %max-line-length)
+              (format #f
+                      "the core stopped reading it at its ~a-character bound"
+                      %max-line-length))]
+            [else (decoded-line connection (cdr read))]))])))
 
 ;; ====== Writing one message ======
 

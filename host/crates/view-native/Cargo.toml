@@ -24,13 +24,20 @@ path = "src/lib.rs"
 [dependencies]
 anansi-view = { path = "../view" }
 
-# Two dev-dependencies, both for `tests/harness.rs`: the milestone's proof drives
-# *both* backends through one `Box<dyn ViewBackend>`, so the harness has to live in
-# a crate that may name both.  It lives here rather than in a fifth crate because
-# `native` is the default backend (README.org, Section 3.3) and the pair is its
-# subject; the texture backend depends on nothing of this crate's, so there is no
-# cycle.  The mock is the scripted test double of README.org, Section 9 -- it never
-# parses HTML, renders anything or opens a network, it replays a script.
+# The dev-dependencies, all for `tests/harness.rs`: the milestone's proof drives
+# *every* backend through one `Box<dyn ViewBackend>`, so the harness has to live in
+# a crate that may name them all.  It lives here rather than in a fourth crate
+# because `native` is the default backend (README.org, Section 3.3) and the set is
+# its subject; neither `view-texture` nor `view-frame` depends on anything of this
+# crate's (both depend on `anansi-view` alone), so there is no cycle.  The mock is
+# the scripted test double of README.org, Section 9 -- it never parses HTML, renders
+# anything or opens a network, it replays a script.
 [dev-dependencies]
 anansi-view-texture = { path = "../view-texture" }
+# `frame` is the serialised-screen backend (README.org, Section 3.3): no window, no
+# display server, one line per presented frame.  It is in this harness for the same
+# reason as `texture` -- the host holds a trait object and a capability set, and a
+# third implementation is the only way to prove the contract is not a pair of special
+# cases.
+anansi-view-frame = { path = "../view-frame" }
 anansi-engine-mock = { path = "../engine-mock" }

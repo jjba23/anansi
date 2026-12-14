@@ -62,9 +62,16 @@ fn interpreter() -> std::ffi::OsString {
 /// reported as a core failure, which is the wrong diagnosis for a machine that simply
 /// has no `guile-json`.
 async fn can_load_core(interpreter: &std::ffi::OsString, core: &Path) -> Result<(), String> {
+    // The launcher passes the core directory and the checkout root as load
+    // paths (`config_load_path`), because the core reads `(config key-specs)`
+    // from the root; a check that passed only `-L core` would refuse an
+    // interpreter the launcher itself can use.
+    let root = core.parent().unwrap_or(core);
     let output = Command::new(interpreter)
         .arg("-L")
         .arg(core)
+        .arg("-L")
+        .arg(root)
         .arg("-c")
         .arg("(use-modules (anansi core))")
         .stdin(Stdio::null())

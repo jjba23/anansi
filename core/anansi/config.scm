@@ -12,6 +12,41 @@
 ;; diagnostic instead of a half-started session, and it keeps the file evaluable
 ;; by a checker that never connects a socket.
 ;;
+;; *The sandbox.*  "Over the language" is a contract, not a wish.  The config
+;; file's module is built from `(guile)'s syntax and its pure procedures only:
+;; every binding that would reach outside the file -- a process, the file system
+;; but for `anansi-include', an input port, the network, the C library, the
+;; module system, the process's own environment or lifetime -- is shadowed by a
+;; procedure defined here that refuses to be called, in one sentence:
+;;
+;;   the config file may not run a process: `system' is not part of the
+;;   configuration language
+;;
+;; `%refusals' below is that whole list, one row per family of reach, so adding
+;; a name is one word.  A refusal is raised as `config-refused' and reaches the
+;; caller on the path every other failure of a form takes: `eval-form!' turns it
+;; into a `refused-form' finding that quotes the line and the form -- and none of
+;; the file's settings are kept, because a file that asked to run a process is
+;; not a configuration.  `--check-config' prints that finding and exits 1, like
+;; any other.
+;;
+;; `@' and `@@' are syntax, so they are shadowed by syntax: `(@@ (anansi config)
+;; load-config-file)' still names the loader's own definitions, which is how a
+;; form starts a nested load, and every other module -- `(guile)' first, it is
+;; where `system' lives -- is refused by name.  `getenv' stays: it reads a value
+;; the environment already handed the process, changes nothing, and is how one
+;; file serves two machines.
+;;
+;; *Includes.*  `anansi-include' is the only way a config reads another file.  A
+;; path is relative, it resolves from the file that names it, and it may not
+;; leave the *configuration root*, the directory of the top-level file: an
+;; absolute path and a `..' that climbs above the root are refused, and so is a
+;; file the lexical check accepted whose canonical path leaves the root through a
+;; symlink.  The check is lexical, so it holds for a file that need not exist;
+;; the refusal is a `refused-include' finding naming the path asked for and the
+;; root it was refused against, and the rest of the including file still loads.
+;; Cycle detection and the depth limit do not change.
+;;
 ;; Unknown settings are findings, not errors: a file written for a newer
 ;; anansi still starts an older one, and `--check-config' is where the user
 ;; learns which rows this build does not know.  A known setting with a bad value
@@ -112,6 +147,157 @@
 (define %current-line (make-parameter #f))
 (define %include-stack (make-parameter '()))
 (define %maximum-include-depth 32)
+;; The directory of the top-level file of the load in progress: the boundary an
+;; include may not leave.  It is a parameter for the reason the file is -- a load
+;; started inside a load gets its own root.
+(define %configuration-root (make-parameter #f))
+
+;; ====== The sandbox: what the configuration language may not do ======
+
+;; One row per family of reach: the phrase a refusal of that family's names
+;; carries, then the names themselves.  Every name here is bound in a config
+;; file's module to a procedure that refuses to be called, so the file reads a
+;; sentence saying what it asked for and why it cannot have it, rather than an
+;; unbound variable -- or a process.  This list is the contract; a name is one
+;; word and nothing else in this module changes.
+(define %refusals
+  '(
+    ;; A process: the config file is configuration, and starting a program is the
+    ;; session's decision -- a mode declares the capability and the core asks.
+    (process "run a process"
+             system system* open-pipe open-pipe* open-input-pipe
+             open-output-pipe primitive-fork execl execlp execle execv execve
+             spawn)
+    ;; The file system, but for `anansi-include', which checks where it goes: a
+    ;; configuration that deletes or moves files is a program with a config
+    ;; file's name.
+    (files "create, move or change a file"
+           delete-file rename-file truncate-file chmod chown mkdir rmdir
+           copy-file symlink link)
+    ;; Opening a file is reading one: `anansi-include' is the single door, so
+    ;; that what a config reads is inside the root and in the load's bookkeeping.
+    (file-reads "open a file that is not an include"
+                open-file open-input-file open-output-file
+                call-with-input-file call-with-output-file with-input-from-file
+                with-output-to-file)
+    ;; The datum readers, because the configuration is the file: values are
+    ;; written in it, and waiting on a port that is not the file being read is a
+    ;; hang the file did not ask for.
+    (port-reads "read from an input port"
+                read read-char peek-char read-line read-string read-delimited)
+    ;; The module system, which is how a shadowed name is got back: `system' is
+    ;; one `resolve-module' away from any module, and `eval' would run around
+    ;; every refusal in this table.
+    (module "reach the module system"
+            eval primitive-eval eval-string load primitive-load
+            primitive-load-path load-from-path load-compiled include
+            include-from-path use-modules define-module resolve-module
+            module-ref module-define! module-set! module-remove! module-variable
+            variable-ref variable-set! module-use! module-use-interfaces!
+            module-export! module-re-export! current-module set-current-module)
+    ;; The network: a config file that opens a socket is a program dialling out,
+    ;; and the checker that reads it never does.
+    (network "use the network"
+             socket connect bind listen accept shutdown)
+    ;; The C library, which reaches the whole process behind Scheme's back.
+    (foreign "call into the C library"
+             dynamic-call dynamic-func dynamic-link dynamic-args-call
+             dynamic-unlink)
+    ;; The process itself: its working directory, its environment for the
+    ;; children it starts, its mask, and its end.
+    (state "change or end the process"
+           chdir setenv unsetenv putenv exit quit primitive-exit
+           emergency-exit umask)))
+
+(define (written object)
+  "OBJECT as the source text that reads back as it, for a sentence to quote."
+  (format #f "~s" object))
+
+(define (refusal-sentence family name)
+  "The sentence refusing NAME, which reaches as FAMILY does."
+  (string-append "the config file may not "
+                 (cadr family)
+                 ": `"
+                 (symbol->string name)
+                 "' is not part of the configuration language"))
+
+(define (refusing-procedure family name)
+  "Return the procedure NAME is bound to in a config file's module."
+  (lambda arguments
+    (throw 'config-refused (refusal-sentence family name))))
+
+(define (install-refusals! module)
+  "Bind every name %refusals lists in MODULE to a procedure that refuses it."
+  (for-each
+   (lambda (family)
+     (for-each (lambda (name)
+                 (module-define! module name (refusing-procedure family name)))
+               (cddr family)))
+   %refusals))
+
+;; The modules a config file may reflect into, and why there is a list at all:
+;; `(@@ (anansi config) load-config-file)' is how a form starts a nested load, and
+;; the loader's own definitions are the configuration's machinery.  `(guile)' is
+;; refused -- it is where `system' lives -- and so is every other module, which is
+;; what makes shadowing `@@' worth anything.  Ownership matters as well as the
+;; name: every module uses `(guile)', so a lookup that fell through to the used
+;; modules would hand back `system' from the loader too.
+(define %reflective-modules '((anansi config)))
+
+(define (reflectable-module? module-name)
+  "Whether MODULE-NAME is a module a config file may reflect into."
+  (and (list? module-name)
+    (every symbol? module-name)
+    (member module-name %reflective-modules)))
+
+(define (config-module-ref module-name name)
+  "Return MODULE-NAME's own binding NAME, refusing every other reach.
+
+A binding the loader compiled to a syntax -- `(srfi srfi-9)' turns a record
+accessor into one -- is refused as well: a config reaches the loader's
+procedures, and a form is not a procedure."
+  (let* ((module (and (reflectable-module? module-name)
+                   (false-if-exception (resolve-module module-name #f))))
+         (variable (and module
+                     (symbol? name)
+                     (module-local-variable module name)))
+         (value (and variable (variable-ref variable))))
+    (cond
+      [(not variable)
+       (throw 'config-refused
+              (string-append
+               "the config file may not reach the module system: `"
+               (written name)
+               "' from `"
+               (written module-name)
+               "' is not an own definition of `(anansi config)'"))]
+      [(macro? value)
+       (throw 'config-refused
+              (string-append
+               "the config file may not reach the module system: `"
+               (written name)
+               "' from `"
+               (written module-name)
+               "' is a syntax, and a config reaches the loader's procedures"))]
+      [else value])))
+
+;; `@' and `@@' are syntax, so a procedure cannot stand in for them: it would
+;; evaluate `(guile)' first and fail on an unbound variable instead of saying
+;; what was refused.  The config file's module gets its own `@' and `@@' that
+;; quote both halves of the form and answer through `config-module-ref', so the
+;; refusal is a sentence naming the module and the name, and the nested load a
+;; test or a debugging session starts still reads as the form it looks like.
+(define (install-reflectors! module)
+  "Bind `@' and `@@' in MODULE to the checking forms the language ships."
+  (for-each
+   (lambda (name)
+     (eval (list 'define-syntax
+                 name
+                 '(syntax-rules ()
+                    ((_ module-name setting)
+                     (%anansi-module-ref 'module-name 'setting))))
+           module))
+   '(@ @@)))
 
 (define (add-finding! kind message)
   "Record one diagnostic in the load in progress, against the file and line
@@ -272,18 +458,116 @@ remain findings rather than errors.  Repeated calls overlay the earlier ones."
         (record-pair! (car rest) (cadr rest))
         (loop (cddr rest))])))
 
+;; ====== Where an include may go ======
+
+(define (path-components path)
+  "PATH split on `/', with the empty and `.' parts dropped."
+  (remove (lambda (part) (or (string=? part "") (string=? part ".")))
+          (string-split path #\/)))
+
+(define (fold-parents components)
+  "COMPONENTS with every `..' folded away, or #f when one has nothing to fold into.
+
+The folding is lexical: no directory is read, so a path that does not exist
+resolves the way it would once it does, and a `..' that climbs above the
+configuration root cannot be mistaken for one that stays inside it."
+  (let loop ((rest components) (kept '()))
+    (cond
+      [(null? rest) (reverse kept)]
+      [(string=? (car rest) "..")
+       (and (pair? kept) (loop (cdr rest) (cdr kept)))]
+      [else (loop (cdr rest) (cons (car rest) kept))])))
+
+(define (components-prefix? prefix components)
+  "Whether COMPONENTS starts with PREFIX, component by component."
+  (cond
+    [(null? prefix) #t]
+    [(null? components) #f]
+    [(string=? (car prefix) (car components))
+     (components-prefix? (cdr prefix) (cdr components))]
+    [else #f]))
+
+(define (components->path components)
+  "The absolute path COMPONENTS name."
+  (string-append "/" (string-join components "/")))
+
+(define (configuration-root-of path)
+  "The configuration root of the file PATH: the directory it really lives in.
+
+The canonical directory, because a config file is often reached through a
+symlink -- a dotfiles checkout is how many people keep one -- and the root it is
+held to is the one the file really lives in, not the one the link looks like."
+  (and path (false-if-exception (dirname (canonicalize-path path)))))
+
+(define (configuration-root)
+  "The configuration root of the load in progress, or #f outside a load."
+  (%configuration-root))
+
+(define (inside-root? path)
+  "Whether PATH is the configuration root or lies under it."
+  (let ((root (configuration-root)))
+    (or (not root)
+      (components-prefix? (path-components root) (path-components path)))))
+
+(define (include-refusal path includer why)
+  "The sentence refusing to include PATH, named by INCLUDER, for WHY."
+  (format #f "refused include `~a' from ~a: ~a; the configuration root is ~a"
+          path includer why (or (configuration-root) "unknown")))
+
+(define (root-refusal path resolved)
+  "The sentence refusing PATH, which the file system puts outside the root."
+  (string-append "refused include `"
+                 path
+                 "': it resolves to "
+                 resolved
+                 ", outside the configuration root "
+                 (or (configuration-root) "unknown")))
+
 (define (resolve-include path)
-  "Resolve PATH relative to the file that is including it."
-  (if (absolute-file-name? path)
-    path
-    (in-vicinity (dirname (%current-file)) path)))
+  "Resolve PATH from the including file, answering the path or the refusal.
+
+Two values: the path to load, or @code{#f} and the sentence that refuses it.  An
+include is a relative path, it resolves from the file that names it, and it may
+not leave the configuration root.  The check is lexical, so it holds for a file
+that does not exist yet, and it is made before the file system is touched."
+  (let* ((includer (%current-file))
+         (resolved (and includer
+                     (fold-parents
+                      (append (path-components (dirname includer))
+                              (path-components path)))))
+         (wanted (and resolved (components->path resolved))))
+    (cond
+      [(not includer)
+       (values #f
+               (string-append "an include is named by a configuration file, "
+                              "and no file is being loaded"))]
+      [(absolute-file-name? path)
+       (values #f (include-refusal path includer "an include is a relative path"))]
+      [(not resolved)
+       (values #f
+               (include-refusal path includer "it climbs above the root"))]
+      [(not (inside-root? wanted))
+       (values #f
+               (include-refusal path includer
+                                (format #f
+                                        "it resolves to ~a, outside the root"
+                                        wanted)))]
+      [else (values wanted #f)])))
 
 (define (config-user-module)
-  "A fresh module with the two configuration forms and no browser bindings."
+  "A fresh module with the two configuration forms, the language and refusals.
+
+`(guile)' supplies the syntax and the pure procedures; every name `%refusals'
+lists is then shadowed by a refusing procedure, and `@' and `@@' by checking
+syntax.  A module per file keeps one include's definitions and its rebindings out
+of the next file's."
   (let ((module (make-module)))
     (module-use! module (resolve-module '(guile)))
     (module-define! module 'anansi! anansi!)
     (module-define! module 'anansi-include anansi-include)
+    (module-define! module '%anansi-module-ref config-module-ref)
+    (install-refusals! module)
+    (install-reflectors! module)
     module))
 
 ;; The longest form a finding quotes, in characters.  A finding is one line and
@@ -331,23 +615,32 @@ remain findings rather than errors.  Repeated calls overlay the earlier ones."
       (lambda (port) (print-exception port #f key arguments)))
     #\newline)))
 
-;; Evaluate FORM in MODULE.  A form that raises ends the load: the failure is a
-;; finding that names the line and the form, and what the file said before it is
-;; not applied either, because a half-applied file is one the user cannot predict
-;; from the text they saved.
+;; Evaluate FORM in MODULE.  A form that raises -- or that asks for a name the
+;; configuration language refuses -- ends the load: the failure is a finding that
+;; names the line and the form, and what the file said before it is not applied
+;; either, because a half-applied file is one the user cannot predict from the
+;; text they saved.
+;;
+;; A refusal is its own kind of finding because it is a different thing to
+;; report: `refused-form' says the file tried to leave the language, and its
+;; sentence is the sandbox's, not the interpreter's.  Both are fatal, so
+;; `--check-config' exits 1 on either.
 (define (eval-form! form module)
   (let ((line (%current-line))
         (text (form-text form)))
     (catch #t
            (lambda () (eval form module) #t)
            (lambda (key . arguments)
-             (mark-load-state-fatal! (%load-state))
-             (add-finding! 'failed-form
-                           (format #f "line ~a: ~a: ~a"
-                                   (or line 0)
-                                   text
-                                   (raised-sentence key arguments)))
-             #f))))
+             (let ((refused? (eq? key 'config-refused)))
+               (mark-load-state-fatal! (%load-state))
+               (add-finding! (if refused? 'refused-form 'failed-form)
+                             (format #f "line ~a: ~a: ~a"
+                                     (or line 0)
+                                     text
+                                     (if refused?
+                                       (car arguments)
+                                       (raised-sentence key arguments))))
+               #f)))))
 
 (define (read-forms port module)
   "Evaluate every form from PORT in MODULE, stopping at the first failure.
@@ -387,12 +680,18 @@ did (M3-05)."
             (loop)])))))
 
 (define (load-one-file path stack)
-  "Evaluate PATH unless STACK already contains it."
+  "Evaluate PATH unless STACK already contains it or it leaves the root.
+
+The root check is made twice on purpose: `resolve-include' refuses an include
+lexically, and this one compares the path the file system answers with once the
+file exists, so a link inside the root that points outside it is refused too."
   (let ((canonical (false-if-exception (canonicalize-path path))))
     (cond
       [(not canonical)
        (add-finding! 'unreadable
                      (format #f "cannot read configuration file ~a" path))]
+      [(not (inside-root? canonical))
+       (add-finding! 'refused-include (root-refusal path canonical))]
       [(member canonical stack)
        (add-finding! 'include-cycle
                      (format #f "include cycle: ~a -> ~a"
@@ -432,14 +731,20 @@ did (M3-05)."
 (define (anansi-include path)
   "Evaluate another configuration file, resolved beside the including file.
 
-The included file gets the same two forms.  A missing file, an unreadable one
-and a cycle are findings; the rest of the including file still loads."
-  (unless (string? path)
-    (add-finding! 'invalid-form
-                  (format #f "anansi-include expects a string, not ~s" path))
-    (set! path #f))
-  (when path
-    (load-one-file (resolve-include path) (%include-stack)))
+The included file gets the same two forms, the same language and the same
+refusals, and it may not leave the configuration root -- the directory of the
+top-level file.  A missing file, an unreadable one, a cycle and a path that is
+absolute or climbs out of the root are findings; the rest of the including file
+still loads."
+  (cond
+    [(not (string? path))
+     (add-finding! 'invalid-form
+                   (format #f "anansi-include expects a string, not ~s" path))]
+    [else
+      (receive (resolved refusal) (resolve-include path)
+               (if refusal
+                 (add-finding! 'refused-include refusal)
+                 (load-one-file resolved (%include-stack))))])
   #t)
 
 (define (load-config-file path)
@@ -448,19 +753,21 @@ and a cycle are findings; the rest of the including file still loads."
 PATH may be @code{#f} for the defaults.  A missing or broken file is itself a
 finding, so this always returns a configuration the session can start with.
 
-A file that could not be read whole -- an unclosed form, or a form that raised --
-is *fatal*: it is reported with the line and the form, and none of its settings
-are kept, so the answer is the table's defaults.  A caller that already has a
-configuration (a reload, M3-05) keeps it instead of starting on a half-read file.
+A file that could not be read whole -- an unclosed form, a form that raised, or a
+form that asked for something the configuration language refuses -- is *fatal*:
+it is reported with the line and the form, and none of its settings are kept, so
+the answer is the table's defaults.  A caller that already has a configuration (a
+reload, M3-05) keeps it instead of starting on a half-read file.
 
-The load owns its settings, findings, file list and outcome for its dynamic
+The load owns its settings, findings, file list, root and outcome for its dynamic
 extent.  A second load started inside this one -- by a form, or by another fiber
 while this one was suspended -- gets its own state and cannot change this
 answer."
   (parameterize ((%load-state (make-load-state '() '() '() #f))
                  (%current-file #f)
                  (%current-line #f)
-                 (%include-stack '()))
+                 (%include-stack '())
+                 (%configuration-root (configuration-root-of path)))
     (when path
       (load-one-file path '()))
     (let ((state (%load-state)))
@@ -531,10 +838,15 @@ question, and the default is not a guess: it is the row's own."
    "\n"))
 
 (define (default-value-text spec)
-  "Render SPEC's default as Scheme source."
+  "Render SPEC's default as Scheme source that reads back as it.
+
+A symbol and a list are written quoted: `(anansi! 'modes ())` would be the
+starter file asking Scheme to apply nothing, and a starter file the reader
+refuses is the worst one to hand a person."
   (let ((value (key-spec-default spec)))
     (cond
       [(symbol? value) (format #f "'~a" value)]
+      [(list? value) (format #f "'~s" value)]
       [else (format #f "~s" value)])))
 
 (define (config-default-text)

@@ -80,6 +80,19 @@ name = "palette"
 path = "tests/palette.rs"
 harness = false
 
+[[test]]
+# M7-05's crash-recovery drills: the real launcher surviving a core that is
+# SIGKILLed, and a windowed session surviving the window process dying.  A real
+# `anansi-window` cannot be replaced beside the `anansi-host` binary the launcher
+# starts (that directory holds the built program), so the window drill drives
+# `ChromeWindow` and `serve::run_windowed` in this process and says so in its own
+# documentation.  `harness = false` because the drills start processes and print
+# one named sentence each -- proved, skipped with a reason, or FAILED -- instead
+# of a libtest transcript.
+name = "crash"
+path = "tests/crash.rs"
+harness = false
+
 [dev-dependencies]
 # The palette check drives the window with XTest, loading the X11 libraries at
 # run time the same way the chrome crate's windowed proof does: a build without
@@ -133,6 +146,11 @@ anansi-store = { path = "../store" }
 anansi-view = { path = "../view" }
 anansi-view-native = { path = "../view-native" }
 anansi-view-texture = { path = "../view-texture" }
+# The serialised-screen backend (issue #4): the path for a machine with no display
+# server.  It is a dependency rather than a test-only crate because `--doctor`
+# reports it beside the other two, the bake-off measures its seam and `maak bench`
+# holds a `present.frame` row for it -- all three of which the host runs.
+anansi-view-frame = { path = "../view-frame" }
 serde.workspace = true
 serde_json.workspace = true
 

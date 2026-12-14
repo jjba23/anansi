@@ -1238,7 +1238,7 @@
                               find-toggle-case find-toggle-regex
                               switch-engine
                               proxy-tor proxy-direct proxy-state clear-storage save-page
-                              devtools accessibility-tree
+                              devtools accessibility-tree page-tree
                               bookmark-add bookmark-add-folder bookmark-delete
                               bookmark-rename bookmark-move bookmark-list
                               bookmark-save bookmark-import bookmark-export

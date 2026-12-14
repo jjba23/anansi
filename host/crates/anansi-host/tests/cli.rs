@@ -345,8 +345,8 @@ fn doctor_reports_the_tier_the_paths_the_services_the_backends_and_the_engines()
         .collect();
     assert_eq!(
         names,
-        vec!["native", "texture"],
-        "both backends are reported"
+        vec!["native", "texture", "frame"],
+        "every backend the build carries is reported"
     );
     for backend in backends {
         let capabilities = backend["capabilities"].as_array().expect("capabilities");
@@ -380,6 +380,36 @@ fn doctor_reports_the_tier_the_paths_the_services_the_backends_and_the_engines()
         .expect("texture");
     assert_eq!(damage(native), "no", "a child view has no damage contract");
     assert_eq!(damage(texture), "yes", "a composited view does");
+
+    // The serialised-screen backend (issue #4) is reported beside them, with the answer
+    // that is its whole reason to exist: it is the backend that speaks the input protocol.
+    let frame = backends
+        .iter()
+        .find(|b| b["name"] == "frame")
+        .expect("frame");
+    assert_eq!(
+        damage(frame),
+        "yes",
+        "a serialised screen records the rectangles it was given"
+    );
+    let input_protocol = |backend: &Value| {
+        backend["capabilities"]
+            .as_array()
+            .expect("capabilities")
+            .iter()
+            .find(|entry| entry["capability"] == "input-protocol")
+            .expect("input-protocol is a capability")["support"]
+            .as_str()
+            .expect("a word")
+            .to_owned()
+    };
+    assert_eq!(
+        input_protocol(frame),
+        "yes",
+        "the frame backend is the one that speaks the serialised input protocol"
+    );
+    assert_eq!(input_protocol(native), "no");
+    assert_eq!(input_protocol(texture), "no");
 
     // The engines are the same answer `--engines` gives.
     assert_eq!(report["engines"].as_array().map(Vec::len), Some(3));

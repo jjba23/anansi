@@ -17,6 +17,20 @@
 # display are present.  Without a distribution the task prints a named skip and
 # passes, so a browserless runner does not fail every push; the skip is in the
 # log, and a green run without it means the engine ran.
+#
+# The toolchain the gate expects (issue #28): a Rust toolchain (cargo and rustc,
+# 1.99 or newer), Guile 3 with guile-json, sift, veritas, coreutils (timeout),
+# pkg-config and GTK 4.18's development files.  `maak ci' starts with a
+# `toolchain' preflight that names every program missing on the image it lands
+# in, because a job that stops at `cargo: command not found' has not said what
+# the image owed the gate.  The image itself belongs to the byggsteg deployment;
+# a job that needs a different one names it with its own `(image . "...")' field.
+#
+# The budget job keeps its artifact: `maak budget' writes
+# reports/bench/walking-skeleton.json (M7-01), and the job's `artifacts' field
+# asks byggsteg to pack it after the job, passed or failed.  The tarball is
+# offered on the job's log page, which is where this deployment's runs keep
+# their artifacts (byggsteg's README, "Artifacts").
 
 name: ci
 
@@ -50,6 +64,30 @@ jobs:
       clone-url: https://github.com/jjba23/anansi.git
       tasks: maak-ci
       poll-limit: "450"
+    secrets: inherit
+
+  budget:
+    name: ⏱ Frame and input budgets
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      project: anansi
+      branch-name: trunk
+      clone-url: https://github.com/jjba23/anansi.git
+      # `maak budget' runs `maak bench' and `scripts/budget-gate.scm': the
+      # artifact is written and every scenario compared against
+      # config/budgets.scm, naming the path that moved when one is over its
+      # ceiling.  A job code rather than `tasks' because the artifact has to be
+      # kept, and `artifacts' is a job field.
+      job-code: |
+        (lambda ()
+          `((project . "%%BYGGSTEG_PROJECT%%")
+            (branch-name . "%%BYGGSTEG_BRANCH%%")
+            (clone-url . "%%BYGGSTEG_CLONE_URL%%")
+            (task . "maak-budget")
+            (artifacts . ("reports/bench/walking-skeleton.json"))))
+      poll-limit: "900"
+      timeout-minutes: 120
     secrets: inherit
 
   conformance:

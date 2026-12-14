@@ -218,6 +218,9 @@ the set, not the walk."
     session-permission-deny! session-permission-revoke!
     permission-decision permissions permission-revoke
     devtools accessibility-tree
+    ;; M7-03: the browser's own page tree as a value and as a file, beside the
+    ;; page's content tree the engine exports.
+    page-tree session-page-tree
     session-certificate-exception-add! session-certificate-exception-remove!
     certificate-exceptions certificate-exception-add
     certificate-exception-remove

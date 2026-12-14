@@ -1,0 +1,217 @@
+#+title: anansi — threat model and review
+#+subtitle: M7-05's review of the protocol, the core, the engine and the files
+#+author: Josep Bigorra <jjbigorra@gmail.com>
+#+options: toc:3 num:nil
+#+startup: overview
+
+#+begin_quote
+This is the review docs/quality.org Section 8 asks M7-05 for.  It names what
+anansi holds, who can reach it, what crosses each boundary, and the findings the
+review has left open, ordered by severity.  A finding that can be tested says
+where the test is; a finding that cannot says what would test it.
+#+end_quote
+
+* Scope and method
+
+The review covers the tree as it stands at =v0.31.0=: the Guile core
+(=core/=), the Rust host workspace (=host/crates/=), the Chromium adapter (CEF,
+pinned and fetched per ADR-041), the platform layer (=platform-linux=), the
+background jobs (crawl and link check), and the files anansi writes.  It reads
+the code and the tests rather than a deployment: there is no server, no account
+and no telemetry in this tree.
+
+Severity is about who has to act to reach the asset:
+
+| Severity | Meaning |
+|----------+------------------------------------------------------------------|
+| =P0= | Reachable by a page or a remote party without a user action beyond visiting a page or loading a file it named; or breaks the engine sandbox, the certificate validation or the file permissions. |
+| =P1= | Reachable by something the user installed or configured (a config file, a mode) but not by a page; or a definite loss of a promised protection. |
+| =P2= | A hardening gap: a defence that would be good to have, or a claim that is narrower than the code. |
+
+** Result: no P0 finding.
+
+* Assets
+
+| Asset | Where it lives | Who has a legitimate claim |
++-------+----------------+----------------------------+
+| Page content and session cookies | the engine's profile and memory | the engine, for the page's origin |
+| History, bookmarks, sessions, outlines, the page tree | =$XDG_*=/anansi/*.scm, mode 0600 | the user |
+| The privacy store (permission grants, certificate exceptions) | =$XDG_STATE_HOME/anansi/privacy.scm=, 0600 | the user and the core |
+| Passwords | the injected backend (pass/keepassxc); never a browser file | the user's password store |
+| Config and modes | the user's config file and mode files | the user |
+| The IPC socket and its token | the runtime directory, socket 0600, token 64 hex chars | the host and the core of one session |
+| The engine process | CEF's own process tree, sandboxed | the engine |
+
+* Boundaries and what crosses them
+
+** Page to engine (untrusted to sandboxed)
+
+The page is untrusted content.  The engine's sandbox and site isolation are
+never disabled (quality.org Section 8), and the conformance suite asserts the
+sandbox flags it launches with: =host/crates/engine-chromium-cef/tests/conformance.rs=
+checks that a zygote process exists with =--type=zygote=, no
+=--no-zygote-sandbox= is passed, and no children appear outside the expected
+tree.  The engine is the only component that parses HTML and CSS (invariant 1);
+the core and the host treat page facts (title, URL, load state, script results,
+accessibility tree) as data.
+
+** Engine to host (sandboxed to trusted platform layer)
+
+Events cross as schema-checked JSON on a Unix socket; nothing from the page is
+evaluated.  Capabilities the engine lacks are refused by name
+(=EngineError::Unsupported=, =capability-missing= on the wire), never emulated
+by a second implementation: tests in =host/crates/view= and the conformance
+suite refuse each missing capability with a sentence.
+
+** Host to core (trusted platform layer to trusted policy)
+
+The wire is newline-delimited UTF-8 JSON, one line at most 1 MiB, validated
+from the schema on the Rust side and from its independent mirror on the Guile
+side.  Both sides now refuse an over-long line *before* holding it: the Rust
+decoder checks the length before parsing, and the core reads through a bounded
+reader (=read-line-bounded= in =core/anansi/ipc.scm=) that holds at most the
+bound plus one character.  A line that is not JSON, is not one of the closed
+envelope shapes or names an unknown method or event is a named refusal
+(=malformed=, =unknown-method=), not a crash; =host/crates/ipc/tests/fuzz.rs=
+mutates every valid fixture line 5,000 times and asserts exactly that.
+
+** Socket and token
+
+The session's socket is created 0600 in a directory the launcher creates 0700
+and removes on the way out; the handshake carries a 64-character lowercase-hex
+token minted per run, and a wrong token or an unsupported version is refused
+before any method is served (=host/crates/ipc/src/transport.rs=,
+=tests/socket.rs=).  Peer credentials (=SO_PEERCRED=) are *not* verified in v0:
+that is a named refusal in =host/crates/platform-linux/src/services.rs=, and the
+mode and the token are what the build has.  See finding R-2.
+
+** Config file to core (user-installed to browser)
+
+The config file is Scheme, and until M7-05 it was evaluated with the whole
+Guile language: =(system "...")= could run a process from a config.  The core
+now evaluates it in a module whose names are sandboxed
+(=core/anansi/config.scm=): process creation, file mutation, file opening other
+than =anansi-include=, reading from input ports, the module system, dynamic
+loading, networking and process-exit procedures are refused by name, and a
+refusal is a =refused-form= finding that =--check-config= prints and exits
+non-zero on.  An include must be a relative path inside the configuration root;
+an absolute path, a =..= escape and a symlink that leaves the root are refused
+with both paths named.  =core/tests/veritas/unit/config.scm= proves each family
+and that the shipped config (=resources/demo/config.scm=, the emitted default)
+still loads.  See finding R-1 for what the sandbox is not.
+
+** Modes to core (user-installed to browser)
+
+A mode is Scheme that runs in the core's process.  It declares its capabilities
+(=network=, =filesystem=, =clipboard=, =page-write=, =process=), the bundle
+carries them as data (=core/anansi/policy.scm=), =describe-mode= shows them,
+and =--dump-policy= prints them.  The core does *not* prompt on first use or
+record a grant yet.  See finding R-3.
+
+** Background jobs (trusted code, untrusted network)
+
+Crawls and link checks run in their own unprivileged child process with their
+own user agent, no cookie jar, no cached credentials, no engine, a rate limit,
+a URL budget and robots.txt; cancellation is by signal.  The sandboxing and the
+budget live in =host/crates/jobs= and are tested against a local fixture site.
+
+** Files
+
+History, bookmarks, session, outlines, privacy and the new page tree are
+written atomically (temporary file, =chmod 0600=, =rename=) so a crash leaves
+the previous file and never a torn one.  The page tree's file is the newest
+(M7-03) and follows the same writer.
+
+* Findings
+
+** R-1 (P1) — the config sandbox is a deny-list in front of an interpreter
+
+*What is true:* the names listed in =core/anansi/config.scm= are refused with a
+sentence, includes are confined to the root, and a refused form is a fatal
+finding.  The list is a family-per-line table so a name can be added in one
+place.  *What is not:* Guile's reflection is broad; a name the table does not
+list, or a future Guile export with a new name, is not refused.  Reflecting into
+=(anansi config)='s own definitions is reachable (that is how a nested load
+starts), so a config can rewrite its own findings or start another load (which
+is rooted at the same root and carries the same refusals).  The sandbox does
+not bound time or steps: a config with a loop hangs the load, and =--check-config=
+has no bound of its own.  It is a language contract, not an OS sandbox; the core
+is still trusted browser logic.
+
+*Why it is not P0:* a config file is installed by the user, in the user's own
+account, and the refusal families are checked by tests; a page cannot reach the
+config language.
+
+*What would close it:* an allow-list module (syntax plus the pure procedures the
+configuration language needs) rather than a deny-list, and a step/time bound on
+evaluation.  Both are changes to the configuration language's contract and want
+a decision first.
+
+** R-2 (P2) — the socket has no peer-credential check
+
+=SO_PEERCRED= is not verified; the mode (0600), the directory (0700) and the
+per-run token are what v0 has.  =platform-linux= reports the missing service by
+name rather than emulating it.  A process running as the same user can read the
+token from the runtime directory, so a peer-credential check would add little
+against an attacker who already has the user's account; it would close a
+same-user confusion between two sessions' sockets.  The named refusal is the
+honest state; no test claims more.
+
+** R-3 (P1) — a mode's declared capabilities are not enforced
+
+The capability list is declaration, compilation and report, not a gate: a mode
+is arbitrary Scheme in the core and the core cannot take away what the language
+gives it.  =docs/quality.org= Section 8 asks for capability prompts and a
+recorded grant, and neither exists yet.  Until they do, installing a mode is
+trusting it the way installing a config is.  The fix is a design decision (a
+module that only exposes declared capabilities, or a prompt and a grant store)
+recorded as a task; the bundle already carries the declared names, so the
+report is not wrong, it is only not enforced.
+
+** R-4 (P2) — no coverage-guided fuzzer, and no client wire to fuzz
+
+=host/crates/ipc/tests/fuzz.rs= is a deterministic smoke (a fixed seed printed
+with the test, 5,000 mutations of every valid fixture line, a panic caught and
+reported with the seed and input) that runs in the gate.  It is not a
+coverage-guided fuzzer and does not claim to be: no new dependency, no fuzz
+target crate.  The editor client wire (ADR-049) is designed and not built
+(M13), so "the client wire where it exists" is vacuous today; when it lands it
+is a second endpoint with its own version and its own corpus.
+
+** R-5 (P2) — crash recovery is detection, not restart, for the core and the window
+
+An engine view crashes and recovers (M1-07: the core shows its crash page, the
+restart key navigates the same view back; proved at the protocol level in
+=core/tests/veritas/unit/core.scm= and against real Chromium in the conformance
+suite).  A core or a window that dies ends the session with its own exit code
+and a sentence naming which child died; the launcher has no restart policy in
+v0 (=host/crates/anansi-host/src/launcher.rs= says so out loud), and the new
+drills in =host/crates/anansi-host/tests/crash.rs= prove that the session ends
+in bounded time and leaves no socket.  That is availability, not
+confidentiality, and the README's restart policy is a later task.
+
+** R-6 (P2) — logs and redaction
+
+The host and the core report handles, not URLs, on the wire and on stderr
+("view.command v1 navigate"), and the privacy store's file is 0600.  There is
+no claim of a complete URL-redaction pass and no test that asserts one; the
+quality chapter's "logs local with URLs redacted" is a rule the code follows
+where it has been looked at, not a test-asserted property.  A test that scans
+the announce paths' format strings for page data would be the way to make it
+one.
+
+* What the review did not cover
+
+- macOS and Windows platform layers (M10, M11): not in the tree.
+- WebKit and Servo adapters (M9, M12): not in the tree; Servo's unprivileged
+  rule is a post-1.0 design statement.
+- The password backends' own security (=pass=, =keepassxc=): anansi shells out
+  to them and never stores a secret in a browser file; their contract is theirs.
+- The CEF distribution's own CVEs: a Chromium CVE is a release blocker
+  (quality.org Section 8) and the CEF bump is release work, not this review.
+
+* Review log
+
+| Date | Version | Finding set |
++------+---------+-------------+
+| 2026-12-14 | =v0.31.0= | Initial review: R-1 to R-6; no P0. |

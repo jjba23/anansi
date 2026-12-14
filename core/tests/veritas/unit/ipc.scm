@@ -66,6 +66,21 @@
 (define %deadline
   150)
 
+;; ====== The module's line bound ======
+
+;; The core's own line bound and its bounded reader, borrowed from the module
+;; rather than copied: the tests that are *about* the bound have to name the
+;; number the reader uses, or they would be checking a copy of it.  Both are
+;; private.  The reader is reached for one property the connection cannot show --
+;; where the stream stands after a refused line -- because an over-long line is a
+;; permanent fault, so nothing reads that connection again.
+(define (ipc-private name)
+  (module-ref (resolve-module '(anansi ipc)) name))
+
+;; The most characters one line may carry, as `(anansi ipc)' defines it.
+(define %line-bound
+  (ipc-private '%max-line-length))
+
 ;; ====== Small tools ======
 
 ;; Milliseconds from an arbitrary origin, for the elapsed-time bands.  The same
@@ -410,6 +425,37 @@
                                       (list (cons "view" "v8"))))
           (serve-silence port log))))))
 
+;; Answer the first request with a legitimate response padded with spaces to
+;; exactly the module's line bound.  JSON allows trailing whitespace, so this is
+;; the largest line the core must still read: the bound is a limit, not an
+;; off-by-one, and a message right at it is not a message to refuse.
+(define (serve-answer-at-the-bound port log)
+  (let ((request (read-message port)))
+    (when request
+      (log! log request)
+      (let* ((line (scm->json-string (answer (assoc-ref request "id") '())))
+             (padded (string-append line
+                                    (make-string (- %line-bound (string-length line))
+                                                 #\space))))
+        (display padded port)
+        (newline port)
+        (force-output port))
+      (serve-silence port log))))
+
+;; Send one line one character past the bound -- not JSON, and not meant to be --
+;; and then a normal response behind it.  A core that refused the first line
+;; without draining it would read the tail of the refuse as the next message; the
+;; answer behind it is what makes the boundary matter.
+(define (serve-line-past-the-bound port log)
+  (let ((request (read-message port)))
+    (when request
+      (log! log request)
+      (display (make-string (+ %line-bound 1) #\x) port)
+      (newline port)
+      (force-output port)
+      (write-message port (answer (assoc-ref request "id") '()))
+      (serve-silence port log))))
+
 ;; ====== The scenarios the tests read ======
 
 ;; Round trip: one request of the shape view.create, one event pushed ahead of
@@ -667,6 +713,64 @@
                        (list (cons "engine" (ipc-host-engine connection))))))
                   #:engine engine))
 
+;; One request answered by a line padded to exactly the module's bound: the
+;; value it returns, or the failure that refused it.
+(define (at-the-bound-run)
+  (call-with-host %token
+                  serve-answer-at-the-bound
+                  (lambda (path log)
+                    (call-with-connection
+                     path
+                     (lambda (connection)
+                       (list (cons "outcome"
+                                   (outcome
+                                    (lambda ()
+                                      (ipc-request connection
+                                                   "quit"
+                                                   '()
+                                                   #:timeout %generous))))))))))
+
+;; One request answered by a line one character past the bound, with a normal
+;; answer behind it: how the refusal is named.
+(define (past-the-bound-run)
+  (call-with-host %token
+                  serve-line-past-the-bound
+                  (lambda (path log)
+                    (call-with-connection
+                     path
+                     (lambda (connection)
+                       (list (cons "failure"
+                                   (caught
+                                    (lambda ()
+                                      (ipc-request connection
+                                                   "quit"
+                                                   '()
+                                                   #:timeout %generous))))))))))
+
+;; A refused line, and where the stream stands afterwards.
+;;
+;; The reader is the module's own, given a bound small enough to read by eye: a
+;; line of nine characters against a bound of eight, and a normal line behind it.
+;; The second answer is the property -- the refused line is drained, so what
+;; follows is a whole line and not the tail of the refuse -- and it is why the
+;; reader is reached for directly: over the reader, an oversize line faults the
+;; connection for good, so no caller above it can observe this.
+(define (reader-past-the-bound-run)
+  (let* ((ports (pipe))
+         (reader (car ports))
+         (writer (cdr ports))
+         (read-line-bounded (ipc-private 'read-line-bounded)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (display (string-append (make-string 9 #\x) "\n" "{\"id\":1}\n") writer)
+       (force-output writer)
+       (list (cons "first" (read-line-bounded reader 8))
+             (cons "second" (read-line-bounded reader 8))))
+     (lambda ()
+       (catch #t (lambda () (close-port reader)) (lambda (key . arguments) #f))
+       (catch #t (lambda () (close-port writer)) (lambda (key . arguments) #f))))))
+
 ;; ====== The suite ======
 
 (define ipc-suite
@@ -866,7 +970,38 @@
           #:name "an event's payload arrives with it")
         (assert-equal #:expect 'timeout
           #:got (ipc-error-kind (assoc-ref run "idle"))
-          #:name "nothing left to read is a timeout, not a hang")))))
+          #:name "nothing left to read is a timeout, not a hang")))
+    (test "a line at the length bound is read, and one character past it is refused by name"
+      ;; Both directions at once, because a bound that refuses a legitimate
+      ;; message at the limit and a check that accepts one past it are the same
+      ;; bug seen from two sides.
+      (let ((at (assoc-ref (at-the-bound-run) "outcome")))
+        (assert-true (car at)
+          #:name "a response padded to exactly the bound is read")
+        (assert-equal #:expect '()
+          #:got (cdr at)
+          #:name "and the value it carried arrives"))
+      (let ((failure (assoc-ref (past-the-bound-run) "failure")))
+        (assert-true (ipc-error? failure)
+          #:name "a line one character past the bound fails")
+        (assert-equal #:expect 'malformed
+          #:got (ipc-error-kind failure)
+          #:name "as the malformed line it is")
+        (assert-true (and (string-contains (ipc-error-message failure)
+                                           (number->string %line-bound))
+                       #t)
+          #:name "the sentence names the bound the host crossed")
+        (assert-matches #:pattern (make-regexp "stopped reading")
+          #:got (ipc-error-reason failure)
+          #:name "the reason says reading stopped at the bound")))
+    (test "a refused line leaves the stream on the next line, not mid-line"
+      (let ((run (reader-past-the-bound-run)))
+        (assert-equal #:expect '(too-long . 9)
+          #:got (assoc-ref run "first")
+          #:name "a line past the bound is reported as the bound plus one character")
+        (assert-equal #:expect '(line . "{\"id\":1}")
+          #:got (assoc-ref run "second")
+          #:name "the line behind it is read whole, not as the refused line's tail")))))
 
 (define (spec)
   (veritas-run ipc-suite))

@@ -137,10 +137,23 @@ move a ceiling edits that file, which is the re-approval above.  The three paths
 are separate rows: startup and the IPC round trip (input and command), prompt
 ranking and its handler (input), the chrome seam (`chrome_render`: a state with ten
 tabs and a ten-row prompt built, compared with the last one and rendered through
-the headless chrome, not GTK's paint), and each present backend (frame; `frame` has no
-row until M6-04 lands).  A scenario the artifact skipped fails as `UNMEASURED`:
-a skip is not a pass.  `maak budget-seed` runs the gate over a synthetic artifact
-at 1.11x the baseline and succeeds only when the gate refuses every scenario.
+the headless chrome, not GTK's paint), and each present backend: `native`,
+`texture` and `frame` -- the last being the headless backend's presentation
+record (the `view-frame` crate, M6-04's first slice), not a screencast, and it
+measures the seam the way the other two do.  A scenario the artifact skipped
+fails as `UNMEASURED`: a skip is not a pass.  `maak budget-seed` runs the gate
+over a synthetic artifact at 1.11x the baseline and succeeds only when the gate
+refuses every scenario.
+
+The artifact is attached to a run by the *Frame and input budgets* job in
+`.github/workflows/ci.yml`: it runs `maak-budget` and names
+`reports/bench/walking-skeleton.json` in the job's `artifacts` field, so the
+byggsteg deployment packs it after the job whether it passed or failed and
+offers the tarball on the run's page.  That job runs in the same toolchain as
+the gate, and `maak ci` now starts with a `toolchain` preflight that names every
+program missing on the image it lands in (cargo, rustc, sift, veritas, timeout,
+pkg-config, GTK 4.18) instead of dying at the first shell command with
+`command not found` (#28).
 
 The numbers recorded on 2026-12-14 (Void Linux, x86_64), from a warm run of
 `maak budget`: startup host-listening 35.1 ms and core-connect 56.1 ms; IPC round
@@ -148,6 +161,13 @@ trip p95 0.008 ms; prompt ranking at 100k rows p95 4.77 ms (the ceiling is 16)
 and the `prompt.rank` handler p95 4.39 ms; the chrome render seam p95 0.001 ms
 (ceiling 1); present `native` p95 0.00008 ms and
 `texture` p95 0.00006 ms (the seam only -- a mock frame, not a renderer).  The
+`v0.31.0` run the same day, over the widened baseline (9 scenarios): startup
+34.4 / 54.8 ms, IPC 0.013 ms, prompt ranking 4.61 ms and its handler 3.97 ms,
+chrome render 0.004 ms, and the three present seams `native` 0.00011 ms,
+`texture` 0.00011 ms and `frame` 0.00009 ms -- the `frame` number is the
+headless backend's presentation record (the `view-frame` crate, M6-04's first
+slice), measured the same way as the other two.  `maak budget-seed` refuses all
+nine at 1.11x.  The
 bench warms the core once before it measures, because the first launch after a
 core change compiles it and that cold number is the compiler's work, not the
 launcher's.  The same day's palette work recorded M-x at 20 ms to open and 0.3 ms
@@ -181,6 +201,27 @@ at 894.3, 895.0 and 808.3 MiB (a resumed view has no page until the next
 navigation reloads it) and climbed back to its before-sample on that navigation.
 The artifact's samples are every 50 navigations, so two runs can be compared
 point by point and not only on the verdict.
+
+** The M7-04 matrix (IME, bidi, scaling, monitors)
+
+M7-04 asks for verification, and its own rule is that a failing case is a
+named skip or a bug, never an untested claim.  This is the matrix as the code
+stands at `v0.31.0`; each row says what proves it and where.
+
+| Case | Result | Evidence |
+|------+--------+----------|
+| Preedit, commit and cancel reach the engine through the backend contract | **verified**, all three backends | `host/crates/view-native/tests/harness.rs` sends pointer, wheel, key, text, `ImeEvent::preedit_at`, `ImeEvent::commit` and `ImeEvent::Cancelled` through `native`, `texture` and `frame` and asserts each arrived, in order, compared value-for-value |
+| The composition crosses the window→host wire | **verified** at the wire and host | `host/crates/chrome/src/page_input.rs` has `PageEvent::Ime(ImeEvent)` with the three phases as a `kind: "ime"` line (round-trip test); `Browser::input` forwards it to `Engine::ime` (`host/crates/anansi-host/src/browser.rs`, `an_input_event_reaches_the_engine_of_the_view_it_names`) |
+| Preedit and commit on Wayland | **named skip**: the GTK window has no `IMContext` connected yet | ADR-045 already records it; `PageEvent::Ime` has a producer at the wire, no producer in `chrome/src/input.rs`, so a screen-reader/IME run on Wayland cannot start until the window wires an input method |
+| Preedit and commit on X11 | **named skip**, the same reason | the same gap; the `windowed.rs` XTest path drives pointer, wheel and keys, and no composition |
+| Fractional scaling does not blur the page | **bug (named)**: the page is stretched at any scale ≠ 1.0 | `window_scale()` is 1.0 (`browser.rs`) and `textures.rs` draws the 1280×800 bitmap across the pane's logical points; ADR-045 and ADR-050 name the seam (`pane_at`) and the high-DPI conversation |
+| Fractional scaling does not misplace input | **verified** for the hit test: points throughout | `window::Placement` and `input.rs`'s `pane_at` work in logical points; the placement tests cover a centred frame |
+| A second monitor | **named skip**: no monitor is modelled | nothing in the host enumerates `GdkMonitor`s or reacts to a monitor change; there is no code path to verify |
+| Bidi | **named skip**: no fixture and no direction-aware rendering | `ChromeCapability::TextShaping` claims what Pango gives; `capabilities.rs` names bidi as the platform's text stack and nothing asserts a direction |
+
+Where a row says verified, the test names the layer it proves.  Where it says
+skip or bug, this is the record the issue asks for; the full screen
+reader/IME run and the high-DPI work are open.
 
 | Gate | What must hold |
 |------+----------------|
@@ -275,7 +316,30 @@ Principles:
 - A test that cannot run on a runner is skipped with a named reason, never
   silently passed.  Every crash path has a recovery test.
 
-CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); unit
+** The gate's own bound and its hardening steps
+
+The Veritas run inside `maak unit` is bounded in wall-clock time (issue #33):
+it is wrapped in coreutils' `timeout`, its output goes to `reports/veritas.log`
+and a run that exceeds the bound (1200 s by default, `ANANSI_VERITAS_TIMEOUT`
+overrides it) is a named failure that prints the last lines the runner wrote --
+the file and test it was on -- and the seed line, and says how to replay it
+(`veritas --only-failed`, `VERITAS_SEED`).  The hang on 2026-12-14 did not
+reproduce; it is recorded as a runner flake, and a run that hangs now fails
+naming where it stopped instead of holding the gate's pipes.
+
+M7-05's hardening lives in `maak ci` as tests rather than as a separate step:
+`host/crates/ipc/tests/fuzz.rs` is the protocol fuzz smoke (a fixed seed printed
+with the test, 5,000 mutations of every valid fixture line, each one either
+decoded and re-encoded or refused with a named `DecodeError`, never a panic) and
+the core's bounded reader is tested in `core/tests/veritas/unit/ipc.scm`;
+`host/crates/anansi-host/tests/crash.rs` drills a killed core (the real
+launcher ends by itself, reports the signal and leaves no socket) and a dead
+window (the windowed session ends as `Ended::Window`); the config sandbox and
+include confinement are proven in `core/tests/veritas/unit/config.scm`; and the
+threat model with its findings is `docs/security.org` (no P0).
+
+CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); the
+toolchain preflight; unit
 tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
 (=--check-config=, =--dump-default-config=, =--print-config=); the tree round
 trip and index rebuild; the job fixture suite (crawl, robots, link check)

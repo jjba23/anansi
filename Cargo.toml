@@ -21,7 +21,15 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.30.0 starts M7-03: the native chrome's accessible tree names the tab strip
+# 0.31.0 carries M7's next slices: the page tree export (`M-x page-tree`, a
+# versioned file with a digest) beside the chrome's accessible tree, whose smoke
+# test now re-runs itself under `xvfb-run`; the headless `view-frame` backend and
+# its budget row (`present.frame`, 9 scenarios); the budget artifact kept by the
+# CI job and the toolchain named by a `maak toolchain` preflight; the IME wire
+# and the M7-04 matrix with its named skips and bug; a wall-clock bound on the
+# Veritas suite that names where a hang stopped; and M7-05's fuzz smoke, crash
+# drills, config sandbox and threat model (`docs/security.org`, no P0).
+# 0.30.0 started M7-03: the native chrome's accessible tree names the tab strip
 # (a tab list whose tabs report selected and expanded state), the mode line, the
 # echo area and the prompt's rows, and the M7-01 budget gate gains the chrome
 # render seam.  0.29.0 added the M7-02 memory soak: `maak soak` drives 1,000 real
@@ -70,7 +78,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.30.0"
+version = "0.31.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

@@ -219,6 +219,11 @@
   ;; the job and reads what came back.
   #:use-module ((anansi outline-file)
                 #:select (default-outline-file load-outline-file))
+  ;; The page tree export (M7-03): the datum is the session's, and the file it is
+  ;; written to -- an envelope with a version and a digest -- is `(anansi
+  ;; page-tree)'s, the same split `outline-file' has.
+  #:use-module ((anansi page-tree)
+                #:select (default-page-tree-file write-page-tree!))
   #:use-module ((anansi history)
                 #:select (make-history
                           history-chrome
@@ -342,6 +347,8 @@
             save-page
             devtools
             accessibility-tree
+            page-tree
+            session-page-tree
             check-bookmarks
             sitemap
             checks
@@ -1276,6 +1283,80 @@ command refuses with that sentence (Section 3.6).
      (if (string? tree)
        (format #f "the page's accessibility tree is ~a characters" (string-length tree))
        "the page's accessibility tree is empty"))))
+
+;; ====== The page tree (M7-03) ======
+
+(define (session-page-tree session)
+  "Return @var{session}'s pages as an @code{anansi-page-tree} datum.
+
+This is the browser's page tree: one node per tab, in the strip's order, with
+its parent, its title, its pin and lifecycle, whether it is expanded (it has a
+parent in the strip, which is how the strip draws a child), its depth, and the
+panes of its frame -- each pane's focus and scroll and the buffer it shows.
+
+It is a value, not a file: `page-tree' writes it and `(anansi page-tree)' owns
+the envelope.  The page's *content* tree is the engine's and is
+`accessibility-tree'; this one is the core's, and a screen reader or a test can
+walk it without a display.
+
+@example
+(car (session-page-tree session))
+@result{} anansi-page-tree
+@end example"
+  (let* ((workspace (%session-workspace session))
+         (tabs (workspace-tabs workspace))
+         (ids (map tab-id tabs)))
+    (define (pane-datum window)
+      (let ((buffer (window-buffer window)))
+        (list 'pane
+              (list 'focus (window-focus? window))
+              (list 'scroll (window-scroll window))
+              (list 'buffer
+                    (and buffer
+                      (list 'id (buffer-id buffer))
+                      (list 'url (buffer-url buffer))
+                      (list 'title (buffer-title buffer))
+                      (list 'engine (buffer-engine buffer))
+                      (list 'load (buffer-load-state buffer)))))))
+    (define (tab-datum tab)
+      (let ((parent (tab-parent tab)))
+        (list 'tab
+              (list 'id (tab-id tab))
+              (list 'parent parent)
+              (list 'title (tab-title tab))
+              (list 'pinned (tab-pinned? tab))
+              (list 'lifecycle (tab-lifecycle tab))
+              (list 'depth (workspace-tab-depth workspace tab))
+              (list 'expanded (and parent (memv parent ids) #t))
+              (cons 'panes
+                    (map pane-datum (frame-windows (tab-frame tab)))))))
+    (list 'anansi-page-tree
+          (list 'version 1)
+          (list 'active-tab (tab-id (workspace-active-tab workspace)))
+          (cons 'tabs (map tab-datum tabs)))))
+
+(define (page-tree session)
+  "Write the browser's page tree to its page tree file and say where it went.
+
+This is the `page-tree` command: every tab in the strip, its children, and each
+pane's buffer, written atomically to the XDG state file
+@code{$XDG_STATE_HOME/anansi/page-tree.scm} (mode 0600) as a versioned
+@code{anansi-page-tree} file with a digest.  A machine that names neither state
+directory nor home refuses by name.  `accessibility-tree' is the page's own
+tree; this is the browser's.
+
+@example
+(page-tree session)
+@end example"
+  (let ((path (default-page-tree-file)))
+    (unless path
+      (refuse-session 'page-tree
+                      "no page tree file is named and this machine has no XDG state directory"))
+    (write-page-tree! path (session-page-tree session))
+    (let ((count (length (workspace-tabs (%session-workspace session)))))
+      (session-say! session
+                    (format #f "wrote the page tree (~a tabs) to ~a" count path))
+      path)))
 
 (define (permission-decision session)
   "Ask for a permission on the focused page and remember the answer (M5).
@@ -3392,6 +3473,12 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
     (define-command registry 'accessibility-tree '()
                     "Show the focused page's accessibility tree, or why this engine has none."
                     accessibility-tree
+                    #:interactive '())
+    ;; M7-03's page tree export: the browser's own pages as a versioned file a
+    ;; screen reader or a test can walk, beside the engine's content tree.
+    (define-command registry 'page-tree '()
+                    "Write the browser's page tree to its file and say where it went."
+                    page-tree
                     #:interactive '())
     ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it
     ;; needs in a prompt instead: a name, a folder or a path is chosen from a list

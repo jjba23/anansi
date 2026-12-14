@@ -3,30 +3,38 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The `native` vs `texture` bake-off (README.org, Section 11, M0-11).
+//! The display-backend bake-off (README.org, Section 11, M0-11).
 //!
 //! M0-11 asks for the same workload through both display backends and for the
 //! numbers and the chosen default to be written into ADR-034.  This module is
-//! the measurement half: it drives both backends through [`ViewBackend`] with
+//! the measurement half: it drives every backend through [`ViewBackend`] with
 //! the scripted engine, records the cost of the seam each one owns (attach,
-//! present, and the two input fast paths), reports both capability sets side by
+//! present, and the two input fast paths), reports the capability sets side by
 //! side, and counts the tree's own size.
+//!
+//! The third arm is the serialised-screen backend (README.org, Section 3.3's
+//! `frame` path, issue #4).  ADR-034 keeps it out of the *default* decision -- it
+//! is the test and SSH path, not the normal one -- and it is measured here anyway,
+//! because a seam that is never measured is a seam whose cost nobody knows, and
+//! because the tree's own size fact would otherwise hide a whole crate.
 //!
 //! # What this measures, and what it does not
 //!
-//! The backends of M0-05 are seams over a recording surface: `native` will own a
-//! child surface and `texture` a composited texture, and neither body exists yet
-//! (M0-05's documentation marks where each goes).  So what this measures is the
+//! The backends are seams over a recording surface: `native` will own a child
+//! surface and `texture` a composited texture, and neither body exists yet
+//! (M0-05's documentation marks where each goes); `frame` presents into a
+//! serialised screen and its CDP body is M6-04's.  So what this measures is the
 //! *contract's* cost -- the bookkeeping a real body adds to, not the renderer's
 //! -- and the artifact says so, because a number that is not a renderer's must
 //! not be read as one.  The engine-side numbers (first paint, key-to-page,
 //! video pacing) come from the real Chromium probe (`maak cef`), because they
-//! belong to the engine and are shared by both display arms.
+//! belong to the engine and are shared by every display arm.
 //!
 //! The capability matrix is the part of this report that *is* a verdict rather
-//! than a cost: the two backends answer the engine contract's twelve capabilities
+//! than a cost: the backends answer the contract's eight capabilities
 //! differently, and the differences (damage rectangles, GPU import, per-view
-//! scale) are what ADR-034's default is decided on.
+//! scale, the serialised input protocol) are what ADR-034's default is decided
+//! on.
 //!
 //! # What is never here
 //!
@@ -102,7 +110,7 @@ impl Histogram {
 /// One backend's seam costs.
 #[derive(Clone, Debug, Serialize)]
 pub struct Seam {
-    /// Which backend this is: `native` or `texture`.
+    /// Which backend this is: `native`, `texture` or `frame`.
     pub backend: String,
     /// How long `attach` took, in milliseconds.
     pub attach_ms: f64,
@@ -114,7 +122,7 @@ pub struct Seam {
     pub wheel: Histogram,
 }
 
-/// One capability, both backends' answers to it, and each one's reason.
+/// One capability, every backend's answer to it, and each one's reason.
 #[derive(Clone, Debug, Serialize)]
 pub struct CapabilityRow {
     /// The capability's report name (`damage-rects`, `gpu-import`, ...).
@@ -127,13 +135,17 @@ pub struct CapabilityRow {
     pub texture: &'static str,
     /// `texture`'s sentence, when the answer is not `yes`.
     pub texture_reason: Option<&'static str>,
+    /// `frame`'s one-word answer.
+    pub frame: &'static str,
+    /// `frame`'s sentence, when the answer is not `yes`.
+    pub frame_reason: Option<&'static str>,
 }
 
 impl CapabilityRow {
-    /// Both answers agree that the capability is there.
+    /// Every backend's answer is a yes, so nothing is lost on any of them.
     #[must_use]
-    pub fn both_yes(&self) -> bool {
-        self.native == "yes" && self.texture == "yes"
+    pub fn all_yes(&self) -> bool {
+        self.native == "yes" && self.texture == "yes" && self.frame == "yes"
     }
 }
 
@@ -144,7 +156,7 @@ pub struct Facts {
     pub host_loc: usize,
     /// Lines of Scheme under `core/` (the policy side, for scale).
     pub core_loc: usize,
-    /// Lines of Rust in the two view backend crates together.
+    /// Lines of Rust in the three view backend crates together.
     pub backends_loc: usize,
     /// The built host binary's size in bytes, when it is there.
     pub host_binary_bytes: Option<u64>,
@@ -157,7 +169,7 @@ pub struct Artifact {
     pub generated_at_unix: u64,
     /// Which host produced it.
     pub host: String,
-    /// One entry per backend, in `native`, `texture` order.
+    /// One entry per backend, in `native`, `texture`, `frame` order.
     pub backends: Vec<Seam>,
     /// The capability matrix, in [`Capability::ALL`]'s order.
     pub capabilities: Vec<CapabilityRow>,
@@ -179,7 +191,7 @@ fn script() -> Script {
 
 /// Measure one backend's seam: attach, present, key and wheel.
 ///
-/// The same function over both backends is the point: the workload is identical
+/// The same function over every backend is the point: the workload is identical
 /// and the only variable is which [`ViewBackend`] implementation is behind the
 /// trait, so a difference in the numbers is a difference in the backend.
 ///
@@ -236,7 +248,7 @@ pub fn seam<B: ViewBackend>(backend: &mut B, name: &str) -> Seam {
     }
 }
 
-/// The two backends' capability answers side by side.
+/// Every backend's capability answers side by side.
 ///
 /// This is the verdict half of the report: a default is chosen for what a
 /// backend can do, and the sentences are carried so the artifact says *why* the
@@ -245,18 +257,22 @@ pub fn seam<B: ViewBackend>(backend: &mut B, name: &str) -> Seam {
 pub fn capability_matrix(
     native: BackendCapabilities,
     texture: BackendCapabilities,
+    frame: BackendCapabilities,
 ) -> Vec<CapabilityRow> {
     Capability::ALL
         .into_iter()
         .map(|capability| {
             let left = native.support(capability);
-            let right = texture.support(capability);
+            let middle = texture.support(capability);
+            let right = frame.support(capability);
             CapabilityRow {
                 capability: capability.name(),
                 native: left.state(),
                 native_reason: left.reason(),
-                texture: right.state(),
-                texture_reason: right.reason(),
+                texture: middle.state(),
+                texture_reason: middle.reason(),
+                frame: right.state(),
+                frame_reason: right.reason(),
             }
         })
         .collect()
@@ -319,7 +335,8 @@ pub fn facts() -> Facts {
         host_loc: lines_under(&crates, "rs"),
         core_loc: lines_under(&root.join("core"), "scm"),
         backends_loc: lines_under(&crates.join("view-native/src"), "rs")
-            + lines_under(&crates.join("view-texture/src"), "rs"),
+            + lines_under(&crates.join("view-texture/src"), "rs")
+            + lines_under(&crates.join("view-frame/src"), "rs"),
         host_binary_bytes,
     }
 }
@@ -329,30 +346,38 @@ pub fn facts() -> Facts {
 pub fn gaps() -> Vec<String> {
     vec![
         "first paint, key-to-page latency and video pacing belong to the engine, so they are \
-         measured by the real Chromium probe (`maak cef`) and are the same for both display \
-         arms until a real compositing body exists (M0-11's remaining clause)"
+         measured by the real Chromium probe (`maak cef`) and are the same for every display \
+         arm until a real compositing body exists (M0-11's remaining clause)"
             .to_owned(),
         "CJK IME through each backend needs a platform input method and a window; the seam \
-         forwards the event and the adapter delivers it, and the end-to-end matrix is M7-04"
+         forwards all three IME phases and the adapter delivers them, and the end-to-end \
+         matrix is M7-04"
             .to_owned(),
-        "the child-view body and the texture body are not built: both backends record the \
-         frame, so these are contract costs, not renderer costs (M0-05's TODO(M0-06))"
+        "the child-view body, the texture body and the frame body are not built: every \
+         backend records the presentation, so these are contract costs, not renderer costs \
+         (M0-05's TODO(M0-06) and M6-04's TODO for the frame arm)"
+            .to_owned(),
+        "the frame arm measures the serialised screen's presentation record, not a CDP \
+         screencast: the stream a real engine sends is M6-04's, and its cost is not this \
+         seam's"
             .to_owned(),
     ]
 }
 
 /// Run the bake-off and return the artifact, without writing it.
 ///
-/// Both backends are measured with a fresh recording surface, so neither can see
-/// the other's views and neither number depends on the other.
+/// Every backend is measured with a fresh recording surface, so none can see
+/// another's views and no number depends on another.
 #[must_use]
 pub fn measure() -> Artifact {
     let mut native = anansi_view_native::NativeBackend::new(anansi_view::RecordingSurface::new());
     let mut texture =
         anansi_view_texture::TextureBackend::new(anansi_view::RecordingSurface::new());
+    let mut frame = anansi_view_frame::FrameBackend::new(anansi_view::RecordingSurface::new());
 
     let native_seam = seam(&mut native, anansi_view_native::NAME);
     let texture_seam = seam(&mut texture, anansi_view_texture::NAME);
+    let frame_seam = seam(&mut frame, anansi_view_frame::NAME);
 
     Artifact {
         generated_at_unix: SystemTime::now()
@@ -360,10 +385,11 @@ pub fn measure() -> Artifact {
             .map(|since| since.as_secs())
             .unwrap_or(0),
         host: format!("{} {}", crate::NAME, crate::version()),
-        backends: vec![native_seam, texture_seam],
+        backends: vec![native_seam, texture_seam, frame_seam],
         capabilities: capability_matrix(
             anansi_view_native::capabilities(),
             anansi_view_texture::capabilities(),
+            anansi_view_frame::capabilities(),
         ),
         facts: facts(),
         gaps: gaps(),
@@ -386,18 +412,31 @@ pub fn artifact_path() -> PathBuf {
     PathBuf::from("reports/bakeoff/bakeoff.json")
 }
 
-/// Whether two backends differ on a capability, which is what ADR-034 reads.
+/// Whether any two backends differ on a capability, which is what ADR-034 reads.
 #[must_use]
 pub fn differs(row: &CapabilityRow) -> bool {
-    row.native != row.texture
+    !(row.native == row.texture && row.texture == row.frame)
 }
 
-/// A capability answered `yes` by one backend and not by the other.
+/// The one backend that answers a capability `yes` when exactly one does.
+///
+/// `None` covers both "nobody has it" and "more than one does": a caller asking
+/// "which backend is the only one that can do this?" must not be handed the first
+/// of two answers, because that would make the report's wording depend on the
+/// order the columns happen to be in.
 #[must_use]
 pub fn only_one(row: &CapabilityRow) -> Option<&'static str> {
-    match (row.native == "yes", row.texture == "yes") {
-        (true, false) => Some("native"),
-        (false, true) => Some("texture"),
+    let yes: Vec<(&'static str, bool)> = vec![
+        ("native", row.native == "yes"),
+        ("texture", row.texture == "yes"),
+        ("frame", row.frame == "yes"),
+    ];
+    let holders: Vec<&'static str> = yes
+        .into_iter()
+        .filter_map(|(name, holds)| holds.then_some(name))
+        .collect();
+    match holders.as_slice() {
+        [one] => Some(one),
         _ => None,
     }
 }
@@ -429,69 +468,102 @@ mod tests {
         let rows = capability_matrix(
             anansi_view_native::capabilities(),
             anansi_view_texture::capabilities(),
+            anansi_view_frame::capabilities(),
         );
         assert_eq!(rows.len(), Capability::ALL.len());
         for (row, capability) in rows.iter().zip(Capability::ALL) {
             assert_eq!(row.capability, capability.name());
-            assert!(["yes", "negotiated", "no"].contains(&row.native));
-            assert!(["yes", "negotiated", "no"].contains(&row.texture));
-            // A "no" without a reason is the assumption invariant 6 forbids.
-            if row.native == "yes" {
-                assert!(row.native_reason.is_none());
-            } else {
-                assert!(row.native_reason.is_some());
-            }
-            if row.texture == "yes" {
-                assert!(row.texture_reason.is_none());
-            } else {
-                assert!(row.texture_reason.is_some());
+            for (name, answer, reason) in [
+                ("native", row.native, row.native_reason),
+                ("texture", row.texture, row.texture_reason),
+                ("frame", row.frame, row.frame_reason),
+            ] {
+                assert!(
+                    ["yes", "negotiated", "no"].contains(&answer),
+                    "{name}'s answer for {} must be one of the three words, got {answer:?}",
+                    capability.name()
+                );
+                // A "no" without a reason is the assumption invariant 6 forbids.
+                if answer == "yes" {
+                    assert!(
+                        reason.is_none(),
+                        "{name} answers {} yes, so it carries no reason",
+                        capability.name()
+                    );
+                } else {
+                    assert!(
+                        reason.is_some(),
+                        "{name} answers {} {answer}, so it must say why",
+                        capability.name()
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn the_two_backends_differ_where_the_spec_says_they_do() {
+    fn the_backends_differ_where_the_spec_says_they_do() {
         let rows = capability_matrix(
             anansi_view_native::capabilities(),
             anansi_view_texture::capabilities(),
+            anansi_view_frame::capabilities(),
         );
         let row = |capability: Capability| {
             rows.iter()
                 .find(|row| row.capability == capability.name())
                 .expect("every capability has a row")
         };
-        // The child view never sees a texture and never gets damage rectangles;
-        // the composited backend has both.  These are the differences ADR-034
-        // turns on, so they are asserted rather than read off the artifact.
+        // The child view never sees a texture; the composited backend is the only
+        // one that imports one.  These are the differences ADR-034 turns on, so they
+        // are asserted rather than read off the artifact.
         assert!(differs(row(Capability::GpuImport)));
         assert_eq!(only_one(row(Capability::GpuImport)), Some("texture"));
+        // Damage rectangles are shared by the composited backend and the serialised
+        // screen: the host composites a texture, and a screen records the rectangles
+        // it was given -- so this one has two holders and `only_one` names neither.
         assert!(differs(row(Capability::DamageRects)));
-        assert_eq!(only_one(row(Capability::DamageRects)), Some("texture"));
+        assert_eq!(only_one(row(Capability::DamageRects)), None);
+        assert_eq!(row(Capability::DamageRects).frame, "yes");
+        assert_eq!(row(Capability::DamageRects).native, "no");
         assert!(differs(row(Capability::PerViewScale)));
-        // Both can present video: neither backend loses it in this build.
-        assert!(row(Capability::Video).both_yes());
+        // Video survives on the two backends that own a surface and is lost on the
+        // one that has none.
+        assert_eq!(row(Capability::Video).native, "yes");
+        assert_eq!(row(Capability::Video).texture, "yes");
+        assert_eq!(row(Capability::Video).frame, "no");
+        assert!(
+            !row(Capability::Video).all_yes(),
+            "a serialised screen cannot show a picture, so not every backend presents video"
+        );
+        // And the serialised input protocol is the frame backend's alone.
+        assert_eq!(only_one(row(Capability::InputProtocol)), Some("frame"));
     }
 
     #[test]
     fn the_lines_below_the_root_are_counted() {
         let lines = lines_under(&repo_root().join("host/crates/view-texture/src"), "rs");
         assert!(lines > 100, "the texture backend has {lines} lines");
+        assert!(
+            lines_under(&repo_root().join("host/crates/view-frame/src"), "rs") > 100,
+            "the frame backend has its own body, not a stub"
+        );
         assert_eq!(lines_under(&repo_root().join("no/such/path"), "rs"), 0);
     }
 
     #[test]
-    fn both_backends_are_measured_under_the_same_workload() {
+    fn every_backend_is_measured_under_the_same_workload() {
         let artifact = measure();
-        assert_eq!(artifact.backends.len(), 2);
+        assert_eq!(artifact.backends.len(), 3);
         assert_eq!(artifact.backends[0].backend, anansi_view_native::NAME);
         assert_eq!(artifact.backends[1].backend, anansi_view_texture::NAME);
+        assert_eq!(artifact.backends[2].backend, anansi_view_frame::NAME);
         for seam in &artifact.backends {
             assert_eq!(seam.present.count, FRAMES);
             assert_eq!(seam.key.count, KEYS);
             assert_eq!(seam.wheel.count, WHEELS);
             assert!(seam.attach_ms >= 0.0);
         }
-        assert!(artifact.gaps.len() >= 3);
+        assert!(artifact.gaps.len() >= 4);
     }
 
     #[test]

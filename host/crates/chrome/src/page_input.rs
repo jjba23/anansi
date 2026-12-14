@@ -10,7 +10,11 @@
 //! the engine directly."*  The window is that backend for a windowed session (ADR-043),
 //! so what it sees on the page area is a [`PageInput`]: the view the event is for and
 //! the event in the engine's own vocabulary ([`PointerEvent`], [`WheelEvent`],
-//! [`KeyEvent`], [`ScrollEvent`], and committed [`text`](PageEvent::Text)).
+//! [`KeyEvent`], [`ScrollEvent`], an [`ImeEvent`] composition, and
+//! [`text`](PageEvent::Text)).  The composition is a variant of its own because an
+//! engine needs the three phases apart (pre-edit, commit, cancel) -- the same reason
+//! the engine contract has [`ImeEvent`] -- and a wire that carried only the committed
+//! string would make CJK typing look like a paste (M7-04).
 //!
 //! # Why this is a wire and not just the view types
 //!
@@ -33,8 +37,8 @@
 use serde::{Deserialize, Serialize};
 
 use anansi_view::{
-    KeyEvent, KeyState, Modifiers, Point, PointerAction, PointerButton, PointerEvent, ScrollEvent,
-    ScrollPhase, ViewId, WheelEvent,
+    ImeEvent, KeyEvent, KeyState, Modifiers, Point, PointerAction, PointerButton, PointerEvent,
+    ScrollEvent, ScrollPhase, ViewId, WheelEvent,
 };
 
 /// One input event in the page area, addressed to one view.
@@ -60,6 +64,8 @@ pub enum PageEvent {
     Key(KeyEvent),
     /// Text was committed: the character or characters the keystroke produced.
     Text(String),
+    /// An input method composed, committed or cancelled text.
+    Ime(ImeEvent),
     /// A scroll gesture moved: fractional points.
     Scroll(ScrollEvent),
 }
@@ -240,6 +246,25 @@ impl From<WirePhase> for ScrollPhase {
     }
 }
 
+/// Which phase of a composition an IME event is, as the line spells it.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum WireImePhase {
+    Preedit,
+    Commit,
+    Cancelled,
+}
+
+impl From<&ImeEvent> for WireImePhase {
+    fn from(event: &ImeEvent) -> Self {
+        match event {
+            ImeEvent::Preedit { .. } => Self::Preedit,
+            ImeEvent::Commit { .. } => Self::Commit,
+            ImeEvent::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
 /// One event as it travels: the fields are the view's, flattened, plus the kind tag.
 ///
 /// The tag is `kind` and its values are kebab-case words, so a person reading a stuck
@@ -280,6 +305,17 @@ enum WireInput {
         view: u64,
         text: String,
     },
+    /// A composition phase: `text` for a pre-edit or a commit (absent when
+    /// cancelled), `cursor` in characters inside a pre-edit when the method
+    /// reported one.
+    Ime {
+        view: u64,
+        phase: WireImePhase,
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        cursor: Option<u32>,
+    },
     Scroll {
         view: u64,
         phase: WirePhase,
@@ -317,6 +353,20 @@ impl From<&PageInput> for WireInput {
             PageEvent::Text(text) => Self::Text {
                 view,
                 text: text.clone(),
+            },
+            PageEvent::Ime(event) => Self::Ime {
+                view,
+                phase: WireImePhase::from(event),
+                text: match event {
+                    ImeEvent::Preedit { text, .. } | ImeEvent::Commit { text } => {
+                        Some(text.clone())
+                    }
+                    ImeEvent::Cancelled => None,
+                },
+                cursor: match event {
+                    ImeEvent::Preedit { cursor, .. } => *cursor,
+                    ImeEvent::Commit { .. } | ImeEvent::Cancelled => None,
+                },
             },
             PageEvent::Scroll(event) => Self::Scroll {
                 view,
@@ -378,6 +428,24 @@ impl From<WireInput> for PageInput {
                 }),
             ),
             WireInput::Text { view, text } => Self::new(ViewId::new(view), PageEvent::Text(text)),
+            WireInput::Ime {
+                view,
+                phase,
+                text,
+                cursor,
+            } => {
+                let event = match phase {
+                    WireImePhase::Preedit => ImeEvent::Preedit {
+                        text: text.unwrap_or_default(),
+                        cursor,
+                    },
+                    WireImePhase::Commit => ImeEvent::Commit {
+                        text: text.unwrap_or_default(),
+                    },
+                    WireImePhase::Cancelled => ImeEvent::Cancelled,
+                };
+                Self::new(ViewId::new(view), PageEvent::Ime(event))
+            }
             WireInput::Scroll {
                 view,
                 phase,
@@ -413,7 +481,8 @@ mod tests {
     //! and the line says what it is in words a person can read.
 
     use anansi_view::{
-        KeyEvent, Modifiers, Point, PointerButton, PointerEvent, ScrollPhase, ViewId, WheelEvent,
+        ImeEvent, KeyEvent, Modifiers, Point, PointerButton, PointerEvent, ScrollPhase, ViewId,
+        WheelEvent,
     };
 
     use super::{PageEvent, PageInput};
@@ -448,6 +517,26 @@ mod tests {
             let input = PageInput::new(view(), PageEvent::Pointer(event));
             assert_eq!(round_trip(&input), input, "{event:?} must survive the wire");
         }
+    }
+
+    #[test]
+    fn every_composition_phase_comes_back() {
+        for event in [
+            ImeEvent::preedit_at("こ", 1),
+            ImeEvent::preedit("こん"),
+            ImeEvent::commit("こんにちは"),
+            ImeEvent::Cancelled,
+        ] {
+            let input = PageInput::new(view(), PageEvent::Ime(event.clone()));
+            assert_eq!(round_trip(&input), input, "{event:?} must survive the wire");
+        }
+        let line =
+            serde_json::to_string(&PageInput::new(view(), PageEvent::Ime(ImeEvent::Cancelled)))
+                .expect("a cancelled composition is serializable");
+        assert_eq!(
+            line, r#"{"kind":"ime","view":3,"phase":"cancelled"}"#,
+            "a cancelled composition carries no text and says so in one short line"
+        );
     }
 
     #[test]

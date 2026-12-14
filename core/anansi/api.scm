@@ -409,6 +409,11 @@
                ;; the command's refusal.
                devtools
                accessibility-tree
+               ;; M7-03: the browser's own page tree -- every tab, its children and
+               ;; each pane's buffer -- as a value and as a file a screen reader or a
+               ;; test can walk.  The page's content tree is `accessibility-tree'.
+               page-tree
+               session-page-tree
                ;; M3-08: the command registry a mode file defines its commands
                ;; in.  A mode adds commands through `define-command', and this is
                ;; the registry the session dispatches against.
@@ -657,7 +662,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "0.30.0")
+  "0.31.0")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

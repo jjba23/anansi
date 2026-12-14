@@ -1,0 +1,31 @@
+# anansi-view-frame -- the serialised-screen display backend
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-view-frame"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The serialised-screen display backend: no window and no display server, one line per presented frame (README.org, Section 3.3)"
+publish = false
+
+[lib]
+name = "anansi_view_frame"
+path = "src/lib.rs"
+
+# The contract and nothing else; see `view-native`'s manifest for why a backend takes
+# no toolkit, no engine binding and no renderer.  A display server would be worse here
+# than in the other two backends: this one exists for the machines that have none.
+[dependencies]
+anansi-view = { path = "../view" }
+
+# The mock, for this crate's own tests: the frame path and the input forwarding are
+# asserted against the scripted double rather than against a browser (README.org,
+# Section 9: "Engine tests assert semantics ..., not pixels").
+[dev-dependencies]
+anansi-engine-mock = { path = "../engine-mock" }

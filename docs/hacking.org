@@ -43,21 +43,34 @@ standard cache it fills, so nothing has to be exported.
 
 * The gate, step by step
 
-=maak ci= runs five things in order, cheapest claim first.  Each is also a task
+=maak ci= runs these things in order, cheapest claim first.  Each is also a task
 of its own, so you can run one while iterating.
 
 | Step | Task | What it refuses |
 |------+------+-----------------|
+| 0 | =maak toolchain= | a tool the gate runs that is not on this machine: cargo, rustc, sift, veritas, timeout, pkg-config, Guile with =(json)=, GTK 4.18 -- with one sentence per missing program (#28) |
 | 1 | =maak fmt-check= | files that are not formatted (=cargo fmt=, =sift format=) |
 | 2 | =maak lint= | clippy warnings, sift warnings/errors, an OS conditional outside =platform/=, =view/= or an engine adapter |
 | 3 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one; checkdoc rules on the *live* registry |
+| 3.5 | =maak siblings= | a pinned sibling whose three toolchain files disagree |
 | 4 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
 | 5 | =maak unit= | the Rust suite and the Veritas suite |
+| 6 | =maak siblings-test= | the pinned siblings' own suites |
+
+The Veritas run in =maak unit= is bounded (issue #33): it runs under coreutils'
+=timeout= (1200 s by default; =ANANSI_VERITAS_TIMEOUT=<seconds>= overrides it),
+its output lands in =reports/veritas.log=, and a run that exceeds the bound is
+a named failure that prints the last lines the runner wrote -- the file and test
+it was on -- and the seed line.  =veritas --only-failed= replays what a red run
+recorded; =VERITAS_SEED=<n>= replays its order.
 
 =maak fmt= writes the formatting the gate wants; =ci= never rewrites what it
 judges.  =maak bench= is a measurement, not a gate, and =maak cef= / =maak browse=
 are the real-engine tasks; none of them is part of =ci=, so the gate runs on a
-machine with no browser, no display and no network.
+machine with no browser, no display and no network.  The GitHub workflow runs a
+third job, *Frame and input budgets*, whose =maak-budget= task writes
+=reports/bench/walking-skeleton.json= and whose job's =artifacts= field has
+byggsteg pack it after the job whether it passed or failed.
 
 The engine conformance suite has two halves and two tasks: =maak conformance=
 drives the scripted double (engine-free, and already part of =maak unit=), and

@@ -269,7 +269,9 @@ thread, and the process id keeps two processes apart."
     ;; tests in parallel fibers, and the scheduler preempts a fiber at safe
     ;; points.  This starts the second load from a form, which is the same
     ;; overlap with a fixed order, so it fails the same way every time when the
-    ;; loader keeps its state in module variables instead of in the load.
+    ;; loader keeps its state in module variables instead of in the load.  The
+    ;; sandbox lets a form reflect into the loader's own procedures -- that is
+    ;; how a nested load is asked for -- and refuses every other module.
     (test "a load started inside a load keeps its own settings and findings"
       (call-with-config-directory
        (lambda (directory)
@@ -280,9 +282,9 @@ thread, and the process id keeps two processes apart."
                        (string-append
                         "(anansi! 'key-scheme 'vi)\n"
                         "(anansi! 'modes\n"
-                        "         (list (if (null? ((@@ (anansi config) config-findings)\n"
-                        "                           ((@@ (anansi config) load-config-file)\n"
-                        "                            \"" inner "\")))\n"
+                        "         (list (if ((@@ (anansi config) config-ok?)\n"
+                        "                    ((@@ (anansi config) load-config-file)\n"
+                        "                     \"" inner "\"))\n"
                         "                     \"clean\" \"dirty\")))\n"))
            (let ((config (load-config-file outer)))
              (assert-equal #:expect #f
@@ -363,6 +365,310 @@ thread, and the process id keeps two processes apart."
              (assert-equal #:expect 'light
                #:got (config-value config 'theme)
                #:name "the form after the failed include still runs"))))))
+
+    ;; ====== The sandbox ======
+    ;;
+    ;; Each test below writes a real file that really asks for a process, a file,
+    ;; a socket or another module, and asserts the answer the session would
+    ;; start on.  The marker path is the assertion that matters for the process
+    ;; cases: a refusal that still ran the command would leave the file behind.
+
+    (test "a form that would run a process is refused, and no process runs"
+      (call-with-config-directory
+       (lambda (directory)
+         (let* ((path (in-vicinity directory "config.scm"))
+                (marker (in-vicinity directory "ran")))
+           (write-text path
+                       (string-append "(anansi! 'theme 'dark)\n"
+                                      "(system \"touch " marker "\")\n"))
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(refused-form)
+               #:got (finding-kinds config)
+               #:name "the refused form is the one finding")
+             (assert-matches #:pattern (make-regexp "may not run a process: `system'")
+               #:got (finding-text config 'refused-form)
+               #:name "the finding says what the file asked of the language")
+             (assert-matches #:pattern (make-regexp "line 2")
+               #:got (finding-text config 'refused-form)
+               #:name "the finding names the line the form is on")
+             (assert-matches
+               #:pattern (make-regexp (regexp-quote "(system \"touch"))
+               #:got (finding-text config 'refused-form)
+               #:name "the finding quotes the form that asked")
+             (assert-false (file-exists? marker)
+               #:name "the process did not run")
+             (assert-true (config-fatal? config)
+               #:name "a file that asked for a process is not a configuration")
+             (assert-equal #:expect 'system
+               #:got (config-value config 'theme)
+               #:name "no setting from it is applied, not even an earlier one")
+             (assert-matches #:pattern (make-regexp "may not run a process")
+               #:got (config-diagnostics-text config)
+               #:name "the printed diagnostics carry the refusal"))))))
+
+    (test "a form that would change a file is refused, and the file stays"
+      (call-with-config-directory
+       (lambda (directory)
+         (let* ((path (in-vicinity directory "config.scm"))
+                (kept (in-vicinity directory "notes.txt")))
+           (write-text kept "not a config file\n")
+           (write-text path (string-append "(delete-file \"" kept "\")\n"))
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(refused-form)
+               #:got (finding-kinds config)
+               #:name "deleting a file is not part of the language")
+             (assert-matches
+               #:pattern
+               (make-regexp "may not create, move or change a file: `delete-file'")
+               #:got (finding-text config 'refused-form)
+               #:name "the finding names the procedure and the family")
+             (assert-true (file-exists? kept)
+               #:name "the file the form named is still there"))))))
+
+    (test "a form that would open a file is refused, because an include is the door"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path "(open-input-file \"/etc/passwd\")\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(refused-form)
+               #:got (finding-kinds config)
+               #:name "opening a file by hand is refused")
+             (assert-matches
+               #:pattern
+               (make-regexp "may not open a file that is not an include: `open-input-file'")
+               #:got (finding-text config 'refused-form)
+               #:name "the finding names the procedure and why it is refused")
+             (assert-equal #:expect 1
+               #:got (length (config-files config))
+               #:name "the only file read is the one the load was given"))))))
+
+    (test "evaluating or loading another file is refused"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((evaluated (in-vicinity directory "eval.scm"))
+               (loaded (in-vicinity directory "load.scm")))
+           (write-text evaluated "(eval '(+ 1 2))\n")
+           (write-text loaded "(load \"/etc/passwd\")\n")
+           (let ((from-eval (load-config-file evaluated))
+                 (from-load (load-config-file loaded)))
+             (assert-matches
+               #:pattern (make-regexp "may not reach the module system: `eval'")
+               #:got (finding-text from-eval 'refused-form)
+               #:name "(eval ...) is a way around every refusal")
+             (assert-matches
+               #:pattern (make-regexp "may not reach the module system: `load'")
+               #:got (finding-text from-load 'refused-form)
+               #:name "(load ...) is a second way to read a file"))))))
+
+    (test "a form that would reach the network is refused"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((socketed (in-vicinity directory "socket.scm"))
+               (connected (in-vicinity directory "connect.scm")))
+           (write-text socketed "(socket 2 1 0)\n")
+           (write-text connected "(connect 3 0)\n")
+           (assert-matches
+             #:pattern (make-regexp "may not use the network: `socket'")
+             #:got (finding-text (load-config-file socketed) 'refused-form)
+             #:name "a socket is a dial-out, and the checker never makes one")
+           (assert-matches
+             #:pattern (make-regexp "may not use the network: `connect'")
+             #:got (finding-text (load-config-file connected) 'refused-form)
+             #:name "connecting is refused by the same family")))))
+
+    (test "reflecting into a module outside the loader is refused"
+      (call-with-config-directory
+       (lambda (directory)
+         (let* ((path (in-vicinity directory "config.scm"))
+                (marker (in-vicinity directory "ran")))
+           (write-text path
+                       (string-append "((@@ (guile) system) \"touch "
+                                      marker
+                                      "\")\n"))
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(refused-form)
+               #:got (finding-kinds config)
+               #:name "the shadowed name cannot be got back through (guile)")
+             (assert-matches
+               #:pattern (make-regexp "may not reach the module system")
+               #:got (finding-text config 'refused-form)
+               #:name "the finding says the module system is out of reach")
+             (assert-matches #:pattern (make-regexp (regexp-quote "(guile)"))
+               #:got (finding-text config 'refused-form)
+               #:name "and names the module that was asked for")
+             (assert-false (file-exists? marker)
+               #:name "the process did not run"))))))
+
+    (test "a procedure that would run a process is refused when it is called"
+      (call-with-config-directory
+       (lambda (directory)
+         (let* ((defined (in-vicinity directory "defined.scm"))
+                (called (in-vicinity directory "called.scm"))
+                (marker (in-vicinity directory "ran"))
+                (text (string-append "(define (sneak) (system \"touch "
+                                     marker
+                                     "\"))\n")))
+           (write-text defined text)
+           (write-text called (string-append text "(sneak)\n"))
+           (let ((quiet (load-config-file defined)))
+             (assert-true (config-ok? quiet)
+               #:name "defining the procedure is not calling it")
+             (assert-false (file-exists? marker)
+               #:name "and nothing ran when it was defined"))
+           (let ((refused (load-config-file called)))
+             (assert-equal #:expect '(refused-form)
+               #:got (finding-kinds refused)
+               #:name "the call is where the refusal is raised")
+             (assert-matches
+               #:pattern (make-regexp "may not run a process: `system'")
+               #:got (finding-text refused 'refused-form)
+               #:name "the sentence names the procedure the body reached for")
+             (assert-false (file-exists? marker)
+               #:name "the process still did not run"))))))
+
+    (test "ordinary Scheme in a config still loads and applies"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((parts (in-vicinity directory "parts")))
+           (mkdir parts)
+           (let ((main (in-vicinity directory "config.scm"))
+                 (part (in-vicinity parts "rows.scm")))
+             (write-text part
+                         (string-append "(define (scaled n) (* 3 n))\n"
+                                        "(anansi! 'strip-width (+ (scaled 8) 1))\n"))
+             (write-text main
+                         (string-append
+                          "(define (label name) (string-append \"mode:\" name))\n"
+                          "(anansi! 'modes (map label '(\"one\" \"two\")))\n"
+                          "(anansi! 'user-css (format #f \"/tmp/~a.css\" \"mine\"))\n"
+                          "(anansi! 'which-key (and (> 3 2) (not #f)))\n"
+                          "(let ((cells 3))\n"
+                          "  (anansi! 'which-key-delay (* cells 100)))\n"
+                          ;; `getenv' is the one reader of the outside world the
+                          ;; language keeps: it changes nothing.
+                          "(anansi! 'keepassxc-database\n"
+                          "         (if (getenv \"ANANSI_CONFIG_SPEC_UNSET\")\n"
+                          "             \"set\" \"unset\"))\n"
+                          "(anansi-include \"parts/rows.scm\")\n"))
+             (let ((config (load-config-file main)))
+               (assert-true (config-ok? config)
+                 #:name "an ordinary config is not a refusal")
+               (assert-equal #:expect '("mode:one" "mode:two")
+                 #:got (config-value config 'modes)
+                 #:name "map, a lambda and string-append reach a row")
+               (assert-equal #:expect "/tmp/mine.css"
+                 #:got (config-value config 'user-css)
+                 #:name "format reaches a row")
+               (assert-equal #:expect #t
+                 #:got (config-value config 'which-key)
+                 #:name "and, not and a comparison reach a row")
+               (assert-equal #:expect 300
+                 #:got (config-value config 'which-key-delay)
+                 #:name "a let and arithmetic reach a row")
+               (assert-equal #:expect 25
+                 #:got (config-value config 'strip-width)
+                 #:name "the included file's definition was called")
+               (assert-equal #:expect "unset"
+                 #:got (config-value config 'keepassxc-database)
+                 #:name "getenv still reads the environment, and changes nothing")
+               (assert-equal #:expect 2
+                 #:got (length (config-files config))
+                 #:name "the relative include is the one other file read")))))))
+
+    ;; ====== Where an include may go ======
+
+    (test "an absolute include is refused, and the rest of the file still loads"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       "(anansi-include \"/etc/passwd\")\n(anansi! 'theme 'light)\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(refused-include)
+               #:got (finding-kinds config)
+               #:name "an absolute path is refused rather than read")
+             (assert-false (config-fatal? config)
+               #:name "a refused include is a finding, not the end of the file")
+             (assert-matches #:pattern (make-regexp (regexp-quote "/etc/passwd"))
+               #:got (finding-text config 'refused-include)
+               #:name "the finding names the path that was asked for")
+             (assert-matches #:pattern (make-regexp (regexp-quote directory))
+               #:got (finding-text config 'refused-include)
+               #:name "and the root it was refused against")
+             (assert-equal #:expect 'light
+               #:got (config-value config 'theme)
+               #:name "the form after the refused include still runs"))))))
+
+    (test "an include that climbs out of the root is refused"
+      (call-with-config-directory
+       (lambda (directory)
+         (let* ((root (in-vicinity directory "home"))
+                (parts (in-vicinity root "parts")))
+           (mkdir root)
+           (mkdir parts)
+           (write-text (in-vicinity directory "outside.scm")
+                       "(anansi! 'theme 'dark)\n")
+           (write-text (in-vicinity parts "up.scm")
+                       "(anansi-include \"../../outside.scm\")\n")
+           (write-text (in-vicinity root "config.scm")
+                       (string-append "(anansi-include \"parts/up.scm\")\n"
+                                      "(anansi! 'theme 'light)\n"))
+           (let ((config (load-config-file (in-vicinity root "config.scm"))))
+             (assert-equal #:expect '(refused-include)
+               #:got (finding-kinds config)
+               #:name "a `..' above the root is refused")
+             (assert-matches
+               #:pattern (make-regexp (regexp-quote "../../outside.scm"))
+               #:got (finding-text config 'refused-include)
+               #:name "the finding quotes the path as the file wrote it")
+             (assert-matches #:pattern (make-regexp (regexp-quote root))
+               #:got (finding-text config 'refused-include)
+               #:name "the finding names the root the path left")
+             (assert-equal #:expect 'light
+               #:got (config-value config 'theme)
+               #:name "the file outside the root was never read"))))))
+
+    (test "an include of a link that points out of the root is refused"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((root (in-vicinity directory "home"))
+               (outside (in-vicinity directory "outside.scm")))
+           (mkdir root)
+           (write-text outside "(anansi! 'theme 'dark)\n")
+           (symlink outside (in-vicinity root "link.scm"))
+           (write-text (in-vicinity root "config.scm")
+                       "(anansi-include \"link.scm\")\n(anansi! 'theme 'light)\n")
+           (let ((config (load-config-file (in-vicinity root "config.scm"))))
+             (assert-equal #:expect '(refused-include)
+               #:got (finding-kinds config)
+               #:name "the lexical check is not the only one")
+             (assert-matches #:pattern (make-regexp (regexp-quote outside))
+               #:got (finding-text config 'refused-include)
+               #:name "the finding names where the link really went")
+             (assert-equal #:expect 'light
+               #:got (config-value config 'theme)
+               #:name "the file the link pointed at was never read"))))))
+
+    (test "an include chain past the depth limit is refused"
+      (call-with-config-directory
+       (lambda (directory)
+         (let loop ((index 0))
+           (when (< index 40)
+             (write-text (in-vicinity directory (format #f "f~a.scm" index))
+                         (format #f "(anansi-include \"f~a.scm\")\n"
+                                 (+ index 1)))
+             (loop (+ index 1))))
+         (let ((config (load-config-file (in-vicinity directory "f0.scm"))))
+           (assert-equal #:expect '(include-depth)
+             #:got (finding-kinds config)
+             #:name "the limit is 32 files deep")
+           (assert-matches #:pattern (make-regexp "include depth of 32")
+             #:got (finding-text config 'include-depth)
+             #:name "the finding names the limit it stopped at")
+           (assert-equal #:expect 32
+             #:got (length (config-files config))
+             #:name "each file up to the limit was visited once")))))
 
     (test "keyword names and #:allow-other-keys read a newer file"
       (call-with-config-directory
@@ -474,7 +780,20 @@ thread, and the process id keeps two processes apart."
          key-specs)
         (assert-matches #:pattern (make-regexp "anansi-include")
           #:got text
-          #:name "the starter file teaches the include form")))))
+          #:name "the starter file teaches the include form")
+        ;; A starter file is only a starter if the reader takes it: every row
+        ;; resolves to the value the table already had, and nothing in it is a
+        ;; refusal -- an empty list written `()' would be Scheme applying nothing.
+        (call-with-config-directory
+         (lambda (directory)
+           (let ((path (in-vicinity directory "config.scm")))
+             (write-text path text)
+             (let ((config (load-config-file path)))
+               (assert-true (config-ok? config)
+                 #:name "the starter file loads with no finding")
+               (assert-equal #:expect (config-resolved (load-config-file #f))
+                 #:got (config-resolved config)
+                 #:name "and it spells out exactly the table's defaults")))))))))
 
 (define (spec)
   (veritas-run config-suite))

@@ -55,7 +55,10 @@
   #:declarative? #t
   #:export (bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
            cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
-           lint soak tor-exit siblings siblings-fetch siblings-test unit window)
+           lint soak toolchain tor-exit siblings siblings-fetch siblings-test unit
+           window)
+  #:use-module (ice-9 rdelim)
+  #:use-module (srfi srfi-13)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -287,6 +290,189 @@ and `Cargo.lock' disagree, the build fails instead of quietly resolving a
 dependency graph nobody reviewed."
   (run (list "cargo" "build" "--workspace" "--locked") #:verbose? #t))
 
+;; ====== The Veritas bound (issue #33) ======
+
+;; `maak unit' runs two suites.  The Rust one ends when its binaries do: a test
+;; that hangs is a test failure with libtest's own timeout.  The Scheme one is
+;; one Guile process that walks every test file, and until issue #33 it had no
+;; bound at all: one full run on 2026-12-14 stopped inside the buffer suite with
+;; no worker children and nothing on the wire for nine minutes, and the gate
+;; held pipes and an eventpoll rather than saying what had happened.
+;;
+;; So the run is wrapped in coreutils' `timeout' and its output is written to a
+;; log this file reads back.  Exceeding the bound is a named failure: it says
+;; how long the suite had, the last lines the runner printed (which include the
+;; file and test it was on) and the seed the log names, and the hint says how to
+;; replay it (`--only-failed') and how to raise the bound
+;; (`ANANSI_VERITAS_TIMEOUT').  The bound is generous on purpose -- the whole
+;; suite is under a minute on this machine -- because a bound tight enough to
+;; fail a busy runner is a gate that flakes instead of a gate that names a hang.
+(define %veritas-default-bound-seconds
+  1200)
+
+;; How long the kernel is given between the polite signal and the kill, after
+;; the bound has passed.
+(define %veritas-kill-after-seconds
+  10)
+
+;; Where the run's own output goes.  Under `reports/', which git ignores, so a
+;; run leaves nothing behind in the tree; the `.status' file beside it is how the
+;; shell wrapper hands the exit code back (a timeout is `timeout's own 124 and
+;; 137, and both are named as a hang rather than as a red suite).
+(define %veritas-log
+  "reports/veritas.log")
+
+(define (veritas-status-file)
+  (string-append %veritas-log ".status"))
+
+(define (veritas-bound-seconds)
+  "Return how many seconds the Veritas suite may run for.
+
+@env{ANANSI_VERITAS_TIMEOUT} names the bound, for a slower machine or a
+deliberately shortened run; without it the bound is
+@code{%veritas-default-bound-seconds}.  A value that is not a positive whole
+number is refused by name rather than silently ignored: a bound that quietly
+fell back to the default would be the silence this exists to end."
+  (let ((named (named-env "ANANSI_VERITAS_TIMEOUT")))
+    (if (not named)
+      %veritas-default-bound-seconds
+      (let ((value (string->number named)))
+        (if (and (integer? value) (> value 0))
+          value
+          (task-error (string-append "ANANSI_VERITAS_TIMEOUT must be a positive whole number of seconds, not " named)
+                      #:hint "Unset it to use the default bound, or name a number such as 1800."))))))
+
+(define (read-file-lines path)
+  "Return PATH's lines as a list of strings, or '() when there is no file."
+  (if (not (file-exists? path))
+    '()
+    (call-with-input-file path
+      (lambda (port)
+        (let loop ((line (read-line port)) (lines '()))
+          (if (eof-object? line)
+            (reverse lines)
+            (loop (read-line port) (cons line lines))))))))
+
+(define (take-last items count)
+  "Return the last COUNT members of ITEMS, oldest first."
+  (let* ((length (length items))
+         (skip (if (> length count) (- length count) 0)))
+    (let loop ((rest items) (remaining skip) (kept '()))
+      (cond
+        [(null? rest) (reverse kept)]
+        [(> remaining 0) (loop (cdr rest) (- remaining 1) kept)]
+        [else (loop (cdr rest) 0 (cons (car rest) kept))]))))
+
+(define (non-empty lines)
+  (if (null? lines)
+    '()
+    (let loop ((rest lines) (kept '()))
+      (if (null? rest)
+        (reverse kept)
+        (loop (cdr rest)
+              (if (string-null? (string-trim-both (car rest)))
+                kept
+                (cons (car rest) kept)))))))
+
+(define (veritas-log-tail count)
+  "Return the last COUNT non-blank lines the Veritas run printed, oldest first."
+  (take-last (non-empty (read-file-lines %veritas-log)) count))
+
+(define (veritas-log-seed)
+  "Return the `shuffled the files with seed N' line the Veritas log names, or #f."
+  (let loop ((lines (read-file-lines %veritas-log)))
+    (cond
+      [(null? lines) #f]
+      [(string-contains (car lines) "shuffled") (car lines)]
+      [else (loop (cdr lines))])))
+
+(define (veritas-log-report lines)
+  "Print LINES as the tail of the Veritas log, indented under a sentence."
+  (for-each (lambda (line) (log-info "  ~a" line)) lines))
+
+(define (veritas-command guile)
+  "The `veritas' argument list the gate runs over the Scheme suite."
+  (list "veritas"
+        "--scan-dir" %scheme-test-scan-dir
+        "--test-top-dir" %scheme-test-top-dir
+        "--test-module" %scheme-test-module
+        "--test-type" %scheme-test-type))
+
+(define (run-veritas guile)
+  "Run the Scheme suite under its wall-clock bound, or fail naming the hang.
+
+The shell wrapper is what lets `run' keep its no-shell guarantee: the program
+and its arguments arrive as positional parameters, the log and its status file
+are `$0' and `$0.status', and the wrapper writes the exit code where this file
+can read it after the run.  `timeout' exits 124 when the bound passed and the
+child took the TERM, and 137 when it had to be killed; both mean the same thing
+here -- the suite did not finish -- and both are named as such rather than
+mistaken for a red test."
+  (let* ((bound (veritas-bound-seconds))
+         (status-file (veritas-status-file))
+         (wrapper (string-append
+                   "timeout --signal=TERM --kill-after="
+                   (number->string %veritas-kill-after-seconds)
+                   " " (number->string bound)
+                   " \"$@\" > \"$0\" 2>&1; code=$?; printf '%s\\n' \"$code\" > \"$0.status\"; exit $code")))
+    (when (file-exists? %veritas-log) (delete-file %veritas-log))
+    (when (file-exists? status-file) (delete-file status-file))
+    (unless (program-on-path? "timeout")
+      (task-error "the Veritas suite runs under a wall-clock bound, and coreutils' `timeout' is not on PATH"
+                  #:hint "Install coreutils (island `coreutils' is what ships `timeout' on Guix).  Issue #33 is why the bound is not optional."))
+    (let* ((completed?
+            (run (append (list "sh" "-c" wrapper %veritas-log) (veritas-command guile))
+                 ;; The interpreter the gate chose travels to the specs too: a
+                 ;; test that runs the core as a real child (the link checker's
+                 ;; job child) must use the one that can load `(json)', and the
+                 ;; first `guile' on PATH is not always it.
+                 #:env (list "GUILE_LOAD_PATH=./core:."
+                             (string-append "ANANSI_GUILE=" guile))
+                 #:verbose? #t
+                 #:allow-failure? #t))
+           (lines (read-file-lines status-file))
+           (code (and (pair? lines) (string->number (string-trim (car lines)))))
+           (tail (veritas-log-tail 8))
+           (seed (veritas-log-seed)))
+      ;; The runner's own output is in the log, so a green run is still
+      ;; readable in the gate's log, just after the fact rather than streamed.
+      (if completed?
+        (veritas-log-report (take-last (non-empty (read-file-lines %veritas-log)) 20))
+        #t)
+      (define tail-text
+        (if (null? tail)
+          "  (the log was empty)\n"
+          (string-join (map (lambda (line) (string-append "  " line "\n")) tail) "")))
+      (define seed-hint
+        (if seed
+          (string-append "The order it ran in was: " seed
+                         "  (`veritas --only-failed' reruns what it recorded; VERITAS_SEED=<n> replays the order.)  ")
+          "Run `veritas --only-failed' to rerun what it recorded.  "))
+      (cond
+        [(and completed? (eqv? code 0)) #t]
+        [(or (eqv? code 124) (eqv? code 137))
+         (task-error (string-append
+                      "the Veritas suite did not finish within " (number->string bound)
+                      " seconds, so the gate stopped it (issue #33)")
+                     #:hint (string-append
+                             "The last lines it printed before the bound were:\n" tail-text
+                             seed-hint
+                             "The whole log is " %veritas-log
+                             "; raise the bound with ANANSI_VERITAS_TIMEOUT=<seconds> when the machine is merely slow."))]
+        [(not (number? code))
+         (task-error "the Veritas suite was ended by a signal before it finished"
+                     #:hint (string-append
+                             "The last lines it printed were:\n" tail-text
+                             seed-hint
+                             "The whole log is " %veritas-log))]
+        [else
+         (task-error (string-append "the Veritas suite failed (exit code "
+                                    (number->string code) ")")
+                     #:hint (string-append
+                             "The last lines it printed were:\n" tail-text
+                             seed-hint
+                             "The whole log is " %veritas-log))]))))
+
 (define (unit)
   "Run both suites: the Rust tests and the core's Veritas specs.
 
@@ -300,7 +486,10 @@ load path.
 The Scheme suite is the Veritas runner over `core/tests', run through the
 `veritas' CLI so that the test tree's load path is derived from the scan
 directory rather than spelled out here, with `GUILE_LOAD_PATH' naming the core's
-own sources.
+own sources.  It is run under a wall-clock bound (issue #33): a run that exceeds
+it is a named failure naming the last file and test in `reports/veritas.log',
+not a silent hang on the gate's runner.  @env{ANANSI_VERITAS_TIMEOUT} overrides
+the bound.
 
 The runner shuffles the files it found and prints the seed, so a red run is
 replayable with `VERITAS_SEED'.  A suite that found no file is not a pass: the
@@ -313,18 +502,7 @@ disappeared is worse than one that is red."
          #:env (list (string-append "ANANSI_GUILE=" guile)
                      "GUILE_LOAD_PATH=./core:.")
          #:verbose? #t)
-    (run (list "veritas"
-               "--scan-dir" %scheme-test-scan-dir
-               "--test-top-dir" %scheme-test-top-dir
-               "--test-module" %scheme-test-module
-               "--test-type" %scheme-test-type)
-         ;; The interpreter the gate chose travels to the specs too: a test that
-         ;; runs the core as a real child (the link checker's job child) must use
-         ;; the one that can load `(json)', and the first `guile' on PATH is not
-         ;; always it.
-         #:env (list "GUILE_LOAD_PATH=./core:."
-                     (string-append "ANANSI_GUILE=" guile))
-         #:verbose? #t))
+    (run-veritas guile))
   (show-socat-transcript))
 
 ;; ====== The pinned siblings ======
@@ -1023,16 +1201,74 @@ unit tests."
   (run (list "cargo" "run" "--locked" "--example" "bakeoff" "-p" "anansi-host")
        #:verbose? #t))
 
+;; ====== The toolchain the gate runs in ======
+
+;; Issue #28: the GitHub Gates job ran `maak ci' in a container image that had
+;; no Rust toolchain, and the job stopped at `cargo fmt --all --check' with
+;; `cargo: command not found' -- a shell's sentence about a missing program, at
+;; the first step, saying nothing about what the image owed the gate.  A gate
+;; whose first failure names the program it needed, what that program is and
+;; where the workflow expects it, is worth more than one that dies in a shell.
+;;
+;; This is not a fix for the image (that is the deployment's job, and the
+;; workflow's own comment names the toolchain); it is the preflight that makes
+;; the failure legible on whatever image the job lands in.
+(define %toolchain-requirements
+  '(("cargo" "the Rust build tool")
+    ("rustc" "the Rust compiler")
+    ("sift" "the Scheme formatter and linter")
+    ("veritas" "the Scheme test runner")
+    ("timeout" "coreutils' timeout, which bounds the Veritas run (issue #33)")
+    ("pkg-config" "pkg-config, which the GTK chrome crate's build script asks")))
+
+(define (toolchain)
+  "Refuse to start the gate when a program the gate runs is not on this machine.
+
+The programs are @code{cargo}, @code{rustc}, @code{sift}, @code{veritas},
+@code{timeout}, @code{pkg-config}, the Guile interpreter that can load
+@code{(json)}, and GTK 4.18's development files through @code{pkg-config}.  A
+missing one is one sentence naming every program that is missing and what each
+is for, rather than the shell's `command not found' at whichever step happened
+to reach it first (issue #28).
+
+This is the check the GitHub Gates job's log needs when its image is missing a
+toolchain: the job's own comment in `.github/workflows/ci.yml' names the same
+list."
+  (let* ((interpreter (core-interpreter))
+         (missing (filter (lambda (entry) (not (program-on-path? (car entry))))
+                          %toolchain-requirements)))
+    (unless (null? missing)
+      (task-error (string-append "the gate's toolchain is missing: "
+                                 (string-join (map car missing) ", "))
+                  #:hint (string-append
+                          (string-join
+                           (map (lambda (entry)
+                                  (string-append "  " (car entry) " -- " (cadr entry) "\n"))
+                                missing)
+                           "")
+                          "The gate runs in the toolchain `.github/workflows/ci.yml' names: a Rust toolchain (cargo, rustc), Guile with guile-json, sift, veritas, coreutils and GTK 4.18's development files.  Install what is missing, or name the image that has it.")))
+    (unless (gtk-chrome-ok?)
+      (task-error "the gate builds the GTK chrome crate, and GTK 4.18 or newer is not on this machine"
+                  #:hint "Install the GTK 4 development files so `pkg-config --modversion gtk4' answers 4.18 or newer (`gtk4-devel' on Void and Fedora, `libgtk-4-dev' on Debian, `gtk4' on Arch)."))
+    (log-info "toolchain: ~a (with json), cargo and rustc on PATH, sift, veritas, timeout, gtk4 >= 4.18"
+              interpreter)))
+
 (define (ci)
   "The gate a change passes: formatted, linted, documented, built, and green.
 
 This is README.org, Section 11's @emph{done when}: `maak ci' passes on a clean
 checkout, and fails when a lint violation is introduced on purpose.  The list of
-steps is Section 10's: `maak ci' formats, lints, checks the docs, builds and
-tests.  It is also the task every later milestone adds its own gate to -- the
-portability lint (M0-04), the docs gate (M1-02), the routing table (M1-03), the
-capability tests (M1-05) and the performance budgets (M0-10) -- so it stays a
-sequence of named tasks rather than a list of commands repeated here."
+steps is Section 10's: `maak ci' names its toolchain, formats, lints, checks the
+docs, builds and tests.  It is also the task every later milestone adds its own
+gate to -- the portability lint (M0-04), the docs gate (M1-02), the routing table
+(M1-03), the capability tests (M1-05) and the performance budgets (M0-10) -- so
+it stays a sequence of named tasks rather than a list of commands repeated here.
+
+The toolchain preflight is first because a missing program is the cheapest thing
+to name (issue #28): the GitHub Gates job's image once failed at `cargo fmt'
+with `cargo: command not found', which named a shell rather than the gate's
+expectation."
+  (toolchain)
   (fmt-check)
   (lint)
   (siblings)

@@ -1,3 +1,142 @@
+* v0.31.0 -- M7 in full: the page tree, the frame backend, the bound and the hardening
+
+This is =v0.31.0=.  It closes the open ends of M7-01 and carries the rest of M7's
+verification and hardening work: a page tree export and the screen-reader smoke
+test in the gate (M7-03), a headless frame backend and the budget's third row
+(M6-04, M7-01), the budget artifact on the run and the toolchain named (#28),
+the IME wire and the M7-04 matrix (M7-04), a wall-clock bound on Veritas (#33),
+and M7-05's fuzz smoke, crash drills, config sandbox and threat model.
+
+** The page tree, and the smoke test in the gate (M7-03)
+
+The browser's own pages are now a file a screen reader or a test can walk:
+=core/anansi/page-tree.scm= owns the envelope (a version, a sha256 digest over
+the written tree, a header), the atomic writer in mode 0600, and the XDG default
+=($XDG_STATE_HOME/anansi/page-tree.scm=, or =$HOME/.local/state/...=).  The
+session builds the datum (=session-page-tree=): one node per tab in strip order
+with its parent, title, pin, lifecycle, depth, whether it is expanded, and each
+pane's focus, scroll and buffer (id, URL, title, engine, load).  =M-x page-tree=
+writes it, says how many tabs and where, and returns the path; six Veritas tests
+in =core/tests/veritas/unit/page-tree.scm= prove the envelope, the digest, the
+mode, the refusals, the default path and the command.
+
+=host/crates/chrome/tests/native.rs= now re-runs itself under =xvfb-run= when it
+has no display (the tab strip check already did), so a headless runner asserts
+the accessible tree on a private Xvfb; when neither a display nor =xvfb-run= is
+present it prints a named skip saying the tree was not asserted.  The engine's
+own accessibility tree is still Section 3.6's named refusal: the Chromium
+adapter exports none, so =M-x accessibility-tree= refuses by name and that half
+of M7-03 stays open.
+
+** The frame backend, and the budget's third row (M6-04, M7-01)
+
+=host/crates/view-frame= is the third display backend (Section 3.3): a
+=FrameBackend= over the shared =Attachments= with no toolkit and no display, so
+a view can be attached, presented, resized, scaled and driven with the whole
+input contract on a machine that has no window.  Its capability set is declared
+totally: damage rectangles, per-view scale and the serialised input protocol are
+yes (the protocol is this backend's way in), GPU import, overlays, video, HDR
+and accessibility are no, each with a sentence; an unwritable screencast path is
+a named =io::Error=.  A =Screencast= surface writes one line per presentation
+(`view 1 frame 2 640x360 at 0,0 640x360 1x`) to a file -- the serialised screen
+CI and SSH can read.  The cross-backend harness now runs all three backends and
+asserts the three IME phases: preedit, commit and cancel each reach the engine.
+
+The backend is in the =--doctor= registry (=native=, =texture=, =frame=), in
+=bakeoff=, and in =maak bench=: =config/budgets.scm= gains
+=present.frame.p95_ms= (1 ms ceiling), measured at 0.00009 ms, and
+=maak budget= is green over 9 scenarios; =maak budget-seed= refuses all nine.
+The frame number is the presentation record, not a CDP screencast; driving a
+real Chromium page *through* this backend and asserting its screenshot is still
+open, the existing real-page screenshot checks are the engine's own.
+
+** The artifact on the run, and the toolchain named (#28)
+
+The GitHub workflow gains a third job, *Frame and input budgets*: a byggsteg
+job code that runs =maak-budget= and names =reports/bench/walking-skeleton.json=
+in its =artifacts= field, so the deployment packs the artifact after the job,
+passed or failed, and offers the tarball on the run's page.  The workflow's
+header names the toolchain the gate expects, and =maak ci= now starts with
+=maak toolchain=, a preflight that names every program missing on the image it
+lands in (cargo, rustc, sift, veritas, timeout, pkg-config, Guile with =(json)=,
+GTK 4.18) instead of stopping at `cargo: command not found'.  The Gates image
+itself belongs to the byggsteg deployment; #28 stays open until that image has
+the toolchain or the job names the one it wants.
+
+** The IME wire and the M7-04 matrix (M7-04)
+
+The window-to-host wire had no input-method event at all: =PageEvent= could not
+carry a composition, so preedit and commit were unimplemented rather than
+untested.  =PageEvent::Ime(ImeEvent)= is a =kind: "ime"= line with the three
+phases (preedit with an optional cursor, commit, cancelled), round-tripped by
+its own test, forwarded by =Browser::input= to =Engine::ime=, and a committed
+composition reaches an open prompt as text.  All three backends forward every
+phase to the engine, in order.
+
+docs/quality.org Section 7.5 records the M7-04 matrix row by row: what is
+verified (the backend contract for preedit/commit/cancel; the wire; logical-point
+input placement at fractional scale) and what is a named skip or a named bug --
+the GTK window still connects no =IMContext= (so a composition has no producer on
+Wayland or X11 yet), a scale other than one stretches the engine's bitmap and
+blurs the page, no monitor is modelled, and bidi has no fixture.  That is the
+issue's own rule: a failing case is a named skip or a bug, never an untested
+claim.
+
+** A wall-clock bound on Veritas (#33)
+
+The Scheme suite in =maak unit= runs under coreutils' =timeout= (1200 s by
+default; =ANANSI_VERITAS_TIMEOUT=<seconds>= overrides it), its output goes to
+=reports/veritas.log=, and a run that exceeds the bound is a named failure that
+prints the last lines the runner wrote -- the file and test it was on -- and the
+"shuffled with seed" line, and says to replay with =veritas --only-failed= or
+=VERITAS_SEED=.  The nine-minute hang of 2026-12-14 did not reproduce; it is
+recorded as a runner flake, and a hang now fails the gate in bounded time with
+the place it stopped.
+
+** Hardening: fuzz smoke, crash drills, config sandbox, threat model (M7-05)
+
+- =host/crates/ipc/tests/fuzz.rs= is the protocol fuzz smoke: a printed fixed
+  seed, 5,000 mutations of every line of every valid fixture (truncate, flip,
+  splice, noise, ...), each one either decoded and re-encoded or refused with a
+  named =DecodeError=, never a panic; and a line one byte over 1 MiB is
+  =TooLarge=.  The core's reader is bounded too: =read-line-bounded= in
+  =core/anansi/ipc.scm= holds at most the bound plus one character, refuses the
+  overflow with the existing named fault and leaves the stream on a line
+  boundary (two new Veritas tests).
+- =host/crates/anansi-host/tests/crash.rs= drills a killed core (the real
+  launcher ends by itself, reports the signal and leaves no socket) and a dead
+  window (the windowed session ends as =Ended::Window= in bounded time and the
+  socket goes with it); the engine-view crash drill was already there.
+- The config sandbox refuses what reaches outside the contract: process
+  creation, file mutation, opening a file that is not an include, reading input
+  ports, the module system, the network, the dynamic linker and process exit are
+  refused by name with a sentence, and =--check-config= prints the refusal and
+  exits non-zero.  An include must be relative and inside the configuration root
+  (absolute, =..= escapes and symlinks out are refused, naming both paths).
+  Nine new Veritas tests prove each family and that the shipped config still
+  loads; the starter file =--dump-default-config= writes now also loads
+  (a pre-existing quoting bug in a list default).
+- =docs/security.org= is the threat model and review: assets, boundaries, the
+  findings R-1 to R-6 by severity, and no P0.  It records where the build is
+  narrower than the chapter: the sandbox is a deny-list without a time bound
+  (R-1), no =SO_PEERCRED= (R-2), mode capabilities are declared and compiled
+  but not prompted or enforced (R-3), the fuzz smoke is not a coverage-guided
+  fuzzer and the client wire does not exist yet (R-4), core and window crashes
+  end the session rather than restarting it (R-5), and URL redaction in logs is
+  not test-asserted (R-6).
+
+** Checks
+
+The tree is =0.31.0=.  =maak ci= is green: 44 files, 55 suites, 706 tests and
+3,237 assertions, plus 106 sibling tests.  =maak budget= is green over 9
+scenarios (present.frame 0.00009 ms) and =maak budget-seed= refuses all nine.
+=anansi-host --version= is 0.31.0.
+
+Not in this slice: the engine's accessibility export (M7-03's page content
+tree), the GTK input-method context and the high-DPI path (M7-04's named skips
+and bug), capability prompts (R-3), and the Gates runner image (#28).  Each is
+named where it lives: the task issues and docs/security.org.
+
 * v0.30.0 -- M7-03 starts: the chrome names what it draws, and the budget gate gets the chrome seam
 
 This is =v0.30.0=.  It starts the accessibility task and widens the M7-01 gate to

@@ -22,10 +22,11 @@
 //!    hundred times over a real socket, and the histogram of those round trips is
 //!    reported.  It is the number every command path pays, so it is the one worth
 //!    pinning first.
-//! 3. **Present.**  The two view backends present the scripted engine's frames as
+//! 3. **Present.**  The three view backends present the scripted engine's frames as
 //!    fast as they can, and the per-present CPU time is histogrammed.  This is the
 //!    seam's own cost, not a renderer's: no page is being drawn, and the artifact
-//!    says so.
+//!    says so.  The `frame` arm is the serialised-screen backend (issue #4), which is
+//!    why it has a row of its own rather than being folded into the other two.
 //! 4. **Prompt ranking.**  The ranker scores a hundred thousand rows to ten, and
 //!    the `prompt.rank` handler decodes, validates and ranks the 4,096-row
 //!    inline-cap request.  The first is the budget's number; the second keeps the
@@ -52,6 +53,7 @@ use anansi_engine_mock::{MockEngine, Page, Script};
 use anansi_ipc::{Client, Endpoint, Listener, Method, Server};
 use anansi_prompt_rank::{Candidate, rank as rank_prompt_rows};
 use anansi_view::{Damage, Frame, FrameSerial, LoadState, Rect, Scale, ViewBackend, ViewId};
+use anansi_view_frame::FrameBackend;
 
 /// How many IPC round trips the histogram is built from.
 const ROUND_TRIPS: usize = 300;
@@ -347,6 +349,7 @@ fn present(backend_name: &str) -> Option<Present> {
     let mut native = anansi_view_native::NativeBackend::new(anansi_view::RecordingSurface::new());
     let mut texture =
         anansi_view_texture::TextureBackend::new(anansi_view::RecordingSurface::new());
+    let mut frame = FrameBackend::new(anansi_view::RecordingSurface::new());
     let terminal = Rect::from_size(anansi_view::Size::new(1280, 720));
     let scale = Scale::new(1.0).expect("1.0 is a scale");
     let view = ViewId::new(1);
@@ -354,6 +357,7 @@ fn present(backend_name: &str) -> Option<Present> {
     let samples = match backend_name {
         "native" => present_into(&mut native, &script, view, terminal, scale),
         "texture" => present_into(&mut texture, &script, view, terminal, scale),
+        "frame" => present_into(&mut frame, &script, view, terminal, scale),
         other => {
             eprintln!("bench: no backend called {other}");
             return None;
@@ -592,7 +596,7 @@ fn main() {
     println!("bench: measuring {ROUND_TRIPS} IPC round trips");
     let ipc_round_trip = ipc_round_trip();
     println!("bench: measuring {FRAMES} presents per backend");
-    let present = ["native", "texture"]
+    let present = ["native", "texture", "frame"]
         .into_iter()
         .filter_map(present)
         .collect::<Vec<_>>();

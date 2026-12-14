@@ -90,9 +90,9 @@ use anansi_engine_mock::{MockEngine, Script};
 use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
 use anansi_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use anansi_view::{
-    Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, KeyEvent, KeyState,
-    LoadState, Point, PointerAction, PointerButton, RecordingSurface, Rect, RequestAction,
-    RequestRule, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
+    Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent,
+    KeyState, LoadState, Point, PointerAction, PointerButton, RecordingSurface, Rect,
+    RequestAction, RequestRule, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use anansi_view_native::NativeBackend;
 
@@ -1015,6 +1015,14 @@ impl Browser {
                     }
                     return;
                 }
+                // A composition's committed text is text the person typed, so the
+                // prompt takes it the way it takes a keystroke's text; the pre-edit
+                // and its cancellation belong to a composition the prompt cannot
+                // draw, so they are dropped rather than handed to the page behind it.
+                PageEvent::Ime(ImeEvent::Commit { text }) => {
+                    self.send_prompt_input("text", text);
+                    return;
+                }
                 _ => return,
             }
         }
@@ -1061,6 +1069,7 @@ impl Browser {
             PageEvent::Wheel(event) => open.engine.wheel(view, event),
             PageEvent::Key(event) => open.engine.key(view, event),
             PageEvent::Text(text) => open.engine.text(view, text),
+            PageEvent::Ime(event) => open.engine.ime(view, event),
             PageEvent::Scroll(event) => open.engine.scroll(view, event),
         };
         if let Err(error) = result {
@@ -3734,8 +3743,8 @@ mod tests {
     use anansi_engine_mock::{Input, MockEngine, Received, Script};
     use anansi_ipc::{ErrorKind, EventName};
     use anansi_view::{
-        KeyEvent, LoadState, Modifiers, Point, PointerButton, PointerEvent, Rect, ScrollEvent,
-        Size, TabDisposition, ViewId, WheelEvent,
+        ImeEvent, KeyEvent, LoadState, Modifiers, Point, PointerButton, PointerEvent, Rect,
+        ScrollEvent, Size, TabDisposition, ViewId, WheelEvent,
     };
 
     use super::{
@@ -6091,6 +6100,11 @@ mod tests {
             PageEvent::Key(KeyEvent::pressed("a")),
         ));
         browser.input(&PageInput::new(view, PageEvent::Text("a".to_owned())));
+        let preedit = ImeEvent::preedit_at("こ", 1);
+        let commit = ImeEvent::commit("こんにちは");
+        browser.input(&PageInput::new(view, PageEvent::Ime(preedit.clone())));
+        browser.input(&PageInput::new(view, PageEvent::Ime(commit.clone())));
+        browser.input(&PageInput::new(view, PageEvent::Ime(ImeEvent::Cancelled)));
         browser.input(&PageInput::new(
             view,
             PageEvent::Wheel(WheelEvent::new(0, 1)),
@@ -6107,6 +6121,9 @@ mod tests {
                 &Input::Pointer(pointer),
                 &Input::Key(KeyEvent::pressed("a")),
                 &Input::Text("a".to_owned()),
+                &Input::Ime(preedit),
+                &Input::Ime(commit),
+                &Input::Ime(ImeEvent::Cancelled),
                 &Input::Wheel(WheelEvent::new(0, 1)),
                 &Input::Scroll(ScrollEvent::changed(0.0, 40.0)),
             ],

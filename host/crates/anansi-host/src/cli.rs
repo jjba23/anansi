@@ -487,7 +487,11 @@ fn environment(name: &str) -> Option<OsString> {
 pub fn view_backends() -> Vec<BackendEntry> {
     let native = anansi_view_native::NativeBackend::new(anansi_view::RecordingSurface::new());
     let texture = anansi_view_texture::TextureBackend::new(anansi_view::RecordingSurface::new());
-    vec![entry_for(&native), entry_for(&texture)]
+    // The serialised-screen backend is reported even on a machine with a display: a
+    // report that hid a compiled-in path would make `--doctor` a list of the paths this
+    // build happens to prefer, which is not the question it answers.
+    let frame = anansi_view_frame::FrameBackend::new(anansi_view::RecordingSurface::new());
+    vec![entry_for(&native), entry_for(&texture), entry_for(&frame)]
 }
 
 /// One backend's entry, built from the backend itself rather than from a list.

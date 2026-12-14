@@ -990,6 +990,21 @@ is reported rather than fatal: a file written for a newer anansi still starts
 an older one.  An include resolves relative to the including file; a missing
 file and a cycle are findings, and the rest of the including file still loads.
 
+The file is configuration, not code that can reach the machine.  It is evaluated
+in a sandboxed module: a form that would run a process (=system=, =open-pipe=),
+change a file (=delete-file=, =rename-file=), open a file other than an include,
+read from an input port, reach the module system (=eval=, =load=,
+=resolve-module=), use the network or the dynamic linker is refused by name, and
+the refusal is a finding that =--check-config= prints and exits non-zero on.
+An include must be a relative path inside the directory of the top-level config
+you named: an absolute path, a =..= that leaves the root, and a symlink pointing
+outside it are refused with both paths named (a refused include is a finding;
+the rest of the file still loads).  =getenv= stays, because reading a variable
+the environment already handed the core changes nothing; =setenv= does not.
+docs/security.org records where the contract is narrower than a full sandbox
+(it does not bound time, and it is a list of refused names rather than an
+allow-list).
+
 ** The settings
 
 | Setting | Type | Default | Meaning |
@@ -1141,10 +1156,36 @@ Chromium adapter does not export one yet, so =M-x accessibility-tree= refuses by
 name (Section 3.6's accessibility-tree row), and a screen reader reaches the
 chrome's tree but not the page through it until that row is implemented.
 
+The browser's *page tree* -- which pages exist, where they are and what they
+show -- is the core's, and =M-x page-tree= writes it out: every tab in the strip
+in order, its parent, title, pin and lifecycle, whether it is expanded, its
+depth, and each pane's focus, scroll and buffer.  The file is
+=$XDG_STATE_HOME/anansi/page-tree.scm= (or =$HOME/.local/state/anansi/page-tree.scm=),
+mode 0600, written atomically, with a header, a version and a digest over the
+tree (`(anansi page-tree-file (version 1) (digest "sha256:...") (tree ...))`).
+A screen reader, a test or a person can walk it without a display; the echo
+area says how many tabs were written and where.
+
 The smoke test is =host/crates/chrome/tests/native.rs=: where a display exists it
 renders a two-row tab strip, a mode line, an error echo and a two-row prompt and
-asserts the accessible roles, states and properties with GTK's own test helpers;
-where no display exists it prints a named skip.
+asserts the accessible roles, states and properties with GTK's own test helpers.
+With no display it re-runs itself once under =xvfb-run= (the tab strip check
+does the same), and when neither a display nor =xvfb-run= is on the machine it
+prints a named skip saying the accessible tree was not asserted.  The harness is
+a cargo test target, so it runs in =maak ci=.
+
+** Input methods and scaling
+
+The view contract carries a composition as three phases (pre-edit, commit,
+cancel) and every display backend forwards all three to its engine; the window's
+wire to the host has a =kind: "ime"= line for them.  What is *not* in this build
+is the GTK input-method context in the window process: keys still arrive from
+the toolkit's key controller, so a CJK composition has no producer on the
+window side yet (ADR-045 records it, and docs/quality.org Section 7.5 has the
+M7-04 matrix row by row).  The page is drawn one-to-one at a scale of one: a
+fractional or HiDPI scale stretches the engine's bitmap rather than asking the
+engine for a larger one, which blurs the page; input placement is in logical
+points and stays correct (ADR-045, ADR-050).  A second monitor is not modelled.
 
 ** The policy bundle
 
@@ -1644,6 +1685,11 @@ asks a row to be implemented or to fail with a reason and a test, and both
 commands have one at the host and in the core's suite.  A key that did nothing
 would leave a person unsure the key arrived.  When the adapters arrive the
 commands keep their names and start answering with the inspector or the tree.
+
+=M-x page-tree= is the other tree and it is the core's: it writes the browser's
+own pages -- tabs, their children, each pane and its buffer -- to the page tree
+file (see *Accessibility).  The engine's accessibility tree is the page's
+content; the page tree is which pages are open.
 
 ** Environment variables
 

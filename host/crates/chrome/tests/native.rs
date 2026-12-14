@@ -22,6 +22,11 @@
 //! Run it with `cargo test -p anansi-chrome --test native --locked -- --nocapture` (or
 //! `cargo run`-style through the harness) to read the sentences it prints.
 
+use std::env;
+use std::process::{Command, ExitCode, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
 use anansi_chrome::{
     ChromeBackend, ChromeCapabilities, ChromeCapability, ChromeError, ChromeState, NativeChrome,
     Prompt, PromptRow, TabRow, TabStrip, native,
@@ -222,25 +227,26 @@ fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
     None
 }
 
-/// The failure the run reports, in one sentence, or `None` when every claim held.
-fn check() -> Option<String> {
+/// The outcome of the run: every claim held, a toolkit this machine cannot start, or
+/// the sentence of the first claim that did not hold.
+fn check() -> Ending {
     // The capability set needs no display, so it is asserted before anything asks GTK for
     // a window: a chrome that could not say what it can do would be a backend that lies
     // about itself on the machines that cannot run it.
     let capabilities: ChromeCapabilities = native::capabilities();
     for capability in ChromeCapability::ALL {
         if capabilities.support(capability) != Support::Yes {
-            return Some(format!(
+            return Ending::Failed(format!(
                 "the native backend must claim {capability}: a GTK 4 label does it, and the \
                  report is where a caller reads that"
             ));
         }
         if capabilities.missing(capability).is_some() {
-            return Some(format!("a yes for {capability} must carry no reason"));
+            return Ending::Failed(format!("a yes for {capability} must carry no reason"));
         }
     }
     if capabilities.absent().count() != 0 {
-        return Some(format!(
+        return Ending::Failed(format!(
             "the native backend claims nothing absent, got {}",
             capabilities
         ));
@@ -266,7 +272,7 @@ fn check() -> Option<String> {
                 let state = ChromeState::mode_line("https://example.org/", "Example", load)
                     .with_error("the native backend drew this");
                 if let Err(error) = chrome.render(&state).and_then(|()| chrome.present()) {
-                    return Some(format!("the native backend must draw: {error}"));
+                    return Ending::Failed(format!("the native backend must draw: {error}"));
                 }
             }
             // The prompt area is a second kind of state, not another mode line:
@@ -287,7 +293,7 @@ fn check() -> Option<String> {
                 ChromeState::mode_line("https://example.org/", "Example", LoadState::Finished),
             ] {
                 if let Err(error) = chrome.render(&state).and_then(|()| chrome.present()) {
-                    return Some(format!("the native prompt area must draw: {error}"));
+                    return Ending::Failed(format!("the native prompt area must draw: {error}"));
                 }
             }
             println!("the native backend rendered and presented four states");
@@ -322,12 +328,12 @@ fn check() -> Option<String> {
                 .render(&accessible_state)
                 .and_then(|()| chrome.present())
             {
-                return Some(format!("the accessible state must draw: {error}"));
+                return Ending::Failed(format!("the accessible state must draw: {error}"));
             }
             if let Some(failure) = check_accessibility(&chrome) {
-                return Some(failure);
+                return Ending::Failed(failure);
             }
-            None
+            Ending::Ok
         }
         Err(error) => {
             let sentence = error.to_string();
@@ -335,26 +341,26 @@ fn check() -> Option<String> {
             match &error {
                 ChromeError::ToolkitUnavailable { reason } => {
                     if reason.is_empty() {
-                        return Some(
+                        return Ending::Failed(
                             "the toolkit's reason is empty, so a caller cannot report why the \
                              chrome is missing"
                                 .to_owned(),
                         );
                     }
                     if !sentence.contains("chrome toolkit could not be initialised") {
-                        return Some(format!(
+                        return Ending::Failed(format!(
                             "the error's sentence must name what failed, got {sentence:?}"
                         ));
                     }
                     if !sentence.contains(reason.as_str()) {
-                        return Some(format!(
+                        return Ending::Failed(format!(
                             "the error's sentence must carry the toolkit's own words \
                              ({reason:?}), got {sentence:?}"
                         ));
                     }
-                    None
+                    Ending::NoToolkit(reason.clone())
                 }
-                other => Some(format!(
+                other => Ending::Failed(format!(
                     "a machine with no display must report a missing toolkit, got {other:?}"
                 )),
             }
@@ -363,13 +369,124 @@ fn check() -> Option<String> {
 }
 
 // The harness is off, so the binary owns its process and its exit status.
-fn main() {
+fn main() -> ExitCode {
     println!("== anansi-chrome: the native backend, where GTK may have no display ==");
     match check() {
-        None => println!("native backend: ok"),
-        Some(failure) => {
+        Ending::Ok => {
+            println!("native backend: ok");
+            ExitCode::SUCCESS
+        }
+        // A machine with no display is not a failed check: it is a check the gate
+        // could not run yet.  `xvfb-run` is how this tree gives a headless runner a
+        // private display (the tab strip check already does), so the accessible
+        // tree is asserted there rather than silently skipped.
+        Ending::NoToolkit(reason) if env::var_os(XVFB_MARKER).is_none() => {
+            if xvfb_run_is_available() {
+                println!(
+                    "the toolkit did not initialise on the named display ({reason}); \
+                     retrying under `xvfb-run`"
+                );
+                under_xvfb()
+            } else {
+                println!(
+                    "skipped: no usable display is available ({reason}) and `xvfb-run` is not \
+                     on PATH, so the native accessible tree (M7-03) was not asserted"
+                );
+                ExitCode::SUCCESS
+            }
+        }
+        Ending::NoToolkit(reason) => {
+            eprintln!(
+                "native backend: GTK could not initialise even on the private display: {reason}"
+            );
+            ExitCode::FAILURE
+        }
+        Ending::Failed(failure) => {
             eprintln!("native backend: {failure}");
-            std::process::exit(1);
+            ExitCode::FAILURE
         }
     }
+}
+
+/// How the check ended: green, a toolkit this machine cannot start, or a claim that
+/// did not hold.
+enum Ending {
+    Ok,
+    NoToolkit(String),
+    Failed(String),
+}
+
+/// Set in the child so a failed Xvfb attempt is a failure and not another retry.
+const XVFB_MARKER: &str = "ANANSI_NATIVE_TEST_XVFB";
+
+/// How long `xvfb-run` may take before the parent calls it wedged.
+const XVFB_PATIENCE: Duration = Duration::from_secs(60);
+
+/// Re-run this binary on a private Xvfb, so the accessible-tree assertions run on a
+/// runner with no display of its own.
+fn under_xvfb() -> ExitCode {
+    let Ok(current) = env::current_exe() else {
+        println!(
+            "skipped: no display is available and this binary cannot find itself to re-run \
+             under `xvfb-run`, so the native accessible tree (M7-03) was not asserted"
+        );
+        return ExitCode::SUCCESS;
+    };
+    // Xvfb is X11, so the child must not be lured back to a Wayland compositor that
+    // happened to be named in the parent's environment.
+    let mut child = match Command::new("xvfb-run")
+        .args(["-a"])
+        .arg(current)
+        .env(XVFB_MARKER, "1")
+        .env("GDK_BACKEND", "x11")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            println!(
+                "skipped: no display is available and `xvfb-run` could not be started: {error}"
+            );
+            return ExitCode::SUCCESS;
+        }
+    };
+    let deadline = Instant::now() + XVFB_PATIENCE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return ExitCode::from(status.code().unwrap_or(1) as u8),
+            Ok(None) if Instant::now() < deadline => sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!("native backend: xvfb-run did not finish within {XVFB_PATIENCE:?}");
+                return ExitCode::FAILURE;
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!("native backend: xvfb-run could not be waited for: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+}
+
+/// Whether both halves of `xvfb-run` are runnable, not merely named on `PATH`.
+fn xvfb_run_is_available() -> bool {
+    let runner = Command::new("xvfb-run")
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let server = Command::new("Xvfb")
+        .arg("-help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    runner && server
 }

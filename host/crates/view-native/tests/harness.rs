@@ -1,4 +1,4 @@
-// anansi-view-native -- the M0-05 harness: both backends through one trait object.
+// anansi-view-native -- the M0-05 harness: every backend through one trait object.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -6,40 +6,42 @@
 //! The milestone's proof (README.org, Section 11, M0-05): *"Done when a fake engine can be
 //! presented by both and the harness reports their capability sets."*
 //!
-//! Everything here goes through `Box<dyn ViewBackend>`, not through `NativeBackend` or
-//! `TextureBackend` by name, because that is the claim being tested: the host holds the
-//! trait object and a capability set and nothing else (README.org, Section 3.3).  A test
-//! that called a backend's inherent methods would prove one backend; this one drives the
-//! pair and asserts what they agree about and what they differ about.
+//! Everything here goes through `Box<dyn ViewBackend>`, not through `NativeBackend`,
+//! `TextureBackend` or `FrameBackend` by name, because that is the claim being tested: the
+//! host holds the trait object and a capability set and nothing else (README.org, Section
+//! 3.3).  A test that called a backend's inherent methods would prove one backend; this one
+//! drives the set and asserts what they agree about and what they differ about.
 //!
 //! The five things asserted, in the order the milestone asks for them:
 //!
-//! 1. a scripted engine attaches to both, and its frames are presented with the rectangle,
-//!    scale and damage each backend claims;
-//! 2. pointer, wheel, key, text, IME and scroll input reaches the **engine** -- the mock's
-//!    own record shows it, and nothing else recorded anything;
-//! 3. the two capability sets differ in exactly the documented ways;
+//! 1. a scripted engine attaches to every backend, and its frames are presented with the
+//!    rectangle, scale and damage each backend claims;
+//! 2. pointer, wheel, key, text, IME (pre-edit, commit *and* cancellation) and scroll input
+//!    reaches the **engine** -- the mock's own record shows it, in order, and nothing else
+//!    recorded anything;
+//! 3. the capability sets differ in exactly the documented ways;
 //! 4. a capability that is absent is reported by name, with a sentence;
 //! 5. a backend asked for something it cannot do fails with a named error rather than
 //!    silently doing nothing -- and so does a backend asked about a view it does not have,
 //!    and a backend whose engine cannot do what was asked.
 //!
-//! Run with `--nocapture` to see the two capability sets printed: the harness *reporting*
-//! them is part of what the milestone asks for, not a debugging aid.
+//! Run with `--nocapture` to see the capability sets printed: the harness *reporting* them
+//! is part of what the milestone asks for, not a debugging aid.
 //!
-//! The harness lives in `view-native` because it has to name both backends and this is the
-//! default one (README.org, Section 3.3); `view-texture` depends on nothing of this crate's,
-//! so the pair does not cycle.
+//! The harness lives in `view-native` because it has to name every backend and this is the
+//! default one (README.org, Section 3.3); `view-texture` and `view-frame` depend on nothing
+//! of this crate's (each depends on `anansi-view` alone), so the set does not cycle.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use anansi_engine_mock::{Input, MockEngine, Page, Received, Script, without};
 use anansi_view::{
-    BackendError, Capability, Damage, Engine, EngineCapability, Frame, FrameSerial, ImeEvent,
-    KeyEvent, LoadState, Point, PointerButton, PointerEvent, RecordingSurface, Rect, Scale,
-    ScrollEvent, Size, ViewBackend, ViewEvent, ViewId, WheelEvent,
+    BackendCapabilities, BackendError, Capability, Damage, Engine, EngineCapability, Frame,
+    FrameSerial, ImeEvent, KeyEvent, LoadState, Point, PointerButton, PointerEvent,
+    RecordingSurface, Rect, Scale, ScrollEvent, Size, ViewBackend, ViewEvent, ViewId, WheelEvent,
 };
+use anansi_view_frame::FrameBackend;
 use anansi_view_native::NativeBackend;
 use anansi_view_texture::TextureBackend;
 
@@ -88,6 +90,7 @@ impl Harness {
         let backend: Box<dyn ViewBackend> = match name {
             "native" => Box::new(NativeBackend::new(surface.clone())),
             "texture" => Box::new(TextureBackend::new(surface.clone())),
+            "frame" => Box::new(FrameBackend::new(surface.clone())),
             other => panic!("this tree has no backend named {other}"),
         };
         Self {
@@ -97,9 +100,17 @@ impl Harness {
         }
     }
 
-    /// Both backends, each with its own recorder.
-    fn both() -> Vec<Self> {
-        vec![Self::new("native"), Self::new("texture")]
+    /// Every backend, each with its own recorder.
+    ///
+    /// The list is the tree's display paths (README.org, Section 3.3): a child view, a
+    /// composited texture and a serialised screen.  A backend added to the tree belongs
+    /// here, and a test that looped over this list would then cover it too.
+    fn all() -> Vec<Self> {
+        vec![
+            Self::new("native"),
+            Self::new("texture"),
+            Self::new("frame"),
+        ]
     }
 
     /// Attach `engine` to [`view`] and hand back the control-plane handle.
@@ -123,9 +134,10 @@ impl Harness {
 
 /// The damage a caller may hand each backend, as its own capability set says.
 ///
-/// A composited backend claims damage rectangles, so it is presented two of them; a child
-/// view claims none, so it is presented the whole rectangle.  The harness asks instead of
-/// assuming, which is the whole of invariant 6 in one function.
+/// A composited backend and a serialised screen claim damage rectangles, so they are
+/// presented two of them; a child view claims none, so it is presented the whole
+/// rectangle.  The harness asks instead of assuming, which is the whole of invariant 6 in
+/// one function.
 fn damage_for(subject: &Harness) -> Damage {
     if subject
         .backend
@@ -142,11 +154,15 @@ fn damage_for(subject: &Harness) -> Damage {
 }
 
 /// Send one of each forwarded input through `subject`'s trait object.
+///
+/// The IME is three messages and not one, because a composition is three phases: a
+/// pre-edit is text the user is still building, a commit is text that is now real, and a
+/// cancellation takes the pre-edit away.  A backend that forwarded only the commit would
+/// make CJK typing look like a paste, so every backend has to carry all three.
 fn send_every_input(subject: &mut Harness) {
     let pointer = PointerEvent::pressed(Point::new(12, 34), PointerButton::Primary);
     let wheel = WheelEvent::new(0, -1);
     let key = KeyEvent::pressed("a");
-    let ime = ImeEvent::commit("域");
     subject
         .backend
         .pointer(view(), &pointer)
@@ -165,8 +181,16 @@ fn send_every_input(subject: &mut Harness) {
         .expect("text is accepted");
     subject
         .backend
-        .ime(view(), &ime)
-        .expect("an IME event is accepted");
+        .ime(view(), &ImeEvent::preedit_at("ど", 1))
+        .expect("an IME pre-edit is accepted");
+    subject
+        .backend
+        .ime(view(), &ImeEvent::commit("域"))
+        .expect("an IME commit is accepted");
+    subject
+        .backend
+        .ime(view(), &ImeEvent::Cancelled)
+        .expect("an IME cancellation is accepted");
     subject
         .backend
         .scroll(view(), &ScrollEvent::changed(0.0, 12.5))
@@ -174,8 +198,8 @@ fn send_every_input(subject: &mut Harness) {
 }
 
 #[test]
-fn both_backends_present_the_fake_engines_frames() {
-    for mut subject in Harness::both() {
+fn every_backend_presents_the_fake_engines_frames() {
+    for mut subject in Harness::all() {
         let mut engine = subject.attach(MockEngine::new(scripted()));
 
         // The engine produced a frame for the view it was attached to, and the backend
@@ -261,7 +285,7 @@ fn both_backends_present_the_fake_engines_frames() {
 
 #[test]
 fn every_input_reaches_the_engine_with_nothing_in_between() {
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let engine = subject.attach(MockEngine::new(scripted()));
         let before = engine.record().len();
         send_every_input(&mut subject);
@@ -270,7 +294,9 @@ fn every_input_reaches_the_engine_with_nothing_in_between() {
         let inputs: Vec<&Input> = record.inputs().collect();
         assert_eq!(
             inputs.iter().map(|input| input.name()).collect::<Vec<_>>(),
-            vec!["pointer", "wheel", "key", "text", "ime", "scroll"],
+            vec![
+                "pointer", "wheel", "key", "text", "ime", "ime", "ime", "scroll"
+            ],
             "the {} backend must forward every input, in order, to the engine",
             subject.name
         );
@@ -296,39 +322,61 @@ fn every_input_reaches_the_engine_with_nothing_in_between() {
             subject.name
         );
         assert_eq!(
+            inputs[4],
+            &Input::Ime(ImeEvent::preedit_at("ど", 1)),
+            "the {} backend forwards an IME pre-edit as a pre-edit, not as committed text",
+            subject.name
+        );
+        assert_eq!(
+            inputs[5],
+            &Input::Ime(ImeEvent::commit("域")),
+            "the {} backend forwards the commit unchanged",
+            subject.name
+        );
+        assert_eq!(
+            inputs[6],
+            &Input::Ime(ImeEvent::Cancelled),
+            "the {} backend forwards a cancelled composition as a cancellation",
+            subject.name
+        );
+        assert_eq!(
             record.len(),
-            before + 6,
-            "the {} backend must make no other call on the engine's behalf: the six inputs and nothing else",
+            before + 8,
+            "the {} backend must make no other call on the engine's behalf: the eight inputs and nothing else",
             subject.name
         );
     }
 }
 
 #[test]
-fn the_two_capability_sets_differ_in_exactly_the_documented_ways() {
+fn the_capability_sets_differ_in_exactly_the_documented_ways() {
     let native = Harness::new("native");
     let texture = Harness::new("texture");
+    let frame = Harness::new("frame");
     let native_caps = native.backend.capabilities();
     let texture_caps = texture.backend.capabilities();
+    let frame_caps = frame.backend.capabilities();
 
     // The report the milestone asks the harness to produce.
-    println!("== the harness reports the two capability sets (README.org, M0-05) ==");
-    println!("native  (child view) : {native_caps}");
-    println!("texture (composited) : {texture_caps}");
+    println!("== the harness reports every capability set (README.org, M0-05) ==");
+    println!("native  (child view)  : {native_caps}");
+    println!("texture (composited)  : {texture_caps}");
+    println!("frame   (serialised)  : {frame_caps}");
     println!("native, in full:\n{}", native_caps.report());
     println!("texture, in full:\n{}", texture_caps.report());
+    println!("frame, in full:\n{}", frame_caps.report());
 
-    let documented: [(Capability, &str, &str); 8] = [
-        (Capability::GpuImport, "no", "yes"),
-        (Capability::Overlays, "no", "negotiated"),
-        (Capability::Video, "yes", "yes"),
-        (Capability::Hdr, "no", "negotiated"),
-        (Capability::Accessibility, "negotiated", "no"),
-        (Capability::DamageRects, "no", "yes"),
-        (Capability::PerViewScale, "negotiated", "yes"),
-        (Capability::InputProtocol, "no", "no"),
+    let documented: [(Capability, &str, &str, &str); 8] = [
+        (Capability::GpuImport, "no", "yes", "no"),
+        (Capability::Overlays, "no", "negotiated", "no"),
+        (Capability::Video, "yes", "yes", "no"),
+        (Capability::Hdr, "no", "negotiated", "no"),
+        (Capability::Accessibility, "negotiated", "no", "no"),
+        (Capability::DamageRects, "no", "yes", "yes"),
+        (Capability::PerViewScale, "negotiated", "yes", "yes"),
+        (Capability::InputProtocol, "no", "no", "yes"),
     ];
-    for (capability, child_view, composited) in documented {
+    for (capability, child_view, composited, serialised) in documented {
         assert_eq!(
             native_caps.support(capability).state(),
             child_view,
@@ -341,17 +389,29 @@ fn the_two_capability_sets_differ_in_exactly_the_documented_ways() {
             "the composited backend's answer for {} must be {composited}",
             capability.name()
         );
+        assert_eq!(
+            frame_caps.support(capability).state(),
+            serialised,
+            "the serialised-screen backend's answer for {} must be {serialised}",
+            capability.name()
+        );
     }
 
-    let differing: Vec<&'static str> = Capability::ALL
-        .iter()
-        .filter(|capability| {
-            native_caps.support(**capability).state() != texture_caps.support(**capability).state()
-        })
-        .map(|capability| capability.name())
-        .collect();
+    // Each pair differs on the capabilities the specification says it does, and each pair
+    // agrees on the rest: a backend that agreed about everything would make the set
+    // decoration, and one that disagreed about something undocumented would make the
+    // documentation wrong.
+    let differing = |left: BackendCapabilities, right: BackendCapabilities| -> Vec<&'static str> {
+        Capability::ALL
+            .iter()
+            .filter(|capability| {
+                left.support(**capability).state() != right.support(**capability).state()
+            })
+            .map(|capability| capability.name())
+            .collect()
+    };
     assert_eq!(
-        differing,
+        differing(native_caps, texture_caps),
         vec![
             "gpu-import",
             "overlays",
@@ -360,24 +420,35 @@ fn the_two_capability_sets_differ_in_exactly_the_documented_ways() {
             "damage-rects",
             "per-view-scale"
         ],
-        "the two backends must differ in exactly the documented capabilities"
+        "the child view and the composited backend must differ in exactly the documented \
+         capabilities"
+    );
+    assert_eq!(
+        differing(native_caps, frame_caps),
+        vec![
+            "video",
+            "accessibility",
+            "damage-rects",
+            "per-view-scale",
+            "input-protocol"
+        ],
+        "the child view and the serialised screen must differ in exactly the documented \
+         capabilities: a screen with no window loses video and gains a damage report, a \
+         per-view scale and the serialised input protocol"
+    );
+    assert_eq!(
+        differing(texture_caps, frame_caps),
+        vec!["gpu-import", "overlays", "video", "hdr", "input-protocol"],
+        "the composited backend and the serialised screen must differ in exactly the \
+         documented capabilities: the texture path keeps the GPU and video, and the screen \
+         keeps the input protocol"
     );
     assert_ne!(
         native_caps, texture_caps,
         "two backends that agreed about everything would make the capability set decoration"
     );
-
-    // Video and the input protocol are the two answers both backends give the same way,
-    // and their reasons still name different missing pieces (the frame backend's input
-    // protocol, in both cases) -- so the set is compared by state, not by sentence.
-    for same in [Capability::Video, Capability::InputProtocol] {
-        assert_eq!(
-            native_caps.support(same).state(),
-            texture_caps.support(same).state(),
-            "{} is not one of the documented differences",
-            same.name()
-        );
-    }
+    assert_ne!(texture_caps, frame_caps);
+    assert_ne!(native_caps, frame_caps);
 }
 
 #[test]
@@ -423,6 +494,26 @@ fn a_capability_that_is_absent_is_reported_by_name_and_with_a_reason() {
         texture_absent.contains(&"accessibility"),
         "the absent list must name every capability that is not a yes, got {texture_absent:?}"
     );
+
+    // The serialised-screen backend has the most absences of the three, and each one is a
+    // sentence rather than a flag: a backend with no window says what that costs it.
+    let serialised_caps = Harness::new("frame").backend.capabilities();
+    let serialised_absent: Vec<&'static str> = serialised_caps
+        .absent()
+        .map(|(capability, _)| capability.name())
+        .collect();
+    assert_eq!(
+        serialised_absent,
+        vec!["gpu-import", "overlays", "video", "hdr", "accessibility"],
+        "a screen with no window lacks exactly these and keeps the rest"
+    );
+    for (capability, reason) in serialised_caps.absent() {
+        assert!(
+            reason.len() > 40,
+            "{} must come with a sentence that says what is missing, got {reason:?}",
+            capability.name()
+        );
+    }
     for (capability, reason) in native_caps.absent() {
         assert!(
             reason.len() > 40,
@@ -497,7 +588,7 @@ fn a_backend_asked_for_something_it_cannot_do_fails_by_name() {
 
 #[test]
 fn a_backend_with_no_engine_attached_says_so() {
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let unattached = ViewId::new(99);
         assert!(!subject.backend.is_attached(unattached));
 
@@ -557,7 +648,7 @@ fn a_backend_with_no_engine_attached_says_so() {
 
 #[test]
 fn an_engine_that_cannot_take_input_is_named_rather_than_ignored() {
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let engine = subject.attach(MockEngine::with_capabilities(
             scripted(),
             without(EngineCapability::ForwardedInput),
@@ -594,7 +685,7 @@ fn an_engine_that_cannot_take_input_is_named_rather_than_ignored() {
 
 #[test]
 fn an_engine_that_produces_no_frames_cannot_be_attached() {
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let error = subject
             .backend
             .attach(
@@ -619,7 +710,7 @@ fn an_engine_that_produces_no_frames_cannot_be_attached() {
 #[test]
 fn the_scripted_url_title_and_load_events_come_out_of_the_view_layer() {
     let url = "https://example.org/".to_owned();
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let mut engine = subject.attach(MockEngine::new(scripted()));
         engine
             .navigate(view(), "https://example.org/")
@@ -683,7 +774,7 @@ fn the_scripted_url_title_and_load_events_come_out_of_the_view_layer() {
 
 #[test]
 fn a_failed_load_carries_the_engines_reason_through_the_view_layer() {
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let mut engine = subject.attach(MockEngine::new(scripted()));
         engine
             .navigate(view(), "https://example.org/gone")
@@ -720,7 +811,7 @@ fn a_failed_load_carries_the_engines_reason_through_the_view_layer() {
 #[test]
 fn resize_scale_and_focus_reach_the_engine_and_destroy_releases_it() {
     let smaller = Rect::from_size(Size::new(320, 180));
-    for mut subject in Harness::both() {
+    for mut subject in Harness::all() {
         let engine = subject.attach(MockEngine::new(scripted()));
 
         subject
