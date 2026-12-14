@@ -113,14 +113,46 @@
 ;; can place it apart and the filter can still find it.
 (define-record-type <prompt-row>
   (%make-prompt-row id title detail attributes annotation action preview)
-  prompt-row?
-  (id prompt-row-id)
-  (title prompt-row-title)
-  (detail prompt-row-detail)
-  (attributes prompt-row-attributes)
-  (annotation prompt-row-annotation)
-  (action prompt-row-action)
-  (preview prompt-row-preview))
+  %prompt-row?
+  (id %prompt-row-id)
+  (title %prompt-row-title)
+  (detail %prompt-row-detail)
+  (attributes %prompt-row-attributes)
+  (annotation %prompt-row-annotation)
+  (action %prompt-row-action)
+  (preview %prompt-row-preview))
+
+(define (prompt-row? value)
+  "Return @code{#t} when @var{value} is a prompt row."
+  (%prompt-row? value))
+
+(define (prompt-row-id row)
+  "Return @var{row}'s id, the core's string identity for the row."
+  (%prompt-row-id row))
+
+(define (prompt-row-title row)
+  "Return @var{row}'s title, the text a person reads and the filter searches."
+  (%prompt-row-title row))
+
+(define (prompt-row-detail row)
+  "Return @var{row}'s secondary line, or the empty string when it has none."
+  (%prompt-row-detail row))
+
+(define (prompt-row-attributes row)
+  "Return @var{row}'s attributes as an alist of symbols to strings."
+  (%prompt-row-attributes row))
+
+(define (prompt-row-annotation row)
+  "Return @var{row}'s margin text, the short fact beside its title."
+  (%prompt-row-annotation row))
+
+(define (prompt-row-action row)
+  "Return @var{row}'s action: a procedure of the row, or @code{#f} when it has none."
+  (%prompt-row-action row))
+
+(define (prompt-row-preview row)
+  "Return @var{row}'s preview: a string, a procedure of the row, or @code{#f}."
+  (%prompt-row-preview row))
 
 (define* (make-prompt-row #:key (id "") (title "") (detail "")
                           (attributes '()) (annotation "")
@@ -204,10 +236,10 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
 (define-record-type <prompt>
   (%make-prompt title limit query selected rows sources marks preview total
                 generation queue mutex open? offset matches)
-  prompt?
-  (title prompt-title)
-  (limit prompt-limit)
-  (query prompt-input %set-prompt-query!)
+  %prompt?
+  (title %prompt-title)
+  (limit %prompt-limit)
+  (query %prompt-query %set-prompt-query!)
   ;; The selected row's index in `matches', not in the window: the window moves
   ;; to hold it, so `offset' is where the visible rows start.
   (selected %prompt-selected %set-prompt-selected!)
@@ -226,6 +258,22 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
   ;; this list, so moving past the window's edge scrolls it without asking a
   ;; source again.
   (matches %prompt-matches %set-prompt-matches!))
+
+(define (prompt? value)
+  "Return @code{#t} when @var{value} is a prompt."
+  (%prompt? value))
+
+(define (prompt-title prompt)
+  "Return @var{prompt}'s title, the question the prompt asks."
+  (%prompt-title prompt))
+
+(define (prompt-limit prompt)
+  "Return the most rows @var{prompt} shows at once."
+  (%prompt-limit prompt))
+
+(define (prompt-input prompt)
+  "Return the text typed into @var{prompt} so far."
+  (%prompt-query prompt))
 
 (define (prompt-selected-index prompt)
   "Return the zero-based index of PROMPT's selected row in its visible rows.

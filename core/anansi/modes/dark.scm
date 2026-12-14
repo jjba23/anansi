@@ -40,6 +40,7 @@
 ;; The content rules the mode compiles.  A sheet needs no `when', because a sheet
 ;; is applied whenever the document has one.
 (define (dark-rules session buffer mode)
+  "Return the dark mode's content rules: one CSS sheet that draws a dark page."
   (list (list (cons "kind" "css") (cons "text" %sheet))))
 
 (define (dark-toggle session)

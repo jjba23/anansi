@@ -84,11 +84,31 @@
 ;; *Messages*, an echo row or a release note.
 (define-record-type <credential>
   (%make-credential origin username secret name)
-  credential?
-  (origin credential-origin)
-  (username credential-username)
-  (secret credential-secret)
-  (name credential-name))
+  %credential?
+  (origin %credential-origin)
+  (username %credential-username)
+  (secret %credential-secret)
+  (name %credential-name))
+
+(define (credential? value)
+  "Return @code{#t} when @var{value} is a saved credential."
+  (%credential? value))
+
+(define (credential-origin credential)
+  "Return the canonical origin @var{credential} signs in to."
+  (%credential-origin credential))
+
+(define (credential-username credential)
+  "Return the username @var{credential} signs in with."
+  (%credential-username credential))
+
+(define (credential-secret credential)
+  "Return the secret @var{credential} holds; never print it."
+  (%credential-secret credential))
+
+(define (credential-name credential)
+  "Return the backend's own name for @var{credential}'s entry, such as a `pass` path."
+  (%credential-name credential))
 
 ;; A secret and a user name are one line each: `pass` stores the first line as
 ;; the password, and a newline would turn one credential into a malformed entry.
@@ -206,10 +226,26 @@ is returned by `credential-secret' for the fill script and by nothing else.
 ;; backend leaves `save' at `#f', and the save command says so by name.
 (define-record-type <password-backend>
   (%make-password-backend name list-procedure save-procedure)
-  password-backend?
-  (name password-backend-name)
-  (list-procedure password-backend-list)
-  (save-procedure password-backend-save))
+  %password-backend?
+  (name %password-backend-name)
+  (list-procedure %password-backend-list)
+  (save-procedure %password-backend-save))
+
+(define (password-backend? value)
+  "Return @code{#t} when @var{value} is a password backend."
+  (%password-backend? value))
+
+(define (password-backend-name backend)
+  "Return @var{backend}'s name, the word a report and the configuration use."
+  (%password-backend-name backend))
+
+(define (password-backend-list backend)
+  "Return @var{backend}'s list procedure, which answers its saved credentials."
+  (%password-backend-list backend))
+
+(define (password-backend-save backend)
+  "Return @var{backend}'s save procedure, which stores one credential."
+  (%password-backend-save backend))
 
 (define* (make-password-backend #:key (name "backend") (list #f) (save #f))
   "Return a password backend named NAME with LIST and SAVE procedures.

@@ -73,21 +73,57 @@ are separate because a person's next action differs for each."
 
 (define-record-type <job>
   (%make-job id kind status fraction urls message reason code)
-  job?
-  (id job-id)
-  (kind job-kind)
+  %job?
+  (id %job-id)
+  (kind %job-kind)
   ;; The status: `running` or one of the four ends.
-  (status job-status %set-job-status!)
+  (status %job-status %set-job-status!)
   ;; How far it says it has got, from 0 to 1, or #f when it has not said.
-  (fraction job-fraction %set-job-fraction!)
+  (fraction %job-fraction %set-job-fraction!)
   ;; How many addresses it has visited, or #f.
-  (urls job-urls %set-job-urls!)
+  (urls %job-urls %set-job-urls!)
   ;; The newest line it said, or #f.
-  (message job-message %set-job-message!)
+  (message %job-message %set-job-message!)
   ;; Why it ended, or #f for a clean exit.
-  (reason job-reason %set-job-reason!)
+  (reason %job-reason %set-job-reason!)
   ;; Its exit code, when it exited normally.
-  (code job-code %set-job-code!))
+  (code %job-code %set-job-code!))
+
+(define (job? value)
+  "Return @code{#t} when @var{value} is a supervised job."
+  (%job? value))
+
+(define (job-id job)
+  "Return @var{job}'s id, the host's name for the process tree."
+  (%job-id job))
+
+(define (job-kind job)
+  "Return @var{job}'s kind: the command the job runs."
+  (%job-kind job))
+
+(define (job-status job)
+  "Return @var{job}'s status: @code{running} or one of the four ends."
+  (%job-status job))
+
+(define (job-fraction job)
+  "Return how far @var{job} says it has got, from 0 to 1, or @code{#f}."
+  (%job-fraction job))
+
+(define (job-urls job)
+  "Return how many addresses @var{job} has visited, or @code{#f}."
+  (%job-urls job))
+
+(define (job-message job)
+  "Return the newest line @var{job} said, or @code{#f}."
+  (%job-message job))
+
+(define (job-reason job)
+  "Return why @var{job} ended, or @code{#f} for a clean exit."
+  (%job-reason job))
+
+(define (job-code job)
+  "Return @var{job}'s exit code when it exited normally, or @code{#f}."
+  (%job-code job))
 
 (define* (make-job #:key id kind (status 'running))
   "Return a job called @var{id} of @var{kind}, running unless @var{status} says otherwise."
@@ -192,8 +228,12 @@ parsing the sentence."
 ;; arrives -- never per frame -- so an alist with `assoc' is the right shape.
 (define-record-type <job-registry>
   (%make-job-registry entries)
-  job-registry?
+  %job-registry?
   (entries %job-registry-entries %set-job-registry-entries!))
+
+(define (job-registry? value)
+  "Return @code{#t} when @var{value} is a job registry."
+  (%job-registry? value))
 
 (define (make-job-registry)
   "Return an empty job registry."

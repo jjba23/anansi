@@ -110,22 +110,58 @@ rule a page could turn off would not have one."
 
 (define-record-type <download>
   (%make-download id url name path status received total reason)
-  download?
-  (id download-id)
+  %download?
+  (id %download-id)
   ;; Where the file came from, or #f when the engine had no address worth showing.
-  (url download-url %set-download-url!)
+  (url %download-url %set-download-url!)
   ;; The file's name after the host made the page's suggestion safe.
-  (name download-name %set-download-name!)
+  (name %download-name %set-download-name!)
   ;; Where the host is writing it.  The core shows this string and never resolves it.
-  (path download-path %set-download-path!)
+  (path %download-path %set-download-path!)
   ;; `running` or one of the three ends.
-  (status download-status %set-download-status!)
+  (status %download-status %set-download-status!)
   ;; How many bytes are written.
-  (received download-received %set-download-received!)
+  (received %download-received %set-download-received!)
   ;; How many bytes the whole file is, or #f while the engine does not know.
-  (total download-total %set-download-total!)
+  (total %download-total %set-download-total!)
   ;; Why it ended, when the engine or the host said.
-  (reason download-reason %set-download-reason!))
+  (reason %download-reason %set-download-reason!))
+
+(define (download? value)
+  "Return @code{#t} when @var{value} is a download."
+  (%download? value))
+
+(define (download-id download)
+  "Return @var{download}'s id, the host's name for the transfer."
+  (%download-id download))
+
+(define (download-url download)
+  "Return the address @var{download} came from, or @code{#f} when none was shown."
+  (%download-url download))
+
+(define (download-name download)
+  "Return the safe file name @var{download} writes."
+  (%download-name download))
+
+(define (download-path download)
+  "Return the path @var{download} is being written to."
+  (%download-path download))
+
+(define (download-status download)
+  "Return @var{download}'s status: @code{running} or one of the three ends."
+  (%download-status download))
+
+(define (download-received download)
+  "Return how many bytes of @var{download} have been written."
+  (%download-received download))
+
+(define (download-total download)
+  "Return @var{download}'s total byte count, or @code{#f} while it is unknown."
+  (%download-total download))
+
+(define (download-reason download)
+  "Return why @var{download} ended, or @code{#f} when nobody said."
+  (%download-reason download))
 
 (define (non-empty-string? value)
   (and (string? value) (not (string-null? value))))
@@ -291,8 +327,12 @@ sentence."
 ;; arrives -- never per frame -- so an alist with `assoc' is the right shape.
 (define-record-type <download-registry>
   (%make-download-registry entries)
-  download-registry?
+  %download-registry?
   (entries %download-registry-entries %set-download-registry-entries!))
+
+(define (download-registry? value)
+  "Return @code{#t} when @var{value} is a download registry."
+  (%download-registry? value))
 
 (define (make-download-registry)
   "Return an empty download registry."

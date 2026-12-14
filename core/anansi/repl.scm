@@ -111,8 +111,8 @@ maintenance intervals, so a session with a REPL wakes at least this often."
 
 (define-record-type <repl>
   (%make-repl path listener queue queue-mutex module closed?)
-  repl?
-  (path repl-socket-path)
+  %repl?
+  (path %repl-socket-path)
   (listener repl-listener set-repl-listener!)
   ;; The forms the socket's thread has read and the loop has not evaluated,
   ;; oldest first.  Guarded by QUEUE-MUTEX, because the thread pushes and the
@@ -124,6 +124,14 @@ maintenance intervals, so a session with a REPL wakes at least this often."
   ;; module would be a second public API.
   (module repl-module set-repl-module!)
   (closed? repl-closed? set-repl-closed?!))
+
+(define (repl? value)
+  "Return @code{#t} when @var{value} is a REPL server."
+  (%repl? value))
+
+(define (repl-socket-path repl)
+  "Return the path of the Unix socket @var{repl} listens on."
+  (%repl-socket-path repl))
 
 (define (refuse procedure message . arguments)
   (apply scm-error 'repl-error procedure message arguments (list #f)))

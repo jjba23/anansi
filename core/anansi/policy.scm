@@ -230,7 +230,7 @@ and not Scheme it evaluates."
 
 (define-record-type <policy>
   (%make-policy version keys events prompt intercept chrome content capabilities)
-  policy?
+  %policy?
   (version %policy-version-field)
   (keys %policy-keys)
   (events %policy-events)
@@ -239,6 +239,10 @@ and not Scheme it evaluates."
   (chrome %policy-chrome)
   (content %policy-content)
   (capabilities %policy-capabilities))
+
+(define (policy? value)
+  "Return @code{#t} when @var{value} is a compiled policy bundle."
+  (%policy? value))
 
 (define* (make-policy #:key keys (events '#()) (prompt #f) (intercept '#())
                       chrome (content '#()) (capabilities '#()))

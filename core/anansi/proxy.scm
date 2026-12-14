@@ -65,10 +65,26 @@
 ;; does not have to test the kind before asking for its endpoint.
 (define-record-type <proxy-context>
   (%make-proxy-context kind host port)
-  proxy-context?
-  (kind proxy-context-kind)
-  (host proxy-context-host)
-  (port proxy-context-port))
+  %proxy-context?
+  (kind %proxy-context-kind)
+  (host %proxy-context-host)
+  (port %proxy-context-port))
+
+(define (proxy-context? value)
+  "Return @code{#t} when @var{value} is a proxy context."
+  (%proxy-context? value))
+
+(define (proxy-context-kind context)
+  "Return @var{context}'s kind: @code{socks5} or another route the engine names."
+  (%proxy-context-kind context))
+
+(define (proxy-context-host context)
+  "Return the host @var{context}'s proxy runs on."
+  (%proxy-context-host context))
+
+(define (proxy-context-port context)
+  "Return the port @var{context}'s proxy listens on."
+  (%proxy-context-port context))
 
 ;; The host of a proxy, as a bare name or address: no scheme, no path and no
 ;; port.  Checking it here is what lets `proxy-context-arguments' put it in a

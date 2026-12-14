@@ -297,6 +297,14 @@ name because they have no certificate to accept.
 
 Return every certificate exception in =store=, sorted by origin.
 
+** =certificate-exception-expiry=
+
+Return =exception='s expiry time, or =#f= when it never expires.
+
+** =certificate-exception-origin=
+
+Return the origin =exception= accepts a certificate for.
+
 ** =certificate-exception-remove=
 
 Choose a certificate exception and remove it (M5).
@@ -308,6 +316,10 @@ Return =#t= when =origin= has an exception that has not expired at =now=.
 =now= is a whole number of seconds.  An exception that expires at exactly
 =now= is not valid: a deadline that has arrived is over.  An expired entry is
 left in the store so a report can say what expired; it never answers =#t=.
+
+** =certificate-exception?=
+
+Return =#t= when =value= is a certificate exception.
 
 ** =certificate-exceptions=
 
@@ -590,9 +602,29 @@ dispatches =input= and =change=.  It returns =filled= on success or
 =no-login-form= when the page has no pair.  It never submits the form: a
 person decides when to sign in.
 
+** =credential-name=
+
+Return the backend's own name for =credential='s entry, such as a `pass` path.
+
+** =credential-origin=
+
+Return the canonical origin =credential= signs in to.
+
 ** =credential-same-origin?=
 
 Return =#t= when CREDENTIAL belongs to ORIGIN, after canonicalising both.
+
+** =credential-secret=
+
+Return the secret =credential= holds; never print it.
+
+** =credential-username=
+
+Return the username =credential= signs in with.
+
+** =credential?=
+
+Return =#t= when =value= is a saved credential.
 
 ** =default-privacy-file=
 
@@ -2020,6 +2052,22 @@ best field score for each positive term, plus a small bonus for an early match
 and a word start.  An empty term list scores 0, which means every row matches:
 an empty query is not a filter.
 
+** =orderless-term-kind=
+
+Return =term='s kind, the query syntax it was written with.
+
+** =orderless-term-negated?=
+
+Return =#t= when =term= must not match a row.
+
+** =orderless-term-text=
+
+Return =term='s text, the word or pattern to match.
+
+** =orderless-term?=
+
+Return =#t= when =value= is an orderless query term.
+
 ** =other-window=
 
 Move focus to the next pane of this frame, wrapping.
@@ -2109,6 +2157,22 @@ asks `pass show` whether the name is a leaf.  Decoration is matched as whole
 tokens, so a name that starts with `-' or `+' -- `-alice', `++both' -- keeps
 every character.
 
+** =password-backend-list=
+
+Return =backend='s list procedure, which answers its saved credentials.
+
+** =password-backend-name=
+
+Return =backend='s name, the word a report and the configuration use.
+
+** =password-backend-save=
+
+Return =backend='s save procedure, which stores one credential.
+
+** =password-backend?=
+
+Return =#t= when =value= is a password backend.
+
 ** =password-fill=
 
 Fill a saved login for the focused page (M5-03).
@@ -2165,6 +2229,10 @@ an origin and an internal page has none.
 (permission-decision session)
 #+end_example
 
+** =permission-duration=
+
+Return how long =permission= lasts: =once=, =session= or =always=.
+
 ** =permission-duration?=
 
 Return =#t= when =value= is one of `permission-durations'.
@@ -2195,6 +2263,10 @@ Return the decision =store= holds for =origin= and =kind=, or =#f=.
 The entry is returned without consuming a `once` decision; `permission-answer!`
 is the request path and does consume it.
 
+** =permission-kind=
+
+Return the permission =permission= answers, one of `permission-kinds'.
+
 ** =permission-kind?=
 
 Return =#t= when =value= is one of `permission-kinds'.
@@ -2215,12 +2287,20 @@ sees an engine-specific number.
            fullscreen pointer-lock downloads)
 #+end_example
 
+** =permission-origin=
+
+Return the canonical origin =permission= is about.
+
 ** =permission-revoke=
 
 Choose a remembered permission and revoke it (M5).
 
 This is the `permission-revoke` command.  Revoking is not the same as denying:
 it removes the decision, so the next request asks again.
+
+** =permission-verdict=
+
+Return =permission='s verdict: =allow= or =deny=.
 
 ** =permission-verdict?=
 
@@ -2230,6 +2310,10 @@ Return =#t= when =value= is =allow= or =deny=.
 
 Return the two answers a permission decision may hold: =allow= and
 =deny=.
+
+** =permission?=
+
+Return =#t= when =value= is a stored permission decision.
 
 ** =permissions=
 
@@ -2253,6 +2337,10 @@ Version 1 holds a list of permissions and a list of certificate exceptions.
 => 1
 #+end_example
 
+** =privacy-store?=
+
+Return =#t= when =value= is a privacy store.
+
 ** =prompt-add-source!=
 
 Add the source NAME, whose FETCH offers rows, and return the prompt.
@@ -2270,6 +2358,14 @@ Close PROMPT and return it.
 A closed prompt keeps its value for a caller that still holds it, but it no
 longer accepts a merge from an asynchronous source and no longer runs an action;
 the session drops it from what the chrome draws.  Closing twice is a no-op.
+
+** =prompt-input=
+
+Return the text typed into =prompt= so far.
+
+** =prompt-limit=
+
+Return the most rows =prompt= shows at once.
 
 ** =prompt-marked?=
 
@@ -2308,6 +2404,34 @@ older query is ignored even if it arrives after this call.  A source that raises
 contributes no row for this refresh; it does not abort the other sources.  A
 snapshot whose rows share an id is refused before any source's rows are replaced.
 
+** =prompt-row-action=
+
+Return =row='s action: a procedure of the row, or =#f= when it has none.
+
+** =prompt-row-annotation=
+
+Return =row='s margin text, the short fact beside its title.
+
+** =prompt-row-attributes=
+
+Return =row='s attributes as an alist of symbols to strings.
+
+** =prompt-row-detail=
+
+Return =row='s secondary line, or the empty string when it has none.
+
+** =prompt-row-id=
+
+Return =row='s id, the core's string identity for the row.
+
+** =prompt-row-preview=
+
+Return =row='s preview: a string, a procedure of the row, or =#f=.
+
+** =prompt-row-title=
+
+Return =row='s title, the text a person reads and the filter searches.
+
 ** =prompt-row-with-annotation=
 
 Return ROW with ANNOTATION as its margin text, and everything else unchanged.
@@ -2322,6 +2446,10 @@ Return ROW with ID as its identity, and everything else unchanged.
 A caller combining rows from several sources uses this to keep their ids from
 colliding: a prompt's ids are its identity across a refresh and a mark, and two
 sources that both call a row `1' would make the combined snapshot ambiguous.
+
+** =prompt-row?=
+
+Return =#t= when =value= is a prompt row.
 
 ** =prompt-rows=
 
@@ -2373,6 +2501,10 @@ they describe rows the user has already typed past.  A malformed delivery, or on
 whose rows share an id with another source, is ignored rather than allowed to
 break the prompt loop; a source is not trusted to be the prompt's memory.
 
+** =prompt-title=
+
+Return =prompt='s title, the question the prompt asks.
+
 ** =prompt-toggle-mark!=
 
 Mark the selected row, or unmark it when it is already marked, and return the prompt.
@@ -2389,6 +2521,10 @@ The visible rows are a window of these; the window scrolls with the selection
 and a chrome draws `(offset + selected + 1)/total' from the event, which is the
 count a vertical completion list shows even when it cannot fit every match on
 screen.
+
+** =prompt?=
+
+Return =#t= when =value= is a prompt.
 
 ** =proxy-context-arguments=
 
@@ -2417,6 +2553,22 @@ Return =#t= when =context= is the engine's direct route.
 
 A direct context has no endpoint, so this is also the test for whether the host
 and port accessors have anything to say.
+
+** =proxy-context-host=
+
+Return the host =context='s proxy runs on.
+
+** =proxy-context-kind=
+
+Return =context='s kind: =socks5= or another route the engine names.
+
+** =proxy-context-port=
+
+Return the port =context='s proxy listens on.
+
+** =proxy-context?=
+
+Return =#t= when =value= is a proxy context.
 
 ** =proxy-direct=
 
@@ -3091,6 +3243,34 @@ cancel -- but a window with no buffer or no view says so by name, because there 
 no engine view to address the command to.  The buffer is returned, as
 =open-url= and =reload= return theirs.
 
+** =strip-row-active?=
+
+Return =#t= when =row= is the tab the core made current.
+
+** =strip-row-depth=
+
+Return how far =row= is nested under a parent, 0 for a root.
+
+** =strip-row-lifecycle=
+
+Return =row='s tab lifecycle: =live=, =unloaded= or =crashed=.
+
+** =strip-row-pinned?=
+
+Return =#t= when the tab =row= draws is pinned.
+
+** =strip-row-tab-id=
+
+Return the id of the tab =row= draws.
+
+** =strip-row-title=
+
+Return the title =row= draws: the focused buffer's, never copied.
+
+** =strip-row?=
+
+Return =#t= when =value= is a strip row.
+
 ** =switch-buffer=
 
 Switch the focused window to a buffer the session already has.
@@ -3156,6 +3336,18 @@ the command reports that failure but does not undo the close or leave the other
 views open; the host keeps the previous strip until the next publication.
 Closing is a command, and a prefix argument (the subtree form) is M2-08's.
 
+** =tab-frame=
+
+Return the frame =tab= shows, the split tree the tab owns.
+
+** =tab-id=
+
+Return =tab='s id, the core's positive whole number for the tab.
+
+** =tab-lifecycle=
+
+Return =tab='s lifecycle: =live=, =unloaded= or =crashed=.
+
 ** =tab-load-state=
 
 Return the load state of =tab='s focused buffer.
@@ -3192,6 +3384,10 @@ a pinned root first.  The last tab wraps to the first.  A workspace with one tab
 answers that tab and sends nothing; the switch itself keeps every hidden tab's
 layout and view alive.
 
+** =tab-parent=
+
+Return the id of the tab =tab= was opened from, or =#f= for a root.
+
 ** =tab-pin=
 
 Pin or unpin the active tab and return it.
@@ -3200,6 +3396,10 @@ A pinned root stays at the front of the strip, outside groups (Section 4.6); its
 frame, view and children do not move.  A child cannot be pinned in v0, because
 being outside groups has no meaning until groups exist (M2-10) and reparenting it
 would rewrite where the page came from.
+
+** =tab-pinned?=
+
+Return =#t= when =tab= is pinned to the front of the strip.
 
 ** =tab-previous=
 
@@ -3244,6 +3444,10 @@ not undo the unload: the tab is already marked unloaded, and a later activation
 resumes every handle idempotently.  The remaining views are still suspended even
 when one refusal is reported, which is the same post-commit cleanup rule as
 =tab-close=.
+
+** =tab?=
+
+Return =#t= when =value= is a tab.
 
 ** =url-origin=
 
@@ -3388,6 +3592,10 @@ by its own), then the next root.  A pinned root comes before an unpinned one;
 siblings keep the order they were opened in.  The answer is a fresh list of the
 tab records, so a caller may sort or shorten it without changing the workspace.
 
+** =workspace?=
+
+Return =#t= when =value= is a workspace.
+
 ** =write-privacy-file!=
 
 Write =store= to =path= atomically and return =path=.
@@ -3418,56 +3626,4 @@ accessors and a few macros the docs gate's rules do not require one
 from).  They are listed so the reference is complete and the gap is
 visible: `dokgen check' reports the same names.
 
-- =certificate-exception-expiry=
-- =certificate-exception-origin=
-- =certificate-exception?=
-- =credential-name=
-- =credential-origin=
-- =credential-secret=
-- =credential-username=
-- =credential?=
-- =orderless-term-kind=
-- =orderless-term-negated?=
-- =orderless-term-text=
-- =orderless-term?=
-- =password-backend-list=
-- =password-backend-name=
-- =password-backend-save=
-- =password-backend?=
-- =permission-duration=
-- =permission-kind=
-- =permission-origin=
-- =permission-verdict=
-- =permission?=
-- =privacy-store?=
-- =prompt-input=
-- =prompt-limit=
-- =prompt-row-action=
-- =prompt-row-annotation=
-- =prompt-row-attributes=
-- =prompt-row-detail=
-- =prompt-row-id=
-- =prompt-row-preview=
-- =prompt-row-title=
-- =prompt-row?=
-- =prompt-title=
-- =prompt?=
-- =proxy-context-host=
-- =proxy-context-kind=
-- =proxy-context-port=
-- =proxy-context?=
 - =proxy-kinds=
-- =strip-row-active?=
-- =strip-row-depth=
-- =strip-row-lifecycle=
-- =strip-row-pinned?=
-- =strip-row-tab-id=
-- =strip-row-title=
-- =strip-row?=
-- =tab-frame=
-- =tab-id=
-- =tab-lifecycle=
-- =tab-parent=
-- =tab-pinned?=
-- =tab?=
-- =workspace?=

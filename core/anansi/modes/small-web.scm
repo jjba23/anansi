@@ -35,6 +35,7 @@
    "table { display: block; overflow-x: auto; }\n"))
 
 (define (small-web-rules session buffer mode)
+  "Return the small-web mode's content rules: one CSS sheet for a narrow serif column."
   (list (list (cons "kind" "css") (cons "text" %sheet))))
 
 (define (small-web-toggle session)

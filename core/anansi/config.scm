@@ -94,25 +94,61 @@
 (define-record-type <finding>
   (make-finding kind message file line)
   config-finding?
-  (kind config-finding-kind)
-  (message config-finding-message)
-  (file config-finding-file)
+  (kind %config-finding-kind)
+  (message %config-finding-message)
+  (file %config-finding-file)
   ;; The line the form started on, when the finding is about a form.  It is kept
   ;; apart from the message so a caller can point at it without reading a
   ;; sentence, and the sentence names it too because that is what a person reads.
-  (line config-finding-line))
+  (line %config-finding-line))
+
+(define (config-finding-kind finding)
+  "Return the kind of @var{finding}: the category of config problem it reports."
+  (%config-finding-kind finding))
+
+(define (config-finding-message finding)
+  "Return the sentence @var{finding} carries for a person to read."
+  (%config-finding-message finding))
+
+(define (config-finding-file finding)
+  "Return the file @var{finding} is about, or @code{#f} when it is about no file."
+  (%config-finding-file finding))
+
+(define (config-finding-line finding)
+  "Return the line @var{finding} points at, or @code{#f} when it points at none."
+  (%config-finding-line finding))
 
 (define-record-type <config>
   (make-config explicit findings files fatal)
-  config?
-  (explicit config-explicit)
-  (findings config-findings)
-  (files config-files)
+  %config?
+  (explicit %config-explicit)
+  (findings %config-findings)
+  (files %config-files)
   ;; Whether the file could not be read whole (M3-05).  A fatal config carries
   ;; no settings: a file that stopped half-way is not a configuration, and a
   ;; reload that applied the forms before the failure would leave a session
   ;; nobody can predict from the file they wrote.
-  (fatal config-fatal?))
+  (fatal %config-fatal?))
+
+(define (config? value)
+  "Return @code{#t} when @var{value} is a loaded configuration."
+  (%config? value))
+
+(define (config-explicit config)
+  "Return the settings @var{config}'s file named, as an alist of name to value."
+  (%config-explicit config))
+
+(define (config-findings config)
+  "Return the findings @var{config} reported about the file it read."
+  (%config-findings config))
+
+(define (config-files config)
+  "Return the files @var{config} read, the main file and its includes."
+  (%config-files config))
+
+(define (config-fatal? config)
+  "Return @code{#t} when @var{config}'s file could not be read whole."
+  (%config-fatal? config))
 
 ;; One load's state: the settings the file named, what was wrong with it, and
 ;; the files it reached.  A load owns its state through a parameter rather than a

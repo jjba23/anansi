@@ -4301,6 +4301,7 @@ recorded: an id nobody minted would be a row nothing could ever end."
 ;; one this session never started).  A late report for a job that ended is dropped
 ;; by `(anansi job)', so a finished job never looks alive again.
 (define (note-job-progress! session event)
+  "Record a supervised job's progress from a @code{job.progress} event and return it."
   (let* ((id (assoc-ref event "job"))
          (job (and (string? id) (job-registry-ref (%session-jobs session) id))))
     (when job
@@ -4313,6 +4314,7 @@ recorded: an id nobody minted would be a row nothing could ever end."
 ;; Apply one `job.finished` to the registry, and leave the sentence in *Messages*:
 ;; a job's end is something a person may not be looking at the *Jobs* buffer for.
 (define (note-job-finished! session event)
+  "Record a supervised job's end from a @code{job.finished} event and return it."
   (let* ((id (assoc-ref event "job"))
          (job (and (string? id) (job-registry-ref (%session-jobs session) id))))
     (when job
@@ -4425,6 +4427,7 @@ to see why, and an ended row is what `download-open` and `download-reveal` choos
 ;; #f for a report with no file to name).  A late report for a download that ended is
 ;; dropped by `(anansi download)', so a finished download never looks alive again.
 (define (note-download-progress! session event)
+  "Record a download's progress from a @code{download.progress} event, starting a row when new."
   (let* ((id (assoc-ref event "download"))
          (known (and (string? id)
                   (download-registry-ref (%session-downloads session) id)))
@@ -4445,6 +4448,7 @@ to see why, and an ended row is what `download-open` and `download-reveal` choos
 ;; for.  A finished report carries the path and not the name, so a download this session
 ;; first hears about at its end is named from the file's last component.
 (define (note-download-finished! session event)
+  "Record a download's end from a @code{download.finished} event and return it."
   (let* ((id (assoc-ref event "download"))
          (path (assoc-ref event "path"))
          (known (and (string? id)
@@ -7605,6 +7609,7 @@ the transport failure it is and ends the session."
 ;; core applied before tabs, plus the strip touch: a row's fallback title is the
 ;; address, so a URL change is a row change even before the title arrives.
 (define (note-url! session buffer url)
+  "Record the URL the engine committed for @var{buffer} and touch its tab row."
   (set-buffer-url! buffer url)
   (touch-buffer-tab! session buffer)
   buffer)

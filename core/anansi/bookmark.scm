@@ -375,11 +375,15 @@ bookmark's own name.
 
 (define-record-type <bookmark-tree>
   (%make-bookmark-tree datum file)
-  bookmark-tree?
+  %bookmark-tree?
   ;; The list of forms, in file order.  It is replaced, never edited in place.
   (datum %bookmark-tree-datum %set-bookmark-tree-datum!)
   ;; The file the tree is written to, or #f for a tree that lives in memory.
   (file %bookmark-tree-file %set-bookmark-tree-file!))
+
+(define (bookmark-tree? value)
+  "Return @code{#t} when @var{value} is a bookmark tree."
+  (%bookmark-tree? value))
 
 (define (require-tree procedure value)
   (unless (bookmark-tree? value)

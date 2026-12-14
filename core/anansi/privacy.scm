@@ -233,11 +233,31 @@ certificate exception are keyed by, so two pages of one site share one answer.
 
 (define-record-type <permission>
   (%make-permission origin kind verdict duration)
-  permission?
-  (origin permission-origin)
-  (kind permission-kind)
-  (verdict permission-verdict)
-  (duration permission-duration))
+  %permission?
+  (origin %permission-origin)
+  (kind %permission-kind)
+  (verdict %permission-verdict)
+  (duration %permission-duration))
+
+(define (permission? value)
+  "Return @code{#t} when @var{value} is a stored permission decision."
+  (%permission? value))
+
+(define (permission-origin permission)
+  "Return the canonical origin @var{permission} is about."
+  (%permission-origin permission))
+
+(define (permission-kind permission)
+  "Return the permission @var{permission} answers, one of `permission-kinds'."
+  (%permission-kind permission))
+
+(define (permission-verdict permission)
+  "Return @var{permission}'s verdict: @code{allow} or @code{deny}."
+  (%permission-verdict permission))
+
+(define (permission-duration permission)
+  "Return how long @var{permission} lasts: @code{once}, @code{session} or @code{always}."
+  (%permission-duration permission))
 
 (define (permission-key origin kind)
   (cons origin kind))
@@ -258,21 +278,37 @@ certificate exception are keyed by, so two pages of one site share one answer.
 
 (define-record-type <certificate-exception>
   (%make-certificate-exception origin expires-at)
-  certificate-exception?
-  (origin certificate-exception-origin)
-  (expires-at certificate-exception-expiry))
+  %certificate-exception?
+  (origin %certificate-exception-origin)
+  (expires-at %certificate-exception-expiry))
+
+(define (certificate-exception? value)
+  "Return @code{#t} when @var{value} is a certificate exception."
+  (%certificate-exception? value))
+
+(define (certificate-exception-origin exception)
+  "Return the origin @var{exception} accepts a certificate for."
+  (%certificate-exception-origin exception))
+
+(define (certificate-exception-expiry exception)
+  "Return @var{exception}'s expiry time, or @code{#f} when it never expires."
+  (%certificate-exception-expiry exception))
 
 ;; ====== The store ======
 
 (define-record-type <privacy-store>
   (%make-privacy-store permissions certificates)
-  privacy-store?
+  %privacy-store?
   ;; A hash keyed by `(origin . kind)` with `equal?`: an origin is a string and
   ;; a kind is a symbol, and the pair is the whole identity of a decision.
   (permissions %privacy-permissions)
   ;; A hash keyed by the origin string.  One exception per origin is the rule:
   ;; two exceptions for one host would be two expiry questions with one answer.
   (certificates %privacy-certificates))
+
+(define (privacy-store? value)
+  "Return @code{#t} when @var{value} is a privacy store."
+  (%privacy-store? value))
 
 (define (make-privacy-store)
   "Return an empty privacy store.

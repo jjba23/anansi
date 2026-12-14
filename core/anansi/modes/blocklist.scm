@@ -41,6 +41,7 @@
 ;; pure -- it reads, sorts nothing and writes nothing -- because the bundle's
 ;; compile is a read.
 (define (blocklist-rules session buffer mode)
+  "Return the blocklist mode's intercept rules: one @code{block} rule per pattern."
   (map (lambda (pattern)
          (list (cons "action" "block") (cons "pattern" pattern)))
        (config-value (session-config session) 'blocklist)))

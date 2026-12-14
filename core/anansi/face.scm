@@ -89,7 +89,7 @@
 
 (define-record-type <face>
   (%make-face name documentation class light dark)
-  face?
+  %face?
   ;; The accessors are private (`%face-name' and the rest) because every public
   ;; one below checks its argument first: a `face-name' of a string is a caller's
   ;; mistake, and a record error three frames down is not the sentence for it.
@@ -100,6 +100,10 @@
   (class %face-class)
   (light %face-light)
   (dark %face-dark))
+
+(define (face? value)
+  "Return @code{#t} when @var{value} is a face."
+  (%face? value))
 
 (define (face-name face)
   "Return @var{face}'s name, the symbol `defface' registered it under.
@@ -219,6 +223,10 @@ that redefines a face replaces the row rather than adding a second one."
 ;; Whether ATTRIBUTES is an alist this module can render: known names, values of
 ;; the right shape, and no name twice.
 (define (face-attributes? attributes)
+  "Return @code{#t} when @var{attributes} is an alist this module can render.
+
+@var{attributes} is an alist of attribute names to values, each name one of the
+vocabulary `defface' knows, each value of the right shape, and no name twice."
   (and (list? attributes)
     (let loop ((rest attributes) (seen '()))
       (cond

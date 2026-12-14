@@ -87,6 +87,7 @@
 ;; The content rules the mode compiles: the sheet that styles the state and the
 ;; script that chooses it, both attributed by the bundle to this mode.
 (define (reader-rules session buffer mode)
+  "Return the reader mode's content rules: one stylesheet and one article-finding script."
   (list (list (cons "kind" "css") (cons "text" %sheet))
         (list (cons "kind" "script") (cons "text" %script))))
 

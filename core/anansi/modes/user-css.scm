@@ -30,6 +30,7 @@
 ;; The content rules the mode compiles: one `css' rule naming the file the
 ;; configuration points at, or none when the row is silent.
 (define (user-css-rules session buffer mode)
+  "Return the user-CSS mode's content rule: load the configured sheet, or none."
   (let ((path (config-value (session-config session) 'user-css)))
     (if (and (string? path) (not (string-null? path)))
       (list (list (cons "kind" "css") (cons "url" path)))

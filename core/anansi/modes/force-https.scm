@@ -39,6 +39,7 @@
 
 ;; URL's `https://' form when it is an `http://' address, else @code{#f}.
 (define (upgraded-url url)
+  "Return @var{url}'s @code{https://} form for an @code{http://} address, else @code{#f}."
   (and (string? url)
     (string-prefix? "http://" url)
     (string-append "https://" (substring url 7))))
@@ -47,11 +48,13 @@
 ;; `https://'.  One rule with the widest pattern the host understands, rather than
 ;; one per host the person has visited: the scheme is what the mode is about.
 (define (force-https-rules session buffer mode)
+  "Return the force-HTTPS mode's intercept rules: one @code{upgrade} rule."
   (list (list (cons "action" "upgrade") (cons "pattern" "*"))))
 
 ;; React to the URL a page ended on: upgrade it once, and remember that this page
 ;; has been upgraded so a site that redirects back cannot bounce the browser.
 (define (upgrade-visit session event)
+  "Upgrade @var{event}'s page to @code{https://} once, so a redirect cannot bounce it back."
   (let* ((url (assoc-ref event "url"))
          (view (assoc-ref event "view"))
          (buffer (and view (session-buffer-for-view session view)))

@@ -104,12 +104,36 @@ bound passes @code{#:max-urls}, and zero there means no bound.
 ;; `anansi-outline'; nothing about a crawl's result is a second tree model.
 (define-record-type <crawl-result>
   (%make-crawl-result outline counters stopped-by sitemap-path sitemap-count)
-  crawl-result?
-  (outline crawl-result-outline)
-  (counters crawl-result-counters)
-  (stopped-by crawl-result-stopped-by)
-  (sitemap-path crawl-result-sitemap-path)
-  (sitemap-count crawl-result-sitemap-count))
+  %crawl-result?
+  (outline %crawl-result-outline)
+  (counters %crawl-result-counters)
+  (stopped-by %crawl-result-stopped-by)
+  (sitemap-path %crawl-result-sitemap-path)
+  (sitemap-count %crawl-result-sitemap-count))
+
+(define (crawl-result? value)
+  "Return @code{#t} when @var{value} is a crawl's result."
+  (%crawl-result? value))
+
+(define (crawl-result-outline result)
+  "Return the outline tree @var{result} crawled, an @code{anansi-outline} tree."
+  (%crawl-result-outline result))
+
+(define (crawl-result-counters result)
+  "Return @var{result}'s counters as an alist of names to counts."
+  (%crawl-result-counters result))
+
+(define (crawl-result-stopped-by result)
+  "Return the symbol naming why @var{result}'s crawl stopped."
+  (%crawl-result-stopped-by result))
+
+(define (crawl-result-sitemap-path result)
+  "Return the sitemap @var{result}'s crawl wrote, or @code{#f} when none was asked for."
+  (%crawl-result-sitemap-path result))
+
+(define (crawl-result-sitemap-count result)
+  "Return how many pages @var{result}'s sitemap holds."
+  (%crawl-result-sitemap-count result))
 
 (define (check-result procedure value)
   (unless (crawl-result? value)

@@ -41,10 +41,26 @@
 ;; prompt parses a query once and scores every row with the same terms.
 (define-record-type <orderless-term>
   (%make-term kind text negated?)
-  orderless-term?
-  (kind orderless-term-kind)
-  (text orderless-term-text)
-  (negated? orderless-term-negated?))
+  %orderless-term?
+  (kind %orderless-term-kind)
+  (text %orderless-term-text)
+  (negated? %orderless-term-negated?))
+
+(define (orderless-term? value)
+  "Return @code{#t} when @var{value} is an orderless query term."
+  (%orderless-term? value))
+
+(define (orderless-term-kind term)
+  "Return @var{term}'s kind, the query syntax it was written with."
+  (%orderless-term-kind term))
+
+(define (orderless-term-text term)
+  "Return @var{term}'s text, the word or pattern to match."
+  (%orderless-term-text term))
+
+(define (orderless-term-negated? term)
+  "Return @code{#t} when @var{term} must not match a row."
+  (%orderless-term-negated? term))
 
 ;; A character that can be part of a word for the initialism style.  Hyphens,
 ;; slashes, dots and spaces all start a new word, so `m-x' has the initials `mx'

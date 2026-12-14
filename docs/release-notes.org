@@ -1,3 +1,46 @@
+* v0.34.0 -- every exported procedure documented, so dokgen check passes
+
+This is =v0.34.0=.  It finishes M8-04's documentation gap: every exported
+procedure and macro in the core carries a docstring and =dokgen check
+core/anansi= reports nothing, and the generated reference =docs/api.org= is
+regenerated from the live module to match.
+
+** The record accessors are documented wrappers
+
+The records in `(anansi tab)`, `(anansi prompt)`, `(anansi proxy)`,
+`(anansi orderless)`, `(anansi policy)`, `(anansi face)`, `(anansi bookmark)`,
+`(anansi repl)`, `(anansi sitemap)`, `(anansi config)`, `(anansi crawl)`,
+`(anansi download)`, `(anansi job)`, `(anansi password)` and
+`(anansi privacy)` exported the accessors and predicates `define-record-type`
+generates, and those carry no docstring at all.  They now follow the pattern
+`(anansi buffer)`, `(anansi mode)` and `(anansi command)` already used: the
+generated names are private (`%tab-id` and the rest) and each public name is a
+documented wrapper, so no export is an undocumented procedure a macro produced.
+The mode rule procedures (`blocklist-rules`, `dark-rules`, `reader-rules`,
+`small-web-rules`, `user-css-rules`, `force-https-rules`, `upgraded-url`,
+`upgrade-visit`) and the session's five event handlers (`note-url!`,
+`note-job-progress!`, `note-job-finished!`, `note-download-progress!`,
+`note-download-finished!`) gained docstrings in place.
+
+** The reference is regenerated
+
+=maak api-docs= regenerated =docs/api.org= from the live =(anansi api)= module.
+Every exported procedure and macro now carries a docstring.  The reference keeps
+a one-name "Names without a docstring" list -- =proxy-kinds=, a variable bound to
+a list, which the reference documents as a value and =dokgen check= does not
+report.  The docs gate still passes -- the reference is the module's own
+docstrings, and every command is named in =docs/manual.org=.
+
+** Checks
+
+The tree is =0.34.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions, plus 106 sibling tests.  =dokgen check core/anansi= reports
+every exported procedure and macro documented (zero undocumented), and
+=anansi-host --version= is 0.34.0.
+
+Not in this slice: M8-01 (Guix and distribution packaging) and M8-02 (the
+platform stubs), which remain their own tasks.
+
 * v0.33.0 -- the chrome you can click: tabs, mouse buttons and a page that stays still
 
 This is =v0.33.0=, a usability release for the window: the tab strip becomes a

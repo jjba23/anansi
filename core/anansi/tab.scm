@@ -117,12 +117,39 @@
 ;; `tab-move'.
 (define-record-type <tab>
   (%make-tab id parent frame pinned lifecycle)
-  tab?
-  (id tab-id)
-  (parent tab-parent)
-  (frame tab-frame)
-  (pinned tab-pinned? %set-tab-pinned!)
-  (lifecycle tab-lifecycle %set-tab-lifecycle!))
+  %tab?
+  (id %tab-id)
+  (parent %tab-parent)
+  (frame %tab-frame)
+  (pinned %tab-pinned? %set-tab-pinned!)
+  (lifecycle %tab-lifecycle %set-tab-lifecycle!))
+
+;; The record's own accessors are private (`%tab-id' and the rest) and the
+;; public ones below are documented wrappers, the same shape `(anansi buffer)'
+;; uses, so no export is an undocumented procedure `define-record-type' generated.
+(define (tab? value)
+  "Return @code{#t} when @var{value} is a tab."
+  (%tab? value))
+
+(define (tab-id tab)
+  "Return @var{tab}'s id, the core's positive whole number for the tab."
+  (%tab-id tab))
+
+(define (tab-parent tab)
+  "Return the id of the tab @var{tab} was opened from, or @code{#f} for a root."
+  (%tab-parent tab))
+
+(define (tab-frame tab)
+  "Return the frame @var{tab} shows, the split tree the tab owns."
+  (%tab-frame tab))
+
+(define (tab-pinned? tab)
+  "Return @code{#t} when @var{tab} is pinned to the front of the strip."
+  (%tab-pinned? tab))
+
+(define (tab-lifecycle tab)
+  "Return @var{tab}'s lifecycle: @code{live}, @code{unloaded} or @code{crashed}."
+  (%tab-lifecycle tab))
 
 ;; The three states a tab can be in.  `live' is a tab with attached views,
 ;; `unloaded' is one whose views the session released while keeping its buffer,
@@ -213,11 +240,15 @@ test or a restore can use.  @var{frame} is required and is a frame record, and
 ;; only ordered store; parents and children are ids into it.
 (define-record-type <workspace>
   (%make-workspace tabs active next-id revision)
-  workspace?
+  %workspace?
   (tabs %workspace-tabs %set-workspace-tabs!)
   (active %workspace-active %set-workspace-active!)
   (next-id %workspace-next-id %set-workspace-next-id!)
   (revision %workspace-revision %set-workspace-revision!))
+
+(define (workspace? value)
+  "Return @code{#t} when @var{value} is a workspace."
+  (%workspace? value))
 
 ;; The vector with VALUE appended.  A workspace has tens of tabs, not thousands,
 ;; and a copy keeps the order obvious (the visit tree makes the same trade).
@@ -651,13 +682,41 @@ reader can never mistake \"I looked at the strip\" for \"the strip changed\"."
 ;; without ever choosing it.
 (define-record-type <strip-row>
   (%make-strip-row tab-id title active? pinned? depth lifecycle)
-  strip-row?
-  (tab-id strip-row-tab-id)
-  (title strip-row-title)
-  (active? strip-row-active?)
-  (pinned? strip-row-pinned?)
-  (depth strip-row-depth)
-  (lifecycle strip-row-lifecycle))
+  %strip-row?
+  (tab-id %strip-row-tab-id)
+  (title %strip-row-title)
+  (active? %strip-row-active?)
+  (pinned? %strip-row-pinned?)
+  (depth %strip-row-depth)
+  (lifecycle %strip-row-lifecycle))
+
+(define (strip-row? value)
+  "Return @code{#t} when @var{value} is a strip row."
+  (%strip-row? value))
+
+(define (strip-row-tab-id row)
+  "Return the id of the tab @var{row} draws."
+  (%strip-row-tab-id row))
+
+(define (strip-row-title row)
+  "Return the title @var{row} draws: the focused buffer's, never copied."
+  (%strip-row-title row))
+
+(define (strip-row-active? row)
+  "Return @code{#t} when @var{row} is the tab the core made current."
+  (%strip-row-active? row))
+
+(define (strip-row-pinned? row)
+  "Return @code{#t} when the tab @var{row} draws is pinned."
+  (%strip-row-pinned? row))
+
+(define (strip-row-depth row)
+  "Return how far @var{row} is nested under a parent, 0 for a root."
+  (%strip-row-depth row))
+
+(define (strip-row-lifecycle row)
+  "Return @var{row}'s tab lifecycle: @code{live}, @code{unloaded} or @code{crashed}."
+  (%strip-row-lifecycle row))
 
 (define (workspace-strip workspace)
   "Return @var{workspace}'s horizontal strip as a list of rows, top to bottom.
