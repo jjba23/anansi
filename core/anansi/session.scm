@@ -2926,18 +2926,35 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
 ;; Every key the session's current keymap binds to COMMAND, as canonical
 ;; sequences.  A command can have more than one (reload is `g' and `F5'), and an
 ;; empty list is a command the current scheme leaves to M-x.
-(define (command-binding-keys session command)
-  (filter-map (lambda (binding)
-                (and (eq? (cdr binding) command) (car binding)))
-              (keymap-bindings (session-keymap session))))
+(define (command-key-map session)
+  "Return a hash of command name to the keys that run it, in key order.
+
+The map is built from one composed keymap, not one per command: composing is the
+expensive half of the palette's annotation, and a palette that asked for the
+keymap once per row spent a second and a half on an M-x that should open now.
+Only commands with a binding have an entry, and the keys keep the order
+`keymap-bindings' sorts them in.
+
+@example
+(hash-ref (command-key-map session) 'reload)
+@result{} (\"F5\" \"g\")
+@end example"
+  (let ((map (make-hash-table)))
+    (for-each (lambda (binding)
+                (let ((command (cdr binding)))
+                  (hash-set! map command
+                             (append (or (hash-ref map command) '())
+                                     (list (car binding))))))
+              (keymap-bindings (session-keymap session)))
+    map))
 
 ;; The annotation a command's row carries: the keys it runs on when the current
 ;; scheme binds it, or what it asks for when it is reachable only by name.  This
 ;; is the fact Marginalia is for -- a person sees that the row they are about to
-;; choose also answers to a key they already know.
-(define (command-annotation session command)
-  (let ((keys (command-binding-keys session (command-name command)))
-        (kinds (command-interactive-spec command)))
+;; choose also answers to a key they already know.  KEYS is the command's entry in
+;; `command-key-map', so the annotation does not compose a keymap of its own.
+(define (command-annotation keys command)
+  (let ((kinds (command-interactive-spec command)))
     (cond
       [(pair? keys) (marginalia-keys keys)]
       [(pair? kinds) (string-append "type " (command-argument-words command))]
@@ -2947,7 +2964,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
 ;; name, and the first line of its docstring beside it.  A command that asks for
 ;; arguments says what to type after its name here, because choosing the row by name
 ;; alone cannot run it.
-(define (command-choice-row session command)
+(define (command-choice-row session keys command)
   (let* ((name (command-name command))
          (kinds (command-interactive-spec command))
          (summary (command-documentation-summary (command-documentation command))))
@@ -2960,7 +2977,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
                                (command-argument-words command)
                                " after the name)")
                 summary)
-     #:annotation (command-annotation session command)
+     #:annotation (command-annotation keys command)
      #:preview (command-documentation command)
      #:action (if (pair? kinds)
                 (lambda (row)
@@ -2977,26 +2994,32 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
 ;; truth than showing a name alone.  The argument text is checked in the action,
 ;; as it is for every row, so a wrong count or a wrong kind is a refusal in the
 ;; echo area with the palette still open.
-(define (command-line-row session command query text)
+(define (command-line-row session keys command query text)
   (let ((name (command-name command)))
     (make-prompt-row
      #:id (string-append "command-line-" (symbol->string name))
      #:title query
      #:detail (command-documentation-summary (command-documentation command))
-     #:annotation (command-annotation session command)
+     #:annotation (command-annotation keys command)
      #:preview (command-documentation command)
      #:action (lambda (row)
                 (call-interactively session name
                                     #:arguments
                                     (command-arguments-from-text command text))))))
 
-(define (command-choice-rows session query)
+(define* (command-choice-rows session query #:optional keys)
   (let* ((registry (session-registry session))
          (parts (command-query-parts query))
          (typed-name (car parts))
          (argument-text (cdr parts))
          (named (and (> (string-length typed-name) 0)
-                  (command-registry-ref registry (string->symbol typed-name)))))
+                  (command-registry-ref registry (string->symbol typed-name))))
+         ;; One composed keymap answers the annotations of every row (the
+         ;; palette's latency): composing it inside the row builder made M-x wait
+         ;; a second and a half for seventy-seven compositions of the same map.
+         ;; `M-x' passes the map it built when the prompt opened, so typing costs
+         ;; rows and ranking and no composition at all.
+         (keys (or keys (command-key-map session))))
     ;; `M-x tab-new example.org' is one row: the name is a command that asks for
     ;; arguments, so the rest of the line spells its answers.  Everything else is
     ;; every interactive command, ranked by the typed name and then filtered by
@@ -3006,8 +3029,11 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
     (if (and named
           (pair? (command-interactive-spec named))
           (not (string-null? argument-text)))
-      (list (command-line-row session named query argument-text))
-      (sort (map (lambda (command) (command-choice-row session command))
+      (list (command-line-row session (hash-ref keys (command-name named))
+                              named query argument-text))
+      (sort (map (lambda (command)
+                   (command-choice-row session (hash-ref keys (command-name command))
+                                       command))
                  (filter (lambda (command)
                            (command-interactive-spec command))
                          (command-registry-completions registry "")))
@@ -3027,10 +3053,11 @@ them on the same line -- @code{tab-new example.org}, @code{switch-engine webkit}
 Choosing an argument-taking command by name alone refuses by name and says what
 to type, which is as far as this core can go without an argument prompt.  Choose
 a row and it runs the same @code{call-interactively} a key or @code{M-x} runs."
-  (show-command-prompt!
-   session "Execute command" 'command
-   (lambda (query) (command-choice-rows session query))
-   #:limit 10))
+  (let ((keys (command-key-map session)))
+    (show-command-prompt!
+     session "Execute command" 'command
+     (lambda (query) (command-choice-rows session query keys))
+     #:limit 10)))
 
 ;; One source's rows, made unique and labelled for a prompt that combines
 ;; several.  The label prefixes each id, because two sources may name their rows
