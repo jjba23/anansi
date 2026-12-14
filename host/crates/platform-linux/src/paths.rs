@@ -72,8 +72,6 @@
 //! store that rebuilds it.
 
 use std::ffi::OsString;
-use std::fmt;
-use std::io;
 use std::path::{Path, PathBuf};
 
 // The one OS-specific import in this crate: a directory mode is a POSIX call, and
@@ -119,27 +117,9 @@ pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 /// `$HOME/.config` in a process that does not have a home.
 pub const HOME_VARIABLE: &str = "HOME";
 
-/// The socket's file name inside the runtime directory (README.org, Section 5.3).
-pub const SOCKET_FILE: &str = "anansi.sock";
-
-/// The bookmarks file's name inside the data directory.
-///
-/// It is a Scheme file because the bookmark tree's canonical form is the
-/// `lenkesamler` bookmarks module itself (README.org, Section 4.5), and a name
-/// that says `.scm` keeps that honest in a directory listing.
-pub const BOOKMARKS_FILE: &str = "bookmarks.scm";
-
-/// The visit tree's file name inside the data directory.
-///
-/// A versioned s-expression adjacency list (README.org, Section 4.5), so `.sexp`
-/// and not `.scm`: it is data, and only the bookmarks are code.
-pub const HISTORY_FILE: &str = "history.sexp";
-
-/// The session's file name inside the data directory.
-///
-/// The tab forest, its groups, collapse state and strip layout (README.org,
-/// Sections 4.6 and 4.7), also an s-expression.
-pub const SESSION_FILE: &str = "session.sexp";
+pub use anansi_platform::{
+    BOOKMARKS_FILE, DirKind, HISTORY_FILE, PathError, Paths, SESSION_FILE, SOCKET_FILE,
+};
 
 /// The mode of a directory that only this user may look inside.
 ///
@@ -155,277 +135,59 @@ pub const PRIVATE_DIR_MODE: u32 = 0o700;
 /// it never gets that far.
 pub const PRIVATE_SOCKET_MODE: u32 = 0o600;
 
-/// Which of the four directories a rule, an error or a sentence is about.
+/// The Linux rules for the four directories, and the Linux way to create them.
 ///
-/// It is an enum rather than a string because three of the four rules are the same
-/// rule with three different variables and suffixes (and the fourth is nearly the
-/// same): the shared code is written once, and this is what it says when it
-/// refuses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DirKind {
-    /// The directory that holds configuration.
-    Config,
-    /// The directory that holds the user's data: trees, session, downloads.
-    Data,
-    /// The directory that holds files that can be lost and rebuilt.
-    Cache,
-    /// The directory that holds the socket, the REPL and this run's state.
-    Runtime,
-}
-
-impl DirKind {
-    /// The name of the directory in a sentence: `config`, `data`, `cache`,
-    /// `runtime`.
-    ///
-    /// Lowercase and one word, because it is read inside a phrase ("the config
-    /// directory") and appears in a JSON field name of the doctor report.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Config => "config",
-            Self::Data => "data",
-            Self::Cache => "cache",
-            Self::Runtime => "runtime",
-        }
-    }
-}
-
-impl fmt::Display for DirKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
-    }
-}
-
-/// Why the four directories could not be resolved, or could not be created.
-///
-/// Every variant names the thing that failed: a variable that was not set, a
-/// variable that was set to something impossible, or the path and the operating
-/// system's own words.  A caller's best move is to print the [`Display`] form --
-/// it is a sentence, and it is the sentence the doctor report carries -- and stop;
-/// inventing a directory instead is exactly the home-directory guess that
-/// README.org, Section 4.4 forbids.
-///
-/// [`Display`]: fmt::Display
-#[derive(Debug)]
-pub enum PathError {
-    /// A variable this rule needs is not set, and there is no fallback left.
-    Missing {
-        /// Which directory the rule was resolving.
-        kind: DirKind,
-        /// The variable that is not set.
-        variable: &'static str,
-        /// What was already tried, as a clause the sentence can carry: the
-        /// doctor report and a user's terminal both read better for it than a
-        /// bare "is not set".
-        because: &'static str,
-    },
-    /// A variable is set, and to something that cannot be the directory it names.
-    NotAbsolute {
-        /// Which directory the rule was resolving.
-        kind: DirKind,
-        /// The variable that holds the value.
-        variable: &'static str,
-        /// The value, as it was found.  A path that is not UTF-8 is shown by its
-        /// [`Debug`](std::fmt::Debug) form, because losing bytes to make a message
-        /// pretty would defeat the message.
-        value: PathBuf,
-    },
-    /// A directory could not be created, or could not be made private.
-    Io {
-        /// What was being done, as a phrase a sentence can carry.
-        doing: String,
-        /// The path it was being done to.
-        path: PathBuf,
-        /// What the operating system said.
-        error: io::Error,
-    },
-}
-
-impl fmt::Display for PathError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing {
-                kind,
-                variable,
-                because,
-            } => write!(
-                formatter,
-                "the {kind} directory cannot be resolved: the environment variable {variable} is not set, and {because}"
-            ),
-            Self::NotAbsolute {
-                kind,
-                variable,
-                value,
-            } => write!(
-                formatter,
-                "the {kind} directory cannot be resolved: the environment variable {variable} is set to {value:?}, which is not an absolute path"
-            ),
-            Self::Io { doing, path, error } => write!(
-                formatter,
-                "the platform could not {doing} ({}): {error}",
-                path.display()
-            ),
-        }
-    }
-}
-
-impl std::error::Error for PathError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { error, .. } => Some(error),
-            Self::Missing { .. } | Self::NotAbsolute { .. } => None,
-        }
-    }
-}
-
-/// The four directories this process uses, resolved once.
-///
-/// The values are private and read through accessors because a `Paths` is a
-/// verdict about this process, not a bag to be edited: a caller that could assign
-/// `paths.data` would be a caller writing the rule again, which is the thing this
-/// module exists to prevent (invariant 4, one writer per state -- and this is the
-/// writer of "where things go").
-///
-/// Resolution takes no lock, starts no thread and reads nothing but the closure it
-/// is handed, so it cannot fail for a reason a test cannot reproduce.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Paths {
-    /// The configuration directory, which is not created unless asked.
-    config: PathBuf,
-    /// The data directory: trees, session, downloads.
-    data: PathBuf,
-    /// The cache directory: files that can be lost and rebuilt.
-    cache: PathBuf,
-    /// The runtime directory: the socket and this run's state.
-    runtime: PathBuf,
-    /// Whether the runtime directory is this run's own, and so this run's to
-    /// remove.
-    runtime_owned: bool,
-}
-
-impl Paths {
+/// The portable [`Paths`] value and [`PathError`] live in `anansi-platform`; the
+/// rules that read the XDG variables and the `ANANSI_*` overrides are this
+/// crate's, because they are Linux's.  The trait keeps the method names this
+/// crate has used since M0-04 (`from_env`, `resolve`, `create`) on the shared
+/// value, so a caller in this crate writes `Paths::from_env()` with the trait in
+/// scope.
+pub trait PathsExt: Sized {
     /// The four directories for this process, from its own environment.
     ///
-    /// This is the entry point the host and the launcher use; it reads the process
-    /// environment exactly once, here, so that nothing else in the tree has to
-    /// know that an environment exists.  It is the only function in this crate
-    /// that touches the environment at all.
-    pub fn from_env() -> Result<Self, PathError> {
-        Self::resolve(|variable| std::env::var_os(variable))
-    }
+    /// # Errors
+    ///
+    /// The [`PathError`] naming the variable that could not be resolved.
+    fn from_env() -> Result<Self, PathError>;
 
     /// The four directories for a variable table given as a function.
     ///
-    /// The lookup is a parameter for the same reason the launcher's is: the rules
-    /// can then be proved without mutating a process's environment, which is
-    /// process-global state that neither `unsafe`-free code nor a test binary
-    /// running its tests in parallel can change safely.  `from_env` is this
-    /// function handed `std::env::var_os`.
-    pub fn resolve(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, PathError> {
-        let lookup = &lookup;
-        let runtime = resolve_runtime(lookup)?;
-        Ok(Self {
-            config: resolve_config(lookup)?,
-            data: resolve_data(lookup)?,
-            cache: resolve_cache(lookup)?,
-            runtime: runtime.0,
-            runtime_owned: runtime.1,
-        })
-    }
-
-    /// The configuration directory.
-    #[must_use]
-    pub fn config(&self) -> &Path {
-        &self.config
-    }
-
-    /// The data directory: the visit tree, the bookmark tree, the session,
-    /// downloads.
-    #[must_use]
-    pub fn data(&self) -> &Path {
-        &self.data
-    }
-
-    /// The cache directory.
-    #[must_use]
-    pub fn cache(&self) -> &Path {
-        &self.cache
-    }
-
-    /// The runtime directory: the IPC socket, the REPL socket, this run's state.
-    #[must_use]
-    pub fn runtime(&self) -> &Path {
-        &self.runtime
-    }
-
-    /// Whether the runtime directory is this run's own, and is therefore removed
-    /// on the way out.
+    /// # Errors
     ///
-    /// True only for the fallback under the temporary directory, which is named
-    /// after this process and so cannot be anyone else's.  A directory a user
-    /// named with `ANANSI_RUNTIME_DIR`, or a desktop named with
-    /// `XDG_RUNTIME_DIR`, is theirs to keep: a browser that deleted it would take
-    /// the sockets of everything else in it.  The removal itself belongs to
-    /// whichever process owns the session end (the launcher, until its task points
-    /// it at this module).
-    #[must_use]
-    pub fn runtime_owned(&self) -> bool {
-        self.runtime_owned
-    }
-
-    /// The IPC socket's path inside the runtime directory.
-    ///
-    /// A path and not a socket: the host binds it (README.org, Section 5.3), and
-    /// this module never opens a file it was not asked to create.
-    #[must_use]
-    pub fn socket(&self) -> PathBuf {
-        self.runtime.join(SOCKET_FILE)
-    }
-
-    /// The bookmarks file's path inside the data directory.
-    ///
-    /// Nothing is created, and the format is M4's: the file is the `lenkesamler`
-    /// bookmarks module (README.org, Section 4.5).
-    #[must_use]
-    pub fn bookmarks(&self) -> PathBuf {
-        self.data.join(BOOKMARKS_FILE)
-    }
-
-    /// The visit tree's file path inside the data directory.
-    ///
-    /// Nothing is created, and the file is written atomically by its owner: the
-    /// core (README.org, Section 4.5, rule 1).
-    #[must_use]
-    pub fn history(&self) -> PathBuf {
-        self.data.join(HISTORY_FILE)
-    }
-
-    /// The session's file path inside the data directory.
-    ///
-    /// Nothing is created; the tab forest is serialised by the core
-    /// (README.org, Section 4.7).
-    #[must_use]
-    pub fn session(&self) -> PathBuf {
-        self.data.join(SESSION_FILE)
-    }
+    /// The [`PathError`] naming the variable that could not be resolved.
+    fn resolve<F: Fn(&str) -> Option<OsString>>(lookup: F) -> Result<Self, PathError>;
 
     /// Create the four directories, with the modes this design promises.
     ///
-    /// The config and runtime directories are made private (mode 0700); the data
-    /// and cache directories are created with the mode the umask gives them.  The
-    /// mode is *set* rather than only requested at creation, because a directory
-    /// may predate this run: a runtime directory a predecessor left readable is
-    /// exactly the directory the socket must not live in.
+    /// # Errors
     ///
-    /// The call is idempotent and it is meant for start-up: it is filesystem work,
-    /// and the tree's rule is that no UI path waits on a blocking call (invariant
-    /// 5).  Nothing inside the directories is created, and no file path returned by
-    /// this type is touched.
-    pub fn create(&self) -> Result<(), PathError> {
-        private_dir(DirKind::Config, &self.config)?;
-        private_dir(DirKind::Runtime, &self.runtime)?;
-        directory(DirKind::Data, &self.data)?;
-        directory(DirKind::Cache, &self.cache)?;
+    /// The [`PathError`] naming the directory and the operating system's words.
+    fn create(&self) -> Result<(), PathError>;
+}
+
+impl PathsExt for Paths {
+    fn from_env() -> Result<Self, PathError> {
+        Self::resolve(|variable| std::env::var_os(variable))
+    }
+
+    fn resolve<F: Fn(&str) -> Option<OsString>>(lookup: F) -> Result<Self, PathError> {
+        let lookup = &lookup;
+        let runtime = resolve_runtime(lookup)?;
+        Ok(Paths::new(
+            resolve_config(lookup)?,
+            resolve_data(lookup)?,
+            resolve_cache(lookup)?,
+            runtime.0,
+            runtime.1,
+        ))
+    }
+
+    fn create(&self) -> Result<(), PathError> {
+        private_dir(DirKind::Config, self.config())?;
+        private_dir(DirKind::Runtime, self.runtime())?;
+        directory(DirKind::Data, self.data())?;
+        directory(DirKind::Cache, self.cache())?;
         Ok(())
     }
 }

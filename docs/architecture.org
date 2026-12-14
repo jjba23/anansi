@@ -223,7 +223,8 @@ canvas.
   trait: paths, clipboard, IME, notifications, menus, URL scheme, single
   instance, file dialogs, fonts, dark mode, power events, signing hooks.
   =anansi-platform= holds the portable vocabulary (=Service=, =ServiceError=,
-  =Clipboard=, =Notifications=) and the trait (identity, service inventory,
+  =Clipboard=, =Notifications=, =Paths= and =PathError=) and the trait
+  (identity, service inventory, path resolution and creation, the
   private-filesystem capabilities, extending both service traits);
   =platform-linux= implements it, and =platform-macos= and =platform-windows=
   are compile-checked stubs that refuse every service by name until the macOS

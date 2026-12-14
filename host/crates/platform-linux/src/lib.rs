@@ -81,7 +81,7 @@ pub mod services;
 use std::path::Path;
 
 pub use doctor::{Doctor, PathsReport, Platform, ReportedPaths, ServiceReport, VersionReport};
-pub use paths::{DirKind, PathError, Paths};
+pub use paths::{DirKind, PathError, Paths, PathsExt};
 pub use services::{
     Clipboard, LinuxClipboard, LinuxNotifications, LinuxServices, Notifications, Service,
     ServiceError,
@@ -165,6 +165,14 @@ impl anansi_platform::Platform for LinuxPlatform {
 
     fn is_socket(&self, path: &Path) -> std::io::Result<bool> {
         crate::paths::is_socket(path)
+    }
+
+    fn paths(&self) -> Result<Paths, PathError> {
+        <Paths as crate::paths::PathsExt>::from_env()
+    }
+
+    fn create_paths(&self, paths: &Paths) -> Result<(), PathError> {
+        crate::paths::PathsExt::create(paths)
     }
 }
 

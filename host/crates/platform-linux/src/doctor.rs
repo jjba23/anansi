@@ -53,7 +53,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use crate::paths::{PathError, Paths};
+use crate::paths::{PathError, Paths, PathsExt};
 use crate::services::{LinuxServices, Service, ServiceError};
 use crate::{NAME, PLATFORM, TIER, version};
 

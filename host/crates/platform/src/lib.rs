@@ -36,11 +36,17 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+pub mod paths;
+
 use std::fmt;
 use std::io;
 use std::path::Path;
 
 use serde::{Serialize, Serializer};
+
+pub use paths::{
+    BOOKMARKS_FILE, DirKind, HISTORY_FILE, PathError, Paths, SESSION_FILE, SOCKET_FILE,
+};
 
 /// The twelve services of Section 3.5 plus the socket's peer-credential gate, in
 /// the order every platform crate reports them.
@@ -347,6 +353,37 @@ pub trait Platform: Clipboard + Notifications {
             ),
         ))
     }
+
+    /// Resolve the four directories this process uses (README.org, Section 4.4).
+    ///
+    /// The default refuses with [`PathError::Unsupported`]: a platform crate that
+    /// has not implemented its rules must not invent directories or guess a home.
+    ///
+    /// # Errors
+    ///
+    /// The platform's [`PathError`] when a directory cannot be resolved, or the
+    /// default's `Unsupported`.
+    fn paths(&self) -> Result<Paths, PathError> {
+        Err(PathError::Unsupported {
+            reason: "this platform crate has no path rules yet",
+        })
+    }
+
+    /// Create the four directories `paths` names, with the modes the design
+    /// promises.
+    ///
+    /// The default refuses with [`PathError::Unsupported`].
+    ///
+    /// # Errors
+    ///
+    /// The platform's [`PathError`] when a directory cannot be created, or the
+    /// default's `Unsupported`.
+    fn create_paths(&self, paths: &Paths) -> Result<(), PathError> {
+        let _ = paths;
+        Err(PathError::Unsupported {
+            reason: "this platform crate cannot create its directories yet",
+        })
+    }
 }
 
 /// Check that `services` covers [`SERVICE_NAMES`] in order and that every stated
@@ -392,8 +429,8 @@ mod tests {
     //! any operating system, which is what M8-02 asks of the platform trait.
 
     use super::{
-        Clipboard, Notifications, Platform, SERVICE_NAMES, Service, ServiceError, ServiceStatus,
-        check_inventory,
+        Clipboard, Notifications, PathError, Paths, Platform, SERVICE_NAMES, Service, ServiceError,
+        ServiceStatus, check_inventory,
     };
 
     /// A platform nobody ships: it exists only to prove the trait is implementable
@@ -444,6 +481,29 @@ mod tests {
                 .map(|name| ServiceStatus::unavailable(name, "the test platform has no service"))
                 .collect()
         }
+    }
+
+    #[test]
+    fn the_path_capabilities_refuse_by_name() {
+        let platform = FakePlatform;
+        assert!(
+            matches!(platform.paths(), Err(PathError::Unsupported { .. })),
+            "a platform with no path rules refuses with Unsupported"
+        );
+        let paths = Paths::new(
+            std::path::PathBuf::from("/x/config"),
+            std::path::PathBuf::from("/x/data"),
+            std::path::PathBuf::from("/x/cache"),
+            std::path::PathBuf::from("/x/runtime"),
+            true,
+        );
+        assert!(
+            matches!(
+                platform.create_paths(&paths),
+                Err(PathError::Unsupported { .. })
+            ),
+            "a platform that cannot create directories refuses with Unsupported"
+        );
     }
 
     #[test]

@@ -141,5 +141,9 @@ mod tests {
             .notify("anansi", "ready")
             .expect_err("Windows is a stub");
         assert_eq!(notified.service, Service::Notifications);
+        assert!(
+            platform.paths().is_err(),
+            "the Windows path rules arrive with the Windows port (M11)"
+        );
     }
 }

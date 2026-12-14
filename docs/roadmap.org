@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.38.0= | M8-02 continues: =Paths=, =DirKind= and =PathError= move to =anansi-platform=, and =Platform= gains =paths= and =create_paths=; the host resolves its directories through the trait | no |
 | =0.37.0= | M8-02 continues: =Service=, =ServiceError=, =Clipboard= and =Notifications= move to =anansi-platform=, and =Platform= extends both service traits; the Linux, macOS and Windows crates answer them | no |
 | =0.36.0= | M8-02 continues: the socket's mode and the launcher's private runtime directory go through the =Platform= trait (=make_private_directory=, =make_private_socket=, =is_socket=), so no file mode is set outside =platform-linux= | no |
 | =0.35.0= | M8-02's first slice: the =anansi-platform= trait (platform identity and service inventory), implemented by =platform-linux= and by compile-checked =platform-macos= and =platform-windows= stubs | no |

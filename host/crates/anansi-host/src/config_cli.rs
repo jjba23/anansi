@@ -30,7 +30,8 @@
 
 use std::path::PathBuf;
 
-use anansi_platform_linux::Paths;
+use anansi_platform::Platform as _;
+use anansi_platform_linux::LinuxPlatform;
 
 /// The variable that names the configuration file the launcher resolved.
 ///
@@ -499,7 +500,8 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
 /// `HOME`, no `XDG_CONFIG_HOME`, no override): a launcher that invented one
 /// would be a second answer to where a user's file lives.
 pub fn default_path() -> Option<PathBuf> {
-    Paths::from_env()
+    LinuxPlatform::new()
+        .paths()
         .ok()
         .map(|paths| paths.config().join(CONFIG_FILE))
 }

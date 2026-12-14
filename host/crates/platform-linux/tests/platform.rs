@@ -8,7 +8,7 @@
 //! contract's canonical names in `anansi_platform::SERVICE_NAMES`.
 
 use anansi_platform::{
-    Clipboard, Notifications, Platform, SERVICE_NAMES, Service, check_inventory,
+    Clipboard, Notifications, Paths, Platform, SERVICE_NAMES, Service, check_inventory,
 };
 use anansi_platform_linux::LinuxPlatform;
 
@@ -101,4 +101,32 @@ fn linux_answers_the_clipboard_and_notification_traits_by_refusing() {
         .notify("anansi", "a download finished")
         .expect_err("there is no notification client");
     assert_eq!(notified.service, Service::Notifications);
+}
+
+#[test]
+fn linux_creates_the_four_directories_through_the_trait() {
+    let root = std::env::temp_dir().join(format!(
+        "anansi-platform-linux-{}-create-paths",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = Paths::new(
+        root.join("config"),
+        root.join("data"),
+        root.join("cache"),
+        root.join("runtime"),
+        true,
+    );
+    let platform = LinuxPlatform::new();
+    platform
+        .create_paths(&paths)
+        .expect("the four directories are created");
+    for directory in [paths.config(), paths.data(), paths.cache(), paths.runtime()] {
+        assert!(
+            directory.is_dir(),
+            "{} should be a directory",
+            directory.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

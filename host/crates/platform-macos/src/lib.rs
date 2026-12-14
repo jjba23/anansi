@@ -141,5 +141,9 @@ mod tests {
             .notify("anansi", "ready")
             .expect_err("macOS is a stub");
         assert_eq!(notified.service, Service::Notifications);
+        assert!(
+            platform.paths().is_err(),
+            "the macOS path rules arrive with the macOS port (M10)"
+        );
     }
 }

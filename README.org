@@ -32,10 +32,12 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.37.0=, which continues M8-02: =Service=,
-=ServiceError=, =Clipboard= and =Notifications= move to =anansi-platform=, and
-=Platform= extends both service traits so the Linux, macOS and Windows crates
-answer one vocabulary.  =v0.36.0= moved the socket's mode and the launcher's
+🧪 *Experimental.*  The last tag is =v0.38.0=, which continues M8-02: =Paths=,
+=DirKind= and =PathError= move to =anansi-platform= and =Platform= gains =paths=
+and =create_paths=, so the host resolves its directories through the trait.
+=v0.37.0= moved =Service=, =ServiceError=, =Clipboard= and =Notifications= into
+=anansi-platform= and made =Platform= extend both service traits.  =v0.36.0=
+moved the socket's mode and the launcher's
 private runtime directory through the =Platform= trait, so no file mode is set
 outside =platform-linux=.  =v0.35.0= was M8-02's first slice: the portable
 =anansi-platform= trait

@@ -44,7 +44,8 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use anansi_ipc::{ErrorBody, ErrorKind};
-use anansi_platform_linux::Paths;
+use anansi_platform::Platform as _;
+use anansi_platform_linux::LinuxPlatform;
 use anansi_store::{Bookmark, OutlineNode, Row, Store, StoreError, Tree, Visit};
 use serde_json::{Map, Value, json};
 
@@ -263,7 +264,7 @@ pub fn default_path() -> PathBuf {
     if let Some(named) = std::env::var_os(INDEX_VARIABLE).filter(|value| !value.is_empty()) {
         return PathBuf::from(named);
     }
-    match Paths::from_env() {
+    match LinuxPlatform::new().paths() {
         Ok(paths) => paths.runtime().join(INDEX_FILE),
         Err(_) => std::env::temp_dir().join(INDEX_FILE),
     }

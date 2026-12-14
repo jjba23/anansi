@@ -1,3 +1,39 @@
+* v0.38.0 -- M8-02: paths become a platform capability
+
+This is =v0.38.0=.  It continues M8-02 by moving the =Paths= value and its error
+into =anansi-platform= and adding path resolution and creation to the =Platform=
+trait.
+
+** The portable path value
+
+=anansi-platform= now holds =Paths= (the four directories and the derived
+socket, bookmarks, history and session paths, built with =Paths::new=), =DirKind=
+and =PathError= (which gains an =Unsupported= variant for a platform crate that
+has not implemented the rules).  The Linux rules stay in =platform-linux= as a
+=PathsExt= trait (=from_env=, =resolve=, =create=) over the shared value.
+
+** The trait carries paths
+
+=Platform= gains =paths= (resolve the four directories) and =create_paths=
+(make them with the modes the design promises), both refusing with
+=PathError::Unsupported= by default.  =LinuxPlatform= implements them: =paths=
+runs the XDG and =ANANSI_*= rules, =create_paths= makes the config and runtime
+directories private and the data and cache directories with the umask.  The
+host's =config_cli= and =store= call =LinuxPlatform::new().paths()= instead of
+=Paths::from_env()=; the macOS and Windows stubs inherit the refusal, and their
+tests assert it.
+
+** Checks
+
+The tree is =0.38.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions, plus 106 sibling tests.  =platform-linux= adds a test that
+=create_paths= makes the four directories through the trait; the host and doctor
+path tests still pass with =PathsExt= in scope; the portability lint is clean;
+=anansi-host --version= is 0.38.0.
+
+Not in this slice: the macOS and Windows path rules themselves (the stubs refuse)
+and the rest of the service backends.
+
 * v0.37.0 -- M8-02: the service vocabulary and the two service traits move to anansi-platform
 
 This is =v0.37.0=.  It continues M8-02 by moving the =Service= vocabulary out of
