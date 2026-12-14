@@ -1162,6 +1162,16 @@ sentence and not the decision (M6-01)."
              (throw key error)
              (refuse-command procedure "~a" (ipc-error-message error))))))
 
+;; The sentence a permission refusal is reported with.  It is a definition rather
+;; than an inline format string so the line the linter reads stays under the limit
+;; the report itself does not care about.
+(define (permission-refusal-sentence kind origin why)
+  (format #f
+          "the ~a decision for ~a is remembered, but this engine cannot apply it: ~a"
+          kind
+          origin
+          why))
+
 ;; Offer a stored permission decision to the focused view's engine.  There is no
 ;; refusal when the engine has no permission handler: the decision is already
 ;; stored, and the sentence says so, because failing the command would suggest
@@ -1190,11 +1200,7 @@ sentence and not the decision (M6-01)."
                  (throw key error)
                  (session-say!
                   session
-                  (format #f
-                          "the ~a decision for ~a is remembered, but this engine cannot apply it: ~a"
-                          kind
-                          canonical
-                          (ipc-error-message error)))))))))
+                  (permission-refusal-sentence kind canonical (ipc-error-message error)))))))))
 
 (define (devtools session)
   "Open the focused page's inspector, or say why this engine has none.
@@ -3316,7 +3322,7 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
                     devtools
                     #:interactive '())
     (define-command registry 'accessibility-tree '()
-                    "Show the focused page's accessibility tree, or say why this engine has none."
+                    "Show the focused page's accessibility tree, or why this engine has none."
                     accessibility-tree
                     #:interactive '())
     ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it

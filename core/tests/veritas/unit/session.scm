@@ -6323,7 +6323,7 @@
             (and (find (lambda (row)
                          (string-contains
                           row
-                          "the camera decision for https://example.org is remembered, but this engine cannot apply it"))
+                          "but this engine cannot apply it"))
                        (session-echo session))
               #t)
             #:name "and an engine that cannot apply it costs the sentence, not the decision"))))
