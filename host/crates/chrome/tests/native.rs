@@ -24,9 +24,203 @@
 
 use anansi_chrome::{
     ChromeBackend, ChromeCapabilities, ChromeCapability, ChromeError, ChromeState, NativeChrome,
-    Prompt, PromptRow, native,
+    Prompt, PromptRow, TabRow, TabStrip, native,
 };
 use anansi_view::{LoadState, Support};
+
+use gtk::glib::translate::{IntoGlib, ToGlibPtr};
+use gtk::prelude::*;
+use gtk4 as gtk;
+
+/// One widget's accessible handle, for GTK's test helpers (M7-03).
+fn accessible(widget: &gtk::Widget) -> *mut gtk::ffi::GtkAccessible {
+    let accessible: &gtk::Accessible = widget.upcast_ref();
+    accessible.to_glib_none().0
+}
+
+fn has_role(widget: &gtk::Widget, role: gtk::AccessibleRole) -> bool {
+    // SAFETY: the widget is alive for the call and its accessible pointer is
+    // owned by the widget; GTK's test helper only reads it.
+    unsafe { gtk::ffi::gtk_test_accessible_has_role(accessible(widget), role.into_glib()) != 0 }
+}
+
+/// Whether `state` is set to `value` on `widget`, using GTK's value check.
+///
+/// `has_state` answers only whether the state is present; a boolean state's value
+/// needs the check helper, whose `...` argument is the `gboolean`/enum value.  An
+/// index or a gboolean are both 32-bit here, so the call is the same either way.
+fn state_is(widget: &gtk::Widget, state: gtk::ffi::GtkAccessibleState, value: i32) -> bool {
+    // SAFETY: as above; the returned message is owned by GTK and freed here.
+    unsafe {
+        let message = gtk::ffi::gtk_test_accessible_check_state(accessible(widget), state, value);
+        if message.is_null() {
+            true
+        } else {
+            gtk::glib::ffi::g_free(message.cast());
+            false
+        }
+    }
+}
+
+fn has_property(widget: &gtk::Widget, property: gtk::ffi::GtkAccessibleProperty) -> bool {
+    // SAFETY: as above.
+    unsafe { gtk::ffi::gtk_test_accessible_has_property(accessible(widget), property) != 0 }
+}
+
+fn has_relation(widget: &gtk::Widget, relation: gtk::ffi::GtkAccessibleRelation) -> bool {
+    // SAFETY: as above.
+    unsafe { gtk::ffi::gtk_test_accessible_has_relation(accessible(widget), relation) != 0 }
+}
+
+/// Every widget at or below `root`, the root included.
+fn widgets_under(root: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(widget) = stack.pop() {
+        found.push(widget.clone());
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            stack.push(current.clone());
+            child = current.next_sibling();
+        }
+    }
+    found
+}
+
+/// The label text of a widget, for telling the tabs apart by what they draw.
+fn label_text(widget: &gtk::Widget) -> String {
+    widget
+        .downcast_ref::<gtk::Label>()
+        .map(|label| label.text().to_string())
+        .unwrap_or_default()
+}
+
+/// Assert the accessible tree M7-03 asks for: a tab list whose tabs report
+/// selected and expanded state, a status mode line, an alert echo, and a prompt
+/// whose rows are list items with a selected one.
+fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
+    let window = chrome.window()?;
+    let widgets = widgets_under(window.upcast_ref::<gtk::Widget>());
+
+    // The tab strip: a tab list with a name, two tabs, the active one selected
+    // and the parent one expanded, each with a label and a position.
+    let tab_lists: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::TabList))
+        .collect();
+    if tab_lists.len() != 1 {
+        return Some(format!("expected one tab list, found {}", tab_lists.len()));
+    }
+    if !has_property(tab_lists[0], gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL) {
+        return Some("the tab list must carry an accessible label".to_owned());
+    }
+    let tabs: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::Tab))
+        .collect();
+    if tabs.len() != 2 {
+        return Some(format!("expected two tabs, found {}", tabs.len()));
+    }
+    let selected: Vec<&gtk::Widget> = tabs
+        .iter()
+        .copied()
+        .filter(|widget| state_is(widget, gtk::ffi::GTK_ACCESSIBLE_STATE_SELECTED, 1))
+        .collect();
+    if selected.len() != 1 {
+        return Some(format!(
+            "exactly one tab must be selected, found {}",
+            selected.len()
+        ));
+    }
+    if !label_text(selected[0]).contains("Docs") {
+        return Some(format!(
+            "the selected tab is {:?}, not the active Docs tab",
+            label_text(selected[0])
+        ));
+    }
+    let expanded: Vec<&gtk::Widget> = tabs
+        .iter()
+        .copied()
+        .filter(|widget| state_is(widget, gtk::ffi::GTK_ACCESSIBLE_STATE_EXPANDED, 1))
+        .collect();
+    if expanded.len() != 1 || !label_text(expanded[0]).contains("Docs") {
+        return Some(format!(
+            "the tab with a child must be the only expanded one, found {}",
+            expanded.len()
+        ));
+    }
+    if !tabs
+        .iter()
+        .all(|widget| has_property(widget, gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL))
+    {
+        return Some("every tab must carry its title as its accessible label".to_owned());
+    }
+    if !tabs.iter().all(|widget| {
+        has_relation(widget, gtk::ffi::GTK_ACCESSIBLE_RELATION_POS_IN_SET)
+            && has_relation(widget, gtk::ffi::GTK_ACCESSIBLE_RELATION_SET_SIZE)
+    }) {
+        return Some("every tab must carry its position and the strip's size".to_owned());
+    }
+
+    // The mode line: a status region with an accessible label.
+    let statuses: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::Status))
+        .collect();
+    if !statuses
+        .iter()
+        .any(|widget| has_property(widget, gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL))
+    {
+        return Some("the mode line must be a status region with a label".to_owned());
+    }
+
+    // The echo area: the error drawn in this state is an alert with a label.
+    let alerts: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::Alert))
+        .collect();
+    if alerts.is_empty()
+        || !alerts
+            .iter()
+            .any(|widget| has_property(widget, gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL))
+    {
+        return Some("an echoed error must be an alert with an accessible label".to_owned());
+    }
+
+    // The prompt: a named group holding a list whose rows are list items, one of
+    // them selected, each with a label and a position.
+    let lists: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::List))
+        .collect();
+    if lists.len() != 1 || !has_property(lists[0], gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL) {
+        return Some("the prompt rows must be one named list".to_owned());
+    }
+    let items: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::ListItem))
+        .collect();
+    if items.len() != 2 {
+        return Some(format!("expected two prompt rows, found {}", items.len()));
+    }
+    let selected_items = items
+        .iter()
+        .filter(|widget| state_is(widget, gtk::ffi::GTK_ACCESSIBLE_STATE_SELECTED, 1))
+        .count();
+    if selected_items != 1 {
+        return Some(format!(
+            "exactly one prompt row must be selected, found {selected_items}"
+        ));
+    }
+    if !items.iter().all(|widget| {
+        has_property(widget, gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL)
+            && has_relation(widget, gtk::ffi::GTK_ACCESSIBLE_RELATION_POS_IN_SET)
+    }) {
+        return Some("every prompt row must carry its title and position".to_owned());
+    }
+    println!("the accessible tree names the tab strip, mode line, echo and prompt");
+    None
+}
 
 /// The failure the run reports, in one sentence, or `None` when every claim held.
 fn check() -> Option<String> {
@@ -97,6 +291,42 @@ fn check() -> Option<String> {
                 }
             }
             println!("the native backend rendered and presented four states");
+
+            // M7-03: the accessible tree.  One state draws a two-row tab strip (one
+            // tab under the other, so one is expanded), a mode line, an error echo
+            // and an open prompt with two rows.
+            let strip = TabStrip::new(
+                1,
+                vec![
+                    TabRow::new(1, "Docs", true, false, 0),
+                    TabRow::new(2, "Sub", false, true, 1),
+                ],
+            );
+            let prompt = Prompt::new(
+                "Execute command",
+                "do",
+                1,
+                vec![
+                    PromptRow::new("r1", "reload")
+                        .with_detail("load the page again")
+                        .with_annotation("F5"),
+                    PromptRow::new("r2", "quit").with_detail("leave the browser"),
+                ],
+            );
+            let accessible_state =
+                ChromeState::mode_line("https://example.org/docs", "Docs", LoadState::Finished)
+                    .with_tabs(strip)
+                    .with_prompt(Some(prompt))
+                    .with_error("an echoed error");
+            if let Err(error) = chrome
+                .render(&accessible_state)
+                .and_then(|()| chrome.present())
+            {
+                return Some(format!("the accessible state must draw: {error}"));
+            }
+            if let Some(failure) = check_accessibility(&chrome) {
+                return Some(failure);
+            }
             None
         }
         Err(error) => {

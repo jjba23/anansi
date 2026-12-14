@@ -1116,6 +1116,36 @@ because only it can see the desktop's preference.  Until the window receives
 the sheets it draws exactly as it did before faces existed, so a core that
 cannot publish them changes nothing.
 
+** Accessibility
+
+The native chrome is a GTK 4 widget tree, and GTK exposes it as an accessible
+tree a screen reader can walk.  The chrome names what it draws (M7-03):
+
+- the tab strip is a tab list named =Tabs=; each tab is a =Tab= named with its
+  title and described with its facts (=active=, =pinned=, =unloaded=,
+  =crashed=), reporting =Selected= for the active tab, =Expanded= for a tab with
+  children in the strip, and its position in the strip;
+- the mode line is a =Status= region named with its spans' text;
+- the echo area is a =Status= region, or an =Alert= for an error;
+- the prompt is a named group holding a list named =Prompt rows=; each row is a
+  =ListItem= named with its title, described with its detail and annotation,
+  reporting =Selected= for the row the prompt has selected and its position.
+
+Switch tabs from the keyboard with =C-x t o= (=tab-next=) and =C-x t O=
+(=tab-previous=), and collapse a tab with =C-x t U= (=tab-unload=), which
+releases its engine surface and keeps its row; =C-x t p= pins it.  No mouse is
+needed for any of them.
+
+The *page's* own accessibility tree is the engine's, not the core's: this build's
+Chromium adapter does not export one yet, so =M-x accessibility-tree= refuses by
+name (Section 3.6's accessibility-tree row), and a screen reader reaches the
+chrome's tree but not the page through it until that row is implemented.
+
+The smoke test is =host/crates/chrome/tests/native.rs=: where a display exists it
+renders a two-row tab strip, a mode line, an error echo and a two-row prompt and
+asserts the accessible roles, states and properties with GTK's own test helpers;
+where no display exists it prints a named skip.
+
 ** The policy bundle
 
 The core compiles the policy the browser runs on into one value, the *policy

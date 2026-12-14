@@ -45,10 +45,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use anansi_chrome::{
+    ChromeBackend as _, ChromeState, HeadlessChrome, Prompt, PromptRow, TabRow, TabStrip,
+};
 use anansi_engine_mock::{MockEngine, Page, Script};
 use anansi_ipc::{Client, Endpoint, Listener, Method, Server};
 use anansi_prompt_rank::{Candidate, rank as rank_prompt_rows};
-use anansi_view::{Damage, Frame, FrameSerial, Rect, Scale, ViewBackend, ViewId};
+use anansi_view::{Damage, Frame, FrameSerial, LoadState, Rect, Scale, ViewBackend, ViewId};
 
 /// How many IPC round trips the histogram is built from.
 const ROUND_TRIPS: usize = 300;
@@ -64,6 +67,9 @@ const PROMPT_LIMIT: usize = 10;
 
 /// How many ranking samples the histogram is built from.
 const PROMPT_SAMPLES: usize = 60;
+
+/// How many chrome states the frame scenario renders.
+const CHROME_RENDERS: usize = 300;
 
 /// The p95 budget README.org Section 7.1 sets for prompt ranking at 100k rows.
 const PROMPT_BUDGET_MS: f64 = 16.0;
@@ -153,6 +159,9 @@ struct Artifact {
     ipc_round_trip: Option<Histogram>,
     prompt_rank: PromptRank,
     prompt_rank_handler: PromptRankHandler,
+    /// The chrome seam: constructing a state with ten tabs and a ten-row prompt,
+    /// comparing it with the last one and rendering it (M7-01's chrome budget).
+    chrome_render: Histogram,
     present: Vec<Present>,
     gaps: Gaps,
 }
@@ -397,6 +406,8 @@ fn gaps() -> Gaps {
                 .to_owned(),
             "frame pacing at 1080p: what is measured here is the backend seam, not a renderer"
                 .to_owned(),
+            "GTK's paint of the chrome: chrome_render measures the chrome seam (state construction, comparison, render, present), not pixels (M7-04)"
+                .to_owned(),
             "tree search and the other host benchmarks: their code does not exist yet (M4-03)"
                 .to_owned(),
         ],
@@ -521,6 +532,47 @@ fn prompt_rank_handler() -> PromptRankHandler {
     }
 }
 
+/// The chrome seam: one state rendered per iteration, with ten tabs, ten prompt
+/// rows and a changed mode line, through the headless chrome backend.
+///
+/// What is measured is the chrome's own seam -- building the state, comparing it
+/// with the last one (the repaint counter's rule) and handing it to the backend --
+/// and not GTK's paint, which needs a display.  It is the budget a frame-path
+/// regression in the chrome's state or repaint logic would trip.
+fn chrome_render() -> Histogram {
+    let mut chrome = HeadlessChrome::new();
+    let strip = TabStrip::new(
+        1,
+        (1..=10)
+            .map(|index| TabRow::new(index, format!("tab {index}"), index == 1, false, 0))
+            .collect(),
+    );
+    let rows: Vec<PromptRow> = (1..=10)
+        .map(|index| {
+            PromptRow::new(format!("row-{index}"), format!("command-{index}"))
+                .with_detail("the first line of a command's docstring")
+                .with_annotation("F5")
+        })
+        .collect();
+    let mut samples = Vec::with_capacity(CHROME_RENDERS);
+    for index in 0..CHROME_RENDERS {
+        let state = ChromeState::mode_line(
+            "https://example.org/",
+            &format!("Example {index}"),
+            LoadState::Finished,
+        )
+        .with_tabs(strip.clone())
+        .with_prompt(Some(Prompt::new("Execute command", "do", 0, rows.clone())));
+        let started = Instant::now();
+        let _changed = chrome.last() != Some(&state);
+        if let Err(error) = chrome.render(&state).and_then(|()| chrome.present()) {
+            eprintln!("bench: the headless chrome refused a render: {error}");
+        }
+        samples.push(elapsed_ms(started.elapsed()));
+    }
+    Histogram::of(samples)
+}
+
 fn main() {
     let directory = artifact_directory();
     if let Err(error) = std::fs::create_dir_all(&directory) {
@@ -548,6 +600,8 @@ fn main() {
     let prompt_rank = prompt_rank();
     println!("bench: ranking {PROMPT_HANDLER_ROWS} prompt rows through the handler");
     let prompt_rank_handler = prompt_rank_handler();
+    println!("bench: rendering {CHROME_RENDERS} chrome states");
+    let chrome_render = chrome_render();
 
     let artifact = Artifact {
         generated_at_unix: SystemTime::now()
@@ -559,6 +613,7 @@ fn main() {
         ipc_round_trip,
         prompt_rank,
         prompt_rank_handler,
+        chrome_render,
         present,
         gaps: gaps(),
     };

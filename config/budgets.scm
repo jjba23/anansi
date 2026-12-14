@@ -40,6 +40,9 @@
   ;; Prompt ranking, at 100k rows and through the wire-bound handler.
   ("prompt_rank.p95_ms" . 16.0)
   ("prompt_rank_handler.p95_ms" . 16.0)
+  ;; The chrome seam: a state with ten tabs and a ten-row prompt built, compared
+  ;; with the last one and rendered through the headless chrome.  Not GTK's paint.
+  ("chrome_render.p95_ms" . 1.0)
   ;; The two frame seams, each separately.  A ceiling for the seam, not a frame.
   ("present.native.p95_ms" . 1.0)
   ("present.texture.p95_ms" . 1.0)))

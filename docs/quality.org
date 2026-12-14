@@ -135,7 +135,9 @@ compares every scenario separately against `config/budgets.scm`.  The baseline i
 a ceiling per scenario, not the current measurement; a pull request that means to
 move a ceiling edits that file, which is the re-approval above.  The three paths
 are separate rows: startup and the IPC round trip (input and command), prompt
-ranking and its handler (input), and each present backend (frame; `frame` has no
+ranking and its handler (input), the chrome seam (`chrome_render`: a state with ten
+tabs and a ten-row prompt built, compared with the last one and rendered through
+the headless chrome, not GTK's paint), and each present backend (frame; `frame` has no
 row until M6-04 lands).  A scenario the artifact skipped fails as `UNMEASURED`:
 a skip is not a pass.  `maak budget-seed` runs the gate over a synthetic artifact
 at 1.11x the baseline and succeeds only when the gate refuses every scenario.
@@ -143,7 +145,8 @@ at 1.11x the baseline and succeeds only when the gate refuses every scenario.
 The numbers recorded on 2026-12-14 (Void Linux, x86_64), from a warm run of
 `maak budget`: startup host-listening 35.1 ms and core-connect 56.1 ms; IPC round
 trip p95 0.008 ms; prompt ranking at 100k rows p95 4.77 ms (the ceiling is 16)
-and the `prompt.rank` handler p95 4.39 ms; present `native` p95 0.00008 ms and
+and the `prompt.rank` handler p95 4.39 ms; the chrome render seam p95 0.001 ms
+(ceiling 1); present `native` p95 0.00008 ms and
 `texture` p95 0.00006 ms (the seam only -- a mock frame, not a renderer).  The
 bench warms the core once before it measures, because the first launch after a
 core change compiles it and that cold number is the compiler's work, not the
@@ -187,7 +190,7 @@ point by point and not only on the verdict.
 | M3 | config reload, policy diff, hook budget, REPL round-trip |
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
 | M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links |
-| M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, and the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written |
+| M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, and the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written |
 | M9 | WebKit budgets on Linux |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |

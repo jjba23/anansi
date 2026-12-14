@@ -83,6 +83,8 @@
      (histogram-value (field artifact "prompt_rank"))]
     [(string=? scenario "prompt_rank_handler.p95_ms")
      (histogram-value (field artifact "prompt_rank_handler"))]
+    [(string=? scenario "chrome_render.p95_ms")
+     (field (field artifact "chrome_render") "p95_ms")]
     [(string-prefix? "present." scenario)
      (let* ((backend (substring scenario (string-length "present.")
                                 (- (string-length scenario)

@@ -1,3 +1,49 @@
+* v0.30.0 -- M7-03 starts: the chrome names what it draws, and the budget gate gets the chrome seam
+
+This is =v0.30.0=.  It starts the accessibility task and widens the M7-01 gate to
+the chrome's own seam.
+
+** The native chrome's accessible tree (M7-03)
+
+GTK 4 exposes the native chrome as a tree a screen reader walks; until now it was
+a row of anonymous labels.  The chrome now sets accessible roles, names, states
+and relations as it draws:
+
+- the tab strip is a tab list named =Tabs=; each tab is a =Tab= named with its
+  title, described with its facts (=active=, =pinned=, =unloaded=, =crashed=),
+  reporting =Selected= for the active tab and =Expanded= for a tab with children
+  in the strip, with its position and the strip's size;
+- the mode line is a =Status= region named with its spans' text;
+- the echo area is a =Status= region, or an =Alert= for an error;
+- the prompt is a named group holding a list named =Prompt rows=; each row is a
+  =ListItem= named with its title, described with its detail and annotation,
+  reporting =Selected= for the selected row and its position.
+
+The smoke test is =host/crates/chrome/tests/native.rs=: where a display exists it
+renders a two-tab strip (one under the other), a mode line, an error echo and a
+two-row prompt, and asserts roles, states, properties and relations with GTK's
+own test helpers; without a display it prints the named skip.  Switching and
+collapsing tabs stay keyboard commands (=C-x t o= / =C-x t O= next/previous,
+=C-x t U= unload, =C-x t p= pin).
+
+The *page's* tree is not reached yet: this build's Chromium adapter exports none,
+so =M-x accessibility-tree= refuses by name (Section 3.6's row).  M7-03 stays
+open for that and for the screen-reader run on the platforms.
+
+** The chrome seam in the budget gate (M7-01)
+
+=maak bench= now measures the chrome seam as well: a state with ten tabs and a
+ten-row prompt built, compared with the last one and rendered through the
+headless chrome -- not GTK's paint, which needs a display.  The gate has an
+eighth row, =chrome_render.p95_ms=, measured at 0.001 ms against a 1 ms ceiling.
+
+** Checks
+
+The tree is =0.30.0=.  =maak ci= is green: 43 files, 54 suites, 685 tests and
+3,140 assertions, plus 106 sibling tests; the native backend test binary now also
+asserts the accessible tree where a display exists.  =maak budget= is green over
+8 scenarios and =maak budget-seed= green over the seeded one.
+
 * v0.29.0 -- M7-02: a thousand-navigation soak, with a threshold and an artifact
 
 This is =v0.29.0=.  It adds the memory and leak soak M7-02 asks for: =maak soak=

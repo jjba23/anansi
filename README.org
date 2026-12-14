@@ -32,7 +32,12 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.29.0=, which adds the M7-02 memory
+🧪 *Experimental.*  The last tag is =v0.30.0=, which starts M7-03: the native
+chrome's accessible tree now names what it draws -- the tab strip as a tab list
+whose tabs report selected and expanded state, the mode line and echo as status
+regions (an alert for an error), and the prompt's rows as list items with a
+selected row -- asserted by a smoke test where a display exists; and the M7-01
+budget gate gains a =chrome_render= seam.  =v0.29.0= added the M7-02 memory
 soak: =maak soak= drives two views through 1,000 navigations of real Chromium,
 samples the whole host process tree every 50 navigations, and suspends and resumes
 the background view three times; growth is measured against a 15% threshold and

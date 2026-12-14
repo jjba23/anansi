@@ -273,6 +273,116 @@ fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
     text
 }
 
+/// Give the tab strip its accessible role and name, once, when the bar is built.
+///
+/// The strip is a tab list (M7-03): a screen reader reaches it as a list of tabs
+/// rather than a row of anonymous labels, and each tab row says which one is
+/// selected, whether its subtree is expanded and where it sits in the strip.
+fn name_tab_strip(tabs: &gtk::Box) {
+    tabs.set_accessible_role(gtk::AccessibleRole::TabList);
+    tabs.update_property(&[
+        gtk::accessible::Property::Label("Tabs"),
+        gtk::accessible::Property::Orientation(gtk::Orientation::Horizontal),
+    ]);
+}
+
+/// Describe one tab row to a screen reader.
+///
+/// The label a person sees carries text markers (`*`, `[p]`, indentation); the
+/// accessible name is the tab's own title and the description is the facts, so a
+/// reader says "Documentation, tab: active" instead of spelling out markers.  The
+/// active tab is `Selected`; a tab with children in the strip is `Expanded`; a tab
+/// without is neither (the state is removed rather than set to false, because a
+/// leaf that claims to be expandable is a lie a reader acts on).
+fn describe_tab(label: &gtk::Label, row: &TabRow, index: usize, total: usize, has_children: bool) {
+    label.set_accessible_role(gtk::AccessibleRole::Tab);
+    let mut facts: Vec<&str> = Vec::new();
+    if row.active() {
+        facts.push("active");
+    }
+    if row.pinned() {
+        facts.push("pinned");
+    }
+    match row.lifecycle() {
+        TabLifecycle::Live => {}
+        TabLifecycle::Unloaded => facts.push("unloaded"),
+        TabLifecycle::Crashed => facts.push("crashed"),
+    }
+    let description = if facts.is_empty() {
+        "tab".to_owned()
+    } else {
+        format!("tab: {}", facts.join(", "))
+    };
+    label.update_property(&[
+        gtk::accessible::Property::Label(row.title()),
+        gtk::accessible::Property::Description(&description),
+    ]);
+    label.update_state(&[
+        gtk::accessible::State::Selected(if row.active() { Some(true) } else { None }),
+        gtk::accessible::State::Expanded(if has_children { Some(true) } else { None }),
+    ]);
+    label.update_relation(&[
+        gtk::accessible::Relation::PosInSet((index + 1) as i32),
+        gtk::accessible::Relation::SetSize(total as i32),
+    ]);
+}
+
+/// Describe one prompt row to a screen reader.
+///
+/// Rows are list items (`ListItem`) of the prompt's list, named by their title and
+/// described by their detail and annotation -- the two things the visual row puts
+/// beside and after the title.  The selected row is `Selected`; the rest have no
+/// selected state at all, which is what makes the difference readable.
+fn describe_prompt_row(
+    text: &gtk::Label,
+    row: &PromptRow,
+    index: usize,
+    total: usize,
+    selected: bool,
+) {
+    text.set_accessible_role(gtk::AccessibleRole::ListItem);
+    let mut description = row.detail().to_owned();
+    if !row.annotation().is_empty() {
+        if !description.is_empty() {
+            description.push_str(" — ");
+        }
+        description.push_str(row.annotation());
+    }
+    text.update_property(&[
+        gtk::accessible::Property::Label(row.title()),
+        gtk::accessible::Property::Description(&description),
+    ]);
+    text.update_state(&[gtk::accessible::State::Selected(if selected {
+        Some(true)
+    } else {
+        None
+    })]);
+    text.update_relation(&[
+        gtk::accessible::Relation::PosInSet((index + 1) as i32),
+        gtk::accessible::Relation::SetSize(total as i32),
+    ]);
+}
+
+/// Name the mode line as a status region and describe it as its spans' text.
+///
+/// The mode line is the chrome's status bar: role `Status`, and one accessible
+/// label joining the spans in the order they are drawn.  The individual span
+/// labels keep their own text, so a reader walking children still hears each part.
+fn describe_mode_line(container: &gtk::Box, spans: &[Span]) {
+    container.set_accessible_role(gtk::AccessibleRole::Status);
+    let joined: Vec<&str> = spans.iter().map(Span::text).collect();
+    container.update_property(&[gtk::accessible::Property::Label(&joined.join(" "))]);
+}
+
+/// Name the echo area; an error is announced as an alert, a message as a status.
+fn describe_echo(echo: &gtk::Label, text: &str, kind: EchoKind) {
+    echo.set_accessible_role(match kind {
+        EchoKind::Error => gtk::AccessibleRole::Alert,
+        EchoKind::Message | EchoKind::None => gtk::AccessibleRole::Status,
+    });
+    echo.update_property(&[gtk::accessible::Property::Label(text)]);
+}
+
 /// The prompt's title, with Vertico's count when the core sent a total.
 ///
 /// The count is the selected row's position in the whole match list over every
@@ -467,6 +577,16 @@ impl NativeChrome {
         tabs.add_css_class(TAB_STRIP);
         mode_line.add_css_class(MODE_LINE);
         echo.add_css_class(ECHO_AREA);
+        // The accessibility tree (M7-03): the strip is a tab list, the mode line
+        // and the echo area are status regions, and the prompt is a named group
+        // holding a list of rows.  The per-row roles and states are set as the
+        // rows are drawn, because they change with the state.
+        name_tab_strip(&tabs);
+        mode_line.set_accessible_role(gtk::AccessibleRole::Status);
+        echo.set_accessible_role(gtk::AccessibleRole::Status);
+        prompt.set_accessible_role(gtk::AccessibleRole::Group);
+        prompt_list.set_accessible_role(gtk::AccessibleRole::List);
+        prompt_list.update_property(&[gtk::accessible::Property::Label("Prompt rows")]);
         prompt.append(&prompt_title);
         prompt.append(&prompt_input);
         prompt.append(&prompt_list);
@@ -621,6 +741,11 @@ impl NativeChrome {
             } else {
                 label.remove_css_class(TAB_CRASHED);
             }
+            let has_children = strip
+                .rows()
+                .get(index + 1)
+                .is_some_and(|next| next.depth() > row.depth());
+            describe_tab(&label, row, index, strip.rows().len(), has_children);
         }
         for label in self.tab_labels.iter().skip(strip.rows().len()) {
             label.set_visible(false);
@@ -654,7 +779,11 @@ impl NativeChrome {
             return;
         };
         self.prompt.set_visible(true);
-        self.prompt_title.set_text(&prompt_title_text(prompt));
+        let title = prompt_title_text(prompt);
+        self.prompt.set_accessible_role(gtk::AccessibleRole::Group);
+        self.prompt
+            .update_property(&[gtk::accessible::Property::Label(&title)]);
+        self.prompt_title.set_text(&title);
         self.prompt_input.set_text(&format!("> {}", prompt.input()));
         for (index, row) in prompt.rows().iter().enumerate() {
             let widgets = match self.prompt_rows.get(index).cloned() {
@@ -708,6 +837,7 @@ impl NativeChrome {
             widgets.annotation.set_text(row.annotation());
             widgets.annotation.set_visible(!row.annotation().is_empty());
             widgets.container.set_visible(true);
+            describe_prompt_row(&widgets.text, row, index, prompt.rows().len(), selected);
             for label in [&widgets.text, &widgets.annotation] {
                 if selected {
                     label.add_css_class(PROMPT_SELECTED);
@@ -773,11 +903,13 @@ impl NativeChrome {
         for label in self.mode_labels.iter().skip(spans.len()) {
             label.set_visible(false);
         }
+        describe_mode_line(&self.mode_line, spans);
     }
 
     /// Show `echo` in the echo label: its text, and a style for its kind.
     fn show_echo(&mut self, echo: &Echo) {
         self.echo.set_text(&echo.text());
+        describe_echo(&self.echo, &echo.text(), echo.kind());
         self.echo.remove_css_class(ECHO_MESSAGE);
         self.echo.remove_css_class(ECHO_ERROR);
         match echo.kind() {

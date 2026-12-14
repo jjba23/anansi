@@ -54,6 +54,9 @@ serde_json = { workspace = true }
 # a named reason when XTest is absent.
 [dev-dependencies]
 libloading = "0.9"
+# The accessibility smoke test (M7-03) reads GTK's own accessible tree with the
+# toolkit's test helpers, so it needs the same gtk4 surface the crate uses.
+gtk4 = { version = "0.11", features = ["v4_18"] }
 
 # The window process (ADR-043): GTK on its own main thread, in its own process, fed
 # the state the host composes.  The host starts the binary beside itself; nothing in
