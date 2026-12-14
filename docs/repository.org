@@ -48,6 +48,7 @@ host/                       Rust workspace (anansi-host)
   crates/
     anansi-host/         binary, supervision, launcher integration, the CLI
     guile-safe/             audited libguile boundary (shared)
+    platform/               the =Platform= trait and portable service inventory
     platform-linux/ platform-macos/ platform-windows/
     view/                   the =ViewBackend= contract, geometry, capabilities,
                             events, a recording surface (the seam of Section 3.3)

@@ -1,0 +1,22 @@
+# anansi-platform-windows -- the Windows platform services (a compile-checked stub)
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-platform-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The Windows platform services of anansi: a compile-checked stub that refuses every service by name"
+publish = false
+
+[lib]
+name = "anansi_platform_windows"
+path = "src/lib.rs"
+
+[dependencies]
+anansi-platform = { path = "../platform" }

@@ -1,0 +1,19 @@
+# anansi-platform -- the portable platform contract the platform crates implement
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The platform contract: one trait the linux, macos and windows platform crates implement"
+publish = false
+
+[lib]
+name = "anansi_platform"
+path = "src/lib.rs"

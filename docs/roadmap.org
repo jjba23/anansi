@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.35.0= | M8-02's first slice: the =anansi-platform= trait (platform identity and service inventory), implemented by =platform-linux= and by compile-checked =platform-macos= and =platform-windows= stubs | no |
 | =0.34.0= | M8-04's documentation gap closed: every exported procedure and macro in the core has a docstring, so =dokgen check= passes | no |
 | =0.33.0= | a mouse-friendly chrome: click a tab to switch, middle-click to close, mouse back/forward navigate the visit tree; a chrome-only state change no longer repaints the page | no |
 | =0.32.0= | M8 starts: =maak release= with a reproducible dry run and an SBOM, the policy bundle and the window state line frozen as the port contract, the generated API reference and the v0.4 migration note | no |

@@ -33,6 +33,7 @@ path = "src/lib.rs"
 # would let a service be emulated by shelling out to another program
 # (README.org, Section 3.5).
 [dependencies]
+anansi-platform = { path = "../platform" }
 serde.workspace = true
 
 # A dev-dependency, and only for the tests and the `doctor` example: they print

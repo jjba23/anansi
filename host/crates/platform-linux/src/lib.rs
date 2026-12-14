@@ -110,3 +110,42 @@ pub const TIER: u8 = 1;
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+
+/// The Linux platform, as the portable [`Platform`](anansi_platform::Platform)
+/// trait answers it.
+///
+/// It carries no state: the Linux answers are constants and the service inventory
+/// comes from [`Service::ALL`], so there is one table of services and not two.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinuxPlatform;
+
+impl LinuxPlatform {
+    /// The Linux platform, which costs nothing to make.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl anansi_platform::Platform for LinuxPlatform {
+    fn platform(&self) -> &'static str {
+        PLATFORM
+    }
+
+    fn tier(&self) -> u8 {
+        TIER
+    }
+
+    fn version(&self) -> &'static str {
+        version()
+    }
+
+    fn services(&self) -> Vec<anansi_platform::ServiceStatus> {
+        Service::ALL
+            .iter()
+            .map(|service| {
+                anansi_platform::ServiceStatus::unavailable(service.name(), service.reason())
+            })
+            .collect()
+    }
+}

@@ -1,3 +1,43 @@
+* v0.35.0 -- M8-02's platform stubs: one trait the three tiers implement
+
+This is =v0.35.0=.  It takes the first slice of M8-02: the portable platform
+contract and the compile-checked stubs for the two tiers this tree has not
+ported yet.
+
+** The platform trait
+
+=host/crates/platform= (=anansi-platform=) is the portable vocabulary: the
+=Platform= trait (the platform's name, its tier and version, and its service
+inventory), the twelve canonical service names of Section 3.5 plus the socket's
+peer-credential gate (=SERVICE_NAMES=), and =ServiceStatus= (a service's name
+and the reason it is unavailable, or none).  It names no operating system and
+calls no service, so its tests -- a fake platform implementing the trait --
+need no other OS.
+
+** The three tiers
+
+=platform-linux= now implements =Platform= through =LinuxPlatform=, and its
+inventory comes from the existing =Service::ALL=, so there is one table and not
+two; =check_inventory= is the shared assertion that the names and order match
+the contract.  =platform-macos= and =platform-windows= (a new crate each) are
+compile-checked stubs: tier 2 and tier 3, the same twelve services, every one
+refusing with a sentence naming the macOS or Windows API it needs.  They carry
+no OS conditional, so the workspace compiles all three on this tier, and the
+portability lint is green over 320 source files.
+
+Not in this slice: the trait does not carry paths or the =Clipboard= and
+=Notifications= methods yet (=platform-linux= owns those shapes from M0-04), and
+no cross-compilation to macOS or Windows was run -- "compile-checked" means the
+stub crates compile in the workspace, not that a macOS host built.  M8-01
+(packaging) and the rest of M8-02 remain.
+
+** Checks
+
+The tree is =0.35.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions, plus 106 sibling tests.  The four platform crates' own tests
+assemble the inventory against =SERVICE_NAMES=, the portability lint is clean,
+and =anansi-host --version= is 0.35.0.
+
 * v0.34.0 -- every exported procedure documented, so dokgen check passes
 
 This is =v0.34.0=.  It finishes M8-04's documentation gap: every exported
