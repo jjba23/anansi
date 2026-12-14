@@ -13,14 +13,56 @@ in the branch, so old references still resolve.
 
 | Milestone | Tracking issue | Tasks |
 |-----------+----------------+-------|
-| M6 -- Chromium parity, headless, site crawl | [[https://github.com/jjba23/anansi/issues/23][#23]] | [[https://github.com/jjba23/anansi/issues/1][#1]]–[[https://github.com/jjba23/anansi/issues/7][#7]] |
-| M7 -- Performance, accessibility, hardening | [[https://github.com/jjba23/anansi/issues/24][#24]] | [[https://github.com/jjba23/anansi/issues/8][#8]]–[[https://github.com/jjba23/anansi/issues/12][#12]] |
-| M8 -- Packaging and 1.0 | [[https://github.com/jjba23/anansi/issues/25][#25]] | [[https://github.com/jjba23/anansi/issues/13][#13]]–[[https://github.com/jjba23/anansi/issues/17][#17]] |
-| Post-1.0 -- WebKit, macOS, Windows, Servo, editor client | [[https://github.com/jjba23/anansi/issues/26][#26]] | [[https://github.com/jjba23/anansi/issues/18][#18]]–[[https://github.com/jjba23/anansi/issues/22][#22]] |
+| M6 -- Chromium parity, headless, site crawl | [[https://github.com/jjba23/anansi/issues/23][#23]] | [[https://github.com/jjba23/anansi/issues/1][#1]]–[[https://github.com/jjba23/anansi/issues/7][#7]], [[https://github.com/jjba23/anansi/issues/30][#30]] |
+| M7 -- Performance, accessibility, hardening | [[https://github.com/jjba23/anansi/issues/24][#24]] | [[https://github.com/jjba23/anansi/issues/8][#8]]–[[https://github.com/jjba23/anansi/issues/12][#12]], [[https://github.com/jjba23/anansi/issues/42][#42]] |
+| M8 -- Packaging and 1.0 | [[https://github.com/jjba23/anansi/issues/25][#25]] | [[https://github.com/jjba23/anansi/issues/13][#13]]–[[https://github.com/jjba23/anansi/issues/17][#17]], [[https://github.com/jjba23/anansi/issues/43][#43]]–[[https://github.com/jjba23/anansi/issues/44][#44]] |
+| M9 -- WebKit on Linux | [[https://github.com/jjba23/anansi/issues/18][#18]] | [[https://github.com/jjba23/anansi/issues/34][#34]]–[[https://github.com/jjba23/anansi/issues/41][#41]] |
+| Post-1.0 -- macOS, Windows, Servo, editor client | [[https://github.com/jjba23/anansi/issues/26][#26]] | [[https://github.com/jjba23/anansi/issues/19][#19]]–[[https://github.com/jjba23/anansi/issues/22][#22]] |
 
 The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
+
+* The active plan (2026-12-14, v0.44.0)
+
+M9 is the active milestone; the Linux 1.0 blockers in M6/M7/M8 close beside it.
+The order below is what the tree expects next, not a promise of dates; each
+issue is the authority on its own scope and "done when".
+
+** M9 -- finish the WebKit adapter's named gaps (target 1.1.0)
+
+| Order | Issue | Task | What settling it means |
+|-------+-------+------+------------------------|
+| 1 | [[https://github.com/jjba23/anansi/issues/35][#35]] | M9-06: export a WebKit page's accessibility tree | The engine's own tree reaches =view.command accessibility-tree=, or an ADR records why not; it also feeds #10's screen-reader work |
+| 2 | [[https://github.com/jjba23/anansi/issues/34][#34]] | M9-05: write a WebKit page to PDF headlessly | =save-page kind=pdf= writes =%PDF-= or the negotiated row stays with a tested named refusal; settles Section 3.6's print row |
+| 3 | [[https://github.com/jjba23/anansi/issues/37][#37]] | M9-08: apply WebKit request rules beyond block | =upgrade=, =redirect= and =headers= each work or are refused by action name with an ADR; the =request blocking= row settles |
+| 4 | [[https://github.com/jjba23/anansi/issues/39][#39]] | M9-03: finish content blockers, ephemeral sessions and ITP | A blocked request never reaches a local listener, the filter store is reused, and ITP has a deliberate, tested policy |
+| 5 | [[https://github.com/jjba23/anansi/issues/38][#38]] | M9-09: add WebKit budgets on Linux | WebKit scenarios have ceilings in =config/budgets.scm=, an artifact, a seeded-regression proof and numbers in =docs/quality.org= |
+| 6 | [[https://github.com/jjba23/anansi/issues/41][#41]] | M9-10: verify WebKit video, IME, fractional scaling and memory | Video, IME, fractional scale and a bounded soak are checks or named limitations; fills the M7-04 matrix's WebKit rows |
+| 7 | [[https://github.com/jjba23/anansi/issues/36][#36]] | M9-07: embed a native WebKitGTK widget in the chrome window | An ADR after the measurements above decides native widget versus off-screen plus page surface; native input/IME/focus if native |
+| 8 | [[https://github.com/jjba23/anansi/issues/40][#40]] | M9-04: decide =webkit-webdriver= for CI/headless | An ADR with spike evidence either adds a contract-compatible fallback or retires the task in favour of the real adapter plus its named skip |
+
+#35 and #34/#37/#39 are independent of each other and each settles a
+capability row; #36 and #40 are decisions that should follow the measurements
+in #38 and #41 rather than precede them.  When these close, #18's exit criteria
+are the checklist to verify before 1.1.0.
+
+** Close the Linux 1.0 blockers beside M9 (M6/M7/M8)
+
+| Issue | Task | What settling it means |
+|-------+------+------------------------|
+| [[https://github.com/jjba23/anansi/issues/4][#4]] | M6-04: headless =view-frame= | A real page is driven through =FrameBackend= and its screenshot asserted: the scripted double in =maak ci= and a WebKit-backed check with the same named skip |
+| [[https://github.com/jjba23/anansi/issues/2][#2]] + [[https://github.com/jjba23/anansi/issues/28][#28]] | M6-02: required Chromium conformance gate | The byggsteg runner image carries the toolchain and the pinned CEF distribution; a planted adapter regression fails the job |
+| [[https://github.com/jjba23/anansi/issues/10][#10]] | M7-03: accessibility | Page engine accessibility export on Chromium too, and a real screen-reader run on Wayland/X11 |
+| [[https://github.com/jjba23/anansi/issues/11][#11]] | M7-04: IME, scaling, monitors, bidi | GTK =IMContext= producer in the window, fractional-scale page path, monitor model and bidi fixture |
+| [[https://github.com/jjba23/anansi/issues/42][#42]] | M7-06: security follow-ups | Capability prompts/enforcement, config-sandbox time bound/allow-list, =SO_PEERCRED=, client wire with M13 |
+| [[https://github.com/jjba23/anansi/issues/43][#43]] | M8-06: package the pinned CEF runtime | A reproducible package carries the runtime and helper binaries; installed =--engines= finds Chromium without a cache fetch |
+| [[https://github.com/jjba23/anansi/issues/44][#44]] | M8-07: distribution repository package | At least one of Debian/RPM/Arch/Void/Flatpak installs the same layout and passes the same smoke questions |
+
+** Then the post-1.0 line
+
+macOS (#19), Windows (#20), Servo (#21, experimental and never a gate), and the
+Emacs Lisp client (#22, a remote control rather than a renderer).
 
 * The release line
 
@@ -71,8 +113,12 @@ the exit criteria; each task issue holds its scope and its "done when".
 | =1.4.0= | M12: Servo, experimental | experimental |
 | =1.5.0= | M13: the Emacs Lisp client | yes |
 
-M0–M5 are done and their issues are closed or never opened.  The full release
-history is in the [[https://github.com/jjba23/anansi/releases][GitHub releases]].
+M0–M5 are done and their issues are closed or never opened.  M6 has two open
+tasks (#2 and #4, plus #30 for Chromium's permission handler), M7 has #10 and
+#11 open with #42 as its security follow-up, M8 has #13 open with its
+remaining work split into #43 and #44, and M9 is the active milestone (#18,
+tasks #34–#41).  The full release history is in the
+[[https://github.com/jjba23/anansi/releases][GitHub releases]].
 
 * Taking a task
 

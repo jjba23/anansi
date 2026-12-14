@@ -1,4 +1,4 @@
-#+title: anansi — Design: what we are building
+#+title: anansi — Vision and design: a Lisp machine for the web
 #+subtitle: Section 1 of the anansi spec
 #+author: Josep Bigorra
 #+options: toc:3 num:nil
@@ -7,46 +7,68 @@
 #+begin_quote
 This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
 numbers are stable and are what the source tree cites (a comment that says
-"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+"README.org, Section 5.3" means the IPC subsection, wherever it is); the
 documentation map in the README says which file holds which section.
 #+end_quote
 
 * 1. What we are building
 
-anansi is a keyboard-driven browser for people who want to *operate* the
-web.  A real engine renders the page: CSS, JavaScript, media and GPU
-compositing are the engine's job, not ours.  A Guile 3 core owns browser
-policy: buffers, windows, frames, modes, commands, hooks, prompts, history,
-bookmarks, sessions, permissions, and a live REPL.  A Rust host owns the
-platform: one window, embedded engine views, input routing, engine
-supervision, SQLite, and the IPC that keeps the two worlds apart.  Nothing in
-the frame loop waits on Lisp, and nothing in the browser parses HTML.
+anansi is a keyboard-driven browser for people who want to *operate* the web.
+A real engine renders the page — Chromium through CEF, WebKit through
+WebKitGTK 6.0 — and every engine speaks one renderer contract.  A Guile 3 core
+owns browser policy: buffers, windows, frames, tabs, workspaces, modes,
+commands, hooks, prompts, history, bookmarks, sessions, permissions, and a
+live REPL.  A Rust host owns the platform: the window, the embedded engine
+views, input routing, engine supervision, the derived SQLite index, and the
+IPC that keeps the two worlds apart.  Nothing in the frame loop waits on Lisp,
+nothing in the browser parses HTML, and nothing in policy branches on which
+engine is rendering the page.
+
+The idea is a *Lisp machine for the world wide web*: the browser is a malleable
+program, not a settings panel.  Every visible thing is a command reachable by
+=M-x=, every command has a docstring and a test, and every mode is a file a
+person can read, copy and rewrite while the browser runs.  The engine is a
+replaceable component behind a contract; the browser's behaviour — its trees,
+its keys, its history, its data — belongs to the person using it.
 
 ** 1.1 The engine portfolio (fixed for 1.0)
 
 | Engine | Embedding | Status | Milestone |
 |--------+-----------+--------+-----------|
-| Chromium | CEF (WebView2 optional on Windows) | *required*: a tier is not finished until Chromium works on it | M0 |
-| WebKit | WebKitGTK / WKWebView native APIs | *supported* second engine; absent on Windows | M9 (Linux), M10 (macOS) |
+| Chromium | CEF (WebView2 optional on Windows) | *required*: a tier is not finished until Chromium works on it | M0, Linux shipped |
+| WebKit | WebKitGTK 6.0 on Linux; WKWebView on macOS | *supported* second engine; absent on Windows | M9 (Linux), M10 (macOS) |
 | Servo | =libservo= | *experimental*: runtime-detected, version-pinned, never a release gate | M12 (post-1.3) |
 | mock | in-process scripted double | test double only | M0 |
 
 Hard constraints:
 
-- *Chromium ships with us.*  A pinned CEF distribution and its helper
-  binaries are a release dependency; Chromium security updates are release
-  work, not an afterthought.  The CEF sandbox is never disabled.
-- *No nested Wayland compositor, ever.*  The display architecture is a
-  single host window holding platform views (a native engine child view, or a
-  GPU texture the host composites).  We do not run stock Chromium as a
-  Wayland client, and we do not reimplement a compositor to place it.  The
-  engine keeps its own internal compositing inside its own process.
+- *Chromium ships with us.*  A pinned CEF distribution and its helper binaries
+  are a release dependency; Chromium security updates are release work, not an
+  afterthought.  The CEF sandbox is never disabled.  (How the pinned runtime is
+  packaged reproducibly is tracked in issue #43; a source checkout may still
+  fetch it into a cache as ADR-041 describes.)
+- *WebKit is a second engine, not a build requirement.*  WebKitGTK is a system
+  library; the adapter compiles only with the =webkit-runtime= feature and a
+  machine without its development files still builds the tree and runs the
+  gate.  Both adapter sandboxes — CEF's and WebKit's bubblewrap — stay on, and
+  =WEBKIT_DISABLE_SANDBOX= is never set.  A distribution that cannot run the
+  sandbox reports the engine unavailable rather than working around it.
+- *One engine contract, no policy branch.*  The core sees an engine name and a
+  capability table, never a toolkit.  Changing a buffer's engine is a command
+  that reloads the page in another engine and keeps buffers, modes, history
+  and keys.  An engine that cannot do a thing refuses with the capability's
+  name and a sentence, and the UI degrades explicitly.
+- *No nested Wayland compositor, ever.*  The display architecture is a single
+  host window holding platform views (a native engine child view, or a texture
+  the host composites).  We do not run stock Chromium as a Wayland client, and
+  we do not reimplement a compositor to place it.  The engine keeps its own
+  internal compositing inside its own process.
 - *Gecko is out of scope.*  It has no supported desktop embedding API and
   supporting it would force a second architecture.  Servo occupies the
   experimental open-engine slot; Gecko is not a fallback and not a "later".
 - *Ladybird* is a distant, unplanned possibility (an external window driven
   over WebDriver) and gates nothing.
-- *Platform order*: Linux is the 1.0 tier (M0-M8), macOS 1.2 (M10), Windows
+- *Platform order*: Linux is the 1.0 tier (M0–M8), macOS 1.2 (M10), Windows
   1.3 (M11), BSD source-build only.  Core, commands, modes and config are
   identical on every tier.
 - *Sibling Guile libraries are consumed, not copied.*  =lenkesamler= (MIT)
@@ -57,20 +79,27 @@ Hard constraints:
 
 ** 1.2 A session, concretely
 
-- You start =anansi=.  A window appears in well under a second, before any
-  engine has been asked for a page.
+- You start =anansi=.  The launcher starts the host and the core as siblings,
+  and the window appears without waiting for a page.
 - =C-x C-f= (or =o=, or a search string) opens a prompt at the bottom with
   fuzzy completion over history, bookmarks, buffers and engines; =RET= opens
   the selection.
 - The page renders in the buffer's engine view.  Scrolling, typing into
-  fields, video and canvas behave exactly as in that engine.
+  fields, video and canvas behave exactly as in that engine.  The engine is
+  Chromium through CEF on the Linux tier; WebKitGTK 6.0 is the supported
+  second engine behind the same commands, capability table and conformance
+  suite.  Switching a buffer's engine is a command: it reloads the page
+  elsewhere and keeps buffers, modes, history and keys.
 - =f= labels every visible link and button; =C-s= opens find in the page
   (=M-n= and =C-r= walk the matches, =M-c= and =M-r= switch case and regular
-  expressions); =M-x= lists every
-  command with its docstring; =C-h k= says what a key runs.
+  expressions); =M-x= lists every command with its docstring; =C-h k= says
+  what a key runs.
 - =C-x b= lists buffers, =C-x 2= splits, each pane with its own engine view
   and mode line.  A mode is a file you can read: it attaches to a buffer,
-  adds keys, and hooks the events it declared.
+  adds keys, hooks the events it declared, and can apply document-end or
+  document-start content rules through the policy bundle (the host compiles
+  document-start rules into preload scripts for engines that advertise the
+  =preload= capability).
 - =C-x t 2= opens a tab, =C-x t RET= switches through a prompt that shows the
   tab's place in the tree, and =C-x t v= moves the strip between the top, the
   left and the right.  A split lives inside a tab, so switching tabs never
@@ -82,8 +111,6 @@ Hard constraints:
 - =C-x C-e= evaluates a form in the running core; the REPL is a socket away;
   config reloads without restarting the browser and without losing buffers,
   layout, prompt or scroll positions.
-- Switching a buffer's engine is a command: it reloads the page elsewhere and
-  keeps buffers, modes, history and keys.
 - =C-x h= shows the *visit tree*: what you did from this page, its siblings,
   and the path back to the root.  Going back and then somewhere else adds a
   branch instead of erasing one.
@@ -93,30 +120,55 @@ Hard constraints:
 - =M-x check-bookmarks= and =M-x crawl-site= run as supervised background
   jobs: dead links get marked, a site's outline is collected, and neither
   touches the browser's pages or the frame loop.
+- A page that asks for a permission gets the core's stored decision for that
+  origin and kind; a page can be inspected when the engine has an inspector;
+  a download is written by the host with a safe name and can be cancelled; a
+  page's content can be saved as a screenshot or, where the engine has it, a
+  PDF.  Every one of those either works or answers with the missing
+  capability's name and a sentence.
 
-*What runs today.*  The whole pipeline runs with a scripted engine and no
-browser (=maak demo=), and it runs with real Chromium (=maak cef=, =maak
-window=, =maak browse=): the core opens a URL, the host drives a view, and the
-core draws its mode line from the events the page reported.  The rest of this
-chapter is what the milestones add to those three processes, not a claim that
-it exists.
+*What runs today (v0.44.0).*  The whole pipeline runs with a scripted engine
+and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
+=maak window=, =maak browse=, =maak conformance-chromium=), and with real
+WebKitGTK 6.0 (=maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,
+or =ANANSI_ENGINE=webkit= with =maak browse= / =maak window=).  The WebKit
+adapter lives in =host/crates/engine-webkit= behind =webkit-runtime=, is
+sandboxed, runs the same conformance suite the scripted double and Chromium
+pass (with the named skips a real engine cannot fill), and its probe checks
+load/type/scroll/find/zoom, frames and pixels, BMP screenshot, downloads and
+cancellation, per-origin storage clearing, per-view proxy, a real block
+filter, devtools, permissions and document-start preloads.  The core's mode
+line is drawn from the events the engine reported, whoever the engine is.
+Packaging installs the tree from Guix and Nix, and every release is
+reproducible with an SBOM, notes and one version number checked in four places.
+
+The rest of this chapter is the target the milestones hold us to, not a claim
+that every line of it exists yet.  What is missing is named in Section 1.5
+and in the issues, not left implicit.
 
 ** 1.3 Non-goals
 
 - Gecko support, and any design that would need it.
 - A compositor (nested or otherwise), or stock-system-browser-as-primary.
-  Chromium is embedded through CEF; that is what makes it portable.
+  Chromium is embedded through CEF and WebKit through WebKitGTK 6.0; that is
+  what makes it portable.
 - Our own HTML parser, CSS engine, text layout engine or page renderer.
   Reader and small-web modes are content scripts plus engine rendering.
 - "The same page in every engine."  We normalise browser behaviour, not page
-  pixels.
+  pixels.  Each engine's rendering, codecs and compatibility are its own.
+- Faking a capability to make two engines look alike.  A missing capability is
+  a tested, named refusal with a sentence; a stub that pretends to render or
+  intercept is worse than an honest gap.
 - Pixel-identical chrome across platforms.  Same state, different renderers.
-- A terminal renderer, WebExtension compatibility in v1, and any young
-  engine as a 1.0 blocker.
+- A terminal renderer, WebExtension compatibility in v1, and any young engine
+  as a 1.0 blocker.
 - A browser inside Emacs, and page text rendered in an editor buffer.
   xwidgets are not a supported embedding and never will be: the Emacs client
   (M13, ADR-049) is a remote control that reads the browser's state and runs its
   commands, and the engine still renders in anansi's window.
+- A second browser stack behind a capability table: a WebDriver-only adapter
+  may be a fallback only if it speaks the same contract, capability audit and
+  harness, and only if an ADR says it earns its keep (tracked in #40).
 - Crawling the web, building a search index, or ranking pages.  A crawl is a
   user-requested walk of one site, for an outline and a sitemap.
 - Scraping page content for display.  The engine renders; background jobs read
@@ -143,11 +195,122 @@ it exists.
   engine can be killed and restarted without losing the browser.
 - Every user-visible behaviour is a command reachable by =M-x=, documented by
   a docstring, and covered by a test at the right layer.
-- =maak ci= is green on Linux; the portability lint, the capability tests and
-  the performance gates are part of it.
+- Two real engines pass one contract: Chromium on Linux, and WebKitGTK 6.0 as
+  the supported second engine, each answering the same conformance checks and
+  probe for what it claims, with every remaining gap a named, tested refusal
+  and every capability declared before it is asked for.
+- Swapping a buffer's engine preserves buffers, modes, history and keys, and
+  the core's policy code has no branch on the engine's name.
+- Neither optional engine is a build requirement of the gate: =maak ci= is
+  green on Linux with no browser installed, CEF-free and WebKit-free, and each
+  real-engine job prints a named skip when its engine is absent rather than
+  reporting a silent pass.
+- Both engines' sandboxes stay on and neither is ever disabled to make a test
+  pass.
 - The visit tree answers "where did I go from here?" after a day of browsing,
   and exporting it and re-importing it yields the same tree.
 - 50 tabs across two workspaces, half of them unloaded, survive a restart with
   their splits, groups, tree order and scroll positions intact.
 - The bookmarks file is read and written by =lenkesamler= unchanged, and a
   Firefox/Chromium export imports with its folders and tags intact.
+- The installed program answers =anansi --version=, =anansi-host --version=
+  and =anansi --doctor= from a package (Guix, Nix and a distribution
+  repository package), with one version number checked across the tree.
+
+** 1.5 Where anansi stands at v0.44.0
+
+*The spine works.*  The launcher starts a Guile 3 core and a Rust host as
+siblings (ADR-043); the core owns buffers, windows, frames, tabs, workspaces,
+modes, commands, hooks, prompts, the visit tree, bookmarks, sessions,
+permissions and a live REPL; the host owns the window process, the view
+backends, input routing, the compiled keymap, the derived SQLite index,
+downloads, jobs, the engine supervision and the IPC the two halves speak.  The
+protocol is schema-checked, fuzzed, bounded and versioned; the platform trait
+covers Linux, macOS and Windows crates with the macOS/Windows ones still
+compile-checked stubs; a port contract freezes the state line and policy
+bundle; budgets gate the host seams; the release ritual produces reproducible
+artifacts and an SBOM; and the tree installs from Guix and Nix.
+
+*The engine story is real, and honest.*  Chromium through CEF is the required
+engine on Linux and answers Section 3.6's matrix row by row with tests and
+evidence, including the two rows that are honest gaps on that adapter (its
+own permission prompt has no handler yet, #30; devtools and accessibility
+export are named refusals).  WebKitGTK 6.0 is the supported second engine on
+Linux: an in-process GTK 4 view in a minimized surface (ADR-064), frames on
+the existing page surface, per-view sessions, and a Section 3.6 audit of its
+own — devtools, permissions and document-start preloads are =yes= as of
+v0.44.0; navigation, request rules beyond block and print (BMP yes, PDF no)
+are =negotiated=; the accessibility tree is =no=.  Both engines are driven by
+the same conformance suite and the same host and core without a core branch.
+The contract gained a =preload= capability and =Engine::set_preload_scripts=
+for document-start content rules (ADR-065); Chromium still refuses a
+document-start rule by name, the mock supports it for host tests, WebKit
+implements it with =WebKitUserScript= at document start.
+
+*What is still missing, named rather than implied.*
+- *M9 (WebKit on Linux), six follow-ups and two half-finished task lines:*
+  a headless PDF writer (#34), the page's engine accessibility tree (#35),
+  a native WebKitGTK widget in the chrome window (#36), request rules beyond
+  block (#37), WebKit budgets on Linux (#38), content-blocker store reuse and
+  ITP (#39), a decision on =webkit-webdriver= (#40), and checks for video,
+  IME, fractional scaling and memory (#41).
+- *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
+  decision path (#30), the headless =view-frame= real-page screenshot check
+  (#4), and making the Chromium conformance suite a required CI gate (#2,
+  blocked by the runner image #28).
+- *M7 (performance, accessibility, hardening):* the engine page accessibility
+  export and a real screen-reader run (#10), the GTK =IMContext= producer,
+  fractional scaling, multi-monitor model and bidi fixture (#11), and the
+  non-P0 security follow-ups (#42).
+- *M8 (packaging and 1.0):* a reproducible package for the pinned CEF
+  runtime (#43), a distribution-repository package (#44), and a CI runner
+  image that carries the toolchain the gate names (#28).
+- *Post-1.0:* macOS (#19), Windows (#20), the experimental Servo adapter
+  (#21) and the Emacs Lisp client (#22) have not started.
+
+** 1.6 The next slices, in order
+
+The task list lives in GitHub issues, each with a scope and a "done when";
+this is the order the tree expects them to be taken.  One task is one branch
+and one pull request; a decision that changes an interface is an ADR first;
+=maak ci= is green at every step, and each engine task also runs its
+conformance suite.
+
+1. *Finish M9's engine gaps first*, because they are the active milestone and
+   each one is a contract question the other engines inherit:
+   - #35 M9-06 (WebKit page accessibility tree) and #10's screen-reader run —
+     the view seam already has the command; the work is the engine's own tree
+     and what the host exports.
+   - #34 M9-05 (headless PDF), #37 M9-08 (request rules beyond block) and #39
+     M9-03 (content-blocker store reuse, real blocked-request check, ITP) —
+     each settles a Section 3.6 row with a test or a named refusal and an ADR.
+   - #38 M9-09 (WebKit budgets) and #41 M9-10 (video, IME, fractional scaling,
+     memory soak) — turn the exit criteria's claims into measurements and
+     checks.
+   - #36 M9-07 (native WebKitGTK widget in the chrome window) and #40 M9-04
+     (=webkit-webdriver= decision) — architectural decisions to be recorded in
+     ADRs after the measurements above, not guessed before them.
+2. *Then close the remaining 1.0 blockers in M6/M7/M8*, in parallel where they
+   do not touch the same seam:
+   - #4 M6-04: drive a real page through =view-frame= and assert its screenshot
+     — now cheap with the scripted double in =maak ci= and a WebKit-backed
+     check with the same named skip as its conformance job.
+   - #2 M6-02 and #28: provision the byggsteg runner image so the Gates job and
+     the Chromium conformance job run the pinned distribution instead of
+     skipping; a planted adapter regression then fails the job as #2 asks.
+   - #10 M7-03 and #11 M7-04: the page accessibility tree (Chromium side too),
+     real screen-reader runs, the GTK =IMContext= producer, fractional scaling,
+     monitors and bidi.
+   - #42 M7-06: capability prompts/enforcement, config-sandbox time bound and
+     allow-list, =SO_PEERCRED=, and the client-wire checks with M13.
+   - #43 M8-06 and #44 M8-07: package the pinned CEF runtime reproducibly and
+     add at least one distribution-repository package that passes the same
+     smoke questions.
+3. *Then the post-1.0 line*: M10 macOS (#19), M11 Windows (#20), M12 Servo
+   (#21, experimental and never a gate), M13 the Emacs Lisp client (#22).
+
+*What does not change while we do it:* the engine renders and the browser
+never parses HTML; no Lisp on the frame or input path; one writer per state;
+capabilities before assumptions, with a test and a sentence per gap; the
+sandbox on for both real engines; the gate green with no browser installed;
+and one public Scheme API generated from docstrings that are tested.

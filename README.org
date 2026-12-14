@@ -136,8 +136,14 @@ and webs.
 - a *Guile 3 core*, a separate process, owns browser *policy*: buffers, windows,
   frames, tabs, workspaces, modes, commands, hooks, prompts, history, bookmarks,
   sessions, and a live REPL;
-- a *real engine* renders the web.  There is no HTML parser, CSS engine, text
-  layout or compositor of our own.
+- *real engines* render the web: Chromium through CEF on the Linux tier, and
+  WebKitGTK 6.0 as the supported second engine behind the same renderer
+  contract.  There is no HTML parser, CSS engine, text layout or compositor of
+  our own, and no browser policy branches on which engine is rendering the page.
+
+The full vision, what runs today and the named gaps are in
+[[file:docs/design.org][design.org]] Section 1; the release line and the
+ordered next tasks are in [[file:docs/roadmap.org][roadmap.org]].
 
 The core reloads from source without the window disappearing.  A mode is a file
 you can read and rewrite while the browser runs.
