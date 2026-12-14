@@ -227,6 +227,7 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::PromptInput,
             EventName::ViewNewTabRequest,
             EventName::ViewContextMenu,
+            EventName::TabClick,
             EventName::JobProgress,
             EventName::JobFinished,
             EventName::DownloadProgress,

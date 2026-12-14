@@ -1,3 +1,64 @@
+* v0.33.0 -- the chrome you can click: tabs, mouse buttons and a page that stays still
+
+This is =v0.33.0=, a usability release for the window: the tab strip becomes a
+mouse target, the mouse's back and forward buttons walk the visit tree, and a
+chrome-only state change stops repainting the page.
+
+** A tab is a click target
+
+The tab strip was drawn but not clickable: the labels had no gesture, so the
+only way to switch tabs was =C-x t o= and its neighbours.  Each tab label now
+handles a primary click (switch to that tab) and a middle click (close it).  The
+window's labels hit-test themselves, so no geometry crosses the process
+boundary: the window writes =tab <json>= with the core's tab id and the action,
+the host checks the id against the strip it last drew and sends one reliable
+=tab.click= host-to-core event, and the core routes it through the same tab
+switch and close paths the keyboard commands use.  The protocol's closed event
+list grows by one (=tab.click=, the tab named by a =tab= field so it cannot be
+confused with the request envelope's =id=), with a valid-tabs fixture and its
+direction and codec entries.
+
+Closing a tab that is not active leaves the active tab where it is and destroys
+only the closed tab's views; an id the workspace no longer holds is ignored, so
+a click that races a strip change does no harm.  A refused close -- a tab with
+children, or the last tab -- is a sentence in the transcript, not the end of the
+session.
+
+** The mouse's back and forward buttons
+
+A browser mouse's side buttons are the visit tree, not a page gesture: no page
+asks for a back or forward pointer button, and the host used to forward them to
+the engine, which ignored them.  The host now consumes both halves of a back or
+forward press and sends the same =command= event =H=, =L=, =M-LEFT= and =M-RIGHT=
+run, so the visit tree stays the core's and the page never sees a button it has
+no use for.  A right click stays the context menu and a primary click stays the
+page's.
+
+** The page is not repainted for a chrome change
+
+A new window state used to re-check every pane's engine frame and repaint the
+whole page area whatever changed -- so a mode-line title or an echoed message
+repainted the page.  The window now refreshes the page's frames and queues the
+page area only when the panes changed: a view moved, changed focus, or arrived
+with a frame.  The chrome widgets redraw themselves when their text or
+visibility changes, so a mode line, an echo, a prompt or the tab strip no longer
+touches the page's pixels.  The rule is a small value (=page_needs_redraw=) with
+its own unit test, so a chrome-only change cannot quietly start repainting the
+page again.
+
+** Checks
+
+The tree is =0.33.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions, plus 106 sibling tests.  The new tests cover the parse of the
+=tab= line, the =page_needs_redraw= rule, the host's =tab_click= forwarding and
+validation, the mouse back/forward routing, and the core's =tab-click!= switch
+and non-active close; the ipc suite pins the new event and the fixture corpus
+validates it.  =anansi-host --version= is 0.33.0.
+
+Not in this slice: clicking the mode line's URL or a bookmark row, hover
+highlighting, and a close button drawn on each tab (the text markers and a
+middle click are what a tab offers now).
+
 * v0.32.0 -- M8 starts: the release ritual, the port contract and the API reference
 
 This is =v0.32.0=.  It starts M8 (packaging and 1.0) with three of its tasks: the

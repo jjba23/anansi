@@ -21,7 +21,10 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.32.0 starts M8: `maak release` cuts the next one (checks, a reproducible dry
+# 0.33.0 is the mouse-friendly chrome: a click on a tab switches to it and a
+# middle click closes it (`tab.click`), the mouse's back and forward buttons walk
+# the visit tree, and a chrome-only state change no longer repaints the page.
+# 0.32.0 started M8: `maak release` cuts the next one (checks, a reproducible dry
 # run with a CycloneDX SBOM, the tag and the notes, then publish); the policy
 # bundle and the window state line are frozen as the port contract
 # (`docs/port-contract.org`, the state line versioned 1 and refused by name when
@@ -91,7 +94,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.32.0"
+version = "0.33.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

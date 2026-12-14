@@ -221,6 +221,8 @@ pub enum EventName {
     ViewNewTabRequest,
     /// `view.context-menu`: the person asked for a context menu at a point.
     ViewContextMenu,
+    /// `tab.click`: the person clicked a tab in the strip: activate it or close it.
+    TabClick,
     /// `view.hide`: the core took a view out of the window without destroying it.
     ViewHide,
     /// `view.suspend`: the core released a view's engine surface but kept its handle.
@@ -289,7 +291,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -305,6 +307,7 @@ impl EventName {
         Self::ChromeRows,
         Self::ViewNewTabRequest,
         Self::ViewContextMenu,
+        Self::TabClick,
         Self::ViewHide,
         Self::ViewSuspend,
         Self::ViewResume,
@@ -337,6 +340,7 @@ impl EventName {
             Self::ChromeRows => "chrome.rows",
             Self::ViewNewTabRequest => "view.new-tab-request",
             Self::ViewContextMenu => "view.context-menu",
+            Self::TabClick => "tab.click",
             Self::ViewHide => "view.hide",
             Self::ViewSuspend => "view.suspend",
             Self::ViewResume => "view.resume",
@@ -364,6 +368,7 @@ impl EventName {
             | Self::PromptInput
             | Self::ViewNewTabRequest
             | Self::ViewContextMenu
+            | Self::TabClick
             | Self::JobProgress
             | Self::JobFinished
             | Self::DownloadProgress

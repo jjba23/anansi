@@ -128,6 +128,7 @@
                                        apply-buffer-zoom!
                                        note-view-load! note-title! note-url!
                                        note-new-tab-request! note-find-report!
+                                       tab-click!
                                        show-start-page
                                        show-error-page show-crash-page
                                        session-echo session-publish-echo!
@@ -790,6 +791,23 @@
        (trace "download.finished ~a ~a"
               (assoc-ref event "download")
               (assoc-ref event "status"))
+       #f]
+      ;; The person clicked a tab in the strip (M1-09's mouse path).  The window's
+      ;; tab labels hit-test the click and the host names the core's tab id and the
+      ;; action; the core owns tab order and which tab is active, so the click takes
+      ;; the same switch and close paths the keyboard commands use.  A refused close
+      ;; (a tab with children, or the last tab) is reported as a sentence in the
+      ;; transcript, not the end of the session; an id the workspace no longer holds
+      ;; changes nothing.
+      [(equal? name "tab.click")
+       (catch 'command-error
+              (lambda ()
+                (tab-click! session
+                            (assoc-ref event "tab")
+                            (assoc-ref event "action")))
+              (lambda (key procedure message arguments data)
+                (trace "tab.click was refused: ~a"
+                       (apply format #f message arguments))))
        #f]
       ;; A suspended view has no engine and cannot report anything fresh.  Its
       ;; host destroyed the surface, so every event naming it was queued before

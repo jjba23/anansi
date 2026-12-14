@@ -70,7 +70,7 @@
 //! GTK the chrome is the `page` backend (README.org, Sections 3.4, M10-03 and M11-03),
 //! which is a different backend in a different crate -- not a branch in this one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -463,6 +463,33 @@ pub enum PromptChoice {
 /// existing widget calls.
 type PromptClick = Rc<RefCell<Option<Rc<dyn Fn(PromptChoice)>>>>;
 
+/// What a click on the tab strip chose.
+///
+/// The window hit-tests the tab labels, so the choice names the core's tab id and what
+/// the click asked for: a primary click activates the tab, a middle click closes it.
+/// The host validates the id against the strip it last drew and asks the core, which
+/// owns tab order and which tab is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabChoice {
+    /// A primary click: make this tab the active one.
+    Activate(u64),
+    /// A middle click: close this tab.
+    Close(u64),
+}
+
+/// The callback a tab label's gesture runs, shared with labels built later.
+type TabClick = Rc<RefCell<Option<Rc<dyn Fn(TabChoice)>>>>;
+
+/// The widgets one tab row owns: its label and the core's id for the tab it draws.
+///
+/// The label is reused across renders, so the id lives in a cell the gesture reads on
+/// release rather than the one that was there when the widget was built.
+#[derive(Clone)]
+struct TabWidget {
+    label: gtk::Label,
+    id: Rc<Cell<u64>>,
+}
+
 /// A chrome backend that draws with GTK 4.
 ///
 /// [`NativeChrome::new`] builds a window that holds nothing but the chrome; that is
@@ -488,12 +515,15 @@ pub struct NativeChrome {
     echo: gtk::Box,
     echo_message: gtk::Label,
     echo_error: gtk::Label,
-    tab_labels: Vec<gtk::Label>,
+    tab_labels: Vec<TabWidget>,
     prompt_rows: Vec<PromptRowWidgets>,
     /// The callback a prompt-row click runs, installed by the window process after
     /// the widgets exist.  Every row's gesture holds this cell, so a row created by a
     /// later render sees a callback installed before it too.
     prompt_click: PromptClick,
+    /// The callback a tab-label click runs, installed the same way and for the same
+    /// reason: a label built by a later render shares this cell.
+    tab_click: TabClick,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
     /// The provider installed for the core's stylesheet (M3-06), kept so a
@@ -616,6 +646,7 @@ impl NativeChrome {
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         }
         let prompt_click: PromptClick = Rc::new(RefCell::new(None));
+        let tab_click: TabClick = Rc::new(RefCell::new(None));
         connect_outside_click(&tabs, &prompt_click);
         connect_outside_click(&prompt_title, &prompt_click);
         connect_outside_click(&prompt_input, &prompt_click);
@@ -671,6 +702,7 @@ impl NativeChrome {
             tab_labels: Vec::new(),
             prompt_rows: Vec::new(),
             prompt_click,
+            tab_click,
             mode_labels: Vec::new(),
             presented: false,
             provider: None,
@@ -767,8 +799,8 @@ impl NativeChrome {
         self.tabs.set_visible(!strip.is_empty());
         for (index, row) in strip.rows().iter().enumerate() {
             let existing = self.tab_labels.get(index).cloned();
-            let label = match existing {
-                Some(label) => label,
+            let widget = match existing {
+                Some(widget) => widget,
                 None => {
                     let label = gtk::Label::new(None);
                     label.set_xalign(0.0);
@@ -781,11 +813,40 @@ impl NativeChrome {
                     // The role is set before the label is added to the strip,
                     // while its accessible context is not yet realised.
                     label.set_accessible_role(gtk::AccessibleRole::Tab);
+                    // The row's own id, so a gesture reads the tab it is drawing now
+                    // rather than the one it was built for.
+                    let id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+                    let clicked = Rc::clone(&self.tab_click);
+                    let clicked_id = Rc::clone(&id);
+                    let click = gtk::GestureClick::new();
+                    // `set_button(0)` receives every button, and the released signal
+                    // names which one it was: a primary click selects the tab, a
+                    // middle click closes it, and any other button is not a tab
+                    // action.  An id of 0 means no row has been drawn in this slot.
+                    click.set_button(0);
+                    click.connect_released(move |gesture, _presses, _x, _y| {
+                        let id = clicked_id.get();
+                        if id == 0 {
+                            return;
+                        }
+                        let choice = match gesture.current_button() {
+                            1 => TabChoice::Activate(id),
+                            2 => TabChoice::Close(id),
+                            _ => return,
+                        };
+                        if let Some(callback) = clicked.borrow().as_ref() {
+                            callback(choice);
+                        }
+                    });
+                    label.add_controller(click);
                     self.tabs.append(&label);
-                    self.tab_labels.push(label.clone());
-                    label
+                    let widget = TabWidget { label, id };
+                    self.tab_labels.push(widget.clone());
+                    widget
                 }
             };
+            widget.id.set(row.id());
+            let label = &widget.label;
             label.set_text(&tab_row_text(row));
             label.set_visible(true);
             if row.active() {
@@ -812,10 +873,10 @@ impl NativeChrome {
                 .rows()
                 .get(index + 1)
                 .is_some_and(|next| next.depth() > row.depth());
-            describe_tab(&label, row, index, strip.rows().len(), has_children);
+            describe_tab(label, row, index, strip.rows().len(), has_children);
         }
-        for label in self.tab_labels.iter().skip(strip.rows().len()) {
-            label.set_visible(false);
+        for widget in self.tab_labels.iter().skip(strip.rows().len()) {
+            widget.label.set_visible(false);
         }
     }
 
@@ -829,6 +890,17 @@ impl NativeChrome {
     /// built after this call works the same as one built before it.
     pub fn connect_prompt_click(&mut self, callback: impl Fn(PromptChoice) + 'static) {
         *self.prompt_click.borrow_mut() = Some(Rc::new(callback));
+    }
+
+    /// Run `callback` for a click on a tab: which tab, and whether it was asked to
+    /// activate or to close.
+    ///
+    /// The tab labels hit-test themselves, so no window coordinates and no strip
+    /// geometry cross the process boundary; the callback carries the core's tab id.
+    /// Every gesture reads the shared cell, so a label built after this call works the
+    /// same as one built before it, and a bar without a callback simply ignores clicks.
+    pub fn connect_tab_click(&mut self, callback: impl Fn(TabChoice) + 'static) {
+        *self.tab_click.borrow_mut() = Some(Rc::new(callback));
     }
 
     /// Show `prompt` above the mode line, or hide the whole area when there is none.

@@ -32,7 +32,10 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.32.0=, which starts M8: =maak release=
+🧪 *Experimental.*  The last tag is =v0.33.0=, a usability release for the
+window: a click on a tab in the strip switches to it and a middle click closes
+it, the mouse's back and forward buttons walk the visit tree, and a chrome-only
+state change no longer repaints the page.  =v0.32.0= started M8: =maak release=
 cuts a release from now on -- a version check, a dry run that writes identical
 artifacts twice (a source tarball, a CycloneDX SBOM, the notes and their
 manifest), the tag and the notes, then publish; the policy bundle and the

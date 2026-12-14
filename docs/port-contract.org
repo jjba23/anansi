@@ -21,7 +21,8 @@ same three things, and none of them needs the core's Scheme:
 1. reads one *window state line* per line on standard input
    ([[*The window state line][the window state line]]) and draws it;
 2. writes the window's own lines on standard output -- =ready=, =closed=, the
-   page's input and the prompt clicks ([[*The window's own lines][the window's own lines]]);
+   page's input, the prompt clicks and the tab-strip clicks
+   ([[*The window's own lines][the window's own lines]]);
 3. reads the page's pixels from the page surface directory the host names with
    =--page <directory>= ([[*The page surface][the page surface]]).
 
@@ -174,6 +175,12 @@ The window program writes lines on standard output, in this order:
 3. =input <json>= for one page input event ([[*Page input][Page input]]).
 4. =prompt <json-string>= with a prompt row's id when a click chose a row, or
    =prompt outside= when it hit the chrome outside every row.
+5. =tab <json>= with a clicked tab: ={"tab": <id>, "action": "activate"}= for a
+   primary click or ={"tab": <id>, "action": "close"}= for a middle click,
+   naming the core's tab id the =tab.strip= row carried.  The core owns tab order
+   and which tab is active, so the window reports the click and the host sends it
+   to the core as a =tab.click= event; the core applies it through the same switch
+   and close paths the keyboard commands use.
 
 A line the host does not know is ignored, so a newer window may write more
 without breaking an older host; an =input= line that is not valid JSON is a wire

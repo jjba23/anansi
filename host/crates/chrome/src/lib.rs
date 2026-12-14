@@ -134,7 +134,8 @@ pub use state::{
     TabRow, TabStrip, Theme, WhichKey, WhichKeyRow,
 };
 pub use window::{
-    ChromeWindow, Pane, WINDOW_STATE_VERSION, WindowInput, WindowState, run_window_process,
+    ChromeWindow, Pane, TabAction, WINDOW_STATE_VERSION, WindowInput, WindowState,
+    run_window_process,
 };
 
 /// The name this crate answers to, in a report and in a sentence.

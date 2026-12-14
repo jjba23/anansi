@@ -29,6 +29,8 @@
   #:use-module (anansi window)
   #:use-module (anansi buffer)
   #:use-module (anansi hook)
+  #:use-module ((anansi tab)
+                #:select (tab-id workspace-active-tab workspace-tab-count))
   #:use-module (json)
   #:use-module (ice-9 q)
   #:use-module (ice-9 rdelim)
@@ -2164,6 +2166,41 @@
           (assert-equal #:expect 1
             #:got (length (session-echo session))
             #:name "and the raising handler left its report in the echo area"))))
+
+    (test "a tab.click event reaches the session's switch and close, refusals included"
+      (let* ((session (make-session #:request (lambda (method parameters) '())
+                                    #:close (lambda () #t)))
+             (workspace (session-workspace session))
+             (id (tab-id (workspace-active-tab workspace))))
+        (assert-equal #:expect #f
+          #:got ((@@ (anansi core) apply-event!)
+                 session
+                 (list (cons "event" "tab.click")
+                       (cons "tab" id)
+                       (cons "action" "activate")))
+          #:name "a click on the active tab answers without a load report")
+        (assert-equal #:expect 1
+          #:got (workspace-tab-count workspace)
+          #:name "and activating the only tab changes nothing")
+        ;; Closing the last tab is refused by the tab rule; the event catches the
+        ;; refusal rather than ending the session.
+        (assert-equal #:expect #f
+          #:got ((@@ (anansi core) apply-event!)
+                 session
+                 (list (cons "event" "tab.click")
+                       (cons "tab" id)
+                       (cons "action" "close")))
+          #:name "a refused close is a sentence, not the end of the session")
+        (assert-equal #:expect 1
+          #:got (workspace-tab-count workspace)
+          #:name "and the last tab is still there")
+        (assert-equal #:expect #f
+          #:got ((@@ (anansi core) apply-event!)
+                 session
+                 (list (cons "event" "tab.click")
+                       (cons "tab" 99)
+                       (cons "action" "activate")))
+          #:name "an unknown id changes nothing")))
 
     (test "M-3-02 settle-title! prints a report the late title hook leaves"
       (let* ((session (make-session #:request (lambda (method parameters) '())

@@ -296,7 +296,10 @@ under the pointer, and typing goes to the focused pane and to the focused field
 (ADR-045).  A right click opens anansi's context menu instead of Chromium's: the
 host consumes both halves of the click and the core opens a prompt with the
 page's actions.  The same menu is =M-x context-menu=, so a keyboard user can open
-it without a mouse.  The keyboard is the core's too: the window sends every key to the host,
+it without a mouse.  The mouse's back and forward buttons walk the visit tree, the same
+commands =H= and =L= run.  A click on a tab in the strip switches to that tab and a
+middle click closes it -- the tab strip is a mouse target as well as =C-x t=.  The
+keyboard is the core's too: the window sends every key to the host,
 and the host routes it through the compiled keymap the core pushed, so =g= and =F5=
 run =reload= in the focused pane, =C-g= runs =stop=, =H= and =L= walk the visit
 tree, =C-x h= shows it, =C-x 2= splits and =C-x C-c= quits.  A key the
@@ -920,6 +923,12 @@ asking tab the parent; =sibling= puts the new tab at the asking tab's level; and
 not a tab; the refusal is reported in the core's transcript and the page that
 asked keeps running.  The setting is =(anansi! 'open-new-tab-policy 'child)=;
 =child= is the table's default.
+
+A tab in the strip is also a mouse target: a primary click switches to that tab
+and a middle click closes it.  The window's tab labels hit-test the click and the
+host names the core's tab id and the action, so the mouse takes the same switch
+and close paths the commands do; closing a tab that is not active leaves the
+active tab where it is.
 
 =tab-unload= is the other way to leave a tab: it releases every engine surface
 the tab owns, but not the tab.  Its frame, split tree, buffers, URLs, visit

@@ -159,7 +159,13 @@ executes policy) the policy bundle -- is [[file:port-contract.org][port-contract
   selected text when they exist; the core opens its context menu prompt for that
   page and puts the link and selection rows first.  =tab-unload= and the idle policy both
   send =view.suspend=; activation sends =view.resume= for the handles the tab
-  kept.
+  kept.  A click on a tab is the host's: the window's tab labels hit-test it and
+  the host sends =tab.click= with the core's tab id and =activate= (a primary
+  click) or =close= (a middle click), so the mouse uses the tab switch and close
+  paths the keyboard commands do.  The mouse's back and forward buttons are the
+  visit tree's =back= and =forward=: the host consumes both halves and sends the
+  same =command= event a bound chord does, so the page never sees a button it has
+  no use for.
 
 #+begin_example
 core -> host   {"hello":{"protocol":1,"name":"anansi-core","version":"0.5.0","token":"9f2a…"}}
@@ -181,6 +187,7 @@ host -> core   {"event":"job.progress","job":"j2","done":120,"total":480}
 host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
 host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://example.org/x","disposition":"foreground"}
 host -> core   {"event":"view.context-menu","view":"v7","x":320,"y":180,"link":"https://example.org/a-link","selection":"selected words"}
+host -> core   {"event":"tab.click","tab":2,"action":"activate"}
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
@@ -300,6 +307,7 @@ is typing into escapable; it is =ESC= unless a scheme says otherwise.
 | engine, =normal= | unbound chord | engine directly |
 | engine, =passthrough= | any except the leader | engine directly |
 | pointer/wheel over page | any | engine directly |
+| mouse back/forward button | any | core (=back= / =forward= command) |
 
 A key that completes a bound chord -- a plain =g=, or =C-x= followed by =C-c= --
 is sent back to the core as a reliable command event:

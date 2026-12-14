@@ -110,8 +110,8 @@ use anansi_view::{FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
 use crate::inbox::{Inbox, Message};
-use crate::input::{INPUT_PREFIX, Outbox, PROMPT_PREFIX, connect_controllers};
-use crate::native::{NativeChrome, PromptChoice, WHICH_KEY_INSET};
+use crate::input::{INPUT_PREFIX, Outbox, PROMPT_PREFIX, TAB_PREFIX, connect_controllers};
+use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
 use crate::page_input::PageInput;
 use crate::repaint::Chrome;
@@ -143,6 +143,30 @@ pub enum WindowInput {
     PromptRow(String),
     /// The person clicked the chrome outside every prompt row, so the prompt closes.
     PromptOutside,
+    /// The person clicked a tab in the strip: activate it or close it, by the core's id.
+    TabClick {
+        /// The core's tab id, the same id the tab strip row carried.
+        id: u64,
+        /// What the click asked for.
+        action: TabAction,
+    },
+}
+
+/// What a tab-strip click asked for, as the window's line spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabAction {
+    /// A primary click: make the tab the active one.
+    Activate,
+    /// A middle click: close the tab.
+    Close,
+}
+
+/// One tab-strip click as it crosses the window's output pipe.
+#[derive(Debug, Deserialize, Serialize)]
+struct TabLine {
+    tab: u64,
+    action: TabAction,
 }
 
 /// The argument that names the directory the host's page surfaces live in.
@@ -227,6 +251,17 @@ fn which_key_margins(width: i32, height: i32, pane: Rect) -> (i32, i32) {
     let left = x as i32 + pane.x + WHICH_KEY_INSET;
     let bottom = height - (y as i32 + pane.y + pane.height() as i32) + WHICH_KEY_INSET;
     (left.max(0), bottom.max(0))
+}
+
+/// Whether a new state must repaint the page area: the panes it draws differ from the
+/// ones the area last painted -- a view moved, changed focus, or arrived with a frame.
+///
+/// A state that only changed the chrome does not repaint the page: the chrome widgets
+/// redraw themselves, and re-checking and repainting every pane's pixels because a mode
+/// line or an echo changed would be a frame the engine's work did not need.  Extracted
+/// so the rule can be asserted without a display.
+fn page_needs_redraw(previous: &[Pane], next: &[Pane]) -> bool {
+    previous != next
 }
 
 /// How often the window looks for a new state, in milliseconds.
@@ -683,6 +718,20 @@ fn parse_line(line: &str) -> Option<WindowLine> {
                         .unwrap_or_else(|error| WindowLine::Malformed(format!("{error}: {json}"))),
                 );
             }
+            if let Some(json) = line.strip_prefix(TAB_PREFIX) {
+                return Some(
+                    serde_json::from_str::<TabLine>(json)
+                        .map(|click| {
+                            WindowLine::Input(WindowInput::TabClick {
+                                id: click.tab,
+                                action: click.action,
+                            })
+                        })
+                        .unwrap_or_else(|error| {
+                            WindowLine::Malformed(format!("{error}: tab {json}"))
+                        }),
+                );
+            }
             line.strip_prefix(PROMPT_PREFIX).map(|choice| {
                 let choice = choice.trim();
                 if choice == "outside" {
@@ -817,16 +866,25 @@ pub fn run_window_process() -> ExitCode {
                             // The chrome has its own diff; this one keeps the panes from
                             // causing a redraw of a page nothing moved on.
                             let _ = chrome.update(state.chrome.clone());
-                            if let Some(problem) = textures.borrow_mut().refresh(&state.panes) {
-                                // The state still draws: a page that could not be
-                                // imported is an empty pane, not a window that should
-                                // stop being one.  stderr is the only channel that
-                                // neither ends the session nor rides the state pipe.
-                                eprintln!("{WINDOW_TITLE}: {problem}");
+                            // A state that only changed the chrome -- a mode line, an
+                            // echo, the tab strip, a prompt -- leaves the page's pixels
+                            // as they are, so the engine's frames are not re-checked and
+                            // the page area is not repainted for it.  The chrome widgets
+                            // invalidate themselves when their text or visibility changes
+                            // and `present` redraws the bar, so the page area waits for a
+                            // pane that actually moved or a frame that arrived.
+                            if page_needs_redraw(&panes.borrow(), &state.panes) {
+                                if let Some(problem) = textures.borrow_mut().refresh(&state.panes) {
+                                    // The state still draws: a page that could not be
+                                    // imported is an empty pane, not a window that should
+                                    // stop being one.  stderr is the only channel that
+                                    // neither ends the session nor rides the state pipe.
+                                    eprintln!("{WINDOW_TITLE}: {problem}");
+                                }
+                                *panes.borrow_mut() = state.panes.clone();
+                                area.queue_draw();
                             }
-                            *panes.borrow_mut() = state.panes.clone();
                             last = Some(state);
-                            area.queue_draw();
                         }
                     }
                     Message::HostGone => {
@@ -985,6 +1043,15 @@ fn build(
         PromptChoice::Row(id) => row_outbox.prompt_row(&id),
         PromptChoice::Outside => row_outbox.prompt_outside(),
     });
+    // A tab-strip click is the same kind of chrome input: the label hit-tests itself
+    // and names the core's tab id, and the host routes it to the core's tab switch and
+    // close paths.  One outbox keeps a tab click and a page event in the order they were
+    // made.
+    let tab_outbox = Rc::clone(&outbox);
+    bar.connect_tab_click(move |choice| match choice {
+        TabChoice::Activate(id) => tab_outbox.tab_click(id, "activate"),
+        TabChoice::Close(id) => tab_outbox.tab_click(id, "close"),
+    });
 
     connect_controllers(&window, &area, &panes, &outbox, closed, main_loop);
 
@@ -1036,9 +1103,9 @@ mod tests {
     use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{
-        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WINDOW_STATE_VERSION, WindowInput,
-        WindowLine, WindowState, WireState, page_directory, parse_line, read_states,
-        which_key_margins,
+        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, TabAction, WINDOW_STATE_VERSION,
+        WindowInput, WindowLine, WindowState, WireState, page_directory, page_needs_redraw,
+        parse_line, read_states, which_key_margins,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -1435,12 +1502,71 @@ mod tests {
             matches!(parse_line("prompt three"), Some(WindowLine::Malformed(_))),
             "a prompt line without an id is reported, not dropped"
         );
+        match parse_line("tab {\"tab\":3,\"action\":\"activate\"}") {
+            Some(WindowLine::Input(WindowInput::TabClick { id, action })) => {
+                assert_eq!(id, 3, "a tab click names the core's tab id");
+                assert_eq!(
+                    action,
+                    TabAction::Activate,
+                    "a primary click activates the tab"
+                );
+            }
+            other => panic!("the tab line was read as {other:?}"),
+        }
+        match parse_line("tab {\"tab\":2,\"action\":\"close\"}") {
+            Some(WindowLine::Input(WindowInput::TabClick { id, action })) => {
+                assert_eq!(id, 2);
+                assert_eq!(action, TabAction::Close, "a middle click closes the tab");
+            }
+            other => panic!("the tab line was read as {other:?}"),
+        }
+        assert!(
+            matches!(
+                parse_line("tab {\"tab\":2,\"action\":\"launch\"}"),
+                Some(WindowLine::Malformed(_))
+            ),
+            "a tab action outside activate/close is reported, not dropped"
+        );
         assert!(
             matches!(
                 parse_line("input {\"kind\":\"teleport\"}"),
                 Some(WindowLine::Malformed(_))
             ),
             "an event the host cannot read is reported, not dropped as an unknown word"
+        );
+    }
+
+    #[test]
+    fn a_chrome_only_state_change_does_not_repaint_the_page() {
+        let pane = Pane::new(ViewId::new(1), Rect::from_size(Size::new(640, 800)), true);
+        assert!(
+            !page_needs_redraw(&[pane], &[pane]),
+            "the same pane is not a reason to repaint the page"
+        );
+
+        let moved = Pane::new(ViewId::new(1), Rect::new(10, 0, Size::new(640, 800)), true);
+        assert!(
+            page_needs_redraw(&[pane], &[moved]),
+            "a pane that moved repaints the page"
+        );
+
+        let painted = pane.showing(Some(PageFrame::new(
+            FrameSerial::new(7),
+            Size::new(640, 800),
+        )));
+        assert!(
+            page_needs_redraw(&[pane], &[painted]),
+            "a frame that arrived repaints the page"
+        );
+
+        let unfocused = Pane::new(ViewId::new(1), Rect::from_size(Size::new(640, 800)), false);
+        assert!(
+            page_needs_redraw(&[pane], &[unfocused]),
+            "a focus change repaints the page"
+        );
+        assert!(
+            page_needs_redraw(&[], &[pane]),
+            "the first pane repaints the page"
         );
     }
 }

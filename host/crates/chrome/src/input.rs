@@ -59,6 +59,14 @@ pub(crate) const INPUT_PREFIX: &str = "input ";
 /// routes it to the core's open prompt.
 pub(crate) const PROMPT_PREFIX: &str = "prompt ";
 
+/// The prefix that makes a line a click on a tab in the strip.
+///
+/// The tab labels do the hit test, so the line carries the core's tab id and the
+/// action the click asked for (`activate` or `close`), not window coordinates.  It is
+/// not a page input: there is no view under a tab, and the host routes it to the
+/// core's tab switch and close paths.
+pub(crate) const TAB_PREFIX: &str = "tab ";
+
 /// The window's one writer to the host.
 ///
 /// Every line the window says -- `ready`, `closed`, an error and every input event --
@@ -101,6 +109,16 @@ impl Outbox {
     /// Write a click outside every prompt row, as the line the host reads.
     pub(crate) fn prompt_outside(&self) {
         let _ = self.line(&format!("{PROMPT_PREFIX}outside"));
+    }
+
+    /// Write a tab-strip click the person made, as the line the host reads.
+    ///
+    /// The id is the core's tab id and `action` is `activate` or `close`; the line is
+    /// one JSON object so the host reads it the same way it reads a prompt row's id.
+    pub(crate) fn tab_click(&self, id: u64, action: &str) {
+        let _ = self.line(&format!(
+            "{TAB_PREFIX}{{\"tab\":{id},\"action\":\"{action}\"}}"
+        ));
     }
 
     /// Write one input event, as the line the host reads (ADR-045).

@@ -124,6 +124,17 @@ spelled out, which is how a cancelled search stops the engine's find.  The count
 travels in the event because an engine counts a page it is still searching, so
 the answer could only ever be the host's guess.
 
+* valid-tabs.jsonl
+
+The tab strip and its clicks: one =tab.strip= snapshot with two tabs (one active and
+live, one nested and unloaded), then the two =tab.click= lines a mouse produces --
+a primary click that activates the second tab, and a middle click that closes the
+first.  The click carries the core's tab id and the action (=activate= or =close=),
+which is what the host sends when the window hit-tests the strip's labels; the core
+owns tab order and which tab is active, so the click is a request it applies through
+the same switch and close paths =tab-next= and =tab-close= use.  Both events are
+reliable, so unlike the view reports they may not be coalesced.
+
 * invalid-m2.jsonl
 
 Seven lines, each rejected for a different reason: a =prompt= with a negative

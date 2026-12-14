@@ -442,6 +442,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         EventName::ViewLoadChanged
         | EventName::Command
         | EventName::PromptInput
+        | EventName::TabClick
         | EventName::ViewShow
         | EventName::ViewHide
         | EventName::ViewSuspend
@@ -540,6 +541,9 @@ async fn pump(
                     }
                     WindowInput::PromptOutside => {
                         browser.prompt_outside();
+                    }
+                    WindowInput::TabClick { id, action } => {
+                        browser.tab_click(id, action);
                     }
                 }
             }

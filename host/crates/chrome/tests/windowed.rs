@@ -1100,9 +1100,13 @@ fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<Pag
         }
         match inputs.recv_timeout(patience) {
             Ok(WindowInput::Page(input)) => events.push(input),
-            // This collector is about the page area's controllers; the prompt
-            // proof collects its own choices through `collect_window`.
-            Ok(WindowInput::PromptRow(_) | WindowInput::PromptOutside) => {}
+            // This collector is about the page area's controllers; the prompt and
+            // tab proofs collect their own choices through `collect_window`.
+            Ok(
+                WindowInput::PromptRow(_)
+                | WindowInput::PromptOutside
+                | WindowInput::TabClick { .. },
+            ) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(events),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return if events.is_empty() {

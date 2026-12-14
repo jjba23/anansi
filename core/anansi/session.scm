@@ -378,6 +378,7 @@
             tab-close
             tab-next
             tab-previous
+            tab-click!
             tab-move
             tab-pin
             tab-unload
@@ -8225,6 +8226,53 @@ layout and view alive."
   "Make the previous tab in strip order active and return it, wrapping."
   (activate-tab! session (workspace-previous (%session-workspace session))
                  #:command 'tab-previous))
+
+(define (close-tab-by-id! session tab)
+  "Close @var{tab}, active or not, and return the tab that becomes active.
+
+The active tab uses `tab-close`, which shows the survivor before it destroys the
+closing tab's views.  A tab that is not active needs no switch and no survivor
+show: the active tab stays on screen, the closed tab's views are destroyed after
+the close commits, and the strip is published once."
+  (let* ((workspace (%session-workspace session))
+         (id (tab-id tab)))
+    (if (eqv? id (tab-id (workspace-active-tab workspace)))
+      (tab-close session)
+      (let ((views (views-of-tab tab)))
+        ;; The close rule runs before any host event or capability, so a refused
+        ;; close leaves every view where it was and reports the tab rule.
+        (tab-command
+         (lambda () (workspace-close-survivor workspace id)))
+        (require-send session 'command-error 'tab-click %view-destroy)
+        (let ((result (tab-command
+                       (lambda () (workspace-close! workspace id)))))
+          (forget-tab-idle! session tab)
+          (release-views-after-commit! session views)
+          result)))))
+
+(define (tab-click! session id action)
+  "Handle a click on the tab strip: activate or close the tab @var{id}.
+
+This is the @code{tab.click} event's half: the window's tab labels hit-test the
+click, and the host names the core's tab id and the action the click asked for, so
+the mouse uses the same tab switch and close paths the keyboard commands do.  An
+id the workspace no longer holds is ignored rather than refused, because a click
+can race a strip that changed, and closing a tab that is not active leaves the
+active tab where it is while the closed tab's views are destroyed.  @var{action}
+is @code{\"activate\"} or @code{\"close\"}; any other value is refused by name."
+  (let* ((workspace (%session-workspace session))
+         (tab (and (integer? id) (workspace-tab workspace id))))
+    (cond
+      [(not tab) #f]
+      [(string=? action "activate")
+       (activate-tab! session tab #:command 'tab-click)]
+      [(string=? action "close")
+       (close-tab-by-id! session tab)]
+      [else
+        (refuse-command 'tab-click
+                        "tab.click action ~s is not activate or close"
+                        action)])
+    tab))
 
 (define (tab-move session offset)
   "Move the active tab OFFSET places among its siblings and return it.

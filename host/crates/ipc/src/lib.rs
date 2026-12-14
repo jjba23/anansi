@@ -130,12 +130,13 @@ pub const METHODS: &[&str] = &[
 
 /// Every event in the protocol, in the order the schema lists them.
 ///
-/// All but `command`, `prompt.input`, `job.finished`, `download.finished` and `tree.append` are coalescible, as the schema records per event: the sender
+/// All but `command`, `prompt.input`, `tab.click`, `job.finished`, `download.finished` and `tree.append` are coalescible, as the schema records per event: the sender
 /// may drop an undelivered one in favour of a newer one of the same kind, since
 /// only the latest title, URL, load state, find count, rectangle, focus answer,
 /// keymap, job progress or download progress is meaningful.  `command`,
-/// `prompt.input`, `job.finished`, `download.finished` and `tree.append` are reliable because a dropped
+/// `prompt.input`, `tab.click`, `job.finished`, `download.finished` and `tree.append` are reliable because a dropped
 /// keystroke is a command or a character the user gave and the core never saw, a
+/// dropped tab click is a switch the person asked for, a
 /// dropped job or download end leaves a row that never goes away, and a dropped node is history
 /// the derived index never had.
 /// Fourteen travel host to core and thirteen core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
@@ -149,6 +150,7 @@ pub const EVENTS: &[&str] = &[
     "command",
     "prompt.input",
     "view.context-menu",
+    "tab.click",
     "view.show",
     "view.focus",
     "keymap.changed",

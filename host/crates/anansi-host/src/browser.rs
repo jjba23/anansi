@@ -83,7 +83,7 @@ use serde_json::{Value, json};
 
 use anansi_chrome::{
     ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame, PageInput, PageSurface,
-    Pane, Prompt, TabStrip, WhichKey, WhichKeyRow, WindowState,
+    Pane, Prompt, TabAction, TabStrip, WhichKey, WhichKeyRow, WindowState,
 };
 use anansi_engine_chromium_cef::Bitmap;
 use anansi_engine_mock::{MockEngine, Script};
@@ -697,6 +697,10 @@ pub struct Browser {
     /// right click is the host's now, so both halves are consumed and the page never
     /// sees a native menu it did not draw.
     context_release: Option<ViewId>,
+    /// The view whose mouse back/forward release belongs to a visit-tree navigation the
+    /// host started.  The side buttons are the core's `back`/`forward`, so both halves
+    /// are consumed and the page never sees a button no page asks for.
+    mouse_navigation: Option<ViewId>,
     /// Whether the next text event belongs to a key a command swallowed.  A character
     /// key sends a key event and then its text; the page must get neither when the
     /// character selected a command, and `g` is exactly that kind of key.
@@ -819,6 +823,7 @@ impl Browser {
             commands: None,
             consumed: Vec::new(),
             context_release: None,
+            mouse_navigation: None,
             swallow_text: false,
             intercept: Vec::new(),
             content: Vec::new(),
@@ -1041,6 +1046,36 @@ impl Browser {
                 }
                 PointerAction::Released if self.context_release == Some(view) => {
                     self.context_release = None;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // A mouse's back and forward buttons are the visit tree's `back` and `forward`,
+        // not a page gesture: no page asks for a back or forward pointer button, and a
+        // browser mouse's side buttons are expected to walk history.  The host consumes
+        // both halves and sends the same commands `H`, `L` and `M-LEFT`/`M-RIGHT` run,
+        // so the visit tree stays the core's and the page never sees a button it has no
+        // use for.
+        if let PageEvent::Pointer(event) = input.event()
+            && matches!(
+                event.button,
+                Some(PointerButton::Back | PointerButton::Forward)
+            )
+        {
+            match event.action {
+                PointerAction::Pressed => {
+                    let (sequence, command) = if event.button == Some(PointerButton::Back) {
+                        ("mouse-back", "back")
+                    } else {
+                        ("mouse-forward", "forward")
+                    };
+                    self.mouse_navigation = Some(view);
+                    self.send_command(sequence, command);
+                    return;
+                }
+                PointerAction::Released if self.mouse_navigation == Some(view) => {
+                    self.mouse_navigation = None;
                     return;
                 }
                 _ => {}
@@ -2612,6 +2647,33 @@ impl Browser {
         true
     }
 
+    /// Forward a click on a tab in the strip to the core, and answer whether one was.
+    ///
+    /// The window hit-tests its own tab labels and names the tab by the core's id and
+    /// the action the click asked for.  The core owns tab order and which tab is
+    /// active, so this host only checks the strip it last drew still offers that id and
+    /// sends one reliable @code{tab.click}, which the core applies through the same
+    /// switch and close paths its keyboard commands use.  An id the strip no longer
+    /// offers does nothing: a click can race a strip that changed, and acting on a
+    /// stale id would switch to or close a tab the person is not pointing at.
+    pub fn tab_click(&mut self, id: u64, action: TabAction) -> bool {
+        if !self.strip.rows().iter().any(|row| row.id() == id) {
+            return false;
+        }
+        let Some(commands) = self.commands.as_ref() else {
+            return false;
+        };
+        let action = match action {
+            TabAction::Activate => "activate",
+            TabAction::Close => "close",
+        };
+        let _ = commands.send(Outgoing::new(
+            EventName::TabClick,
+            json!({ "tab": id, "action": action }),
+        ));
+        true
+    }
+
     /// Whether the named view is currently in the window, or [`None`] when this host
     /// has no view called `handle`.
     #[must_use]
@@ -3739,7 +3801,7 @@ mod tests {
         assert!(line.ends_with("characters)"));
     }
 
-    use anansi_chrome::{PageEvent, PageInput};
+    use anansi_chrome::{PageEvent, PageInput, TabAction};
     use anansi_engine_mock::{Input, MockEngine, Received, Script};
     use anansi_ipc::{ErrorKind, EventName};
     use anansi_view::{
@@ -4914,6 +4976,105 @@ mod tests {
             control.record().entries().len(),
             before,
             "the page must not see the release either"
+        );
+    }
+
+    #[test]
+    fn a_tab_click_names_the_tab_and_only_a_tab_the_strip_offers() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser
+            .apply_event(
+                EventName::TabStrip,
+                &json!({
+                    "event": "tab.strip",
+                    "revision": 1,
+                    "tabs": [
+                        { "id": 1, "title": "First", "active": true, "pinned": false, "depth": 0 },
+                        { "id": 2, "title": "Second", "active": false, "pinned": false, "depth": 0 }
+                    ]
+                }),
+            )
+            .expect("a two-tab strip is accepted");
+
+        assert!(
+            browser.tab_click(2, TabAction::Activate),
+            "a click on a tab the strip offers is sent"
+        );
+        let clicked = routed.try_recv().expect("the tab click reached the core");
+        assert_eq!(clicked.name, EventName::TabClick);
+        assert_eq!(clicked.payload, json!({ "tab": 2, "action": "activate" }));
+
+        assert!(
+            browser.tab_click(1, TabAction::Close),
+            "a middle click closes a tab the strip offers"
+        );
+        let closed = routed.try_recv().expect("the tab close reached the core");
+        assert_eq!(closed.name, EventName::TabClick);
+        assert_eq!(closed.payload, json!({ "tab": 1, "action": "close" }));
+
+        assert!(
+            !browser.tab_click(9, TabAction::Activate),
+            "a tab the strip no longer offers is not sent"
+        );
+        assert!(
+            routed.try_recv().is_err(),
+            "a stale tab click sends nothing"
+        );
+    }
+
+    #[test]
+    fn mouse_back_and_forward_navigate_and_the_page_sees_neither_half() {
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.create().expect("the double attaches a view");
+
+        let before = control.record().entries().len();
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(Point::new(4, 5), PointerButton::Back)),
+        ));
+        let back = routed.try_recv().expect("the back button reached the core");
+        assert_eq!(back.name, EventName::Command);
+        assert_eq!(back.payload["command"], "back");
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::released(
+                Point::new(4, 5),
+                PointerButton::Back,
+            )),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "the release after a navigation sends nothing more"
+        );
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page must not see either half of the back button"
+        );
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Pointer(PointerEvent::pressed(
+                Point::new(4, 5),
+                PointerButton::Forward,
+            )),
+        ));
+        let forward = routed
+            .try_recv()
+            .expect("the forward button reached the core");
+        assert_eq!(forward.name, EventName::Command);
+        assert_eq!(forward.payload["command"], "forward");
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page must not see the forward button either"
         );
     }
 
