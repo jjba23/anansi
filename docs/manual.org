@@ -106,9 +106,8 @@ navigates every pane to the visit's URL, so the engine has no back or forward
 call and needs none -- an engine history beside the visit tree would be a second
 writer of the same state.  A =no= that names a rule is a refusal you can read:
 a =document-start= content rule fails with =capability-missing= and =content= as
-the reason, and an intercept action outside =block=, =upgrade= and =redirect=
-fails at =intercept[0].action=, which is how a request-header rewrite is refused
-rather than dropped.
+the reason, and an intercept action outside =block=, =upgrade=, =redirect= and
+=headers= fails at =intercept[0].action=.
 
 The =cef= object names =pinned= (the release the bindings were generated for),
 =chromium= (the Chromium release inside it), =minimum= (the oldest release this
@@ -523,8 +522,10 @@ what =M-x describe-mode= shows.
 *Rules a mode compiles for the host.*  A mode does not run on the request or the
 content path; it *states rules* and the host applies them.  =#:intercept= takes
 request rules -- =("action" . "block")= with a =("pattern" . "ads.example.com")=
-to refuse a request, or =("action" . "upgrade")= with a pattern to send it as
-HTTPS -- and =#:content= takes sheets and scripts: =("kind" . "css")= with either
+to refuse a request, =("action" . "upgrade")= with a pattern to send it as
+HTTPS, or =("action" . "headers")= with a pattern and a =("headers" . (("X-Content-Type-Options" . "nosniff")))=
+alist to set (and replace) request headers -- and =#:content= takes sheets and
+scripts: =("kind" . "css")= with either
 =("text" . "…")= or =("url" . "/home/me/style.css")=.  An action or a kind the
 host does not implement is refused where the mode is defined, because a rule the
 engine would ignore is a policy that silently does nothing.  Either slot may also

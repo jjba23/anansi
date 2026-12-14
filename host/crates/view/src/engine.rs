@@ -551,9 +551,10 @@ impl ProxyConfig {
 
 /// What one request rule does with a matching request.
 ///
-/// The three actions are the policy bundle's (`intercept[].action`): `Block`
-/// refuses the request, `Upgrade` rewrites its scheme to `https`, and `Redirect`
-/// sends it to the address in [`RequestRule::to`].  They are engine-neutral data:
+/// The four actions are the policy bundle's (`intercept[].action`): `Block`
+/// refuses the request, `Upgrade` rewrites its scheme to `https`, `Redirect`
+/// sends it to the address in [`RequestRule::to`], and `Headers` sets the
+/// request headers in [`RequestRule::headers`].  They are engine-neutral data:
 /// the core compiles the rule, the host decodes it, and an adapter applies it
 /// without knowing which mode asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -564,6 +565,8 @@ pub enum RequestAction {
     Upgrade,
     /// Send the request to another address.
     Redirect,
+    /// Set or replace request headers before the request leaves the browser.
+    Headers,
 }
 
 impl RequestAction {
@@ -574,6 +577,7 @@ impl RequestAction {
             Self::Block => "block",
             Self::Upgrade => "upgrade",
             Self::Redirect => "redirect",
+            Self::Headers => "headers",
         }
     }
 }
@@ -587,13 +591,16 @@ impl RequestAction {
 ///
 /// `to` is the address a redirect sends the request to and is `None` for the
 /// other actions.  An upgrade keeps the rest of the URL and changes only the
-/// scheme.  The first rule that matches wins, so the core's sorted bundle order
-/// is the order the engine applies.
+/// scheme.  A headers rule's `headers` are the name/value pairs it sets; an
+/// adapter replaces a header the page or the engine already set rather than
+/// sending both.  The first rule that matches wins, so the core's sorted bundle
+/// order is the order the engine applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestRule {
     action: RequestAction,
     pattern: String,
     to: Option<String>,
+    headers: Vec<(String, String)>,
 }
 
 impl RequestRule {
@@ -605,6 +612,26 @@ impl RequestRule {
             action,
             pattern: pattern.into(),
             to,
+            headers: Vec::new(),
+        }
+    }
+
+    /// A headers rule: set `headers` on requests whose host matches `pattern`.
+    ///
+    /// The pairs are applied in the order given, and each replaces a header of
+    /// the same name the page or the engine already set.  An empty slice is a
+    /// rule that does nothing, which the policy decoder refuses before it
+    /// reaches an adapter.
+    #[must_use]
+    pub fn rewriting_headers(
+        pattern: impl Into<String>,
+        headers: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        Self {
+            action: RequestAction::Headers,
+            pattern: pattern.into(),
+            to: None,
+            headers: headers.into_iter().collect(),
         }
     }
 
@@ -624,6 +651,14 @@ impl RequestRule {
     #[must_use]
     pub fn to(&self) -> Option<&str> {
         self.to.as_deref()
+    }
+
+    /// The name/value pairs a headers rule sets, in the order they are applied.
+    ///
+    /// It is empty for every other action.
+    #[must_use]
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
     }
 
     /// Whether this rule matches `url`'s host.
@@ -1084,5 +1119,34 @@ mod request_rule_tests {
         assert!(!rule("ads.example").matches_url("data:text/html,ads.example"));
         assert!(!rule("ads.example").matches_url("about:blank"));
         assert!(!rule("").matches_url("https://ads.example/"));
+    }
+
+    #[test]
+    fn a_headers_rule_carries_its_pairs_and_keeps_them_in_order() {
+        let headers = RequestRule::rewriting_headers(
+            "example.com",
+            [
+                ("X-Anansi".to_owned(), "on".to_owned()),
+                ("X-Trace".to_owned(), String::new()),
+            ],
+        );
+        assert_eq!(headers.action(), RequestAction::Headers);
+        assert_eq!(headers.action().name(), "headers");
+        assert_eq!(headers.pattern(), "example.com");
+        assert_eq!(headers.to(), None);
+        assert_eq!(
+            headers.headers(),
+            [
+                ("X-Anansi".to_owned(), "on".to_owned()),
+                ("X-Trace".to_owned(), String::new()),
+            ]
+        );
+        assert!(headers.matches_url("https://cdn.example.com/a.js"));
+        assert!(!headers.matches_url("https://notexample.com/a.js"));
+    }
+
+    #[test]
+    fn only_a_headers_rule_carries_headers() {
+        assert!(rule("ads.example").headers().is_empty());
     }
 }

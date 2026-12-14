@@ -87,10 +87,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::RequestBlockingHeaderRewrite => Answer {
             row,
-            support: Support::No {
-                reason: "block, upgrade and redirect rules are installed and a real subresource check passes, but no rule and no adapter path rewrites a request header",
-            },
-            evidence: "the M6-01 blocklist check stops an image before its listener sees it, and the policy decoder refuses an action outside block, upgrade and redirect at intercept[0].action, naming the header rewrite as the part nobody implements",
+            support: Support::Yes,
+            evidence: "the M6-01 check stops an image before its listener sees it and proves a headers rule sets its pair on a navigation request and replaces the page's own value exactly once; upgrade and redirect are the same handler's other actions, decoded and tested by the policy suite",
         },
         Section36::Downloads => Answer {
             row,
@@ -225,7 +223,7 @@ mod tests {
         inject_css_is_implemented => InjectCss, "yes";
         find_with_match_count_is_implemented => FindWithMatchCount, "yes";
         zoom_viewport_scale_is_implemented => ZoomViewportScale, "yes";
-        request_blocking_header_rewrite_names_the_gap => RequestBlockingHeaderRewrite, "no";
+        request_blocking_header_rewrite_is_implemented => RequestBlockingHeaderRewrite, "yes";
         downloads_is_implemented => Downloads, "yes";
         permissions_is_named => Permissions, "no";
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";

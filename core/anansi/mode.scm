@@ -33,9 +33,9 @@
 ;;                 so `describe-mode' can show them and `--dump-policy' can
 ;;                 account for them;
 ;;   intercept     the request rules the mode compiles into the policy bundle's
-;;                 `intercept' section (M3-08): a blocklist entry or an upgrade
-;;                 from http to https.  The host applies them; no request crosses
-;;                 into Lisp (Section 7.3);
+;;                 `intercept' section (M3-08): a blocklist entry, an upgrade from
+;;                 http to https, or a header rewrite (M6-01b).  The host applies
+;;                 them; no request crosses into Lisp (Section 7.3);
 ;;   content       the sheets and scripts the mode compiles into the bundle's
 ;;                 `content' section (M3-08): user CSS, the dark sheet, or a
 ;;                 script.  They are data for the same reason: a page's content
@@ -176,7 +176,7 @@
 ;; mode that says `blockd' is refused where it is defined.
 
 ;; The intercept actions a mode may compile.
-(define %intercept-actions '("block" "upgrade"))
+(define %intercept-actions '("block" "upgrade" "headers"))
 
 ;; The content kinds a mode may compile.
 (define %content-kinds '("css" "script"))
@@ -189,11 +189,20 @@
 ;; The keys each kind of rule may carry, and the ones it must.  Anything else is
 ;; refused by name rather than dropped: a rule whose author meant something the
 ;; host does not read is a policy that silently does nothing.
-(define (rule-keys procedure slot allowed required rule)
+;;
+;; Every entry is a string key and a string value, with one exception: a key in
+;; ALIST-KEYS holds an alist of `(name . value)' pairs instead, which is what an
+;; intercept rule's `headers' key is.  Those entries are the caller's to check --
+;; `check-intercept-rule' refuses a bad one by name -- so the string-pair rule is
+;; loosened for exactly that key and for no other rule.
+(define* (rule-keys procedure slot allowed required rule
+                    #:key (alist-keys '()))
   (unless (and (list? rule) (every pair? rule))
     (refuse procedure "a mode's ~a rule is an alist, not ~s" slot rule))
   (for-each (lambda (entry)
-              (unless (and (string? (car entry)) (string? (cdr entry)))
+              (unless (and (string? (car entry))
+                           (or (string? (cdr entry))
+                               (member (car entry) alist-keys)))
                 (refuse procedure
                         "a mode's ~a rule holds string keys and string values, not ~s"
                         slot
@@ -217,13 +226,51 @@
                           rule)))
               required)))
 
-;; One intercept rule, refused by name when it is not one of the two shapes:
-;; `block' (a pattern the engine must not fetch) and `upgrade' (a pattern whose
-;; http requests go out as https).
+;; Whether ENTRY is one header: a `(name . value)' pair of two strings.
+(define (header-entry? entry)
+  (and (pair? entry) (string? (car entry)) (string? (cdr entry))))
+
+;; The sentence a bad headers entry is refused with, spelled once: a header is
+;; data the host writes, so the entry it cannot write is named and not dropped.
+(define (refuse-header-entry procedure entry)
+  (refuse procedure
+          "a mode's intercept rule's headers entry is a (name . value) pair of strings, not ~s"
+          entry))
+
+;; The headers a `headers' rule carries: an alist of `(name . value)' pairs, every
+;; name a non-empty string and every value a string.  A value may be empty, because
+;; HTTP has headers that say nothing; a name may not, because a header with no name
+;; is not a header.  The order is kept as written: it is the order the host writes
+;; them in.
+(define (check-intercept-headers procedure headers)
+  (unless (list? headers)
+    (refuse-header-entry procedure headers))
+  (when (null? headers)
+    (refuse procedure "a mode's intercept rule has an empty headers list"))
+  (for-each (lambda (entry)
+              (unless (header-entry? entry)
+                (refuse-header-entry procedure entry))
+              (when (string-null? (car entry))
+                (refuse procedure "a mode's intercept rule has an empty header name")))
+            headers)
+  headers)
+
+;; One intercept rule, refused by name when it is not one of the three shapes:
+;; `block' (a pattern the engine must not fetch), `upgrade' (a pattern whose http
+;; requests go out as https), and `headers' (a pattern whose matching requests the
+;; host adds its own headers to, in its resource handler; M6-01b).  Only the last
+;; one carries a `headers' alist, so a block rule that has one is refused rather
+;; than silently carrying a rewrite nobody applies.
 (define (check-intercept-rule procedure rule)
-  (rule-keys procedure "intercept" '("action" "pattern") '("action" "pattern") rule)
+  (rule-keys procedure
+             "intercept"
+             '("action" "pattern" "headers")
+             '("action" "pattern")
+             rule
+             #:alist-keys '("headers"))
   (let ((action (assoc-ref rule "action"))
-        (pattern (assoc-ref rule "pattern")))
+        (pattern (assoc-ref rule "pattern"))
+        (headers (assoc "headers" rule)))
     (unless (member action %intercept-actions)
       (refuse procedure
               "a mode's intercept action is one of ~s, not ~s"
@@ -231,6 +278,15 @@
               action))
     (when (string-null? pattern)
       (refuse procedure "a mode's intercept rule has an empty pattern"))
+    (cond
+      [(string=? action "headers")
+       (unless headers
+         (refuse procedure "a mode's intercept headers rule has no headers key"))
+       (check-intercept-headers procedure (cdr headers))]
+      [headers
+       (refuse procedure
+               "a mode's intercept ~a rule carries a headers key, and only a headers rule does"
+               action)])
     rule))
 
 ;; One content rule: a sheet or a script, given as text or as the URL of a file
@@ -358,12 +414,15 @@ the events it wants delivered and what it may ask the platform for.
 
 @var{intercept} and @var{content} are the rules the mode compiles into the
 policy bundle's `intercept' and `content' sections (M3-08).  An intercept rule is
-an alist with an @code{action} (@code{block} or @code{upgrade}) and a
-@code{pattern}; a content rule is an alist with a @code{kind} (@code{css} or
-@code{script}) and exactly one of @code{text} or @code{url}, plus an optional
-@code{when} of @code{document-start} or @code{document-end}.  Both may also be a
-procedure called as @code{(RULES session buffer mode)} when the bundle is
-compiled, which is how a mode whose rules come from the configuration (the
+an alist with an @code{action} and a @code{pattern}: @code{block} refuses to fetch
+a matching request, @code{upgrade} sends a matching http request as https, and
+@code{headers} carries its own @code{headers} alist of name/value pairs, which the
+host applies to matching requests in its own resource handler (M6-01b) -- the core
+compiles the rule and nothing more.  A content rule is an alist with a @code{kind}
+(@code{css} or @code{script}) and exactly one of @code{text} or @code{url}, plus
+an optional @code{when} of @code{document-start} or @code{document-end}.  Both may
+also be a procedure called as @code{(RULES session buffer mode)} when the bundle
+is compiled, which is how a mode whose rules come from the configuration (the
 blocklist's patterns, the user CSS file) declares them.  The host executes the
 rules; no request and no page text crosses into Lisp.
 
@@ -384,6 +443,20 @@ fails leaves the mode enabled rather than half removed.
            #:capabilities '(network)
            #:intercept (list (list (cons \"action\" \"block\")
                                    (cons \"pattern\" \"ads.example.com\"))))
+@end example
+
+A headers rule is the one intercept rule that carries a second alist, so a mode
+that rewrites headers spells it as one entry more:
+
+@example
+(make-mode 'nosniff
+           \"Ask example.com for same-origin responses only.\"
+           #:capabilities '(network)
+           #:intercept (list (list (cons \"action\" \"headers\")
+                                   (cons \"pattern\" \"example.com\")
+                                   (cons \"headers\"
+                                         (list (cons \"X-Frame-Options\"
+                                                     \"sameorigin\"))))))
 @end example"
   (unless (symbol? name)
     (refuse 'make-mode "a mode's name is a symbol, not ~s" name))
@@ -471,8 +544,11 @@ reading `describe-mode' can account for them."
   "Return the request rules @var{mode} compiles, or the procedure that answers them.
 
 The rules become the policy bundle's `intercept' section, which the host executes
-on the request path (M3-08): an @code{action} of @code{block} or @code{upgrade}
-and the @code{pattern} it applies to.  A mode whose rules come from the
+on the request path (M3-08): an @code{action} of @code{block},
+@code{upgrade} or @code{headers} and the @code{pattern} it applies to.  A
+@code{headers} rule also carries a @code{headers} alist of name/value pairs, which
+the host adds to the matching requests in its own resource handler (M6-01b) and
+which the core only passes through.  A mode whose rules come from the
 configuration declares a procedure instead, called as
 @code{(RULES session buffer mode)} when the bundle is compiled;
 `mode-intercept-rules' is the reader that resolves both."

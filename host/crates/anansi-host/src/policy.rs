@@ -78,16 +78,18 @@ pub const SECTIONS: [&str; 7] = [
 
 /// One intercept rule: what the engine does with a request, as data.
 ///
-/// The three actions are the ones the core's `make-mode` accepts (M3-08):
-/// `block` refuses the request, `upgrade` rewrites its scheme to `https`, and
-/// `redirect` sends it to another address (`to`).  `pattern` is the host match the
-/// engine applies; `mode` is the mode that asked, which is what makes a dump
+/// The four actions are the ones the core's `make-mode` accepts (M3-08, M6-01b):
+/// `block` refuses the request, `upgrade` rewrites its scheme to `https`,
+/// `redirect` sends it to another address (`to`), and `headers` sets the pairs in
+/// `headers`, replacing any header of the same name.  `pattern` is the host match
+/// the engine applies; `mode` is the mode that asked, which is what makes a dump
 /// answer "who wanted this blocked?".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterceptRule {
     action: Action,
     pattern: String,
     to: Option<String>,
+    headers: Vec<(String, String)>,
     mode: String,
 }
 
@@ -100,6 +102,8 @@ pub enum Action {
     Upgrade,
     /// Send the request to the address the rule names.
     Redirect,
+    /// Set the request headers the rule names, replacing any of the same name.
+    Headers,
 }
 
 impl Action {
@@ -110,6 +114,7 @@ impl Action {
             "block" => Some(Self::Block),
             "upgrade" => Some(Self::Upgrade),
             "redirect" => Some(Self::Redirect),
+            "headers" => Some(Self::Headers),
             _ => None,
         }
     }
@@ -121,6 +126,7 @@ impl Action {
             Self::Block => "block",
             Self::Upgrade => "upgrade",
             Self::Redirect => "redirect",
+            Self::Headers => "headers",
         }
     }
 }
@@ -142,6 +148,12 @@ impl InterceptRule {
     #[must_use]
     pub fn to(&self) -> Option<&str> {
         self.to.as_deref()
+    }
+
+    /// The name/value pairs a headers rule sets, in the order it declares them.
+    #[must_use]
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
     }
 
     /// The name of the mode that compiled the rule.
@@ -626,23 +638,35 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                     format!("{path}.action"),
                     format!(
                         "{action_name} is not an intercept action; \
-                         they are block, upgrade and redirect, and no intercept \
-                         rule rewrites a request header yet"
+                         they are block, upgrade, redirect and headers"
                     ),
                 )
             })?;
             let to = optional_text(object, "to", &path)?;
-            match (action, to.is_some()) {
-                (Action::Redirect, false) => {
+            let headers = decode_headers(object.get("headers"), &path)?;
+            match (action, to.is_some(), headers.is_empty()) {
+                (Action::Redirect, false, _) => {
                     return Err(PolicyError::new(
                         format!("{path}.to"),
                         "a redirect rule names the address it sends the request to",
                     ));
                 }
-                (Action::Block | Action::Upgrade, true) => {
+                (Action::Block | Action::Upgrade | Action::Headers, true, _) => {
                     return Err(PolicyError::new(
                         format!("{path}.to"),
                         "only a redirect rule names a destination",
+                    ));
+                }
+                (Action::Headers, false, true) => {
+                    return Err(PolicyError::new(
+                        format!("{path}.headers"),
+                        "a headers rule names at least one header to set",
+                    ));
+                }
+                (Action::Block | Action::Upgrade, false, false) => {
+                    return Err(PolicyError::new(
+                        format!("{path}.headers"),
+                        "only a headers rule names headers to set",
                     ));
                 }
                 _ => {}
@@ -651,10 +675,40 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                 action,
                 pattern: text_field(object, "pattern", &path)?,
                 to,
+                headers,
                 mode: text_field(object, "mode", &path)?,
             })
         })
         .collect()
+}
+
+fn decode_headers(value: Option<&Value>, path: &str) -> Result<Vec<(String, String)>, PolicyError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let object = value.as_object().ok_or_else(|| {
+        PolicyError::new(
+            format!("{path}.headers"),
+            "a headers rule's headers are an object of name/value strings",
+        )
+    })?;
+    let mut headers = Vec::with_capacity(object.len());
+    for (name, value) in object {
+        if name.trim().is_empty() {
+            return Err(PolicyError::new(
+                format!("{path}.headers"),
+                "a headers rule names a header with a non-empty name",
+            ));
+        }
+        let value = value.as_str().ok_or_else(|| {
+            PolicyError::new(
+                format!("{path}.headers.{name}"),
+                "a header's value is a string",
+            )
+        })?;
+        headers.push((name.clone(), value.to_owned()));
+    }
+    Ok(headers)
 }
 
 fn decode_content(value: &Value) -> Result<Vec<ContentRule>, PolicyError> {

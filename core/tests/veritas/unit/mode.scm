@@ -47,6 +47,14 @@
          (lambda (key procedure message arguments data)
            (apply format #f message arguments))))
 
+;; The sentence a mode declaring the intercept RULES is refused with, or `#f'
+;; when it is accepted: a rule is data, so what is wrong with one is a sentence.
+(define (intercept-refusal rules)
+  (refusal-message
+   (lambda ()
+     (make-mode 'rules "A mode with the intercept rules a property gives it."
+                #:intercept rules))))
+
 ;; A mode called NAME with KEYMAP, PRIORITY and the rest of its defaults, so the
 ;; properties below spell only the slot they are about.
 (define* (mode name #:key keymap (priority 0) events capabilities enable disable)
@@ -138,6 +146,109 @@
         #:got (refusal-message
                (lambda () (make-mode 'reader "Documented." #:enable 'run)))
         #:name "a callback is a procedure or #f"))
+
+    ;; ====== The rules a mode compiles for the host (M3-08, M6-01b) ======
+    (test "a mode compiles a block or an upgrade rule, and refuses the rest"
+      (let ((block-rules (list (list (cons "action" "block")
+                                     (cons "pattern" "ads.example.com"))))
+            (upgrade-rules (list (list (cons "action" "upgrade")
+                                       (cons "pattern" "*")))))
+        (let ((blocker (make-mode 'blocker
+                                  "Block network requests matching RULES."
+                                  #:intercept block-rules))
+              (upgrader (make-mode 'upgrader
+                                   "Send every http request as https."
+                                   #:intercept upgrade-rules)))
+          (assert-true (mode? blocker)
+            #:name "a block rule is accepted")
+          (assert-equal #:expect '((("action" . "block")
+                                    ("pattern" . "ads.example.com")))
+            #:got (mode-intercept-rules blocker #f #f)
+            #:name "and comes back as the alist it was written as")
+          (assert-equal #:expect '((("action" . "upgrade") ("pattern" . "*")))
+            #:got (mode-intercept-rules upgrader #f #f)
+            #:name "an upgrade rule is accepted and comes back as itself")))
+      (assert-matches #:pattern (make-regexp "intercept action is one of")
+        #:got (intercept-refusal (list (list (cons "action" "blockd")
+                                             (cons "pattern" "ads.example.com"))))
+        #:name "an action the host does not implement is refused")
+      (assert-matches #:pattern (make-regexp "empty pattern")
+        #:got (intercept-refusal (list (list (cons "action" "block")
+                                             (cons "pattern" ""))))
+        #:name "a rule with an empty pattern is refused")
+      (assert-matches #:pattern (make-regexp "has no .pattern. key")
+        #:got (intercept-refusal (list (list (cons "action" "block"))))
+        #:name "a rule with no pattern is refused")
+      (assert-matches #:pattern (make-regexp "may have")
+        #:got (intercept-refusal (list (list (cons "action" "block")
+                                             (cons "pattern" "ads.example.com")
+                                             (cons "redirect" "https://x.example"))))
+        #:name "a key no action reads is refused by name"))
+
+    (test "a mode compiles a headers rule, and the nested headers come back intact"
+      (let* ((rule (list (cons "action" "headers")
+                         (cons "pattern" "example.com")
+                         (cons "headers" (list (cons "X-Anansi" "on")))))
+             (rewriter (make-mode 'rewriter
+                                  "Add a header to example.com's responses."
+                                  #:intercept (list rule))))
+        (assert-true (mode? rewriter)
+          #:name "a headers rule is accepted")
+        (assert-equal #:expect '((("action" . "headers")
+                                  ("pattern" . "example.com")
+                                  ("headers" ("X-Anansi" . "on"))))
+          #:got (mode-intercept-rules rewriter #f #f)
+          #:name "and the rule comes back with its nested headers intact")
+        (assert-eq #:expect rule
+          #:got (car (mode-intercept-rules rewriter #f #f))
+          #:name "the rule is the value it was given, in the order it was written")
+        (assert-true
+          (mode? (make-mode 'silent-header
+                            "A header with an empty value is still a header."
+                            #:intercept (list (list (cons "action" "headers")
+                                                    (cons "pattern" "example.com")
+                                                    (cons "headers"
+                                                          (list (cons "X-Anansi" "")))))))
+          #:name "an empty value is allowed, because HTTP has headers with none")))
+
+    (test "a headers rule must carry headers, and only a headers rule may"
+      (let ((rewrites (list (cons "X-Anansi" "on"))))
+        (assert-matches #:pattern (make-regexp "headers rule has no headers key")
+          #:got (intercept-refusal (list (list (cons "action" "headers")
+                                               (cons "pattern" "example.com"))))
+          #:name "a headers rule with no headers key is refused by name")
+        (assert-matches #:pattern (make-regexp "only a headers rule does")
+          #:got (intercept-refusal (list (list (cons "action" "block")
+                                               (cons "pattern" "ads.example.com")
+                                               (cons "headers" rewrites))))
+          #:name "a block rule that carries headers is refused")
+        (assert-matches #:pattern (make-regexp "only a headers rule does")
+          #:got (intercept-refusal (list (list (cons "action" "upgrade")
+                                               (cons "pattern" "*")
+                                               (cons "headers" rewrites))))
+          #:name "and so is an upgrade rule that carries them"))
+      (assert-matches #:pattern (make-regexp "pair of strings, not \"X-Anansi\"")
+        #:got (intercept-refusal (list (list (cons "action" "headers")
+                                             (cons "pattern" "example.com")
+                                             (cons "headers" (list "X-Anansi")))))
+        #:name "a header that is a string and not a (name . value) pair is refused")
+      (let ((not-a-string (list (cons "X-Anansi" 42))))
+        (assert-matches
+          #:pattern (make-regexp "pair of strings, not \\(\"X-Anansi\" \\. 42\\)")
+          #:got (intercept-refusal (list (list (cons "action" "headers")
+                                               (cons "pattern" "example.com")
+                                               (cons "headers" not-a-string))))
+          #:name "a header whose value is not a string is refused"))
+      (assert-matches #:pattern (make-regexp "empty headers list")
+        #:got (intercept-refusal (list (list (cons "action" "headers")
+                                             (cons "pattern" "example.com")
+                                             (cons "headers" '()))))
+        #:name "an empty headers list is refused")
+      (assert-matches #:pattern (make-regexp "empty header name")
+        #:got (intercept-refusal (list (list (cons "action" "headers")
+                                             (cons "pattern" "example.com")
+                                             (cons "headers" (list (cons "" "on"))))))
+        #:name "a header with an empty name is refused"))
 
     ;; ====== The registry ======
     (test "a registry holds each mode once, in definition order"

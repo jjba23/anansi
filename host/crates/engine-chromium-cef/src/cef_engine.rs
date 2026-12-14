@@ -795,7 +795,8 @@ wrap_resource_request_handler! {
 
     impl ResourceRequestHandler {
         /// Apply the first matching rule: cancel a blocked request, rewrite an
-        /// upgrade to `https`, and send a redirect to the address it names.
+        /// upgrade to `https`, send a redirect to the address it names, or set
+        /// the headers a headers rule names.
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
@@ -822,6 +823,19 @@ wrap_resource_request_handler! {
                 RequestAction::Redirect => {
                     if let Some(to) = rule.to() {
                         request.set_url(Some(&CefString::from(to)));
+                    }
+                    ReturnValue::CONTINUE
+                }
+                RequestAction::Headers => {
+                    // `overwrite = 1` replaces a header of the same name the page
+                    // or the engine already set, so a person who asked for one
+                    // value does not get two.
+                    for (name, value) in rule.headers() {
+                        request.set_header_by_name(
+                            Some(&CefString::from(name.as_str())),
+                            Some(&CefString::from(value.as_str())),
+                            1,
+                        );
                     }
                     ReturnValue::CONTINUE
                 }

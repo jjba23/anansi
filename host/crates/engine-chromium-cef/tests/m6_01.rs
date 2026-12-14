@@ -16,7 +16,9 @@
 //!   the first; a slow download is cancelled while it is still running and says
 //!   so;
 //! - a loaded page prints to a PDF that starts with `%PDF-`, and the painted
-//!   frame saves as a 24-bit BMP with the view's size and more than one colour.
+//!   frame saves as a 24-bit BMP with the view's size and more than one colour;
+//! - a headers rule sets its pair on the navigation request, and a header the
+//!   page set itself is replaced once rather than sent twice.
 //!
 //! A `harness = false` binary because CEF owns the thread that called
 //! [`bootstrap`] and libtest runs its cases on threads it spawns.
@@ -30,6 +32,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -304,6 +307,174 @@ fn blocklist_check(engine: &mut ChromiumEngine) -> Result<(), String> {
         ));
     }
     println!("a block rule stopped the image before the listener saw it");
+    Ok(())
+}
+
+/// One request the header listener saw: its path and its headers, lowercased.
+type SeenRequest = (String, Vec<(String, String)>);
+
+/// Every request a header listener has answered, oldest first.
+type SeenRequests = Arc<Mutex<Vec<SeenRequest>>>;
+
+/// A listener that answers a page whose script fetches one more request with its
+/// own `X-Anansi` header, so the rule can be shown to replace a header the page
+/// set rather than to add a second one.
+fn header_origin() -> io::Result<(u16, SeenRequests)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let seen: SeenRequests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&seen);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 8192];
+            let read = stream.read(&mut buffer).unwrap_or(0);
+            if read == 0 {
+                continue;
+            }
+            let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            let mut lines = request.lines();
+            let path = lines
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("/")
+                .to_owned();
+            let headers: Vec<(String, String)> = lines
+                .take_while(|line| !line.is_empty())
+                .filter_map(|line| line.split_once(':'))
+                .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+                .collect();
+            if let Ok(mut seen) = recorded.lock() {
+                seen.push((path.clone(), headers));
+            }
+            if path == "/sub" {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            }
+            let body = "<title>headers</title><p>page</p><script>\
+                        fetch('/sub', {headers: {'X-Anansi': 'page'}}).catch(() => {})\
+                        </script>";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok((port, seen))
+}
+
+/// The `x-anansi` values on one request.
+fn header_values(request: &SeenRequest) -> Vec<String> {
+    request
+        .1
+        .iter()
+        .filter(|(name, _)| name == "x-anansi")
+        .map(|(_, value)| value.clone())
+        .collect()
+}
+
+/// Wait until the listener has answered a request for `path`, then answer every
+/// request it has seen so far.
+fn wait_for_path(seen: &SeenRequests, path: &str) -> Result<Vec<SeenRequest>, String> {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        {
+            let seen = seen
+                .lock()
+                .map_err(|_| "the listener lock is poisoned".to_owned())?;
+            if seen.iter().any(|(answered, _)| answered == path) {
+                return Ok(seen.clone());
+            }
+        }
+        if Instant::now() >= deadline {
+            let seen = seen
+                .lock()
+                .map_err(|_| "the listener lock is poisoned".to_owned())?;
+            return Err(format!(
+                "the listener never answered a request for {path} within {DEADLINE:?}: {seen:?}"
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The last request for `path`, when `wanted` says its headers are the right kind.
+fn request_for<'a>(
+    requests: &'a [SeenRequest],
+    path: &str,
+    wanted: impl Fn(&[(String, String)]) -> bool,
+) -> Option<&'a SeenRequest> {
+    requests
+        .iter()
+        .rev()
+        .find(|(answered, headers)| answered == path && wanted(headers))
+}
+
+/// A headers rule sets its pair, and replaces the one the page set.
+fn header_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    engine
+        .set_intercept_rules(&[])
+        .map_err(|error| error.to_string())?;
+
+    // The control: with no rule, the page's own header is what the listener sees.
+    let (port, seen) = header_origin().map_err(|error| format!("header listener: {error}"))?;
+    let page = format!("http://127.0.0.1:{port}/");
+    let control = ViewId::new(9);
+    load(engine, control, &page)?;
+    let requests = wait_for_path(&seen, "/sub")?;
+    let own = request_for(&requests, "/sub", |_| true)
+        .map(header_values)
+        .ok_or_else(|| format!("the control page never fetched /sub: {requests:?}"))?;
+    if own != ["page"] {
+        return Err(format!(
+            "the page's own header did not arrive as written: {own:?}"
+        ));
+    }
+    engine
+        .destroy(control)
+        .map_err(|error| format!("destroying {control} failed: {error}"))?;
+
+    // The rule: a fresh listener, so the two phases cannot read each other's
+    // requests, and the same page whose script sets the header itself.
+    let (port, seen) = header_origin().map_err(|error| format!("header listener: {error}"))?;
+    let page = format!("http://127.0.0.1:{port}/");
+    engine
+        .set_intercept_rules(&[RequestRule::rewriting_headers(
+            "127.0.0.1",
+            [("X-Anansi".to_owned(), "on".to_owned())],
+        )])
+        .map_err(|error| format!("installing the headers rule failed: {error}"))?;
+    let ruled = ViewId::new(10);
+    load(engine, ruled, &page)?;
+    let requests = wait_for_path(&seen, "/sub")?;
+    let navigation = request_for(&requests, "/", |headers| !headers.is_empty())
+        .map(header_values)
+        .ok_or_else(|| format!("the ruled page never navigated: {requests:?}"))?;
+    if navigation != ["on"] {
+        return Err(format!(
+            "the headers rule did not reach the navigation request: {navigation:?}"
+        ));
+    }
+    let fetched = request_for(&requests, "/sub", |_| true)
+        .map(header_values)
+        .ok_or_else(|| format!("the ruled page never fetched /sub: {requests:?}"))?;
+    if fetched != ["on"] {
+        return Err(format!(
+            "the page's header was not replaced exactly once: {fetched:?}"
+        ));
+    }
+    engine
+        .destroy(ruled)
+        .map_err(|error| format!("destroying {ruled} failed: {error}"))?;
+    engine
+        .set_intercept_rules(&[])
+        .map_err(|error| format!("clearing the headers rule failed: {error}"))?;
+    println!(
+        "a headers rule set X-Anansi on the navigation and replaced the page's own value once"
+    );
     Ok(())
 }
 
@@ -845,6 +1016,10 @@ fn main() {
         eprintln!("FAIL: {reason}");
         failed += 1;
     }
+    if let Err(reason) = header_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
     if let Err(reason) = storage_check(&mut engine) {
         eprintln!("FAIL: {reason}");
         failed += 1;
@@ -866,6 +1041,6 @@ fn main() {
         std::process::exit(1);
     }
     println!(
-        "the Chromium M6-01 proxy, blocklist, storage, download, cancel, print and screenshot checks passed"
+        "the Chromium M6-01 proxy, blocklist, headers, storage, download, cancel, print and screenshot checks passed"
     );
 }

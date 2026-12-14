@@ -1136,13 +1136,19 @@ impl Browser {
         let rules: Vec<RequestRule> = bundle
             .intercept()
             .iter()
-            .map(|rule| {
-                let action = match rule.action() {
-                    PolicyAction::Block => RequestAction::Block,
-                    PolicyAction::Upgrade => RequestAction::Upgrade,
-                    PolicyAction::Redirect => RequestAction::Redirect,
-                };
-                RequestRule::new(action, rule.pattern(), rule.to().map(str::to_owned))
+            .map(|rule| match rule.action() {
+                PolicyAction::Block => RequestRule::new(RequestAction::Block, rule.pattern(), None),
+                PolicyAction::Upgrade => {
+                    RequestRule::new(RequestAction::Upgrade, rule.pattern(), None)
+                }
+                PolicyAction::Redirect => RequestRule::new(
+                    RequestAction::Redirect,
+                    rule.pattern(),
+                    rule.to().map(str::to_owned),
+                ),
+                PolicyAction::Headers => {
+                    RequestRule::rewriting_headers(rule.pattern(), rule.headers().iter().cloned())
+                }
             })
             .collect();
         self.engine.set_intercept_rules(&rules).map_err(|error| {
@@ -3732,6 +3738,34 @@ mod tests {
             1,
             "a refused bundle leaves the installed rules in force"
         );
+    }
+
+    #[test]
+    fn a_headers_rule_reaches_the_engine_with_its_pairs() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["intercept"] = json!([{
+            "action": "headers",
+            "pattern": "example.com",
+            "mode": "nosniff",
+            "headers": { "X-Content-Type-Options": "nosniff" }
+        }]);
+        browser
+            .set_policy(&bundle)
+            .expect("a headers rule is a bundle this host reads");
+        let rules = engine.intercept_rules();
+        assert_eq!(rules.len(), 1, "the headers rule reaches the engine");
+        assert_eq!(rules[0].action(), anansi_view::RequestAction::Headers);
+        assert_eq!(rules[0].pattern(), "example.com");
+        assert_eq!(
+            rules[0].headers(),
+            [("X-Content-Type-Options".to_owned(), "nosniff".to_owned())],
+            "the pairs reach the engine with their values"
+        );
+        assert_eq!(rules[0].to(), None, "a headers rule redirects nothing");
     }
 
     #[test]

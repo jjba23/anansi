@@ -151,13 +151,47 @@ fn an_intercept_rule_the_host_cannot_execute_is_refused_by_field() {
         "pattern": "example.com",
         "headers": { "X-Anansi": "on" }
     }]);
-    // Section 3.6's request row is block, upgrade and redirect only: a mode that
-    // asks for a header rewrite gets the field to look at and the sentence that
-    // says nobody rewrites one, not a rule the host silently drops.
+    // M6-01b: a header rewrite is a rule the host reads, not a sentence about a
+    // missing one.  The pairs keep the values the mode wrote, and an empty value
+    // is still a value.
+    let bundle = decode_value(&value).expect("a headers rule decodes");
+    let rule = &bundle.intercept()[0];
+    assert_eq!(rule.action(), Action::Headers);
+    assert_eq!(rule.action().as_str(), "headers");
+    assert_eq!(rule.pattern(), "example.com");
+    assert_eq!(rule.headers(), [("X-Anansi".to_owned(), "on".to_owned())]);
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "probe",
+        "action": "headers",
+        "pattern": "example.com"
+    }]);
     let (field, message) = refusal(&value);
-    assert_eq!(field, "intercept[0].action");
-    assert!(message.contains("headers"), "{message}");
-    assert!(message.contains("rewrites a request header"), "{message}");
+    assert_eq!(field, "intercept[0].headers");
+    assert!(message.contains("at least one header"), "{message}");
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "probe",
+        "action": "block",
+        "pattern": "example.com",
+        "headers": { "X-Anansi": "on" }
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].headers");
+    assert!(message.contains("only a headers rule"), "{message}");
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "probe",
+        "action": "headers",
+        "pattern": "example.com",
+        "headers": { "X-Anansi": 1 }
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].headers.X-Anansi");
+    assert!(message.contains("string"), "{message}");
 
     let mut value = fixture_value();
     value["intercept"] = json!([{ "mode": "probe", "action": "block" }]);
@@ -187,16 +221,36 @@ fn the_intercept_rules_a_mode_compiles_decode_with_their_owner() {
             "action": "redirect",
             "pattern": "example.com",
             "to": "https://example.com"
+        },
+        {
+            "mode": "nosniff",
+            "action": "headers",
+            "pattern": "example.com",
+            "headers": { "X-Content-Type-Options": "nosniff", "X-Anansi": "" }
         }
     ]);
-    let bundle = decode_value(&value).expect("all three actions decode");
+    let bundle = decode_value(&value).expect("all four actions decode");
     let rules = bundle.intercept();
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 4);
     assert_eq!(rules[0].action(), Action::Block);
     assert_eq!(rules[0].pattern(), "ads.example.com");
     assert_eq!(rules[0].mode(), "blocklist");
     assert_eq!(rules[1].action(), Action::Upgrade);
     assert_eq!(rules[2].to(), Some("https://example.com"));
+    assert_eq!(rules[3].action(), Action::Headers);
+    assert_eq!(rules[3].headers().len(), 2);
+    assert!(
+        rules[3]
+            .headers()
+            .iter()
+            .any(|(name, value)| name == "X-Content-Type-Options" && value == "nosniff")
+    );
+    assert!(
+        rules[3]
+            .headers()
+            .iter()
+            .any(|(name, value)| name == "X-Anansi" && value.is_empty())
+    );
 }
 
 #[test]

@@ -278,9 +278,11 @@ engine history kept beside Guile's tree would be a second writer of the same
 state, which invariant 2 forbids.  The two rows that bundle a working half with a
 missing one name the missing half rather than hiding it: a =document-start=
 content rule is refused with =capability-missing= and =content= as the reason
-(ADR-059), and an intercept action outside =block=, =upgrade= and =redirect= is
-refused at =intercept[0].action=, so a request-header rewrite is a sentence a
-mode's author reads instead of a rule that silently does nothing.
+(ADR-059), and an intercept action outside =block=, =upgrade=, =redirect= and
+=headers= is refused at =intercept[0].action=.  The request row is =yes=: all
+four actions are applied in the resource handler, and the M6-01 check proves the
+block and the header rewrite against local listeners -- the header rule sets its
+pair on a navigation and replaces the value the page set exactly once.
 
 =anansi --doctor=
 (the host's report, forwarded by the launcher) names the CEF release this build
