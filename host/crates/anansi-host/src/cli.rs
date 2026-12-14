@@ -386,10 +386,10 @@ pub struct Report {
 /// The engines anansi knows how to talk to, and why this build cannot drive each.
 ///
 /// Data, not a branch: adding an engine is adding a row and a crate, which is what
-/// README Section 3.2 means by "an engine is not a branch in the core".  WebKit and
-/// Servo have no adapter in this tree, so they are absent whatever the environment
-/// names: a directory is not an engine (invariant 6).  Chromium is the one row with
-/// a real probe, and [`chromium`] answers it.
+/// README Section 3.2 means by "an engine is not a branch in the core".  Chromium and
+/// WebKit each answer from their own adapter and build feature; Servo has no adapter
+/// in this tree, so it is absent whatever the environment names: a directory is not an
+/// engine (invariant 6).
 pub const ENGINES: &[(&str, &str)] = &[
     (
         "chromium",
@@ -399,8 +399,9 @@ pub const ENGINES: &[(&str, &str)] = &[
     ),
     (
         "webkit",
-        "WebKitGTK is not linked into this build: the WebKit adapter is the supported \
-         second engine of M9, and this tree has no adapter to probe",
+        "the WebKit adapter is not compiled into this build: WebKitGTK 6.0 is a system \
+         library and the adapter needs the webkit-runtime feature plus the webkitgtk-6.0 \
+         development files on pkg-config's path (ADR-064)",
     ),
     (
         "servo",
@@ -432,13 +433,12 @@ pub fn engines() -> Vec<Availability> {
 pub fn engines_with(cef: &CefReport) -> Vec<Availability> {
     ENGINES
         .iter()
-        .map(|(name, reason)| {
-            if *name == "chromium" {
-                return chromium(cef, reason);
-            }
-            // No adapter, no engine.  The old probe only asked whether the
-            // variable named an existing directory, which made a folder a WebKit.
-            Availability::absent(name, reason)
+        .map(|(name, reason)| match *name {
+            "chromium" => chromium(cef, reason),
+            "webkit" => webkit(reason),
+            // No adapter, no engine.  The old probe only asked whether the variable
+            // named an existing directory, which made a folder a WebKit or a Servo.
+            _ => Availability::absent(name, reason),
         })
         .collect()
 }
@@ -475,6 +475,24 @@ fn chromium(cef: &CefReport, reason: &str) -> Availability {
         return Availability::absent("chromium", reason).with_version(cef.discovered_version());
     }
     Availability::present("chromium").with_version(cef.discovered_version())
+}
+
+/// WebKit's answer.
+///
+/// Unlike CEF, WebKitGTK is a system library the adapter links against rather than a
+/// pinned distribution fetched into a cache, so the question is the build's: a build
+/// compiled with `webkit-runtime` carries the adapter and answers available, and one
+/// without it says what the feature is and where the development files belong
+/// (ADR-064).
+fn webkit(reason: &str) -> Availability {
+    if let Some(why) = anansi_engine_webkit::unavailable_reason() {
+        return Availability::absent("webkit", why);
+    }
+    if cfg!(feature = "webkit-runtime") {
+        Availability::present("webkit")
+    } else {
+        Availability::absent("webkit", reason)
+    }
 }
 
 /// The process's environment, as the report reads it.
@@ -518,13 +536,23 @@ fn entry_for(backend: &dyn ViewBackend) -> BackendEntry {
 
 /// Section 3.6's matrix, as this build answers it.
 ///
-/// Chromium's rows come from the adapter's own audit, not from a copy here; the
-/// availability column comes from [`engines`], so this report and `--engines`
-/// cannot disagree about whether the engine can run.  WebKit and Servo have no
-/// adapter in this tree, so they have no rows and one sentence each.
+/// Chromium's and WebKit's rows come from each adapter's own audit, not from a copy
+/// here; the availability column comes from [`engines`], so this report and
+/// `--engines` cannot disagree about whether the engine can run.  Servo has no
+/// adapter in this tree, so it has no rows and one sentence.
 #[must_use]
 pub fn capabilities() -> CapabilitiesReport {
-    let rows: Vec<Section36Entry> = anansi_engine_chromium_cef::capabilities::section36()
+    let chromium_rows: Vec<Section36Entry> = anansi_engine_chromium_cef::capabilities::section36()
+        .into_iter()
+        .map(|answer| Section36Entry {
+            capability: answer.row.name().to_owned(),
+            row: answer.row.table().to_owned(),
+            support: answer.support.state().to_owned(),
+            reason: answer.support.reason().map(str::to_owned),
+            evidence: answer.evidence.to_owned(),
+        })
+        .collect();
+    let webkit_rows: Vec<Section36Entry> = anansi_engine_webkit::capabilities::section36()
         .into_iter()
         .map(|answer| Section36Entry {
             capability: answer.row.name().to_owned(),
@@ -540,7 +568,11 @@ pub fn capabilities() -> CapabilitiesReport {
         engines: engines()
             .into_iter()
             .map(|engine| {
-                let rows = (engine.name == "chromium").then(|| rows.clone());
+                let rows = match engine.name.as_str() {
+                    "chromium" => Some(chromium_rows.clone()),
+                    "webkit" => Some(webkit_rows.clone()),
+                    _ => None,
+                };
                 CapabilitiesEngine {
                     engine: engine.name,
                     available: engine.available,

@@ -32,11 +32,13 @@
              (gnu)
              (gnu packages commencement)
              (gnu packages compression)
+             (gnu packages gnome)
              (gnu packages gtk)
              (gnu packages guile)
              (gnu packages networking)
              (gnu packages pkg-config)
              (gnu packages rust)
+             (gnu packages webkit)
              (gnu packages xorg)
              (gnu packages version-control)
              ((jointhefreeworld packages applications)
@@ -79,6 +81,22 @@
        ;; `.pc' its own `.pc' files require, so a missing one reaches the build as
        ;; a `-sys' crate refusing to compile rather than as a missing GTK.
        xz
+
+       ;; WebKitGTK 6.0, the second engine (M9, ADR-064).  Optional in the
+       ;; strongest sense this file has: the adapter's `webkit-runtime' feature
+       ;; is off by default, so nothing the gate runs needs either of these --
+       ;; only `maak webkit', `maak webkit-probe' and `maak conformance-webkit'
+       ;; do, and `maak conformance-webkit' prints a named skip on a machine
+       ;; whose pkg-config finds no `webkitgtk-6.0.pc'.  Unlike CEF, which is a
+       ;; pinned 340 MB runtime fetched into a cache of its own (ADR-041), these
+       ;; are a distribution's library: there is a package name to write down.
+       ;;
+       ;; `libsoup' is here beside `webkitgtk' for the reason `xz' is here beside
+       ;; `gtk': `webkitgtk-6.0.pc' requires `libsoup-3.0.pc', a shell carries a
+       ;; package's `.pc' files only when the package is in it, and this pin's
+       ;; `libsoup' is 3.x.
+       webkitgtk
+       libsoup
 
        ;; The Guile side: the interpreter, and the test framework with the two
        ;; libraries it loads with already propagated.  Those two are named here

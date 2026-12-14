@@ -27,7 +27,8 @@ a small process for the window:
 
 Today the skeleton walks: a page really loads in Chromium, the core prints a mode
 line built from what that page reported, and =maak window= puts the frame and that
-mode line on screen.
+mode line on screen.  Since =v0.43.0= a page also loads in WebKitGTK 6.0 on Linux
+(=ANANSI_ENGINE=webkit=, =maak webkit=), behind a feature that is off by default.
 
 * Install
 
@@ -77,6 +78,29 @@ export ANANSI_CEF=$HOME/cef      # any directory you own
 The policy behind this — checksum pins, no vendoring, no sandbox escape hatch — is
 [[file:adr/041-cef-distribution.md][ADR-041]].
 
+** WebKit (optional, and only for the second engine)
+
+The WebKit adapter ([[file:adr/064-the-webkit-adapter-is-an-in-process-gtk-view.md][ADR-064]])
+drives the WebKitGTK 6.0 the machine has; there is nothing to fetch and nothing
+to pin.  What it needs is a *development* file, because the adapter links the
+library:
+
+#+begin_src shell
+pkg-config --modversion webkitgtk-6.0   # any version: WebKitGTK is not pinned here
+#+end_src
+
+Package names: =webkitgtk6.0-devel= on Void and Fedora, =libwebkitgtk-6.0-dev= on
+Debian and Ubuntu, =webkitgtk-6.0= on Arch.  It is *optional*: =maak ci= and
+=maak build= never need it, because the real adapter sits behind the
+=webkit-runtime= feature and that feature is off by default.  Without it the tree
+still builds, WebKit is simply absent from =--engines= with a sentence naming the
+feature.
+
+WebKitGTK 6.0 is GTK 4, so the GTK 4.18 development files the window already needs
+are the rest of the build-time requirement.  WebKitGTK's own sandbox (bubblewrap)
+stays on: =WEBKIT_DISABLE_SANDBOX= is never set, and a machine where the sandbox
+cannot run gets WebKit reported unavailable instead of a weakened browser.
+
 ** Checking the engine
 
 =anansi --doctor= answers what this build pins and what the machine has, as
@@ -92,13 +116,17 @@ anansi --capabilities
 =--capabilities= answers a different question from =--engines=: it prints the
 rows of Section 3.6's engine capability matrix as this build answers them, with
 the evidence behind every =yes= and a sentence behind every =no= or
-=negotiated=.  Chromium is the only engine with an adapter here, so it is the
-only one with rows; =available= still says whether this binary can drive it, and
-the rows are what the adapter declares when it can.  WebKit and Servo are
-listed absent with the reason, because a row for an engine this tree cannot
-drive would be a projection and not a capability.  The JSON is stable enough
-for a script to read: =source=, =note=, and an =engines= array whose Chromium
-entry holds =rows= of =capability=, =row=, =support=, =reason= and =evidence=.
+=negotiated=.  Chromium and WebKit are the engines with an adapter here, so both
+have rows; =available= still says whether this binary can drive either, and the
+rows are what the adapter declares when it can.  WebKit's rows are the adapter's
+own capability audit, compiled whether or not the =webkit-runtime= feature is on
+-- the shape Chromium's rows already have -- so the table prints from a build
+with no WebKitGTK on the machine, and =available= is the other question.  Servo
+has no adapter in this tree, so it has no rows and one sentence, because a row
+for an engine this tree cannot drive would be a projection and not a capability.
+The JSON is stable enough for a script to read: =source=, =note=, and an
+=engines= array whose Chromium and WebKit entries hold =rows= of =capability=,
+=row=, =support=, =reason= and =evidence=.
 
 A row can be =negotiated= for a reason that is the design: =back= and =forward=
 are the session's visit tree (see [[*Navigation][Navigation]]), and the core
@@ -119,9 +147,10 @@ and both reports answer availability from the same probe.
 
 A root can hold more than one unpacked release; the newest *supported* one is
 the reported engine, so an old directory that a previous download left behind
-does not turn a working engine absent.  A directory in =ANANSI_WEBKIT= or
-=ANANSI_SERVO= is not an engine: those adapters are not in this tree, so their
-rows stay absent with that reason, whatever the variable names.
+does not turn a working engine absent.  WebKit's availability is two facts and no
+variable: this build's =webkit-runtime= feature, plus the =webkitgtk-6.0= library
+the machine has.  =ANANSI_SERVO= is not an engine: that adapter is not in this
+tree, so its row stays absent with that reason, whatever the variable names.
 
 A distribution the environment names that is older than =minimum= is refused
 *before* its library is loaded.  A session that would use it prints the version
@@ -139,16 +168,19 @@ which is a packaging fact and not a report.
 
 * The tasks you will actually run
 
-| Task | What it does | Needs CEF? | Needs a display? |
-|------+--------------+------------+------------------|
+| Task | What it does | Needs an engine? | Needs a display? |
+|------+--------------+------------------+------------------|
 | =maak demo= | the whole pipeline with the scripted engine double | no | no |
 | =maak cef-fetch= | fetches the pinned distribution into the cache root | no: it is how you get one | no |
-| =maak cef= | the adapter's probe, then the pipeline with real Chromium | yes | yes (or =xvfb-run=) |
-| =maak browse= | visits =ANANSI_URL= (default Hacker News) in real Chromium | yes | yes (or =xvfb-run=) |
-| =maak window= | the same visit, with the browser window, until you close it | yes | yes |
+| =maak cef= | the adapter's probe, then the pipeline with real Chromium | CEF | yes (or =xvfb-run=) |
+| =maak webkit-probe= | the WebKit adapter's own probe against real WebKitGTK 6.0 | WebKitGTK (optional) | yes (or =xvfb-run=) |
+| =maak webkit= | the whole pipeline with real WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=) | WebKitGTK (optional) | yes (or =xvfb-run=) |
+| =maak browse= | visits =ANANSI_URL= (default Hacker News) in real Chromium | CEF | yes (or =xvfb-run=) |
+| =maak window= | the same visit, with the browser window, until you close it | CEF | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
-| =maak conformance-chromium= | the same suite against real Chromium | optional (skips) | yes (or =xvfb-run=) |
+| =maak conformance-chromium= | the same suite against real Chromium | CEF (skips) | yes (or =xvfb-run=) |
+| =maak conformance-webkit= | the same suite against real WebKitGTK 6.0 | WebKitGTK (skips) | yes (or =xvfb-run=) |
 | =maak fmt= | writes the formatting the gate checks for | no | no |
 | =maak lint= | clippy, sift, and the portability lint | no | no |
 | =maak docs= | the docs gate: every command, every public export | no | no |
@@ -211,11 +243,42 @@ named root and no standard cache — it prints the named skip and exits
 successfully, before CEF's loader can fail.  =maak cef= itself also prints that
 skip; =cef-stop= runs only the stop proof.
 
+** =maak webkit-probe= and =maak webkit= — the second engine
+
+#+begin_src shell
+maak webkit-probe
+maak webkit
+#+end_src
+
+=maak webkit-probe= runs the WebKit adapter's own probe against the WebKitGTK 6.0
+this machine has, built with =--features webkit-runtime=.  =maak webkit= builds
+the same way and then runs the whole pipeline — the launcher, the host and the
+core with =ANANSI_ENGINE=webkit= — and prints the mode line from what a real
+WebKit page reported, the way =maak browse= does for Chromium.  Set
+=ANANSI_ENGINE=webkit= yourself to run any other part of the tree against WebKit.
+
+Both need the =webkitgtk-6.0= development files (see *WebKit* in the install
+section above) and a display, or =xvfb-run=, because a WebKit view is a GTK widget
+in a real window.  Neither is part of =maak ci=: WebKit is never a build
+requirement.
+
+What the adapter is, and what it is not: each view is a =WebKitWebView= in a
+fixed-size, undecorated, *minimized* GTK window, because a snapshot needs a mapped
+surface and the surface must not be in your face (ADR-064).  A frame comes from
+=webkit_web_view_get_snapshot=, is resampled to the contract's size, and reaches
+the browser window on the page surface Chromium's frames take.  The sandbox stays
+on — =WEBKIT_DISABLE_SANDBOX= is never set — and each view has its own ephemeral
+session, so a per-view proxy and per-view cookies are the engine's own.  The gaps
+are refused by name rather than ignored: no devtools, no accessibility tree, no
+headless PDF, no document-start preload, and no header rewrite (see *Inspector and
+accessibility tree* and *Saving a page as a PDF or a screenshot* below).
+
 ** =maak conformance= — the engine contract, with and without a browser
 
 #+begin_src shell
 maak conformance
 maak conformance-chromium
+maak conformance-webkit
 #+end_src
 
 The suite is one list of checks with a driver per engine.  =maak conformance=
@@ -227,12 +290,16 @@ and the named refusals for an unknown view and a missing capability.  It also ru
 the whole popup path as its own process tree: a page clicks a =target=_blank=
 link, real CEF reports =on_before_popup=, and the host and core turn it into an
 active child tab.
-Without a pinned distribution the task prints a named skip and passes, so a
-runner with no browser does not fail every push.  The skip names the missing
+=maak conformance-webkit= is the same suite against real WebKitGTK 6.0 through the
+WebKit adapter, and it prints a named skip when =webkitgtk-6.0.pc= is absent, so a
+machine without the development files does not fail every push.
+Without a pinned distribution the Chromium task prints a named skip and passes, so
+a runner with no browser does not fail every push.  The skip names the missing
 distribution, and a green run without it means the browser ran; =maak
-conformance= is the half that needs none.  On a headless machine it runs under
-=xvfb-run= when that is available, because CEF initialises an ozone platform
-even for an off-screen view.
+conformance= is the half that needs none.  On a headless machine both real-engine
+tasks run under =xvfb-run= when that is available, because CEF initialises an
+ozone platform and WebKitGTK wants a mapped GTK surface even for an off-screen
+view.
 
 ** =maak browse= — a page of your choosing
 
@@ -1684,15 +1751,21 @@ the BMP has the view's size and more than one colour, so a blank frame is not
 reported as a screenshot.  The scripted double has no page to save and refuses
 by name.  A window with no page view refuses before it opens the path prompt.
 
+The WebKit adapter writes the BMP from its snapshot and has no headless PDF
+writer: a PDF would need WebKit's own print dialog, so =print/PDF/screenshot= is
+=negotiated= in Section 3.6's WebKit column and a =.pdf= destination is refused
+there with a reason rather than written empty.
+
 ** Inspector and accessibility tree
 
 =M-x devtools= asks the focused page's engine for an inspector, and
 =M-x accessibility-tree= asks it for the page's accessibility tree (reported as
 its size, because the tree is the page's and the core does not re-render it).
-Neither has an adapter in this build: Chromium's rows in Section 3.6 answer =no=
-for both, so the host answers =capability-missing= with =devtools= or
-=accessibility-tree= as the reason and the command refuses with that sentence in
-the echo area.
+Neither works in this build on either engine: Chromium's rows in Section 3.6
+answer =no= for both, and WebKit's column answers =no= for both too — no inspector
+window is hosted and the accessibility tree is not exported yet — so the host
+answers =capability-missing= with =devtools= or =accessibility-tree= as the
+reason and the command refuses with that sentence in the echo area.
 
 That refusal is the documented behavior and not a missing command.  Section 3.6
 asks a row to be implemented or to fail with a reason and a test, and both
@@ -1714,10 +1787,10 @@ explicit row wins.
 | Variable | Meaning | Default |
 |----------+---------+---------|
 | =ANANSI_CONFIG= | configuration file when =--config= is absent | the platform path above |
-| =ANANSI_ENGINE= | the engine the host drives: =chromium= or =mock= | =chromium= |
+| =ANANSI_ENGINE= | the engine the host drives: =chromium=, =webkit= or =mock= | =chromium= |
 | =ANANSI_OPEN_URL= | the page the core opens once it is connected | unset: no page |
 | =ANANSI_CEF= | cache root holding the pinned CEF distribution | unset: =~/.cache/anansi/cef=, else no Chromium |
-| =ANANSI_CACHE_DIR= | where the browser profile and cache live | a temp directory |
+| =ANANSI_CACHE_DIR= | where the browser profile and cache live (Chromium's profile, or WebKit's data directory when its per-view session is not ephemeral) | a temp directory |
 | =ANANSI_GUILE= | interpreter that runs the core | =guile= |
 | =ANANSI_CORE_DIR= | the core's load path | =core= |
 | =ANANSI_HOST= | the host binary | the one beside the launcher |
@@ -1737,7 +1810,8 @@ explicit row wins.
   the launcher created.
 - =core connected (anansi-core …)= — the handshake succeeded: protocol version,
   peer name and version.  The handshake token itself is never printed.
-- =engine chromium attached= — the host drives a real browser.  =engine mock
+- =engine chromium attached= — the host drives a real browser.  =engine webkit
+  attached= means the WebKit adapter (WebKitGTK 6.0) is driving it.  =engine mock
   attached= means the scripted double, which renders nothing and reports
   everything.
 - =no engine to attach: …= — the sentence says what is missing: the feature, the
@@ -1794,6 +1868,23 @@ You are running a host built without =--features cef-runtime=.  The =maak= tasks
 =cef= and =browse= build it for you; a plain =cargo build= does not, on purpose,
 so that the gate never needs a browser.
 
+** WebKit is absent from =--engines=, or the WebKit task refuses
+
+Two different facts, and the report names which one.  If this binary was built
+without the =webkit-runtime= feature, WebKit is absent with a sentence naming that
+feature: run =maak webkit=, =maak webkit-probe= or =maak conformance-webkit=, which
+build with it (a plain =cargo build= does not, on purpose, so that the gate never
+needs WebKitGTK).  If the feature is on and the library could not be used, the
+sentence is the library's own — check the development files:
+
+#+begin_src shell
+pkg-config --modversion webkitgtk-6.0   # required to build the adapter
+#+end_src
+
+Package names are in *WebKit* in the install section above.  A machine whose
+sandbox cannot run gets WebKit reported unavailable rather than a weakened
+browser, because =WEBKIT_DISABLE_SANDBOX= is never set.
+
 ** "no CEF distribution is named"
 
 Nothing points at a distribution: =ANANSI_CEF= and =CEF_PATH= are unset and the
@@ -1813,8 +1904,8 @@ unavailable rather than weakening it.
 ** "the sandbox is never disabled"
 
 That is not an error message; it is a rule.  If a build or a run needs
-=--no-sandbox= to start, it is not going to start here, and =--doctor= will say
-so with a reason (M0-09).
+=--no-sandbox= to start -- or =WEBKIT_DISABLE_SANDBOX= for the WebKit adapter -- it
+is not going to start here, and =--doctor= will say so with a reason (M0-09).
 
 ** The demo says the old version, or a stale string appears anywhere
 

@@ -143,6 +143,14 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
                 reported.contains("cef-runtime") || reported == *reason,
                 "{name} must say what is missing: {reported}"
             );
+        } else if *name == "webkit" {
+            // The WebKit adapter's own absence sentence names the feature, just as
+            // Chromium's does; the table's reason is the fallback when the adapter is
+            // built and answers from its own probe.
+            assert!(
+                reported.contains("webkit-runtime") || reported == *reason,
+                "{name} must say what is missing: {reported}"
+            );
         } else {
             assert_eq!(reported, *reason, "{name} must carry its reason");
         }
@@ -270,23 +278,80 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
         }
     }
 
-    for name in ["webkit", "servo"] {
-        let entry = entries
-            .iter()
-            .find(|entry| entry["engine"] == name)
-            .unwrap_or_else(|| panic!("{name} is in the report"));
-        assert_eq!(entry["available"], false, "{name} is not in this build");
+    // WebKit now has an adapter too: its rows come from its own always-compiled
+    // audit, so `--capabilities` prints them even in a build without the runtime
+    // feature, exactly as Chromium's rows print without `cef-runtime`.
+    let webkit = entries
+        .iter()
+        .find(|entry| entry["engine"] == "webkit")
+        .expect("webkit has an adapter, so it has rows");
+    assert_eq!(webkit["available"], false, "webkit is not in this build");
+    assert!(
+        webkit["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "webkit says what is missing"
+    );
+    let webkit_rows = webkit["rows"].as_array().expect("webkit's rows");
+    assert_eq!(
+        webkit_rows.len(),
+        anansi_view::Section36::ALL.len(),
+        "every Section 3.6 row is answered for WebKit too"
+    );
+    for (entry, row) in webkit_rows.iter().zip(anansi_view::Section36::ALL) {
+        assert_eq!(entry["capability"], row.name());
+        assert_eq!(entry["row"], row.table());
+        let support = entry["support"].as_str().expect("one word");
         assert!(
-            entry["reason"]
+            matches!(support, "yes" | "negotiated" | "no"),
+            "{row:?} answers with a capability word: {support}"
+        );
+        assert!(
+            entry["evidence"]
                 .as_str()
-                .is_some_and(|reason| !reason.is_empty()),
-            "{name} says what is missing"
+                .is_some_and(|evidence| !evidence.is_empty()),
+            "{row:?} must name the evidence behind its answer"
         );
-        assert!(
-            entry.get("rows").is_none(),
-            "an engine with no adapter has no row answers"
-        );
+        if support == "yes" {
+            assert!(entry.get("reason").is_none(), "a yes needs no excuse");
+        } else {
+            assert!(
+                entry["reason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty()),
+                "{row:?} must say what is missing"
+            );
+        }
+        if row == anansi_view::Section36::PrintPdfScreenshot {
+            // WebKit writes a BMP screenshot but has no headless PDF writer.
+            assert_eq!(support, "negotiated");
+            assert!(
+                entry["evidence"]
+                    .as_str()
+                    .is_some_and(|evidence| evidence.contains("BMP")),
+                "the print row names the BMP screenshot: {entry}"
+            );
+        }
+        if row == anansi_view::Section36::RequestBlockingHeaderRewrite {
+            assert_eq!(support, "negotiated");
+        }
     }
+
+    let servo = entries
+        .iter()
+        .find(|entry| entry["engine"] == "servo")
+        .expect("servo is in the report");
+    assert_eq!(servo["available"], false, "servo is not in this build");
+    assert!(
+        servo["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "servo says what is missing"
+    );
+    assert!(
+        servo.get("rows").is_none(),
+        "an engine with no adapter has no row answers"
+    );
 
     // The availability column is the same answer `--engines` gives, not a copy.
     let engines = printed_json(&["--engines"]);
@@ -693,12 +758,13 @@ fn a_directory_is_not_a_webkit_or_a_servo() {
             entry["available"], false,
             "a directory with no adapter is not {name}: {entry}"
         );
-        assert!(
-            entry["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("not linked into this build")),
-            "{name} carries the table's reason: {entry}"
-        );
+        let reason = entry["reason"].as_str().unwrap_or_default();
+        let named = if name == "webkit" {
+            reason.contains("webkit-runtime") || reason.contains("not linked into this build")
+        } else {
+            reason.contains("not linked into this build")
+        };
+        assert!(named, "{name} carries the table's reason: {entry}");
     }
     std::fs::remove_dir_all(&webkit).ok();
     std::fs::remove_dir_all(&servo).ok();

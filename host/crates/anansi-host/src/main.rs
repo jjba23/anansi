@@ -106,6 +106,16 @@ fn serve_session(endpoint: &anansi_ipc::Endpoint) -> ExitCode {
             }
         }
     }
+    // ADR-064: GTK 4 owns the thread that initialised it, and the WebKit adapter renders
+    // through a GTK surface.  Initialising GTK before the runtime exists is the same
+    // shape CEF's bootstrap has, with GLib in place of CEF's message pump.
+    #[cfg(feature = "webkit-runtime")]
+    if asks_for_webkit()
+        && let Err(reason) = anansi_engine_webkit::bootstrap()
+    {
+        eprintln!("{}: {reason}", anansi_host::NAME);
+        return ExitCode::FAILURE;
+    }
     // The window is opened before the socket is bound, and it is the whole reason a
     // machine with no display gets a sentence instead of a session nobody can see: a
     // requested window that cannot exist is a failure to serve, reported here, before
@@ -219,12 +229,25 @@ fn asks_for_chromium() -> bool {
         .unwrap_or(true)
 }
 
+/// Whether the environment asks for WebKit, which also owns its thread (ADR-064).
+#[cfg(feature = "webkit-runtime")]
+fn asks_for_webkit() -> bool {
+    std::env::var(anansi_host::browser::ENGINE_VARIABLE).is_ok_and(|name| name == "webkit")
+}
+
 /// The runtime this session serves on.
 ///
-/// Current-thread when Chromium is the engine (ADR-042), multi-threaded otherwise.
+/// Current-thread when the engine owns its thread -- Chromium (ADR-042) or WebKit
+/// (ADR-064) -- and multi-threaded otherwise.
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     #[cfg(feature = "cef-runtime")]
     if asks_for_chromium() {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+    }
+    #[cfg(feature = "webkit-runtime")]
+    if asks_for_webkit() {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();

@@ -32,7 +32,28 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.42.0=, which finishes M8 with packaging:
+🧪 *Experimental.*  The last tag is =v0.43.0=, which starts M9 with a WebKit
+adapter: =host/crates/engine-webkit= (package =anansi-engine-webkit=, crate
+=anansi_engine_webkit=) implements =anansi_view::Engine= over WebKitGTK 6.0
+through the =webkit6= bindings on GTK 4, behind a =webkit-runtime= feature that
+is off by default so =maak ci= still needs no engine.  Each view is a WebView in
+a fixed-size, undecorated, minimized GTK window -- a snapshot needs a mapped
+surface, and the window must not be in the user's face -- and the host runs a
+current-thread tokio runtime and pumps the default GLib main context from its
+frame clock.  A frame comes from =webkit_web_view_get_snapshot=, downloaded to
+premultiplied BGRA and resampled to the contract's =device_size(rect, scale)=,
+and reaches the window through the page surface that already exists (ADR-064,
+ADR-044).  The sandbox stays on (bubblewrap; =WEBKIT_DISABLE_SANDBOX= is never
+set), each view gets its own ephemeral =NetworkSession= so a per-view proxy and
+per-view cookies work, and =ANANSI_CACHE_DIR= is the data directory when the
+session is not ephemeral.  =Bitmap= and =BitmapError= moved to =anansi-view= so
+the host is engine-agnostic about engine pixels; =anansi-host= grew a
+=webkit-runtime= feature, =ANANSI_ENGINE=webkit= and WebKit's Section 3.6 rows
+in =--capabilities= (from the adapter's always-compiled audit), and =maak
+webkit=, =maak webkit-probe= and =maak conformance-webkit= drive it.  WebKit's
+gaps are named rather than implied: no devtools, no accessibility tree, no
+headless PDF, no document-start preload, no header rewrite, and no native widget
+in the chrome window yet.  =v0.42.0= finished M8 with packaging:
 =guix.scm= and =default.nix= (exposed by the flake as =packages.<system>.anansi=)
 install the three binaries, the core and the configuration vocabulary, wrap the
 launcher so =anansi= runs from the store, and =maak guix-package= / =maak
@@ -46,132 +67,30 @@ the platform crate the host answers with a build feature (=platform-linux= by
 default, =platform-macos=, =platform-windows=) behind one seam in
 =anansi_host::platform=, moved the =--doctor= report to =anansi-platform=
 (derived from the =Platform= trait, so it prints the same JSON on every tier),
-and made =maak tiers= compile the host against each tier's crate.  =v0.39.0= put the
-host's last unix imports behind the trait -- =exec= (a one-shot action
-becomes the core, so the supervisor's pid is the process doing the work),
-=stop_request= (the session asking the process to stop, SIGINT and SIGTERM on
-Linux) and =connect_local= (a local socket as its two directions) -- so the
-launcher and the REPL client named no OS type.  =v0.38.0= moved =Paths=,
-=DirKind= and =PathError= to =anansi-platform= and gave =Platform= =paths=
-and =create_paths=, so the host resolves its directories through the trait.
-=v0.37.0= moved =Service=, =ServiceError=, =Clipboard= and =Notifications= into
-=anansi-platform= and made =Platform= extend both service traits.  =v0.36.0=
-moved the socket's mode and the launcher's
-private runtime directory through the =Platform= trait, so no file mode is set
-outside =platform-linux=.  =v0.35.0= was M8-02's first slice: the portable
-=anansi-platform= trait
-(platform identity and service inventory), implemented by =platform-linux= and
-by compile-checked =platform-macos= and =platform-windows= stubs.  =v0.34.0=
-finished M8-04: every exported procedure
-and macro in the core carries a docstring, so =dokgen check= reports nothing.
-=v0.33.0= was a
-usability release for the window: a click on a tab in the strip switches to it
-and a middle click closes it, the mouse's back and forward buttons walk the visit
-tree, and a chrome-only state change no longer repaints the page.  =v0.32.0=
-started M8: =maak release=
-cuts a release from now on -- a version check, a dry run that writes identical
-artifacts twice (a source tarball, a CycloneDX SBOM, the notes and their
-manifest), the tag and the notes, then publish; the policy bundle and the
-window state line are frozen as the port contract in
-=docs/port-contract.org=, the state line versioned and refused by name when its
-version is not spoken; and the API reference is generated from the live
-=(anansi api)= into =docs/api.org=, gated with the manual-coverage check, beside
-the v0.4 migration note.  =v0.31.1= was a window crash fix: a very long
-URL in the mode line (or a long tab title) used to widen the window past the
-GPU's largest texture, which aborted the window process in GSK; titles and URLs
-are now ellipsized and width-capped, the page area ignores an empty allocation,
-and every accessible role is set once at creation (the echo area is a =Status=
-label and an =Alert= label), so GTK no longer logs a critical for each render.
-=v0.31.0= carried M7's next slices:
-the browser's page tree exported as a versioned file (=M-x page-tree=) beside
-the chrome's accessible tree; a headless =view-frame= display backend with its
-own budget row (=present.frame=) and the budget artifact kept on the CI run;
-the IME wire and the M7-04 matrix with its named skips and bug; a wall-clock
-bound on the Veritas suite that names where a hang stopped; and M7-05's fuzz
-smoke, crash drills, config sandbox and threat model (=docs/security.org=, no
-P0).  =v0.30.0= started M7-03: the native
-chrome's accessible tree now names what it draws -- the tab strip as a tab list
-whose tabs report selected and expanded state, the mode line and echo as status
-regions (an alert for an error), and the prompt's rows as list items with a
-selected row -- asserted by a smoke test where a display exists; and the M7-01
-budget gate gains a =chrome_render= seam.  =v0.29.0= added the M7-02 memory
-soak: =maak soak= drives two views through 1,000 navigations of real Chromium,
-samples the whole host process tree every 50 navigations, and suspends and resumes
-the background view three times; growth is measured against a 15% threshold and
-written to =reports/bench/soak-1000.json=, and a run over it exits non-zero naming
-the growth.  =v0.28.0= started M7 with the budget gate: =maak bench= writes the
-scenario artifact, =config/budgets.scm= holds a ceiling per path (startup and the
-IPC round trip, prompt ranking and its handler, and each present backend), and
-=maak budget= fails a scenario more than 10% over its number and names the path
-that moved.  =maak budget-seed= proves the gate refuses a seeded 1.11x artifact,
-and the numbers this machine recorded are in =docs/quality.org=.  =v0.27.1= was a
-performance patch: =M-x= opens in ~20 ms and a keystroke costs ~0.3 ms, because
-the palette composes the focused buffer's keymap once instead of once per command
-(it took ~1.4 s before, and again for every character).  =v0.27.0= finished
-M6-07: a site's sitemap is read by the supervised crawl job and offered as a
-prompt before any page is fetched, a site without one falls back to the bounded
-crawl, and the outline's root says which reading found the pages.  =v0.26.0=
-finished M6-01: a mode can rewrite a request
-header and Chromium applies it; =M-x devtools=, =M-x accessibility-tree= and the
-permission step of =M-x permission-decision= reach the engine and refuse by name
-where this build has no adapter; and the report says =negotiated= for back and
-forward, because they are the session's visit tree.  The report answers nine rows
-=yes=, one =negotiated= and four =no=, each with the check behind it.
-=v0.25.0= was the M6-01 capture release:
-=M-x save-page= writes the focused page as a PDF or a BMP through Chromium, and
-the download row has a real browser check.  =v0.24.0= was the first M6-01 audit:
-every row of Section 3.6 has a concrete answer and a test, and =anansi
---capabilities= prints the table as this build answers it.  At that tag, six
-rows were =yes=, downloads was =negotiated=, and seven were =no= with a named
-sentence; the report says whether the adapter can actually run, so a declaration
-is not mistaken for a working engine.  =v0.23.1= was which-key over the page: after
-a pause on a prefix such as =C-x=, a panel over the page's corner shows the
-keys that can follow and the command each one runs.  It keeps the window at
-its size, ignores a bare pointer motion, and lets a click through to the page.
-It is on by default; =(anansi! 'which-key #f)= turns it
-off and =(anansi! 'which-key-delay 250)= moves the 600 ms pause.  =v0.22.1= was
-M6-06: =anansi crawl= walks one site into a digest-checked outline and a sitemap.  It asks robots.txt before
-every page, waits the host's crawl delay, lists a canonical URL once and keeps a
-=noindex= page out of the sitemap; a cancelled crawl still writes the pages it
-has, and the command is a supervised job.  A job cancel now sends SIGTERM to the
-crawl itself and waits for it to finish, so the outline and sitemap are written
-and no Guile core is left behind.  =v0.21.0= was M6-05's menu slice: the
-host applies the policy's content rules, so the dark, user CSS, reader and
-small-web modes change a real page.  Reader mode (=C-c R=) gives an article a
-quiet column, says so on the page when it finds no article, and never replaces
-the DOM; small-web mode (=C-c W=) gives every page a 44rem measure and a serif.
-A right click opens the core's context menu -- Open link in new tab when the
-point is on a link and Search selected text when the page has a selection, then
-Back, Reload, Find in page, the reading modes and =All commands…= -- and =M-x
-context-menu= opens it from the keyboard.  A click on a row runs it; a click elsewhere closes the menu.  The page
-never sees the right click, so Chromium's own menu stays closed.
-A mode toggle reaches a page that is already open, and a =document-start= rule is
-refused by name because Chromium cannot inject before the document starts.
-=v0.19.0= finished M6-01: =M-x clear-storage= clears one origin's cookies, local
-storage, Cache Storage and service-worker registrations and answers the four
-counts, the configured blocklist's decoded bundle travels from the core to the
-engine after the handshake (and again after a config reload), and =maak tor-exit=
-passed against a Tor daemon.  =v0.18.2= keeps the engine's version a probed fact:
-=anansi --doctor= names the pinned CEF release, the minimum this adapter speaks
-and the version the discovered distribution states, and a distribution older
-than the floor is refused with its version in one sentence before the library is
-loaded.  The report says what the loader can use: a named root that holds
-nothing, a WebKit or Servo directory with no adapter, and a cache nobody named
-are absent, each with its own sentence.  =anansi --version= reads the version at
-runtime, so a warm Guile cache cannot keep the previous one after a bump.
-=v0.18.1= was the loader-truth fix, =v0.18.0= the version probe, =v0.17.1= a
-documentation release and =v0.17.0= the first M6 slice.  A real Chromium page
-runs a content script packaged into the host; each view has its own request
-context, so =M-x proxy-tor= routes that view and not the process; and block,
-upgrade and redirect request rules are applied in Chromium's resource handler.
-The M5 work is still here: permissions one origin at a time, the password
-manager over =pass= or KeePassXC, =M-x clear-storage=, and =M-x download-open=
-refusing every executable and installer file.
+and made =maak tiers= compile the host against each tier's crate.  =v0.39.0=,
+=v0.38.0=, =v0.37.0=, =v0.36.0= and =v0.35.0= were the rest of M8-02: =exec=,
+=stop_request= and =connect_local=, then =Paths=, =DirKind= and =PathError=,
+then =Service=, =ServiceError=, =Clipboard= and =Notifications=, then the
+socket's mode and the launcher's private runtime directory, and at the start the
+=Platform= trait itself with =platform-linux= and compile-checked =platform-macos=
+and =platform-windows= stubs -- so the launcher, the host and the protocol name
+no OS type.  =v0.34.0= finished M8-04 (every exported procedure and macro in the
+core carries a docstring), =v0.33.0= made the tab strip mouse-friendly and
+=v0.32.0= started M8 with =maak release=, the frozen port contract and the
+generated API reference.  =v0.31.1= fixed a window crash on a very long URL or
+tab title (titles and URLs are ellipsized and width-capped) and =v0.31.0= added
+the page tree, the headless =view-frame= backend, the IME wire and M7-05's
+threat model; =v0.29.0= added the thousand-navigation soak and =v0.28.0= the
+budget gate.  =v0.27.0= to =v0.17.0= finished M6: find in a real page, proxy
+contexts per view, the content path with reader and small-web modes and the
+context menu, the crawl and its sitemap, storage clearing, the capability matrix,
+the capture commands and the version probe that refuses an old engine before its
+library is loaded.
 
 The rest of the plan is tracked in
 [[https://github.com/jjba23/anansi/issues][GitHub issues and milestones]]; the
 [[file:docs/roadmap.org][roadmap]] says where to start.  No tag promises a stable
-API yet, and anansi is not packaged.
+API yet, and anansi is packaged only for Guix and Nix.
 
 * What is anansi?
 :PROPERTIES:
@@ -209,10 +128,13 @@ settings page.
 | Guile 3 with =guile-json=                     | the core                                                                         | the gate picks an interpreter that can =(use-modules (json))=                                                                                                                   |
 | GTK 4.18 or newer, with its development files | the browser window, and the =anansi-chrome= crate every workspace build compiles | =gtk4-devel= on Void and Fedora, =libgtk-4-dev= on Debian, =gtk4= on Arch; 4.16 is too old for =gtk4-rs=' =v4_18= feature.  Build-time only, no display is needed to compile it |
 | A CEF distribution                            | only for the real engine                                                         | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below                                                                                                        |
+| WebKitGTK 6.0 development files (=webkitgtk-6.0.pc=), optional | only for the WebKit engine                                             | =webkitgtk6.0-devel= on Void and Fedora, =libwebkitgtk-6.0-dev= on Debian, =webkitgtk-6.0= on Arch; =maak ci= and =maak build= never need it, and =maak conformance-webkit= prints a named skip when the file is absent |
 | About 3.5 GB of disk                          | the pinned CEF runtime                                                           | not needed for =maak demo= or =maak ci=                                                                                                                                         |
 
-macOS and Windows are planned ports; WebKit, Servo and the Emacs client are
-post-1.0.  No engine other than Chromium is required to build.
+macOS and Windows are planned ports; Servo and the Emacs client are post-1.0.
+WebKit has an adapter on Linux (M9, =v0.43.0=) and no adapter elsewhere yet, and
+it is never a build requirement: no engine other than Chromium is required to
+build.
 
 * Install
 :PROPERTIES:
@@ -287,16 +209,25 @@ for why the distribution is pinned and fetched rather than vendored.
 maak demo                  # the whole pipeline, no browser, no display
 maak window                # the real browser window and real Chromium
 maak cef                   # the adapter's own probe against real Chromium
+maak webkit-probe          # the WebKit adapter's own probe against real WebKitGTK
+maak webkit                # the WebKit pipeline: launcher, host and core
 maak conformance           # the engine contract, with the scripted double
 maak conformance-chromium  # the same contract, with real Chromium
+maak conformance-webkit    # the same contract, with real WebKitGTK 6.0
 #+end_src
+
+=maak webkit= drives the same launcher, host and core as =maak browse=, with
+=ANANSI_ENGINE=webkit=; set =ANANSI_ENGINE=webkit= yourself to run any other
+task against WebKit.
 
 Every command that builds the tree, =maak demo= and =maak ci= included, needs
 GTK 4.18's development files; =maak window= also needs a fetched CEF
-distribution.  A display is not needed to build.  =maak conformance-chromium=
-prints a named skip when the machine has no distribution, and =maak tor-exit=
-prints one when no Tor daemon listens at =127.0.0.1:9050=.  Neither skip is
-silent, and neither is a pass.
+distribution, and =maak webkit=, =maak webkit-probe= and =maak conformance-webkit=
+need WebKitGTK 6.0's development files.  A display is not needed to build.
+=maak conformance-chromium= prints a named skip when the machine has no
+distribution, =maak conformance-webkit= prints one when =webkitgtk-6.0.pc= is
+absent, and =maak tor-exit= prints one when no Tor daemon listens at
+=127.0.0.1:9050=.  None of those skips is silent, and none is a pass.
 
 The full command list, the key schemes and the modes are in the
 [[file:docs/manual.org][manual]].
@@ -339,7 +270,7 @@ core/                 Guile 3 core: anansi/ (modules) and tests/ (veritas)
 host/crates/          the Rust workspace: one crate per seam
 protocol/             schema.json plus the fixture corpus it is tested with
 scripts/              portability lint, docs gate, policy snapshot
-maak.scm              the one task file: fmt, lint, docs, build, unit, cef, browse
+maak.scm              the one task file: fmt, lint, docs, build, unit, cef, webkit, browse
 manifest.scm          the Guix environment those tasks run in
 channels.scm          the channel pin that makes the gate reproducible
 guix.scm default.nix  the package for Guix and for Nix (the flake exposes it)
@@ -375,8 +306,9 @@ not a file in this tree.  A task is one pull request named after its id
 the question down in an issue or an ADR rather than guessing.
 
 =maak ci= runs formatting, linting, the docs gate, the build and both test
-suites.  =maak conformance-chromium= drives the real engine and names its skip
-when the pinned distribution is absent.
+suites.  =maak conformance-chromium= and =maak conformance-webkit= drive the real
+engines and name their skip when the pinned distribution or =webkitgtk-6.0.pc= is
+absent.
 
 * License
 :PROPERTIES:

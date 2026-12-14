@@ -25,7 +25,12 @@
 #
 # - No CEF.  The engine is a pinned 340 MB runtime the adapter fetches into a
 #   cache of its own (`maak cef-fetch`, ADR-041); a package that vendored a
-#   browser would be a different program's release schedule.
+#   browser would be a different program's release schedule.  WebKit is not CEF:
+#   WebKitGTK 6.0 is a system library this package links, and the adapter that
+#   drives it is compiled in by the `anansi-host/webkit-runtime` feature this
+#   file passes to cargo.  Nothing is fetched for it and the sandbox is never
+#   turned off; a machine whose store has no WebKitGTK can still build the tree
+#   without the feature, and `maak ci` does.
 # - No test suite.  `cargo test --workspace' starts real processes, wants a
 #   display for the window's checks and a Guile with guile-json on a load path
 #   the sandbox does not set up: `maak ci` is the gate that runs it.
@@ -44,6 +49,8 @@
 , libsysprof-capture
 , libselinux
 , libsepol
+, webkitgtk_6_0
+, libsoup_3
 , guile_3_0
 , guile-json
 , sqlite
@@ -51,7 +58,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "anansi";
-  version = "0.42.0";
+  version = "0.43.0";
 
   src = ./.;
 
@@ -80,6 +87,13 @@ rustPlatform.buildRustPackage {
     libsysprof-capture
     libselinux
     libsepol
+    # WebKitGTK 6.0, the second engine (M9, ADR-064): a system library, unlike
+    # CEF, so it is linked rather than fetched, and `libsoup_3' is beside it
+    # because `webkitgtk-6.0.pc' requires `libsoup-3.0.pc'.  The adapter that
+    # drives it is compiled in by `cargoBuildFlags' below; the feature is off by
+    # default and nothing the gate runs needs either package.
+    webkitgtk_6_0
+    libsoup_3
     guile_3_0
     guile-json
     # The derived index (M4-03): `rusqlite' links `-lsqlite3' here, exactly as it
@@ -87,6 +101,12 @@ rustPlatform.buildRustPackage {
     # the link line.
     sqlite
   ];
+
+  # `anansi-host` answers WebKit when the build carries the feature (ADR-064):
+  # the packaged launcher is the program a person installs, and a browser that
+  # ships an engine it was built without is not that.  CEF stays out (the header
+  # says why), so this is the one engine the package turns on.
+  cargoBuildFlags = [ "--features" "anansi-host/webkit-runtime" ];
 
   # The suite is `maak ci`'s job (see the header).
   doCheck = false;

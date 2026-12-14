@@ -91,7 +91,9 @@ anansi                launcher: paths, env, engine probe, restart policy
 │   ├── engine-chromium-cef  CEF adapter (required); starts CEF's browser,
 │   │                    renderer, GPU and utility processes
 │   ├── engine-webview2      WebView2 on Windows (optional)
-│   ├── engine-webkit        WebKitGTK/WKWebView adapter (M9/M10)
+│   ├── engine-webkit        WebKitGTK 6.0 adapter (M9, Linux; WKWebView is
+│   │                    M10): one in-process view per WebView in a minimized
+│   │                    GTK window, behind a webkit-runtime feature
 │   ├── engine-servo         libservo adapter (M12)
 │   ├── store            derived SQLite index: visits, bookmarks, outlines
 │   ├── jobs             spawns and supervises the job children below
@@ -119,6 +121,20 @@ host and the host cannot live in the window.
 An engine is not a branch in the core.  It is a process plus an adapter that
 implements the renderer interface; adding one adds a crate and a capability
 table, not a condition in =buffer-load=.
+
+*WebKit is the second adapter, and it is an in-process view in a minimized
+window* (ADR-064).  =anansi-engine-webkit= implements =anansi_view::Engine= over
+WebKitGTK 6.0 (the =webkit6= bindings on GTK 4) on the host's main thread, with a
+current-thread tokio runtime and the default GLib context pumped from the frame
+clock instead of CEF's external message pump.  Each view is a WebView in a
+fixed-size, undecorated, minimized GTK window, because a snapshot needs a mapped
+surface and the surface must not be in the user's face; frames come from
+=webkit_web_view_get_snapshot= and travel on the page surface like any other
+engine's.  The =webkit-runtime= feature gates the real adapter, exactly as
+=cef-runtime= gates Chromium's, so the gate needs neither engine.  The two
+adapters share =anansi_view::Bitmap= (premultiplied BGRA, which is the layout of
+a frame) and nothing else.  Embedding a native WebKit widget in the chrome window
+process is follow-up work, and so is the WKWebView half (M10).
 
 A client is not a branch in the core either.  An editor connects to the core's
 client socket, is fed a projection of the state the chrome already computes, and
@@ -263,6 +279,13 @@ view backends present/resize/scale, an engine is discovered and supervised,
 the chrome backend renders the same declarative state, packaging and signing
 exist, CI runs, and the conformance suite passes.
 
+The table is unchanged by M9, and =v0.43.0= is M9's first Linux slice: WebKit is
+still a 1.1.0 column, not a 1.0 requirement, and what landed is the host-side
+adapter -- an off-screen WebKitGTK view, its frames on the page surface, its
+capability rows and its conformance driver.  A native WebKit widget in the chrome
+window, WebKit's budgets and the macOS WKWebView are what the rest of the tier's
+row still asks for.
+
 ** 3.6 Engine capability matrix
 
 | Capability | Chromium (CEF) | WebKit | Servo |
@@ -270,17 +293,17 @@ exist, CI runs, and the conformance suite passes.
 | create/destroy view | yes | yes | yes |
 | navigate/reload/stop/back/forward | yes | yes | yes |
 | URL/title/load events | yes | yes | yes |
-| evaluate script, preload scripts | yes | yes | yes |
+| evaluate script, preload scripts | yes | no: evaluate yes, preload not yet | yes |
 | inject CSS | yes | yes | yes |
-| find with match count | yes | native | partial |
+| find with match count | yes | native (=WebKitFindController=) | partial |
 | zoom / viewport / device scale | yes | yes | partial |
-| request blocking / header rewrite | request interception | content filters | network hooks |
+| request blocking / header rewrite | request interception | content filters, block only | network hooks |
 | downloads | handler | native | partial |
 | permissions | yes | native | partial |
-| cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager | partial |
-| print / PDF / screenshot | yes | yes | partial |
-| devtools | CEF window | Web Inspector | no |
-| accessibility tree | yes | yes | partial |
+| cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session | partial |
+| print / PDF / screenshot | yes | negotiated: snapshot BMP, no headless PDF | partial |
+| devtools | CEF window | no: no inspector window hosted | no |
+| accessibility tree | yes | no: not exported yet | partial |
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per
@@ -288,15 +311,34 @@ engine *version* and are probed at startup, not assumed.
 
 =anansi --capabilities= prints this table as *this build* answers it, one row
 at a time, with evidence for a =yes= and a sentence for a =no= or a
-=negotiated=.  Every row has a test: the tests live beside the Chromium adapter
-and one of them asserts each answer, so a row cannot disappear into a default.
-The report also says whether the engine can actually run here; the rows are the
-adapter's declarations, and =available= is the runtime probe.  WebKit and Servo
-have no adapter in this tree, so they have no rows and one sentence each: the
-columns above are the target, not a claim about an engine this build cannot
-drive.  A row the adapter does not implement is a named gap, not a blank.
+=negotiated=.  Every row has a test: the tests live beside the adapter and one
+of them asserts each answer, so a row cannot disappear into a default.  The
+report also says whether the engine can actually run here; the rows are the
+adapter's declarations, and =available= is the runtime probe.
 
-The navigation row is =negotiated=, and the condition is the design.  =back= and
+*WebKit has an adapter, and therefore rows, since =v0.43.0=* (ADR-064):
+=anansi-engine-webkit=, over WebKitGTK 6.0 and GTK 4, behind a =webkit-runtime=
+feature that is off by default.  Its rows come from the adapter's own capability
+audit, which is compiled whether or not the feature is on -- the shape Chromium's
+rows already have -- so a build with no WebKitGTK still prints what the adapter
+declares, and =available= answers the other question: whether this binary and
+this machine can drive it.  Servo still has no adapter in this tree, so it has no
+rows and one sentence: its column above is the target, not a claim about an
+engine this build cannot drive.  A row an adapter does not implement is a named
+gap, not a blank.
+
+WebKit's gaps are in its own rows and not in a footnote.  =evaluate= works and
+there is no preload-script call, so script is =no= and the host refuses a
+=document-start= content rule by name (ADR-059); block rules are applied through
+=WebKitUserContentManager=/=WebKitUserContentFilter=, so upgrade, redirect and
+header rewrite are refused by name and request rules are =negotiated=; a
+snapshot writes a 24-bit BMP while a PDF would need WebKit's print dialog, so
+print/PDF/screenshot is =negotiated=; and neither an inspector window nor the
+accessibility tree is exported yet, so devtools and the accessibility tree are
+=no=.  Everything else in the column is =yes= on the adapter's own evidence.
+
+The navigation row is =negotiated=, and the condition is the design; both
+adapters answer it the same way.  =back= and
 =forward= are the session's visit tree, not the engine's history list (Section
 4.5): the core moves the buffer's cursor and navigates every pane to that
 visit's URL, so the adapter has no back or forward call and needs none.  An
@@ -305,10 +347,12 @@ state, which invariant 2 forbids.  The two rows that bundle a working half with 
 missing one name the missing half rather than hiding it: a =document-start=
 content rule is refused with =capability-missing= and =content= as the reason
 (ADR-059), and an intercept action outside =block=, =upgrade=, =redirect= and
-=headers= is refused at =intercept[0].action=.  The request row is =yes=: all
-four actions are applied in the resource handler, and the M6-01 check proves the
-block and the header rewrite against local listeners -- the header rule sets its
-pair on a navigation and replaces the value the page set exactly once.
+=headers= is refused at =intercept[0].action=.  Chromium's request row is =yes=:
+all four actions are applied in the resource handler, and the M6-01 check proves
+the block and the header rewrite against local listeners -- the header rule sets
+its pair on a navigation and replaces the value the page set exactly once.
+WebKit's is =negotiated= for the reason its row gives: block rules through a
+content filter, and the other three actions refused by name.
 
 =anansi --doctor=
 (the host's report, forwarded by the launcher) names the CEF release this build

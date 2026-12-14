@@ -21,6 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.43.0 opens M9 with the WebKit adapter: `anansi-engine-webkit` implements the same
+# `Engine` contract over WebKitGTK 6.0 behind a `webkit-runtime` feature (ADR-064),
+# `Bitmap` moves to `anansi-view` so the host is engine-agnostic about pixels, the
+# host answers `ANANSI_ENGINE=webkit`, `--engines`/`--capabilities` report WebKit's
+# availability and Section 3.6 rows, and `maak webkit`, `maak webkit-probe` and
+# `maak conformance-webkit` drive it.  WebKitGTK is a system library and never a
+# build requirement of the gate.
 # 0.42.0 finishes M8 with packaging: a Guix package (`guix.scm`) and a Nix
 # package (`default.nix`, exposed by the flake) install the three binaries, the
 # core and the configuration vocabulary, wrap the launcher so `anansi` runs from
@@ -126,7 +133,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.42.0"
+version = "0.43.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

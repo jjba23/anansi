@@ -15,8 +15,17 @@
 ;; "Installing the package" below for what a store path holds.
 ;;
 ;; Two things this file must not do: fetch CEF (it is a pinned 340 MB runtime the
-;; crate downloads into a cache of its own, ADR-041, and `#:features' never turns
-;; it on here), and disable the sandbox to make anything build.
+;; crate downloads into a cache of its own, ADR-041, and no flag here turns its
+;; `cef-runtime' feature on), and disable the sandbox to make anything build.
+;;
+;; WebKitGTK 6.0 is the other engine (M9, ADR-064) and it is not CEF: it is a
+;; distribution's library, so it is an input of this package -- `webkitgtk',
+;; with `libsoup' beside it because `webkitgtk-6.0.pc' requires
+;; `libsoup-3.0.pc' -- and the adapter that drives it is compiled in by
+;; `#:cargo-build-flags' below.  Nothing about it is downloaded, and it stays
+;; optional in the tree's own sense: the feature is off by default, so `maak ci'
+;; needs neither input and `maak conformance-webkit' prints a named skip where
+;; pkg-config finds no `webkitgtk-6.0.pc'.
 ;;
 ;; The `gtk' input is the reason the pin in channels.scm matters: the window's
 ;; crate is `gtk4-rs' with its `v4_18' feature, so it needs GTK 4.18 or newer with
@@ -48,10 +57,12 @@
              ((guix licenses)
               #:prefix license:)
              (gnu packages bash)
+             (gnu packages gnome)
              (gnu packages gtk)
              (gnu packages guile)
              (gnu packages pkg-config)
-             (gnu packages sqlite))
+             (gnu packages sqlite)
+             (gnu packages webkit))
 
 ;; The pinned siblings (README.org, Section 11, task M4-01; Section 18).
 ;; `lenkesamler' and `araneola' are consumed from a checkout at these tags, not
@@ -70,7 +81,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "0.42.0")
+    (version "0.43.0")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -79,6 +90,20 @@
     (arguments
      '(#:cargo-package-crates '()
        #:install-source? #f
+       ;; The WebKit adapter (M9, ADR-064) is compiled in by a feature rather
+       ;; than by a default, exactly as it is in `default.nix': `maak ci' and
+       ;; every build without the flag need no WebKitGTK, and the packaged
+       ;; launcher is the program a person installs, so the package turns its
+       ;; engine on.  `cargo-build-system' hands these flags to `cargo build',
+       ;; whose own default is `--release' alone.
+       ;;
+       ;; `--locked' is deliberately not among them, although every cargo call
+       ;; this tree makes elsewhere passes it: the build system's configure
+       ;; phase deletes `Cargo.lock' and lets cargo write one from the vendored
+       ;; crates the `cargo-inputs' pin, so `--locked' here would fail the build
+       ;; with "cannot create the lock file ... because --locked was passed".
+       #:cargo-build-flags '("--release"
+                             "--features" "anansi-host/webkit-runtime")
        ;; The suite is not the package's test: `cargo test --workspace' starts
        ;; real processes, wants a display for the window's checks (they skip
        ;; without one, but slowly), and needs a Guile with guile-json on a load
@@ -163,7 +188,15 @@
       ;; crate package against the system library rather than its bundled copy,
       ;; so the link step of the host's two binaries needs `-lsqlite3' and the
       ;; build fails with "cannot find -lsqlite3" without it.
-      (list gtk guile-3.0 guile-json-4 bash-minimal sqlite)))
+      ;;
+      ;; webkitgtk is the WebKitGTK 6.0 adapter (M9, ADR-064): the feature
+      ;; `#:cargo-build-flags' names compiles the adapter in, and its build
+      ;; script reads `webkitgtk-6.0.pc', so the development files are what the
+      ;; host links.  libsoup is beside it because `webkitgtk-6.0.pc' requires
+      ;; `libsoup-3.0.pc' and a build only sees the `.pc' files of the packages
+      ;; that are inputs; this pin's `libsoup' is 3.x.  Neither is a download and
+      ;; neither is the gate's: `cef-runtime' stays off here, as it always was.
+      (list gtk guile-3.0 guile-json-4 bash-minimal sqlite webkitgtk libsoup)))
     (home-page "https://github.com/jjba23/anansi")
     (synopsis "A keyboard-driven, hackable browser that lets a real engine render")
     (description

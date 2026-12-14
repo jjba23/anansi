@@ -1,0 +1,59 @@
+# anansi-engine-webkit -- the WebKit adapter (M9)
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-engine-webkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description.workspace = true
+publish = false
+
+[features]
+# WebKitGTK 6.0 is a system library, not something every machine has installed
+# with its development files, so the bindings are optional and the adapter is
+# compiled only with this feature (ADR-064), exactly as Chromium's is with
+# `cef-runtime`.  Without it `maak ci` needs no WebKit and the crate still
+# answers what WebKit would declare.
+default = []
+webkit-runtime = ["dep:webkit6", "dep:gtk4"]
+
+[dependencies]
+anansi-view = { path = "../view" }
+# `webkit6` is the gtk-rs binding for WebKitGTK 6.0 (the GTK 4 API), on the same
+# gtk4 0.11 / glib 0.22 train as `anansi-chrome`.  The `gtk4` dependency repeats
+# the `v4_18` feature the rest of the tree uses, so no crate picks a different
+# GTK surface.  Both are optional: without `webkit-runtime` this crate is the
+# always-compiled capability table and the named absence.
+gtk4 = { version = "0.11", features = ["v4_18"], optional = true }
+webkit6 = { version = "0.6.1", features = ["v2_42"], optional = true }
+
+# The engine conformance suite, so this adapter is driven by the same checks the
+# scripted double and Chromium pass (README.org, Section 9; task M1-06).
+[dev-dependencies]
+anansi-conformance = { path = "../conformance" }
+
+[[bin]]
+# The real-WebKit probe: a page loads, its title and URL arrive, a script is
+# evaluated, the page's pixels are snapshotted, typing reaches a field, find
+# counts and zoom apply.  A binary rather than a `#[test]` because GTK must be
+# initialised on the process's main thread and libtest runs tests on threads it
+# spawns -- the same reason `cef-probe` exists.  `maak webkit-probe` runs it.
+name = "webkit-probe"
+path = "src/bin/webkit-probe.rs"
+required-features = ["webkit-runtime"]
+doc = false
+
+[[test]]
+# The engine conformance run against real WebKitGTK (README.org, Section 9).
+# `harness = false` for the same main-thread reason.  `required-features` keeps
+# `maak ci` free of WebKit; `maak conformance-webkit` enables it.
+name = "conformance"
+path = "tests/conformance.rs"
+harness = false
+required-features = ["webkit-runtime"]

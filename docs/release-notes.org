@@ -1,3 +1,150 @@
+* v0.43.0 -- M9 starts: the WebKit adapter
+
+This is =v0.43.0=.  It opens M9 with a second engine in the tree: an adapter that
+implements the same view seam Chromium does, over WebKitGTK 6.0 on GTK 4.
+
+** The crate, and the feature that keeps the gate browserless
+
+=host/crates/engine-webkit= (package =anansi-engine-webkit=, crate
+=anansi_engine_webkit=) implements =anansi_view::Engine= over WebKitGTK 6.0
+through the =webkit6= 0.6.1 bindings on GTK 4.  The real adapter sits behind a
+=webkit-runtime= feature that is off by default, exactly as =cef-runtime= gates
+Chromium's: =maak ci= needs no WebKitGTK, and without the feature the crate still
+compiles and answers its capabilities and its availability with a named reason.
+A build with the feature and no library on the machine is unavailable with the
+library's own sentence.
+
+** One view, one WebView, one minimized window (ADR-064)
+
+The M9-01 spike's decision is an *in-process* GTK 4 =WebKitWebView= owned by the
+host on its main thread ([[file:adr/064-the-webkit-adapter-is-an-in-process-gtk-view.md][ADR-064]]).
+Each view is a WebView in a fixed-size, undecorated, *minimized* GTK window, so
+the GTK surface is mapped -- a snapshot fails without one -- and is not in the
+user's face.  The host runs a current-thread tokio runtime (ADR-042's shape) and
+pumps the default GLib main context from its frame clock and from the engine
+calls that need progress; WebKitGTK has no CEF-style external message pump to
+call.
+
+A frame comes from =webkit_web_view_get_snapshot=, whose =GdkTexture= is
+=B8g8r8a8Premultiplied=: the adapter downloads it to premultiplied BGRA and
+resamples it to the contract's =device_size(rect, scale)=, and from there it is
+the path that already existed -- the host writes it into the view's page surface
+and the window composites it (ADR-044).
+
+The sandbox stays on: WebKitGTK's bubblewrap sandbox runs, and
+=WEBKIT_DISABLE_SANDBOX= is never set.  Each view gets its own ephemeral
+=NetworkSession=, so a per-view proxy (=WebKitNetworkProxySettings=) and per-view
+cookies and storage are the engine's own facilities rather than a shared jar with
+a filter in front of it.  =ANANSI_CACHE_DIR= is honoured as the data directory
+when the session is not ephemeral.
+
+** What the spike had to get right
+
+- *A snapshot needs a mapped surface.*  An unmapped window loads a page,
+  evaluates script and reports its title and URL, and
+  =webkit_web_view_get_snapshot= fails.  That is what the minimized window is for.
+- *A failed load that returns true is not a handled load.*  WebKit then reports
+  =Started=, =load-failed=, and =Finished= with an *empty* URI.  The adapter
+  reports =Failed= by name and ignores the trailing empty-URI =Finished= that
+  follows its own failure.
+- *Stopping a load reports =Finished= with an empty URI too.*  The adapter answers
+  the terminal load event the contract promises and does not read the empty URI as
+  the page's address.
+- *Counting matches with a maximum of 0 answers =G_MAXUINT=.*  That is what
+  =WebKitFindController='s =count_matches= does, so the adapter takes the count
+  from =search=/=found-text=, which reports the real number of matches.
+- *Typing is the =InsertText= editing command*, which is how the probe types into
+  a focused field and reads the value back.
+- *The =create= signal carries the new-tab URL.*
+
+** Pixels, and the seam they belong to
+
+=Bitmap= and =BitmapError= moved out of =anansi-engine-chromium-cef= into
+=anansi-view=: premultiplied BGRA is what a frame of the engine contract *is*, so
+the type belongs beside the contract.  The chromium crate re-exports both names,
+so no caller changed, and the host is now engine-agnostic about engine pixels.
+
+** The host, the CLI and the tasks
+
+=anansi-host= grew a =webkit-runtime= feature that forwards to
+=anansi-engine-webkit/webkit-runtime=, an =Engines::WebKit= arm, and
+=ANANSI_ENGINE=webkit=.  =--engines=, =--doctor= and =--capabilities= report
+WebKit's availability from the build feature plus the library, and print WebKit's
+Section 3.6 rows from the adapter's always-compiled capability audit -- the shape
+Chromium's rows already had, so a build with no WebKitGTK still prints them.
+With the feature off, WebKit is absent with a sentence naming the feature.
+
+The answers, row by row: create/destroy, URL/title/load events, inject CSS, find
+with a match count (=WebKitFindController='s search and =found-text=), zoom and
+viewport (=set_zoom_level=), downloads (a real =Content-Disposition= attachment
+the probe writes and reads back) and cookies/clear storage/proxy are =yes=;
+navigation is =negotiated= for the reason Chromium's is, because back and forward
+are the core's visit tree; permissions is =negotiated=, because the adapter
+connects =permission-request= and queues a request for =apply_permission= but no
+real permission prompt has a test in this slice yet; request rules are
+=negotiated=, since block rules are applied through
+=WebKitUserContentManager=/=WebKitUserContentFilter= and upgrade, redirect and
+header rewrite are refused by name; print/PDF/screenshot is =negotiated=, since
+the snapshot writes a 24-bit BMP and a PDF would need WebKit's print dialog;
+script is =no= (=evaluate= works, a preload script does not exist, and a
+=document-start= content rule is refused by name as ADR-059 says); devtools and
+the accessibility tree are =no=.  =EngineCapabilities= answers =Video= and
+=Permissions= as negotiated -- GStreamer's codecs are the system's, and the
+permission prompt has no test yet -- and *yes* to every other view-seam
+capability except accessibility and devtools, which are =no=.
+
+Three tasks drive it: =maak webkit-probe= (the adapter's own probe binary), =maak
+webkit= (the build with the feature, then the launcher, host and core against a
+real page, like =maak browse=) and =maak conformance-webkit= (the conformance
+suite against real WebKitGTK 6.0, printing a named skip when =webkitgtk-6.0.pc=
+is absent, mirroring =maak conformance-chromium=).  WebKit is never a build
+requirement of the gate: GTK 4.18 is still needed to build the tree, and
+WebKitGTK 6.0's development files are optional.
+
+** What is not here
+
+- *No devtools and no accessibility tree.*  Both rows answer =no=: no inspector
+  window is hosted and the accessibility tree is not exported yet.
+- *No headless PDF.*  =save-page= gets a BMP from the snapshot; a =.pdf=
+  destination is refused with a reason on WebKit.
+- *No document-start preload.*  =evaluate= works and there is no preload-script
+  call, so a =document-start= content rule is refused by name (ADR-059).
+- *Block-only request rules.*  Upgrade, redirect and header rewrite are refused by
+  name on WebKit; Chromium applies all four.
+- *No native widget in the chrome window.*  This slice is the host-side off-screen
+  view plus the page surface.  Embedding a WebKitGTK widget in =anansi-window=
+  means crossing that process boundary (ADR-043) and is follow-up work.
+- *WebKit is not a build requirement*, and neither is Chromium: =cef-runtime= and
+  =webkit-runtime= stay off by default, so =maak ci= links neither engine.
+
+** Checks
+
+The tree is =0.43.0=.  =maak ci= is green: =maak fmt=, =maak lint=, =maak docs=,
+=maak build=, =maak unit= and =maak tiers= all passed, with 45 files, 56 suites,
+712 tests and 3,245 assertions in the core and 666 tests across the Rust
+workspace's 91 test binaries.  =maak conformance=, the engine-free half the gate
+runs, still passes against the scripted double with the adapter's unit and
+capability-audit tests beside it.
+
+=maak conformance-webkit= passed 13 conformance checks (with the one named skip
+every real engine has: no engine built without a capability on purpose) and
+=maak webkit-probe= passed its 19 checks -- load and failure events, evaluate,
+find and scroll, zoom, frame and pixels, BMP screenshot, typing into a focused
+field, injected style, new-tab request, an attachment download written and read
+back, per-origin clear storage, proxy, block filter and refused header rule --
+on this machine against the system WebKitGTK 6.0 runtime with the sandbox on
+(bubblewrap, no =WEBKIT_DISABLE_SANDBOX= anywhere in the environment).  =maak
+webkit= also ran the real launcher, host and core against a page in WebKitGTK
+and the core's mode line settled with the page's title and the =webkit= engine.
+The version is still one number in four places (=Cargo.toml=,
+=core/anansi/api.scm=, =guix.scm=, the release-notes heading) with =default.nix=
+carrying the same, and =maak release-check= refuses any copy that disagrees.
+
+Not in this slice: the follow-ups listed above -- devtools, the accessibility
+tree, a headless PDF writer, a document-start preload path, and the native widget
+in the chrome window -- plus WebKit's budgets on Linux, which are M9's own gate
+(Section 7), and the WKWebView adapter on macOS, which is M10.
+
 * v0.42.0 -- M8-01: anansi installs from Guix and from Nix
 
 This is =v0.42.0=.  It finishes M8 with packaging: the checkout is a package in

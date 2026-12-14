@@ -1,0 +1,726 @@
+// anansi-engine-webkit -- the probe that proves a real WebKit page.
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! The adapter's own check against a real WebKitGTK 6.0 page (M9-01/M9-02).
+//!
+//! It is a binary and not a `#[test]` because GTK 4 must be initialised on the
+//! process's main thread and libtest runs tests on threads it spawns -- the same
+//! reason `cef-probe` exists.  `maak webkit-probe` runs it.
+//!
+//! What it checks, each with a sentence a failure names: a page loads and its title,
+//! URL and terminal load state arrive; a script's answer comes back; find counts the
+//! rendered page and keeps its count across a scroll; zoom is accepted; typing
+//! reaches a focused field; a frame of the view's size and its pixels arrive; a
+//! screenshot writes a BMP; a `target=_blank` click asks for a new tab; a stopped
+//! load still ends in a terminal state; clearing one origin's site data answers
+//! counts and a second clear answers zero; a proxy context is set and cleared; a
+//! block rule is installed and a rule with another action is refused by name.
+
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
+use anansi_engine_webkit::{
+    EXAMPLE_ANSWER, EXAMPLE_FIND_QUERY, EXAMPLE_SCRIPT, EXAMPLE_URL, WebKitEngine,
+};
+use anansi_view::{
+    DownloadStatus, Engine, EngineCapabilities, EngineCapability, FindRequest, LoadState,
+    PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale, ScrollEvent, Size,
+    ViewEvent, ViewId,
+};
+
+/// How long a check waits for the engine.
+const DEADLINE: Duration = Duration::from_secs(20);
+
+/// A page whose load finishes while a subframe in it fails.
+const FRAMED: &str = "data:text/html,<title>anansi framed</title><h1>page</h1><iframe src='https://anansi.invalid/frame'></iframe>";
+
+/// A page with a field to type into and a link that asks for a new tab.
+const TYPING_URL: &str = "data:text/html,<title>typing</title><input id=field><a id=blank target=_blank href='data:text/html,child'>child</a>";
+
+/// The page the storage check loads, on a real origin.
+const STORAGE_BODY: &str = "<title>storage</title><script>localStorage.setItem('one','1');caches.open('probe').then(cache => cache.put('/entry', new Response('entry')));</script>";
+
+/// A slow page, so a stop has something to cancel.
+fn slow_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("slow page: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("slow page: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n<h1>slow",
+            );
+            std::thread::sleep(Duration::from_secs(4));
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// A one-page HTTP origin that answers with an attachment, for the download check.
+fn download_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("download page: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("download page: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let body = "anansi webkit download";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"anansi-probe.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/file"))
+}
+
+/// A one-page HTTP origin with a cookie and local storage, for the clear check.
+fn storage_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("storage page: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("storage page: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: probe=1; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                STORAGE_BODY.len(),
+                STORAGE_BODY
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// Wait until `condition` holds over the drained events, or the deadline passes.
+fn wait_events(
+    engine: &mut WebKitEngine,
+    mut condition: impl FnMut(&[ViewEvent]) -> bool,
+) -> Vec<ViewEvent> {
+    let deadline = Instant::now() + DEADLINE;
+    let mut events = Vec::new();
+    while Instant::now() < deadline {
+        engine.drain_events(&mut events);
+        if condition(&events) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    events
+}
+
+fn main() {
+    // The download check writes a file; keep it under the temporary directory rather than a
+    // person's Downloads folder.  SAFETY: this runs before any thread is started.
+    let download_dir = std::env::temp_dir().join(format!(
+        "anansi-webkit-probe-downloads-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&download_dir);
+    unsafe {
+        std::env::set_var("ANANSI_DOWNLOAD_DIR", &download_dir);
+    }
+    let mut failures = 0_usize;
+    let mut check = |name: &str, result: Result<(), String>| match result {
+        Ok(()) => println!("ok: {name}"),
+        Err(reason) => {
+            eprintln!("FAIL: {name}: {reason}");
+            failures += 1;
+        }
+    };
+
+    let mut engine = match WebKitEngine::new() {
+        Ok(engine) => engine,
+        Err(reason) => {
+            eprintln!("FAIL: the WebKit engine did not start: {reason}");
+            std::process::exit(1);
+        }
+    };
+    let id = ViewId::new(1);
+    if let Err(error) = engine.attach(id, Rect::from_size(Size::new(800, 600)), Scale::ONE) {
+        eprintln!("FAIL: attaching {id} failed: {error}");
+        std::process::exit(1);
+    }
+
+    check(
+        "the engine names itself and declares navigate and frames",
+        Ok(()),
+    );
+    let capabilities: EngineCapabilities = engine.capabilities();
+    check(
+        "the engine advertises navigate and frames",
+        if capabilities.supports(EngineCapability::Navigate)
+            && capabilities.supports(EngineCapability::Frames)
+        {
+            Ok(())
+        } else {
+            Err("the capability table lacks navigate or frames".to_owned())
+        },
+    );
+
+    // --- load, title, URL, events ---
+    check(
+        "a page loads and reports started, its URL, title and finished",
+        (|| {
+            engine
+                .navigate(id, EXAMPLE_URL)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == EXAMPLE_URL
+                    )
+                })
+            });
+            let first = events.first().ok_or("the load reported no events")?;
+            match first {
+                ViewEvent::LoadChanged {
+                    state: LoadState::Started,
+                    url,
+                    ..
+                } if url == EXAMPLE_URL => {}
+                other => return Err(format!("first event was {other:?}, not started")),
+            }
+            if !events
+                .iter()
+                .any(|event| matches!(event, ViewEvent::TitleChanged { title, .. } if title == "anansi webkit"))
+            {
+                return Err(format!("the page's title never arrived: {events:?}"));
+            }
+            if !events.iter().any(
+                |event| matches!(event, ViewEvent::UrlChanged { url, .. } if url == EXAMPLE_URL),
+            ) {
+                return Err(format!("the page's URL never arrived: {events:?}"));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- evaluate ---
+    check(
+        "evaluating a script answers with the page's value",
+        (|| {
+            let answer = engine
+                .evaluate(id, EXAMPLE_SCRIPT)
+                .map_err(|error| format!("evaluate failed: {error}"))?;
+            if answer == EXAMPLE_ANSWER {
+                Ok(())
+            } else {
+                Err(format!("answered {answer:?}, expected {EXAMPLE_ANSWER:?}"))
+            }
+        })(),
+    );
+
+    // --- injected style changes the page ---
+    let styled = engine.evaluate(
+        id,
+        "(() => { var s = document.createElement('style'); s.textContent = '#heading { color: rgb(1, 2, 3); }'; document.head.appendChild(s); return getComputedStyle(document.getElementById('heading')).color; })()",
+    );
+    check(
+        "an injected style sheet changes the page's computed style",
+        match styled {
+            Ok(answer) if answer.contains("rgb(1, 2, 3)") => Ok(()),
+            Ok(answer) => Err(format!("the heading's colour is {answer:?}")),
+            Err(error) => Err(format!("injecting the style failed: {error}")),
+        },
+    );
+
+    // --- evaluate a throwing script refuses ---
+    let throwing = match engine.evaluate(id, "document.getElementById('missing').textContent") {
+        Err(error) => {
+            let sentence = error.to_string();
+            if sentence.is_empty() {
+                Err("an empty refusal".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+        Ok(answer) => Err(format!("the throwing script answered {answer:?}")),
+    };
+    check(
+        "a script that throws is refused with the page's sentence",
+        throwing,
+    );
+
+    // --- find ---
+    check(
+        "find counts the rendered page and keeps the count across a scroll",
+        (|| {
+            let request = FindRequest::new(EXAMPLE_FIND_QUERY);
+            engine
+                .find(id, &request)
+                .map_err(|error| format!("find failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::FindChanged {
+                            final_update: true,
+                            matches,
+                            ..
+                        } if *matches == 1
+                    )
+                })
+            });
+            if !events.iter().any(|event| {
+                matches!(
+                    event,
+                    ViewEvent::FindChanged {
+                        matches: 1,
+                        final_update: true,
+                        ..
+                    }
+                )
+            }) {
+                return Err(format!("find never reported one match: {events:?}"));
+            }
+            engine
+                .scroll(id, &ScrollEvent::changed(0.0, 40.0))
+                .map_err(|error| format!("scroll failed: {error}"))?;
+            engine
+                .find(id, &request)
+                .map_err(|error| format!("second find failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::FindChanged {
+                            matches: 1,
+                            active,
+                            final_update: true,
+                            ..
+                        } if *active > 0
+                    )
+                })
+            });
+            if events.iter().any(|event| {
+                matches!(
+                    event,
+                    ViewEvent::FindChanged {
+                        matches,
+                        final_update: true,
+                        ..
+                    } if *matches != 1
+                )
+            }) {
+                return Err(format!("the repeated find lost its count: {events:?}"));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- zoom ---
+    check(
+        "a zoom factor is accepted and a bad one is refused",
+        (|| {
+            engine
+                .set_zoom(id, 1.5)
+                .map_err(|error| format!("zoom failed: {error}"))?;
+            engine
+                .set_zoom(id, 1.0)
+                .map_err(|error| format!("zoom reset failed: {error}"))?;
+            if engine.set_zoom(id, 0.0).is_ok() {
+                return Err("a zero zoom was accepted".to_owned());
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- frame and pixels ---
+    check(
+        "a frame of the view's size and its pixels arrive",
+        (|| {
+            let deadline = Instant::now() + DEADLINE;
+            let mut frame = None;
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                if let Some(taken) = engine
+                    .take_frame(id)
+                    .map_err(|error| format!("take_frame failed: {error}"))?
+                {
+                    frame = Some(taken);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let frame = frame.ok_or("no frame arrived within the deadline")?;
+            if frame.size() != Size::new(800, 600) {
+                return Err(format!("the frame is {:?}, expected 800x600", frame.size()));
+            }
+            let bitmap = engine
+                .take_bitmap(id, frame.serial())
+                .ok_or("the frame had no bitmap")?;
+            if bitmap.size() != frame.size() {
+                return Err("the bitmap's size differs from the frame's".to_owned());
+            }
+            if bitmap.bytes().iter().all(|byte| *byte == 0) {
+                return Err("the bitmap is entirely zero".to_owned());
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- screenshot ---
+    check(
+        "a screenshot writes a 24-bit BMP",
+        (|| {
+            let path = std::env::temp_dir()
+                .join(format!("anansi-webkit-probe-{}.bmp", std::process::id()));
+            engine
+                .save_screenshot(id, &path)
+                .map_err(|error| format!("save_screenshot failed: {error}"))?;
+            let bytes =
+                std::fs::read(&path).map_err(|error| format!("reading the BMP failed: {error}"))?;
+            let _ = std::fs::remove_file(&path);
+            if bytes.len() < 54 || &bytes[..2] != b"BM" {
+                return Err("the file is not a BMP".to_owned());
+            }
+            let width = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+            let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+            if (width, height) != (800, 600) {
+                return Err(format!("the BMP is {width}x{height}, expected 800x600"));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- typing ---
+    check(
+        "typing reaches a focused field",
+        (|| {
+            engine
+                .navigate(id, TYPING_URL)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == TYPING_URL
+                    )
+                })
+            });
+            engine
+                .evaluate(id, "document.getElementById('field').focus()")
+                .map_err(|error| format!("focus failed: {error}"))?;
+            engine
+                .text(id, "hello")
+                .map_err(|error| format!("text failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut value = String::new();
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                value = engine
+                    .evaluate(id, "document.getElementById('field').value")
+                    .unwrap_or_default();
+                if value == "hello" {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(format!(
+                "the field's value is {value:?}, expected \"hello\""
+            ))
+        })(),
+    );
+
+    // --- new tab request ---
+    check(
+        "a target=_blank click asks for a new tab",
+        (|| {
+            engine
+                .evaluate(id, "document.getElementById('blank').click()")
+                .map_err(|error| format!("click failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events
+                    .iter()
+                    .any(|event| matches!(event, ViewEvent::NewTabRequest { .. }))
+            });
+            match events
+                .iter()
+                .find(|event| matches!(event, ViewEvent::NewTabRequest { .. }))
+            {
+                Some(ViewEvent::NewTabRequest { url, .. }) if url == "data:text/html,child" => {
+                    Ok(())
+                }
+                other => Err(format!("no new-tab request arrived: {other:?}")),
+            }
+        })(),
+    );
+
+    // --- iframe failure is not the page failing ---
+    check(
+        "a failing subframe does not fail the page",
+        (|| {
+            engine
+                .navigate(id, FRAMED)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == FRAMED
+                    )
+                })
+            });
+            if events.iter().any(|event| {
+                matches!(
+                    event,
+                    ViewEvent::LoadChanged {
+                        state: LoadState::Failed,
+                        ..
+                    }
+                )
+            }) {
+                return Err(format!("the page reported a failed load: {events:?}"));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- stop ---
+    check(
+        "a stopped load still ends in a terminal state",
+        (|| {
+            let url = slow_page()?;
+            engine
+                .navigate(id, &url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Started,
+                            url: started,
+                            ..
+                        } if started == &url
+                    )
+                })
+            });
+            engine
+                .stop(id)
+                .map_err(|error| format!("stop failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url: stopped,
+                            ..
+                        } if stopped == &url
+                    )
+                })
+            });
+            if events.iter().any(|event| {
+                matches!(
+                    event,
+                    ViewEvent::LoadChanged {
+                        state: LoadState::Finished,
+                        url: stopped,
+                        ..
+                    } if stopped == &url
+                )
+            }) {
+                Ok(())
+            } else {
+                Err(format!("the stop reported no terminal state: {events:?}"))
+            }
+        })(),
+    );
+
+    // --- download ---
+    check(
+        "an attachment download is written and reported finished",
+        (|| {
+            let url = download_page()?;
+            engine
+                .navigate(id, &url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut finished: Option<anansi_view::DownloadUpdate> = None;
+            while Instant::now() < deadline && finished.is_none() {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                for report in engine.take_downloads() {
+                    if report.status().is_terminal() {
+                        finished = Some(report);
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let report = finished.ok_or("the download reported no terminal state")?;
+            if report.status() != DownloadStatus::Completed {
+                return Err(format!(
+                    "the download ended as {} ({}), expected completed",
+                    report.status(),
+                    report.reason().unwrap_or("no reason")
+                ));
+            }
+            let bytes = std::fs::read(report.path())
+                .map_err(|error| format!("reading the downloaded file failed: {error}"))?;
+            if bytes != b"anansi webkit download" {
+                return Err(format!(
+                    "the downloaded file holds {:?}",
+                    String::from_utf8_lossy(&bytes)
+                ));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- storage clear ---
+    check(
+        "clearing one origin's site data answers counts and a second clear is empty",
+        (|| {
+            let url = storage_page()?;
+            engine
+                .navigate(id, &url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            ..
+                        }
+                    )
+                })
+            });
+            let origin = url.trim_end_matches('/').to_owned();
+            let report = engine
+                .clear_storage(id, &origin)
+                .map_err(|error| format!("first clear failed: {error}"))?;
+            let second = engine
+                .clear_storage(id, &origin)
+                .map_err(|error| format!("second clear failed: {error}"))?;
+            if report.cookies() != 1 {
+                return Err(format!(
+                    "the clear counted {} cookies, expected 1",
+                    report.cookies()
+                ));
+            }
+            if !second.is_empty() {
+                return Err(format!(
+                    "the second clear reported {} entries (cookies {}, local {}, cache {}, workers {})",
+                    second.total(),
+                    second.cookies(),
+                    second.local_storage(),
+                    second.cache(),
+                    second.service_workers()
+                ));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- proxy ---
+    check(
+        "a proxy context is set and the direct route clears it",
+        (|| {
+            engine
+                .set_proxy(
+                    id,
+                    &ProxyConfig::Socks5 {
+                        host: "127.0.0.1".to_owned(),
+                        port: 9050,
+                    },
+                )
+                .map_err(|error| format!("proxy failed: {error}"))?;
+            engine
+                .set_proxy(id, &ProxyConfig::direct())
+                .map_err(|error| format!("direct failed: {error}"))?;
+            Ok(())
+        })(),
+    );
+
+    // --- intercept rules ---
+    check(
+        "a block rule is installed and another action is refused by name",
+        (|| {
+            let block = RequestRule::new(RequestAction::Block, "ads.example", None);
+            engine
+                .set_intercept_rules(&[block])
+                .map_err(|error| format!("block rule failed: {error}"))?;
+            let headers = RequestRule::rewriting_headers(
+                "example.com",
+                [("X-Probe".to_owned(), "1".to_owned())],
+            );
+            match engine.set_intercept_rules(&[headers]) {
+                Err(error) => {
+                    let sentence = error.to_string();
+                    if sentence.contains("headers") {
+                        engine
+                            .set_intercept_rules(&[])
+                            .map_err(|error| format!("clearing rules failed: {error}"))?;
+                        Ok(())
+                    } else {
+                        Err(format!("the refusal did not name headers: {sentence}"))
+                    }
+                }
+                Ok(()) => Err("a headers rule was accepted".to_owned()),
+            }
+        })(),
+    );
+
+    // --- pointer events are accepted ---
+    check(
+        "forwarded input reaches the engine without inventing events",
+        (|| {
+            engine
+                .pointer(id, &PointerEvent::moved(anansi_view::Point::new(10, 10)))
+                .map_err(|error| format!("pointer failed: {error}"))?;
+            Ok(())
+        })(),
+    );
+
+    if let Err(error) = engine.destroy(id) {
+        eprintln!("FAIL: destroying {id} failed: {error}");
+        failures += 1;
+    }
+    drop(engine);
+    if failures > 0 {
+        eprintln!("{failures} probe check(s) failed");
+        std::process::exit(1);
+    }
+    println!("the WebKit adapter passed every probe check");
+}

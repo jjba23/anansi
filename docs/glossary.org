@@ -27,10 +27,12 @@
 - *host*: the Rust process that owns the window, view backends, engines,
   input, the derived index and IPC.
 - *view backend*: =native=, =texture= or =frame= (Section 3.3).
-- *engine*: Chromium through CEF, WebKit through WebKitGTK/WKWebView, Servo
-  through =libservo=, or the mock test double.
+- *engine*: Chromium through CEF, WebKit through WebKitGTK 6.0 (Linux, M9) and
+  WKWebView (macOS, M10), Servo through =libservo=, or the mock test double.
 - *renderer*: the engine-neutral interface; *adapter*: the crate that
-  implements it for one engine.
+  implements it for one engine (=engine-chromium-cef=, =engine-webkit=), behind
+  the runtime feature that keeps it out of a build that has no engine
+  (=cef-runtime=, =webkit-runtime=).
 - *capability*: a renderer or platform feature that may not exist; the UI
   negotiates it and tests assert its absence.
 - *policy bundle*: the versioned data compiled from Scheme commands, modes

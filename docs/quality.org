@@ -345,12 +345,24 @@ with the live module); unit
 tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
 (=--check-config=, =--dump-default-config=, =--print-config=); the tree round
 trip and index rebuild; the job fixture suite (crawl, robots, link check)
-against a local site; engine conformance against the scripted double and real
+against a local site; engine conformance against the scripted double, real
 Chromium where a distribution is pinned (=maak conformance-chromium=; it names
-its skip otherwise), including the real popup request through the host and core,
-on Linux (macOS from M10, Windows from M11); e2e WebKit from M9;
+its skip otherwise) and real WebKitGTK 6.0 where the development files are there
+(=maak conformance-webkit=; it prints a named skip when =webkitgtk-6.0.pc= is
+absent, the same shape as the Chromium task), including the real popup request
+through the host and core, on Linux (macOS from M10, Windows from M11);
+e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
 platform conformance per tier; chrome backends against the same state; policy
 golden files and hot-swap tests; tab golden images for all four strip layouts
 and the tab-forest model tests; packaging (Guix, Nix, Debian, RPM, Arch,
 Void, Flatpak; .app/Homebrew; MSIX/winget); nightly soak and benchmarks.
+
+Neither real engine is a *build* requirement of the gate.  =cef-runtime= and
+=webkit-runtime= are off by default, so =maak ci= compiles both crates without
+linking either engine's library, and both adapters' capability audits are
+always-compiled: WebKit's rows and availability are printed from a build that has
+no WebKitGTK (v0.43.0, ADR-064).  The real-engine proofs are the two optional
+tasks above, and each names what it skipped: a green =maak ci= says the contract
+and the declarations hold, and a green =maak conformance-chromium= or =maak
+conformance-webkit= with no skip line in its output says the engine ran.

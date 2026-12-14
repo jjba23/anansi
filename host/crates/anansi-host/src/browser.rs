@@ -85,13 +85,12 @@ use anansi_chrome::{
     ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame, PageInput, PageSurface,
     Pane, Prompt, TabAction, TabStrip, WhichKey, WhichKeyRow, WindowState,
 };
-use anansi_engine_chromium_cef::Bitmap;
 use anansi_engine_mock::{MockEngine, Script};
 use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
 use anansi_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use anansi_view::{
-    Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent,
-    KeyState, LoadState, Point, PointerAction, PointerButton, RecordingSurface, Rect,
+    Bitmap, Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, ImeEvent,
+    KeyEvent, KeyState, LoadState, Point, PointerAction, PointerButton, RecordingSurface, Rect,
     RequestAction, RequestRule, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use anansi_view_native::NativeBackend;
@@ -174,6 +173,11 @@ pub enum Engines {
     /// runs a current-thread runtime on the thread that initialised it (ADR-042).
     #[cfg(feature = "cef-runtime")]
     Chromium(anansi_engine_chromium_cef::ChromiumEngine),
+    /// WebKit through WebKitGTK 6.0, when this build carries the adapter (ADR-064).
+    /// GTK owns its thread the way CEF owns Chromium's, so a host that drives it
+    /// runs a current-thread runtime on the thread that initialised GTK.
+    #[cfg(feature = "webkit-runtime")]
+    WebKit(anansi_engine_webkit::WebKitEngine),
     /// An engine this build cannot attach, with the reason a user reads.
     Absent {
         /// The engine that was asked for, as the variable spelled it.
@@ -194,6 +198,8 @@ impl PartialEq for Engines {
             (Self::Mock(_), Self::Mock(_)) => true,
             #[cfg(feature = "cef-runtime")]
             (Self::Chromium(_), Self::Chromium(_)) => true,
+            #[cfg(feature = "webkit-runtime")]
+            (Self::WebKit(_), Self::WebKit(_)) => true,
             (Self::Absent { name: one, .. }, Self::Absent { name: other, .. }) => one == other,
             _ => false,
         }
@@ -234,6 +240,8 @@ impl Engines {
             Self::Mock(engine) => engine.set_intercept_rules(rules),
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(engine) => engine.set_intercept_rules(rules),
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(engine) => engine.set_intercept_rules(rules),
             Self::Absent { .. } => Ok(()),
         }
     }
@@ -283,10 +291,11 @@ impl Engines {
         match name {
             "mock" => Self::Mock(MockEngine::new(Script::new().answering_any_url())),
             "chromium" => Self::chromium(name),
+            "webkit" => Self::webkit(name),
             other => Self::Absent {
                 name: other.to_owned(),
                 reason: format!(
-                    "{other} is not an engine this host knows; the ones it does are chromium and mock"
+                    "{other} is not an engine this host knows; the ones it does are chromium, webkit and mock"
                 ),
             },
         }
@@ -317,6 +326,30 @@ impl Engines {
         }
     }
 
+    /// WebKit, or the reason this build cannot drive it.
+    ///
+    /// Two reasons and not one: a build without `webkit-runtime` says so, and a build
+    /// with it says what GTK said -- no display it could open, because the adapter
+    /// renders through a GTK surface (ADR-064).
+    #[cfg(feature = "webkit-runtime")]
+    fn webkit(name: &str) -> Self {
+        match anansi_engine_webkit::WebKitEngine::new() {
+            Ok(engine) => Self::WebKit(engine),
+            Err(reason) => Self::Absent {
+                name: name.to_owned(),
+                reason: reason.to_owned(),
+            },
+        }
+    }
+
+    #[cfg(not(feature = "webkit-runtime"))]
+    fn webkit(name: &str) -> Self {
+        Self::Absent {
+            name: name.to_owned(),
+            reason: anansi_engine_webkit::UNAVAILABLE_REASON.to_owned(),
+        }
+    }
+
     /// The engine's name, for a log line or an error sentence.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -324,6 +357,8 @@ impl Engines {
             Self::Mock(_) => "mock",
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => "chromium",
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(_) => "webkit",
             Self::Absent { name, .. } => name,
         }
     }
@@ -335,6 +370,8 @@ impl Engines {
             Self::Mock(_) => None,
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => None,
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(_) => None,
             Self::Absent { reason, .. } => Some(reason),
         }
     }
@@ -351,6 +388,8 @@ impl Engines {
             Self::Mock(engine) => engine.take_downloads(),
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(engine) => engine.take_downloads(),
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(engine) => engine.take_downloads(),
             Self::Absent { .. } => Vec::new(),
         }
     }
@@ -368,6 +407,8 @@ impl Engines {
             Self::Mock(engine) => engine.cancel_download(id),
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(engine) => engine.cancel_download(id),
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(engine) => engine.cancel_download(id),
             Self::Absent { name, reason } => Err(anansi_view::EngineError::Refused {
                 reason: format!("{name} has no engine process to cancel a download: {reason}"),
             }),
@@ -408,6 +449,20 @@ impl Engines {
                 other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
                     reason: format!(
                         "the Chromium adapter has no save format called {other}; use pdf or screenshot"
+                    ),
+                })),
+            },
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(engine) => match kind {
+                "pdf" => Err(SavePageError::Unavailable(
+                    "the WebKit adapter has no headless PDF writer: WebKitGTK's print operation is \
+                     dialog-driven; save-page's screenshot writes a BMP instead"
+                        .to_owned(),
+                )),
+                "screenshot" => engine.save_screenshot(view, path).map_err(SavePageError::Engine),
+                other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
+                    reason: format!(
+                        "the WebKit adapter has no save format called {other}; use pdf or screenshot"
                     ),
                 })),
             },
@@ -1386,6 +1441,8 @@ impl Browser {
             Engines::Mock(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
             #[cfg(feature = "cef-runtime")]
             Engines::Chromium(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
+            #[cfg(feature = "webkit-runtime")]
+            Engines::WebKit(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
             // `create` refuses before it gets here when there is no engine; this arm
             // exists so that the match stays exhaustively checked.
             Engines::Absent { .. } => (Box::new(NoEngine), Box::new(NoEngine)),
@@ -3118,18 +3175,23 @@ impl Browser {
 
     /// The pixels of frame `serial`, when the engine this host drives keeps them.
     ///
-    /// Only the Chromium adapter paints off-screen, so only it has a bitmap to hand over;
-    /// the scripted double draws nothing and an absent engine has no view, which is why a
-    /// windowed `maak demo` shows the frame's geometry and no page.  The adapter is asked
-    /// through its own interface and not through `anansi_view::Engine`: a frame there
-    /// is a size and a serial and no pixels (README.org, invariant 1; ADR-044).
+    /// Both off-screen adapters -- Chromium and WebKit -- keep the frame's pixels beside
+    /// its serial and hand them over here; the scripted double draws nothing and an
+    /// absent engine has no view, which is why a windowed `maak demo` shows the frame's
+    /// geometry and no page.  The adapter is asked through its own interface and not
+    /// through `anansi_view::Engine`: a frame there is a size and a serial and no pixels
+    /// (README.org, invariant 1; ADR-044).
     fn take_bitmap(&mut self, view: ViewId, serial: FrameSerial) -> Option<Bitmap> {
-        #[cfg(feature = "cef-runtime")]
-        if let Engines::Chromium(engine) = &mut self.engine {
-            return engine.take_bitmap(view, serial);
+        match &mut self.engine {
+            #[cfg(feature = "cef-runtime")]
+            Engines::Chromium(engine) => engine.take_bitmap(view, serial),
+            #[cfg(feature = "webkit-runtime")]
+            Engines::WebKit(engine) => engine.take_bitmap(view, serial),
+            _ => {
+                let _ = (view, serial);
+                None
+            }
         }
-        let _ = (view, serial);
-        None
     }
 }
 

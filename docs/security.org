@@ -18,7 +18,9 @@ The review covers the tree as it stands at =v0.31.0=: the Guile core
 pinned and fetched per ADR-041), the platform layer (=platform-linux=), the
 background jobs (crawl and link check), and the files anansi writes.  It reads
 the code and the tests rather than a deployment: there is no server, no account
-and no telemetry in this tree.
+and no telemetry in this tree.  The tree has since gained a second engine adapter
+(WebKitGTK 6.0, =v0.43.0=, ADR-064); what that adds is noted under *The WebKit
+adapter* below and in the review log.  Servo is still absent from the tree.
 
 Severity is about who has to act to reach the asset:
 
@@ -40,7 +42,7 @@ Severity is about who has to act to reach the asset:
 | Passwords | the injected backend (pass/keepassxc); never a browser file | the user's password store |
 | Config and modes | the user's config file and mode files | the user |
 | The IPC socket and its token | the runtime directory, socket 0600, token 64 hex chars | the host and the core of one session |
-| The engine process | CEF's own process tree, sandboxed | the engine |
+| The engine process | CEF's or WebKitGTK's own sandboxed process tree | the engine |
 
 * Boundaries and what crosses them
 
@@ -51,9 +53,42 @@ never disabled (quality.org Section 8), and the conformance suite asserts the
 sandbox flags it launches with: =host/crates/engine-chromium-cef/tests/conformance.rs=
 checks that a zygote process exists with =--type=zygote=, no
 =--no-zygote-sandbox= is passed, and no children appear outside the expected
-tree.  The engine is the only component that parses HTML and CSS (invariant 1);
+tree.  The WebKitGTK adapter is held to the same rule and never sets
+=WEBKIT_DISABLE_SANDBOX=.  The engine is the only component that parses HTML and CSS (invariant 1);
 the core and the host treat page facts (title, URL, load state, script results,
 accessibility tree) as data.
+
+** The WebKit adapter (added in =v0.43.0=)
+
+WebKitGTK 6.0 is the second engine in the tree (ADR-064), and it is held to the
+same rules as Chromium's:
+
+- *The sandbox stays on.*  WebKitGTK's bubblewrap sandbox and its Web and Network
+  processes are never disabled, and =WEBKIT_DISABLE_SANDBOX= is not set by this
+  tree anywhere.  A distribution whose sandbox cannot run is reported unavailable
+  rather than papered over, exactly as for CEF.
+- *The view has a surface, and only a surface.*  Each view is a WebView in a
+  fixed-size, undecorated, *minimized* GTK window, because a snapshot needs a
+  mapped surface; the window is a host-side off-screen detail and never the
+  browser window.  The frames it produces take the same route every engine's
+  frames take: the page surface in the session's owner-only runtime directory
+  (ADR-044), which is as private as the socket that sits beside it.
+- *Each view has its own session.*  A per-view ephemeral =NetworkSession= is what
+  makes the per-view proxy (=WebKitNetworkProxySettings=) and per-view cookies and
+  storage the engine's own facilities, not a shared jar with a filter in front.
+  =ANANSI_CACHE_DIR= is the data directory when the session is not ephemeral, the
+  same rule Chromium's profile follows.
+- *The adapter is behind a feature and off by default.*  =webkit-runtime= gates
+  the real adapter the way =cef-runtime= gates Chromium's, so a build that has no
+  WebKitGTK links no WebKit library at all.  Availability is the feature plus the
+  library, and a build without either says so with a sentence.
+- *The gaps are refusals, not silent passes.*  No document-start preload, no
+  upgrade, redirect or header rewrite, no headless PDF, no inspector window and no
+  accessibility tree export are named in the adapter's capability rows and
+  refused with a reason.
+
+Servo is still not in the tree; its unprivileged, no-sandbox-claim rule below is a
+post-1.0 design statement, not a description of code.
 
 ** Engine to host (sandboxed to trusted platform layer)
 
@@ -203,8 +238,12 @@ one.
 * What the review did not cover
 
 - macOS and Windows platform layers (M10, M11): not in the tree.
-- WebKit and Servo adapters (M9, M12): not in the tree; Servo's unprivileged
-  rule is a post-1.0 design statement.
+- The Servo adapter (M12): not in the tree; its unprivileged rule is a post-1.0
+  design statement.  The WebKitGTK adapter entered the tree after the review
+  (=v0.43.0=, *The WebKit adapter* above): the note there states the properties
+  the adapter is held to -- sandbox on, an ephemeral session per view, frames on
+  the page surface, a feature that is off by default -- and it is not a line-by-line
+  reading of the adapter's code.
 - The password backends' own security (=pass=, =keepassxc=): anansi shells out
   to them and never stores a secret in a browser file; their contract is theirs.
 - The CEF distribution's own CVEs: a Chromium CVE is a release blocker
@@ -215,3 +254,4 @@ one.
 | Date | Version | Finding set |
 +------+---------+-------------+
 | 2026-12-14 | =v0.31.0= | Initial review: R-1 to R-6; no P0. |
+| 2026-12-15 | =v0.43.0= | Amendment: the WebKit adapter is in the tree (ADR-064). The sandbox, session and feature rules it is held to are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, and the note adds no finding of its own. |

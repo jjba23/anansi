@@ -9,14 +9,19 @@
 # built and tested in the environment channels.scm pins, on a machine with no
 # browser.  The second is whether the engine contract still holds for a real
 # engine, which is what `maak conformance-chromium` answers: the same suite the
-# scripted double passes, driven through the Chromium adapter.
+# scripted double passes, driven through the Chromium adapter.  The same
+# question is put to the other engine by `maak conformance-webkit` (M9,
+# ADR-064).
 #
 # They are separate jobs because they need different machines: the gate must
 # run anywhere, while the conformance job runs the real engine where the pinned
 # CEF distribution (ANANSI_CEF, or the standard cache ADR-041 names) and a
 # display are present.  Without a distribution the task prints a named skip and
 # passes, so a browserless runner does not fail every push; the skip is in the
-# log, and a green run without it means the engine ran.
+# log, and a green run without it means the engine ran.  The WebKit job is the
+# same shape on the other side of that rule: WebKitGTK 6.0 is a distribution's
+# library rather than a download, so its runner either has `webkitgtk-6.0.pc'
+# and drives the engine or prints `maak conformance-webkit`'s named skip.
 #
 # The toolchain the gate expects (issue #28): a Rust toolchain (cargo and rustc,
 # 1.99 or newer), Guile 3 with guile-json, sift, veritas, coreutils (timeout),
@@ -105,6 +110,31 @@ jobs:
       # `xvfb-run'.  Without a distribution the task prints a named skip and
       # passes; the log then says no browser ran.
       tasks: maak-conformance-chromium
+      poll-limit: "900"
+      timeout-minutes: 120
+    secrets: inherit
+
+  conformance-webkit:
+    name: 🕸 WebKit conformance
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      project: anansi
+      branch-name: trunk
+      # The repository is public, so an HTTPS clone needs no credentials; the
+      # bridge hands the daemon no GitHub token either way.
+      clone-url: https://github.com/jjba23/anansi.git
+      # The second engine (M9, ADR-064) through the suite the Chromium job
+      # runs: `maak conformance-webkit` builds the WebKit adapter with its
+      # `webkit-runtime` feature and drives real WebKitGTK 6.0, which is a
+      # distribution's library rather than a pinned download -- nothing is
+      # fetched and there is no cache to fill, only `webkitgtk-6.0.pc` to find.
+      # A runner whose pkg-config finds no `webkitgtk-6.0.pc` prints a named
+      # skip and passes, so a browserless image does not fail every push; the
+      # skip is in the log, and a green run without it means WebKit ran.  What
+      # the runner does need is a display or `xvfb-run`: a view is a GTK widget
+      # and its snapshot needs a mapped surface.
+      tasks: maak-conformance-webkit
       poll-limit: "900"
       timeout-minutes: 120
     secrets: inherit

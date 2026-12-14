@@ -79,6 +79,7 @@
 #![forbid(unsafe_code)]
 
 pub mod backend;
+pub mod bitmap;
 pub mod capabilities;
 pub mod download;
 pub mod engine;
@@ -89,6 +90,7 @@ pub mod input;
 pub mod section36;
 
 pub use backend::{Attachment, Attachments, BackendError, ViewBackend};
+pub use bitmap::{Bitmap, BitmapError};
 pub use capabilities::{BackendCapabilities, Capability, Support};
 pub use download::{
     DOWNLOAD_DIR_VARIABLE, DownloadStatus, DownloadUpdate, FALLBACK_NAME, MAX_NAME_BYTES,

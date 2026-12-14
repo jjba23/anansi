@@ -14,6 +14,15 @@
 # are `gtk4-rs' with the `v4_18' feature, so 4.18 or newer -- a runtime library
 # alone is not enough, the build reads `gtk4.pc'), and the Guile the core runs on.
 #
+# WebKitGTK 6.0 and libsoup 3 are here and optional at the same time: the adapter
+# that drives WebKit is behind `webkit-runtime`, which is off by default, so
+# nothing the gate runs touches either of them.  They are in the shell because
+# they are a distribution's library rather than a download -- `maak webkit',
+# `maak webkit-probe' and `maak conformance-webkit' find them on
+# `PKG_CONFIG_PATH' and nothing is fetched -- and a machine with no
+# `webkitgtk-6.0.pc' is a machine where `maak conformance-webkit' prints a named
+# skip.
+#
 # Two deliberate omissions, both the same rule as manifest.scm's:
 #
 # - CEF is not here.  It is a pinned 340 MB runtime the `cef' crates fetch into a
@@ -132,6 +141,13 @@
               libsysprof-capture
               libselinux
               libsepol
+              # WebKitGTK 6.0's `webkitgtk-6.0.pc' requires `libsoup-3.0.pc', so
+              # the two travel together for the reason `xz' is beside `gtk' in
+              # manifest.scm: a shell carries a package's `.pc' files only when
+              # the package is in it.  Optional: `webkit-runtime' is off by
+              # default and the gate needs neither.
+              webkitgtk_6_0
+              libsoup_3
               guile_3_0
               guile-json
               socat

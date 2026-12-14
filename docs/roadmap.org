@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.43.0= | M9 starts: the WebKit adapter -- =anansi-engine-webkit= over WebKitGTK 6.0 on GTK 4, behind a =webkit-runtime= feature that is off by default, each view an off-screen WebView in a minimized window whose snapshot frames travel on the page surface; =Bitmap= moves to =anansi-view=; =ANANSI_ENGINE=webkit=, WebKit's Section 3.6 rows in =--capabilities=, and =maak webkit=, =maak webkit-probe= and =maak conformance-webkit= (ADR-064) | yes |
 | =0.42.0= | M8-01: =guix.scm= and =default.nix= (and the flake's =packages=) install the three binaries, the core and the configuration vocabulary with a wrapped launcher; =maak guix-package= and =maak nix-package= build and smoke the installed program | yes |
 | =0.41.0= | M8-02 continues: the ipc transport's socket becomes the platform's (=bind_local=, =LocalListener::accept=, =connect_local_stream=, with =LocalStream= in the contract), so =anansi-ipc= names no OS type | no |
 | =0.40.0= | M8-02 continues: the host picks its platform crate by feature (=anansi_host::platform=), the =--doctor= report moves to =anansi-platform= and derives from the trait, and =maak tiers= compiles the host against each tier's crate | no |

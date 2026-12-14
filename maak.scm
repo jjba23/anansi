@@ -25,6 +25,9 @@
 ;;   maak tor-exit  the Chromium Tor exit check, or a named skip when Tor is absent
 ;;   maak conformance  the engine conformance suite with no engine at all
 ;;   maak conformance-chromium  the same suite against real Chromium, or a named reason
+;;   maak webkit    the real engine through WebKitGTK, with no CEF and no window
+;;   maak webkit-probe the WebKit adapter's own probe, or a refusal naming what is missing
+;;   maak conformance-webkit  the same suite against real WebKitGTK, or a named skip
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -57,10 +60,11 @@
 (define-module (maak)
   #:declarative? #t
   #:export (api-docs bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
-           cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
-           guix-package lint nix-package release release-check release-dry-run
-           release-publish soak tiers
-           toolchain tor-exit siblings siblings-fetch siblings-test unit window)
+           cef-stop ci conformance conformance-chromium conformance-webkit demo docs fmt
+           fmt-check gif guix-package lint nix-package release release-check
+           release-dry-run release-publish soak tiers
+           toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
+           webkit-probe window)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 textual-ports)
@@ -195,6 +199,13 @@ letting every suite fail with the same missing-module backtrace."
 ;; windowed run and a headless one never share a runtime or a cache.
 (define (window-runtime-dir)
   (string-append (getcwd) "/reports/window/runtime"))
+
+;; Where `maak webkit` keeps its session's socket: under its own ignored directory,
+;; so a WebKit run never shares a socket or a cache with a Chromium one -- the two
+;; engines are two sessions, and a launcher that found the other engine's socket
+;; would attach to a browser it did not start.
+(define (webkit-runtime-dir)
+  (string-append (getcwd) "/reports/webkit/runtime"))
 
 ;; Where the IPC suite leaves the `socat' transcript it produced.  M0-02 asks for
 ;; that transcript in the test's output, and a passing test's own output is
@@ -690,12 +701,12 @@ No display is involved, and a GTK *runtime* library is not enough: the build rea
 (define (require-gtk-chrome! task)
   "Refuse to start TASK when the GTK chrome cannot be built on this machine.
 
-Three tasks start by building the window's binary -- @code{demo} because it starts
-that binary beside the host, @code{browse} and @code{window} because the launcher
-needs it -- and cargo's answer to a missing @code{gtk4.pc} is a pkg-config essay
-in the middle of a build log.  A sentence that names the package is worth more,
-and it is the same rule as the rest of the tree: a missing thing is a named
-refusal, not a mystery."
+Four tasks start by building the window's binary -- @code{demo} because it starts
+that binary beside the host, @code{browse}, @code{window} and @code{webkit}
+because the launcher needs it -- and cargo's answer to a missing @code{gtk4.pc}
+is a pkg-config essay in the middle of a build log.  A sentence that names the
+package is worth more, and it is the same rule as the rest of the tree: a missing
+thing is a named refusal, not a mystery."
   (unless (gtk-chrome-ok?)
     (task-error (string-append task " builds the window's binary, and GTK 4.18 or newer is not on this machine")
                 #:hint "Install the GTK 4 development files (`gtk4-devel' on Void and Fedora, `libgtk-4-dev' on Debian, `gtk4' on Arch).  The crate is gtk4-rs with the v4_18 feature, so pkg-config has to find gtk4.pc and answer 4.18 or newer; a runtime library alone is not enough, and no display is needed to build it.  `maak cef' and `maak cef-stop' need none of this.")))
@@ -818,6 +829,156 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "ANANSI_GUILE=" (core-interpreter))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content"))
                #:verbose? #t)))))
+
+;; ====== The WebKitGTK adapter (M9) ======
+
+;; The second real engine, and the first that is a *system* library rather than a
+;; pinned download: CEF is fetched into a cache root of its own (ADR-041), while
+;; WebKitGTK 6.0 is what a distribution ships and what `webkitgtk-6.0.pc' answers
+;; for (ADR-064).  So the question this section asks is not "where is the
+;; distribution" but one pkg-config question -- and a machine that answers no gets
+;; a refusal by name, or a named skip where a runner has to stay green.
+;;
+;; None of it is the gate's: the adapter's `webkit-runtime' feature is off by
+;; default, so `maak ci' builds and tests the tree with no WebKitGTK on the
+;; machine, exactly as it needs no CEF and no browser.  The three tasks are here
+;; for a machine that has one: `webkit' is the engine through the whole pipeline,
+;; `webkit-probe' is the adapter's own probe, and `conformance-webkit' is the
+;; contract with real WebKitGTK behind it.
+
+(define (webkit-dev-available?)
+  "Return #t when this machine can build the WebKitGTK adapter.
+
+The question is asked of @code{pkg-config} rather than of a version parser here, for
+the reason @code{gtk-chrome-ok?} asks it the same way: pkg-config is what the
+adapter's bindings ask, so one question and one answer, and the floor stays the one
+the crate names instead of a second copy of it that a bump would leave behind.
+
+No display is involved, and a WebKitGTK *runtime* library is not enough: the build
+reads @code{webkitgtk-6.0.pc}, so the development files have to be installed."
+  (and (program-on-path? "pkg-config")
+       (zero? (status:exit-val
+               (system* "sh" "-c"
+                        "pkg-config --exists webkitgtk-6.0 2>/dev/null")))))
+
+(define (require-webkit! task)
+  "Refuse to start TASK when the WebKitGTK adapter cannot be built on this machine.
+
+Two tasks start by building the adapter -- @code{webkit} and @code{webkit-probe} --
+and cargo's answer to a missing @code{webkitgtk-6.0.pc} is a pkg-config essay in the
+middle of a build log.  A sentence that names the package is worth more, and it is
+the same rule as the rest of the tree: a missing thing is a named refusal, not a
+mystery.
+
+@code{conformance-webkit} is deliberately not one of the two: a runner with no
+WebKitGTK prints a named skip there and stays green, because a red job has to mean
+the engine started and failed rather than that the runner never had one."
+  (unless (webkit-dev-available?)
+    (task-error (string-append task " drives the WebKitGTK engine, and WebKitGTK 6.0's development files are not on this machine")
+                #:hint "Install the WebKitGTK 6.0 development files (`webkitgtk6.0-devel' on Void and Fedora, `libwebkitgtk-6.0-dev' on Debian, `webkitgtk-6.0' on Arch), or run the task in the pinned Guix shell (`guix time-machine --channels=channels.scm -- shell -m manifest.scm`), which carries webkitgtk and libsoup.  pkg-config has to find webkitgtk-6.0.pc and a runtime library alone is not enough; no display is needed to build it.  `maak ci' needs none of it.")))
+
+(define (webkit-display)
+  "The wrapper that gives a windowless WebKitGTK view a display, when this machine has none.
+
+WebKitGTK is GTK 4, and a GTK widget needs a display even when the window holding it
+is undecorated, minimized and out of the way: the snapshot the adapter reads needs a
+mapped surface (ADR-064), and GTK refuses to map one without a display.  So this is
+@code{conformance-display} -- the same @code{xvfb-run -a} -- under a name that says
+which engine is asking; a machine with a display gets no wrapper."
+  (conformance-display))
+
+(define (conformance-webkit)
+  "Run the same conformance suite against real WebKitGTK.
+
+The driver is @code{host/crates/engine-webkit/tests/conformance.rs}: the suite
+@code{maak conformance} runs against the scripted double and @code{maak
+conformance-chromium} against real Chromium, here with @code{webkit-runtime} on.  It
+is a task of its own and not a step of @code{ci} because it needs WebKitGTK 6.0's
+development files and a display -- the view is a GTK widget and its snapshot needs a
+mapped surface (ADR-064), of which @code{xvfb-run -a} is the smallest answer --
+neither of which the gate may need: @code{maak ci} runs on a machine with no engine,
+and this task runs where there is one.  The CI workflow runs it as its own job beside
+the gate.
+
+A runner without @code{webkitgtk-6.0.pc} prints a named skip and succeeds: a red job
+has to mean the engine started and failed, not that the runner never had one.  The
+skip names what is missing and where to get it, so a green log with the skip says no
+WebKit ran, and a green run *without* the skip means WebKit did.  Nothing is fetched
+and no cache root is named: WebKitGTK is a distribution's library and not a pinned
+download (ADR-064; ADR-041 is the one that is)."
+  (if (not (webkit-dev-available?))
+      (log-info "skipped: no WebKitGTK 6.0 development files are on pkg-config's path (webkitgtk-6.0.pc is missing), so the WebKit conformance suite cannot run (M9; install the webkitgtk-6.0 development files or use the pinned Guix shell)~%")
+      (run (append (webkit-display)
+                   (list "cargo" "test" "--locked" "--features" "webkit-runtime"
+                         "--test" "conformance" "-p" "anansi-engine-webkit"
+                         "--" "--nocapture"))
+           #:env (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance-webkit")
+                       (string-append "ANANSI_GUILE=" (core-interpreter)))
+           #:verbose? #t)))
+
+(define (webkit-probe)
+  "Run the WebKit adapter's own probe against real WebKitGTK.
+
+@code{webkit-probe} is the binary inside @code{anansi-engine-webkit}, the same shape
+@code{cef-probe} has for the CEF adapter: it attaches a view, loads a page, types into
+a field, finds in page, zooms, takes a snapshot, inspects the frames it reported,
+stops a load, and asks the session about its storage and its proxy.  That list is the
+adapter's own, and it is what proves a machine's WebKitGTK can do what the capability
+table says before a conformance run or a browser session is blamed for it.
+
+@env{ANANSI_CACHE_DIR} points under the ignored @code{reports/} tree, so a probe
+leaves nothing behind in the checkout, and @env{ANANSI_GUILE} names the interpreter
+that can load @code{(json)}: the probe reads the core's content rules, which is
+harmless when it does not.
+
+No named skip lives here: a probe that skipped would be a probe nobody had to run, so
+this task refuses by name when the development files are absent
+(@code{require-webkit!}) and @code{maak conformance-webkit} is the task that skips."
+  (require-webkit! "maak webkit-probe")
+  (run (append (webkit-display)
+               (list "cargo" "run" "--locked" "--features"
+                     "anansi-engine-webkit/webkit-runtime"
+                     "--bin" "webkit-probe" "-p" "anansi-engine-webkit" "--"))
+       #:env (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/webkit-probe")
+                   (string-append "ANANSI_GUILE=" (core-interpreter)))
+       #:verbose? #t))
+
+(define (webkit)
+  "Drive the real WebKitGTK engine through the whole pipeline.
+
+The page is a real WebKitGTK page: the launcher starts the host and the core, the host
+attaches a view to the WebKit adapter -- a WebView in a fixed-size, undecorated,
+minimized GTK window, off-screen and out of the user's face (ADR-064) -- and the core
+opens @env{ANANSI_URL}, defaulting to @code{%browse-url}, through its command
+registry.  The core prints its mode line from the @code{view.*} events that page
+reported, so a title in that line is a title WebKit read and not a scripted double's
+answer.  No browser window opens: this is the engine and the pipeline seen from
+outside it, and the window's own pane is @code{maak window}'s work.
+
+WebKitGTK is a distribution's library rather than a pinned download (ADR-064), so
+there is no cache root to name and nothing to fetch: the build carries the feature and
+the machine carries the development files.  It is still optional -- @code{webkit-runtime}
+is off by default and @code{maak ci} needs no WebKitGTK -- and what the task does need
+is named before it starts: GTK 4.18's development files for the window's binary, which
+is built beside the host because the launcher starts it as a sibling, and
+@code{webkitgtk-6.0.pc} for the adapter.  With no display the run is wrapped in
+@code{xvfb-run} by @code{webkit-display}, and the session's socket and cache stay
+under the ignored @code{reports/} tree."
+  (require-gtk-chrome! "maak webkit")
+  (require-webkit! "maak webkit")
+  (let ((url (or (getenv "ANANSI_URL") %browse-url)))
+    (run (list "cargo" "build" "--locked" "--features" "anansi-host/webkit-runtime"
+               "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+         #:verbose? #t)
+    (log-info "visiting ~a in WebKitGTK" url)
+    (run (append (webkit-display) (list "target/debug/anansi"))
+         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                     "ANANSI_ENGINE=webkit"
+                     (string-append "ANANSI_OPEN_URL=" url)
+                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/webkit/cache")
+                     (string-append "ANANSI_RUNTIME_DIR=" (webkit-runtime-dir)))
+         #:verbose? #t)))
 
 (define (demo)
   "Run the whole pipeline once, with the scripted double, and print the session.

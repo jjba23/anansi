@@ -61,14 +61,20 @@ host/                       Rust workspace (anansi-host)
     input/ engines/ ipc/ store/ a11y/
     jobs/                   spawn/supervise anansi crawl|check children
     prompt-rank/            fuzzy scorer (hittir port), debounce, top-N
-    engine-chromium-cef/ engine-webview2/ engine-webkit/ engine-servo/
+    engine-chromium-cef/    CEF adapter (the 1.0 engine), behind cef-runtime
+    engine-webkit/          WebKitGTK 6.0 adapter (M9, Linux), behind
+                            webkit-runtime: an in-process view in a minimized
+                            GTK window, snapshot frames, its own probe binary
+                            and conformance driver (ADR-064)
+    engine-webview2/ engine-servo/
   cef/                      small C++/Rust shim, pinned CEF version
   tests/conformance/        engine + platform + view scenarios
   tests/e2e/
 protocol/                   one schema per peer -- the host IPC and the client
                             socket -- generated both ways
 chrome-ui/                  native chrome client (may live in host/)
-webkit-helper/              optional WebKitGTK helper (M9)
+webkit-helper/              optional WebKitGTK helper; not used by the v0.43.0
+                            slice, which hosts the view in-process (ADR-064)
 servo-helper/               optional Servo crash boundary (M12)
 cef/                        pinned CEF distribution and license notes
 siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
@@ -92,11 +98,15 @@ manifest.scm channels.scm   the Guix environment the tasks run in
 
 Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
 and tests; =maak conformance= runs the engine conformance suite against the
-scripted double and =maak conformance-chromium= against real Chromium; =maak
+scripted double, =maak conformance-chromium= against real Chromium and =maak
+conformance-webkit= against real WebKitGTK 6.0, both real-engine tasks printing
+a named skip when their engine is absent; =maak
 cef-fetch= fetches the pinned CEF distribution into the cache root and =maak cef=
 runs the real Chromium adapter when one is there, and
 =maak browse= visits a page in it (=ANANSI_URL=, default
-Hacker News) from the tree's own shell --
+Hacker News); =maak webkit-probe= runs the WebKit adapter's own probe and =maak
+webkit= the whole pipeline with WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=), neither
+of them a requirement of the gate -- all of them run from the tree's own shell --
 =guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell
 with the same tools; =maak bench= writes artifacts; =maak emacs= (M13-05, not
 built yet) byte-compiles the Elisp client and runs its ERT suite against a
