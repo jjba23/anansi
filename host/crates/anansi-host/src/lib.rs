@@ -88,6 +88,7 @@ pub mod policy;
 pub mod rank;
 pub mod repl;
 pub mod serve;
+pub mod soak;
 pub mod store;
 
 /// The name this side of the browser answers to.

@@ -55,7 +55,7 @@
   #:declarative? #t
   #:export (bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
            cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
-           lint tor-exit siblings siblings-fetch siblings-test unit window)
+           lint soak tor-exit siblings siblings-fetch siblings-test unit window)
   #:use-module (maak maak))
 
 ;; ====== What the tree is made of ======
@@ -825,6 +825,35 @@ and resume events, and the idle policy without one."
              "--bin" "cef-probe" "-p" "anansi-engine-chromium-cef")
        #:env (list (string-append "CEF_PATH=" root))
        #:verbose? #t))
+
+(define (soak)
+  "Run the thousand-navigation memory soak M7-02 asks for.
+
+The harness starts the real @code{anansi-host} with @code{cef-runtime}, opens two
+views, navigates them a thousand times in total, samples the resident set and
+process count of the whole process tree every fifty navigations, and suspends and
+resumes the background view at 250, 500 and 750.  It writes
+@code{reports/bench/soak-1000.json} and exits non-zero when memory grew more than
+15% over its first sample (naming the growth) or a suspend round released less
+than a MiB.  @env{ANANSI_SOAK_NAVIGATIONS} shortens the run for development; the
+artifact is named after the count it actually did.
+
+The browser is the pinned CEF distribution: @env{ANANSI_CEF}, or the standard
+cache root when it is present.  A checkout without one gets a named skip, the same
+rule as @code{maak bench-memory} (ADR-041).  Not part of @code{ci}: a soak is a
+report, and it needs a browser; the verdict's arithmetic is unit-tested in
+@code{ci}, and the nightly schedule is #28's runner."
+  (let ((root (cef-root)))
+    (if (not root)
+        (log-info "skipped: no CEF distribution is named and the standard cache root does not exist, so there is no pinned CEF distribution to soak (ADR-041)~%")
+        (begin
+          (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
+                     "--bins" "--examples" "-p" "anansi-host")
+               #:env (list (string-append "CEF_PATH=" root))
+               #:verbose? #t)
+          (run (list "target/debug/examples/soak")
+               #:env (cef-run-env root)
+               #:verbose? #t)))))
 
 (define (cef-run-env root)
   (list (string-append "ANANSI_CEF=" root)

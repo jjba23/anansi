@@ -32,19 +32,24 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.28.0=, which starts M7 with the budget
-gate: =maak bench= writes the scenario artifact, =config/budgets.scm= holds a
-ceiling per path (startup and the IPC round trip, prompt ranking and its handler,
-and each present backend), and =maak budget= fails a scenario more than 10% over
-its number and names the path that moved.  =maak budget-seed= proves the gate
-refuses a seeded 1.11x artifact, and the numbers this machine recorded are in
-=docs/quality.org=.  =v0.27.1= was a performance patch: =M-x= opens in ~20 ms
-and a keystroke costs ~0.3 ms, because the palette composes the focused buffer's
-keymap once instead of once per command (it took ~1.4 s before, and again for
-every character).  =v0.27.0= finished M6-07: a site's sitemap is read by the
-supervised crawl job and offered as a prompt before any page is fetched, a site
-without one falls back to the bounded crawl, and the outline's root says which
-reading found the pages.  =v0.26.0= finished M6-01: a mode can rewrite a request
+🧪 *Experimental.*  The last tag is =v0.29.0=, which adds the M7-02 memory
+soak: =maak soak= drives two views through 1,000 navigations of real Chromium,
+samples the whole host process tree every 50 navigations, and suspends and resumes
+the background view three times; growth is measured against a 15% threshold and
+written to =reports/bench/soak-1000.json=, and a run over it exits non-zero naming
+the growth.  =v0.28.0= started M7 with the budget gate: =maak bench= writes the
+scenario artifact, =config/budgets.scm= holds a ceiling per path (startup and the
+IPC round trip, prompt ranking and its handler, and each present backend), and
+=maak budget= fails a scenario more than 10% over its number and names the path
+that moved.  =maak budget-seed= proves the gate refuses a seeded 1.11x artifact,
+and the numbers this machine recorded are in =docs/quality.org=.  =v0.27.1= was a
+performance patch: =M-x= opens in ~20 ms and a keystroke costs ~0.3 ms, because
+the palette composes the focused buffer's keymap once instead of once per command
+(it took ~1.4 s before, and again for every character).  =v0.27.0= finished
+M6-07: a site's sitemap is read by the supervised crawl job and offered as a
+prompt before any page is fetched, a site without one falls back to the bounded
+crawl, and the outline's root says which reading found the pages.  =v0.26.0=
+finished M6-01: a mode can rewrite a request
 header and Chromium applies it; =M-x devtools=, =M-x accessibility-tree= and the
 permission step of =M-x permission-decision= reach the engine and refuse by name
 where this build has no adapter; and the report says =negotiated= for back and

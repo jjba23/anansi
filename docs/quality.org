@@ -152,6 +152,33 @@ per keystroke, gated by `(veritas unit palette)`.  Those are the numbers
 `config/budgets.scm`'s ceilings sit beside, with roughly three times the startup
 headroom a slower mid-range machine needs.
 
+** The soak (M7-02)
+
+`maak soak` performs the thousand-navigation soak: two views navigated a thousand
+times through real Chromium, a sample of the whole host process tree's resident
+set and process count every fifty navigations, and a suspend-and-resume of the
+background view at 250, 500 and 750 navigations.  The verdict is
+`(anansi-host soak)`: growth from the first sample (taken after the first fifty
+navigations, so Chromium's warm-up is not counted as a leak) to the last, in MiB
+and percent, against a **15% threshold** (`THRESHOLD_PERCENT`).  A run over it
+writes `reports/bench/soak-1000.json` and exits non-zero naming the growth
+(`memory grew X MiB (Y%) from A MiB to B MiB across N processes...`); a suspend
+round that releases less than the MiB M1-10 asks for fails the same way.  Two
+artifacts are compared on `verdict.within_budget`, `verdict.growth_mib` and the
+per-sample list, which shows where a regression started rather than only that it
+did.  The nightly schedule and the attachment to a run wait on #28's runner; the
+verdict's arithmetic is unit-tested in `maak ci`, and `ANANSI_SOAK_NAVIGATIONS`
+shortens a development run and names its artifact after the count it did.
+
+The 2026-12-14 run on this machine: 1,000 navigations, 1,075.8 MiB after the
+warm-up and 998.1 MiB at the end -- memory *fell* 77.7 MiB (7.2%), inside the 15%
+threshold, with 9 processes at the last sample.  The three suspend rounds at
+navigations 250, 500 and 750 released 186.6, 189.1 and 183.8 MiB; each resumed
+at 894.3, 895.0 and 808.3 MiB (a resumed view has no page until the next
+navigation reloads it) and climbed back to its before-sample on that navigation.
+The artifact's samples are every 50 navigations, so two runs can be compared
+point by point and not only on the verdict.
+
 | Gate | What must hold |
 |------+----------------|
 | M0 | startup, input and frame budgets on Linux =native= and =texture= |
@@ -160,7 +187,7 @@ headroom a slower mid-range machine needs.
 | M3 | config reload, policy diff, hook budget, REPL round-trip |
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
 | M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links |
-| M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, and M-x opens under 20 ms with a keystroke under 1 ms |
+| M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, and the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written |
 | M9 | WebKit budgets on Linux |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |

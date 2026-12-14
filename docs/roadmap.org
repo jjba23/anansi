@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.29.0= | M7-02: a 1,000-navigation memory soak with a 15% threshold and an artifact | no |
 | =0.28.0= | M7-01 starts: the budget gate, its per-path baseline, and the numbers it sits beside | no |
 | =0.27.1= | M-x palette latency: one keymap per refresh instead of one per command | no |
 | =0.27.0= | M6-07: a site's sitemap is offered before any page is crawled | no |
