@@ -2,3 +2,9 @@
 {"id":95,"ok":true,"value":{}}
 {"id":96,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"screenshot","path":"/tmp/anansi-page.bmp"}}}
 {"id":96,"ok":true,"value":{}}
+{"id":98,"method":"view.command","params":{"view":"v9","command":"devtools","arguments":{}}}
+{"id":98,"ok":true,"value":{}}
+{"id":99,"method":"view.command","params":{"view":"v9","command":"accessibility-tree","arguments":{}}}
+{"id":99,"ok":true,"value":{"tree":"{}"}}
+{"id":100,"method":"view.command","params":{"view":"v9","command":"permission","arguments":{"origin":"https://example.org","kind":"notifications","verdict":"allow"}}}
+{"id":100,"ok":true,"value":{}}

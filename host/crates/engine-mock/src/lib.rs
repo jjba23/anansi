@@ -936,6 +936,12 @@ pub fn capability(capability: EngineCapability) -> Support {
         EngineCapability::AccessibilityTree => Support::No {
             reason: ACCESSIBILITY_TREE,
         },
+        EngineCapability::Permissions => Support::No {
+            reason: "this double installs no permission handler",
+        },
+        EngineCapability::Devtools => Support::No {
+            reason: "this double opens no inspector",
+        },
         EngineCapability::Proxy => Support::Yes,
         EngineCapability::Storage => Support::Yes,
     }

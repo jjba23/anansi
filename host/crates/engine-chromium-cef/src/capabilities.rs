@@ -100,7 +100,7 @@ pub fn answer(row: Section36) -> Answer {
             support: Support::No {
                 reason: "the adapter installs no permission handler, so media, geolocation and notification requests are neither shown nor decided",
             },
-            evidence: "no permission handler or check exists",
+            evidence: "no permission handler exists; `M-x permission-decision` still stores the decision and reports the engine's sentence, and the permission command's capability-missing refusal is tested by the_three_operations_this_engine_lacks_refuse_by_name",
         },
         Section36::CookiesStorageProxy => Answer {
             row,
@@ -117,14 +117,14 @@ pub fn answer(row: Section36) -> Answer {
             support: Support::No {
                 reason: "the adapter opens no DevTools window and exposes no inspector endpoint",
             },
-            evidence: "no devtools method or check exists",
+            evidence: "no devtools method exists; `M-x devtools` sends view.command devtools and the host answers capability-missing with devtools as the reason, tested by the_three_operations_this_engine_lacks_refuse_by_name and the core's capabilities suite",
         },
         Section36::AccessibilityTree => Answer {
             row,
             support: Support::No {
                 reason: "this adapter does not export the page's accessibility tree yet",
             },
-            evidence: "declared no in EngineCapabilities; no export path exists",
+            evidence: "declared no in EngineCapabilities, and no export path exists; `M-x accessibility-tree` sends view.command accessibility-tree and the host answers capability-missing with accessibility-tree as the reason, tested by the_three_operations_this_engine_lacks_refuse_by_name and the core's capabilities suite",
         },
     }
 }
@@ -151,6 +151,13 @@ pub fn engine_capabilities() -> EngineCapabilities {
         EngineCapability::AccessibilityTree => Support::No {
             reason: "this adapter does not export the page's accessibility tree yet",
         },
+        EngineCapability::Permissions => Support::No {
+            reason: "the adapter installs no permission handler yet, so a page's request is \
+                     neither shown nor decided",
+        },
+        EngineCapability::Devtools => Support::No {
+            reason: "the adapter opens no DevTools window and exposes no inspector endpoint",
+        },
         EngineCapability::Proxy => Support::Yes,
         EngineCapability::Storage => Support::Yes,
     })
@@ -167,6 +174,8 @@ pub const fn row_for(capability: EngineCapability) -> Option<Section36> {
         EngineCapability::Find => Some(Section36::FindWithMatchCount),
         EngineCapability::Zoom => Some(Section36::ZoomViewportScale),
         EngineCapability::AccessibilityTree => Some(Section36::AccessibilityTree),
+        EngineCapability::Permissions => Some(Section36::Permissions),
+        EngineCapability::Devtools => Some(Section36::Devtools),
         EngineCapability::Proxy | EngineCapability::Storage => Some(Section36::CookiesStorageProxy),
         EngineCapability::Navigate
         | EngineCapability::Reload

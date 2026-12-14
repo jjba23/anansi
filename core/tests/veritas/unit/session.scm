@@ -1230,6 +1230,7 @@
                               find-toggle-case find-toggle-regex
                               switch-engine
                               proxy-tor proxy-direct proxy-state clear-storage save-page
+                              devtools accessibility-tree
                               bookmark-add bookmark-add-folder bookmark-delete
                               bookmark-rename bookmark-move bookmark-list
                               bookmark-save bookmark-import bookmark-export
@@ -6044,6 +6045,341 @@
                             commands)
           #:name "every privacy command is registered")))))
 
+;; ====== Section 3.6's named refusals (M6-01) ======
+
+;; Three engine operations -- an inspector, an accessibility export and a
+;; permission handler -- have no adapter in this build, so each is a command that
+;; asks the focused view's engine and refuses with the engine's own sentence when
+;; the answer is `capability-missing' (README.org, Section 3.6).  These properties
+;; read the protocol for each one: what was sent, with which arguments, and what a
+;; person was told when the engine said no.  The stored permission is the point of
+;; the third: the record is kept whether or not the engine could apply it, so an
+;; engine without the capability costs a sentence and not a decision.
+;;
+;; `session-permission-choose!' is the one procedure the permission prompt's six
+;; rows call, and it is not in `(anansi session)'s export list, so the properties
+;; that need it on its own reach it with `@@', the way this file already reaches
+;; `context-menu-actions'.  One property also drives the two prompts
+;; `permission-decision' opens, which is the route a person takes.
+
+;; The `view.command' requests with COMMAND, oldest first, as
+;; `(view . arguments)' pairs.  A named-refusal command is read by the view it was
+;; addressed to and the arguments it sent, the way `proxy-requests' is read.
+(define (view-command-requests conversation command)
+  (filter-map (lambda (request)
+                (and (equal? "view.command" (car request))
+                  (equal? command (assoc-ref (cdr request) "command"))
+                  (cons (assoc-ref (cdr request) "view")
+                        (assoc-ref (cdr request) "arguments"))))
+              (conversation-requests conversation)))
+
+;; The subr a `command-error' names -- the command whose refusal it is -- or `#f'
+;; when THUNK raised none.  `refusal-message' answers the sentence; Section 3.6
+;; asks for a refusal by *name* as well, and the name is this.
+(define (refusal-subr thunk)
+  (catch 'command-error
+         (lambda () (thunk) #f)
+         (lambda (key subr message arguments data) subr)))
+
+;; A session over the scripted host that records one command's `view.command' and
+;; then refuses it with `capability-missing' and SENTENCE, which is what a real
+;; engine without the capability answers.  The request is recorded *before* the
+;; refusal, so a property can read both what was asked and what the answer cost.
+;; The transport value is built here rather than through a socket because these
+;; properties are about what a command does with a refusal, not how it arrives.
+(define (view-refusing-session conversation command sentence)
+  (let ((request (conversation-request conversation)))
+    (make-session
+     #:request (lambda (method parameters)
+                 (if (and (equal? "view.command" method)
+                       (equal? command (assoc-ref parameters "command")))
+                   (begin
+                     (vector-set! conversation 0
+                                  (cons (cons method parameters)
+                                        (vector-ref conversation 0)))
+                     (throw 'ipc-error
+                            (make-ipc-error 'capability-missing sentence command)))
+                   (request method parameters)))
+     #:close (lambda () #t)
+     #:send (conversation-send conversation))))
+
+;; A session over the scripted host that records one `view.command' and answers it
+;; with ANSWER, the object a host that *has* the capability answers; every other
+;; request is the recording host's.  The request is recorded before the answer for
+;; the reason `view-refusing-session' records it before its refusal: a property
+;; reads what was asked as well as what came back.
+(define (view-answering-session conversation command answer)
+  (let ((request (conversation-request conversation)))
+    (make-session
+     #:request (lambda (method parameters)
+                 (if (and (equal? "view.command" method)
+                       (equal? command (assoc-ref parameters "command")))
+                   (begin
+                     (vector-set! conversation 0
+                                  (cons (cons method parameters)
+                                        (vector-ref conversation 0)))
+                     answer)
+                   (request method parameters)))
+     #:close (lambda () #t)
+     #:send (conversation-send conversation))))
+
+;; The permission choose path the prompt's six rows call, named once because it is
+;; not exported and a property should say what it is doing rather than spell `@@'
+;; at every step.
+(define (choose-permission! session origin kind verdict duration)
+  ((@@ (anansi session) session-permission-choose!)
+   session origin kind verdict duration))
+
+;; Select the row ID in PROMPT, so a property names the answer a person chose
+;; instead of counting rows whose order is the core's.
+(define (prompt-select-id! prompt id)
+  (let ((index (list-index (lambda (row) (equal? id (prompt-row-id row)))
+                           (prompt-rows prompt))))
+    (unless index
+      (error "the prompt offers no row named" id))
+    (prompt-select! prompt index)))
+
+(define capabilities-suite
+  (suite
+    "Section 3.6's named refusals (M6-01)"
+
+    (test "M-6-01 devtools sends one view.command and says what it opened"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (clear-session-echo! session)
+        (let ((view (window-view (session-window session))))
+          (session-dispatch session 'devtools '())
+          (assert-equal #:expect (list (cons view '()))
+            #:got (view-command-requests conversation "devtools")
+            #:name "the focused view is told once, with no arguments")
+          (assert-length #:expect 1
+            #:got (conversation-commands conversation)
+            #:name "and devtools sends no other view.command")
+          (assert-equal #:expect (list "opened the page's inspector")
+            #:got (session-echo session)
+            #:name "the echo says the inspector was opened"))))
+
+    (test "M-6-01 an engine without an inspector makes devtools refuse with its sentence"
+      (let* ((conversation (make-conversation))
+             (sentence "this engine exposes no inspector endpoint")
+             (session (view-refusing-session conversation "devtools" sentence)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (clear-session-echo! session)
+        (assert-raises (lambda () (session-dispatch session 'devtools '()))
+          #:on 'command-error
+          #:name "the host's capability-missing is the command's own error")
+        (let ((said (refusal-message
+                     (lambda () (session-dispatch session 'devtools '())))))
+          (assert-true (and (string? said) (string-contains said sentence) #t)
+            #:name "the refusal repeats the host's sentence")
+          (assert-eq #:expect 'devtools
+            #:got (refusal-subr (lambda () (session-dispatch session 'devtools '())))
+            #:name "and it is devtools's refusal, not a generic one")
+          (assert-false (and (string? said)
+                          (string-contains said "the focused window has no page view"))
+            #:name "and not the sentence for a window with no view"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "a refused devtools claims nothing was opened")))
+
+    (test "M-6-01 devtools refuses by name when the focused window has no view"
+      (let* ((session (quiet-session))
+             (said (refusal-message
+                    (lambda () (session-dispatch session 'devtools '())))))
+        (assert-true (and (string? said)
+                       (string-contains said "the focused window has no page view")
+                       #t)
+          #:name "the refusal is about the pane, and it says which command failed")
+        (assert-eq #:expect 'devtools
+          #:got (refusal-subr (lambda () (session-dispatch session 'devtools '())))
+          #:name "the refusal names devtools")))
+
+    (test "M-6-01 accessibility-tree sends one view.command and counts the tree"
+      (let* ((conversation (make-conversation))
+             (session (view-answering-session conversation
+                                              "accessibility-tree"
+                                              (list (cons "tree" "{}")))))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (clear-session-echo! session)
+        (let ((view (window-view (session-window session))))
+          (session-dispatch session 'accessibility-tree '())
+          (assert-equal #:expect (list (cons view '()))
+            #:got (view-command-requests conversation "accessibility-tree")
+            #:name "the focused view is told once, with no arguments")
+          (assert-length #:expect 1
+            #:got (conversation-commands conversation)
+            #:name "and accessibility-tree sends no other view.command")
+          (assert-equal #:expect (list "the page's accessibility tree is 2 characters")
+            #:got (session-echo session)
+            #:name "the echo reports the tree the engine exported, in characters"))))
+
+    (test "M-6-01 accessibility-tree says the tree is empty when it exports none"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (clear-session-echo! session)
+        (session-dispatch session 'accessibility-tree '())
+        (assert-equal #:expect (list "the page's accessibility tree is empty")
+          #:got (session-echo session)
+          #:name "an answer with no tree string is reported as empty, not as zero characters")))
+
+    (test "M-6-01 an engine without an export makes accessibility-tree refuse with its sentence"
+      (let* ((conversation (make-conversation))
+             (sentence "this engine declares no accessibility export")
+             (session (view-refusing-session conversation
+                                             "accessibility-tree"
+                                             sentence)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (clear-session-echo! session)
+        (let ((said (refusal-message
+                     (lambda () (session-dispatch session 'accessibility-tree '())))))
+          (assert-true (and (string? said) (string-contains said sentence) #t)
+            #:name "the refusal repeats the host's sentence")
+          (assert-eq #:expect 'accessibility-tree
+            #:got (refusal-subr
+                   (lambda () (session-dispatch session 'accessibility-tree '())))
+            #:name "and it is accessibility-tree's refusal, not a generic one"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "a refused export says nothing about a tree")))
+
+    (test "M-6-01 a stored decision is offered to the focused view, and a refusal keeps it"
+      (let* ((conversation (make-conversation))
+             (origin "https://example.org")
+             (sentence "this engine has no permission handler")
+             (session (view-refusing-session conversation "permission" sentence)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (clear-session-echo! session)
+        (let* ((view (window-view (session-window session)))
+               (decision (choose-permission! session origin 'camera 'allow 'always)))
+          (assert-equal #:expect 'allow
+            #:got (permission-verdict decision)
+            #:name "the choose answers the decision it stored")
+          (let ((entries (permission-entries (session-privacy-for-writing session))))
+            (assert-length #:expect 1
+              #:got entries
+              #:name "the store holds one decision although the engine refused it")
+            (assert-equal #:expect (list origin 'camera 'allow 'always)
+              #:got (list (permission-origin (car entries))
+                          (permission-kind (car entries))
+                          (permission-verdict (car entries))
+                          (permission-duration (car entries)))
+              #:name "with the canonical origin, the kind, the verdict and the duration"))
+          (assert-equal #:expect (list (cons view (list (cons "origin" origin)
+                                                        (cons "kind" "camera")
+                                                        (cons "verdict" "allow"))))
+            #:got (view-command-requests conversation "permission")
+            #:name "the engine is offered the decision once, as protocol data")
+          (let ((rows (session-echo session)))
+            (assert-true
+              (and (find (lambda (row)
+                           (string-contains
+                            row
+                            (string-append "the camera decision for " origin
+                                           " is remembered, but this engine cannot apply it")))
+                         rows)
+                #t)
+              #:name "the echo says the decision is remembered whatever the engine said")
+            (assert-true (and (find (lambda (row) (string-contains row sentence)) rows) #t)
+              #:name "and repeats the host's sentence after the colon")
+            (assert-true
+              (and (find (lambda (row)
+                           (string-contains row "cannot apply it"))
+                         (session-messages session))
+                #t)
+              #:name "*Messages* keeps the sentence, so it can be read again")))))
+
+    (test "M-6-01 the permission prompt stores the answer and offers it to the engine"
+      (let* ((conversation (make-conversation))
+             (sentence "this engine has no permission handler")
+             (session (view-refusing-session conversation "permission" sentence)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (clear-session-echo! session)
+        (session-dispatch session 'permission-decision '())
+        (prompt-select-id! (session-prompt-buffer session) "camera")
+        (prompt-run! (session-prompt-buffer session))
+        (prompt-select-id! (session-prompt-buffer session) "allow-always")
+        (let ((results (prompt-run! (session-prompt-buffer session))))
+          (assert-equal #:expect 'allow
+            #:got (permission-verdict (car results))
+            #:name "the duration row that was run chose the verdict the store holds")
+          (assert-length #:expect 1
+            #:got (permission-entries (session-privacy-for-writing session))
+            #:name "the decision the prompt ran is in the store")
+          (assert-equal #:expect (list (cons (window-view (session-window session))
+                                             (list (cons "origin" "https://example.org")
+                                                   (cons "kind" "camera")
+                                                   (cons "verdict" "allow"))))
+            #:got (view-command-requests conversation "permission")
+            #:name "the page's canonical origin, the kind and the verdict reach the engine")
+          (assert-true
+            (and (find (lambda (row)
+                         (string-contains
+                          row
+                          "the camera decision for https://example.org is remembered, but this engine cannot apply it"))
+                       (session-echo session))
+              #t)
+            #:name "and an engine that cannot apply it costs the sentence, not the decision"))))
+
+    (test "M-6-01 with no view the decision is stored and nothing is asked"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (origin "https://example.org"))
+        (assert-false (window-view (session-window session))
+          #:name "a fresh session shows the start page, which has no view")
+        (let ((decision (choose-permission! session origin 'microphone 'deny 'session)))
+          (assert-equal #:expect 'deny
+            #:got (permission-verdict decision)
+            #:name "the denial is the decision the store returned")
+          (assert-equal #:expect 'deny
+            #:got (permission-verdict
+                   (permission-entry (session-privacy-for-writing session)
+                                     origin
+                                     'microphone))
+            #:name "and it is in the store")
+          (assert-equal #:expect '()
+            #:got (conversation-requests conversation)
+            #:name "no request reached the host, so no view.command was sent")
+          (assert-false
+            (and (find (lambda (row) (string-contains row "cannot apply it"))
+                       (session-echo session))
+              #t)
+            #:name "and nothing is said about an engine nobody asked"))))
+
+    (test "M-6-01 the three commands are registered, take no argument and are documented"
+      (let* ((session (quiet-session))
+             (registered (map command-name
+                              (command-registry-commands (session-registry session))))
+             (names '(devtools accessibility-tree permission-decision)))
+        (assert-equal #:expect '()
+          #:got (filter (lambda (name) (not (memq name registered))) names)
+          #:name "every named-refusal command is in the registry")
+        (assert-equal #:expect '(() () ())
+          #:got (map (lambda (name)
+                       (command-arguments (session-command session name)))
+                     names)
+          #:name "and none asks an argument")
+        (assert-equal #:expect '(() () ())
+          #:got (map (lambda (name)
+                       (command-interactive-spec (session-command session name)))
+                     names)
+          #:name "so M-x reaches each of them with the empty spec")
+        (for-each (lambda (name)
+                    (let ((documentation
+                           (command-documentation (session-command session name))))
+                      (assert-true
+                        (and (string? documentation)
+                          (> (string-length documentation) 0))
+                        #:name (format #f "~a records a docstring" name))))
+                  names)))))
+
 ;; ====== Passwords (M5-03) ======
 
 ;; A recording session with a fake password backend and a page already open.
@@ -6262,5 +6598,5 @@
           #:name "and none asks an argument")))))
 
 (define (spec)
-  (veritas-run session-suite privacy-suite password-suite faces-suite
-    chrome-rows-suite policy-reload-suite mode-line-suite))
+  (veritas-run session-suite privacy-suite capabilities-suite password-suite
+    faces-suite chrome-rows-suite policy-reload-suite mode-line-suite))

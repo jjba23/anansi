@@ -214,6 +214,7 @@ the set, not the walk."
     session-privacy session-privacy-path session-permission-grant!
     session-permission-deny! session-permission-revoke!
     permission-decision permissions permission-revoke
+    devtools accessibility-tree
     session-certificate-exception-add! session-certificate-exception-remove!
     certificate-exceptions certificate-exception-add
     certificate-exception-remove

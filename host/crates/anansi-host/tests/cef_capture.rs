@@ -28,7 +28,7 @@ unsafe extern "C" {
 
 use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
 use anansi_host::browser::{Browser, Engines};
-use anansi_ipc::EventName;
+use anansi_ipc::{ErrorKind, EventName};
 use anansi_view::Size;
 
 /// The page's text and its explicit white background: CEF's transparent OSR
@@ -242,11 +242,62 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         ));
     }
 
+    // Section 3.6's rows this build does not implement: each command exists and
+    // the real engine answers capability-missing with the capability's name, so
+    // the refusal is the same sentence the core shows and the report prints.
+    let mut refusals = Vec::new();
+    for (command, arguments, reason) in [
+        ("devtools", serde_json::json!({}), "devtools"),
+        (
+            "accessibility-tree",
+            serde_json::json!({}),
+            "accessibility-tree",
+        ),
+        (
+            "permission",
+            serde_json::json!({
+                "origin": "https://example.org",
+                "kind": "notifications",
+                "verdict": "allow"
+            }),
+            "permissions",
+        ),
+    ] {
+        let error = browser
+            .command(
+                &serde_json::json!({
+                    "view": view,
+                    "command": command,
+                    "arguments": arguments
+                }),
+                &mut refusals,
+            )
+            .expect_err("this build's Chromium does not implement the operation");
+        if error.kind != ErrorKind::CapabilityMissing {
+            return Err(format!(
+                "{command} answered {:?}, not capability-missing",
+                error.kind
+            ));
+        }
+        if error.reason.as_deref() != Some(reason) {
+            return Err(format!(
+                "{command} answered with reason {:?}, not {reason}",
+                error.reason
+            ));
+        }
+        if !error.message.contains(reason) {
+            return Err(format!(
+                "{command}'s sentence does not name {reason}: {}",
+                error.message
+            ));
+        }
+    }
+
     browser
         .destroy(&serde_json::json!({ "view": view }))
         .map_err(|error| format!("destroying {view}: {error:?}"))?;
     println!(
-        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP",
+        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, and devtools, accessibility-tree and permission refused by name",
         pdf_bytes.len(),
         width,
         height

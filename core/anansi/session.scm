@@ -320,6 +320,8 @@
             proxy-state
             clear-storage
             save-page
+            devtools
+            accessibility-tree
             check-bookmarks
             checks
             apply-buffer-zoom!
@@ -1122,10 +1124,118 @@ bridge rather than a certificate Chromium has already accepted."
   "Apply VERDICT for KIND at ORIGIN with DURATION and return the decision.
 
 The prompt's six rows call this one procedure, so a command cannot grant while
-the model says deny, or forget to save."
-  (if (eq? verdict 'allow)
-    (session-permission-grant! session origin kind duration)
-    (session-permission-deny! session origin kind duration)))
+the model says deny, or forget to save.  The decision is also offered to the
+focused page's engine, which applies it to the origin's next request; the record
+is saved either way, so an engine that cannot apply one costs a person the
+sentence and not the decision (M6-01)."
+  (let ((permission (if (eq? verdict 'allow)
+                      (session-permission-grant! session origin kind duration)
+                      (session-permission-deny! session origin kind duration))))
+    (session-permission-applied! session origin kind verdict)
+    permission))
+
+;; ====== Section 3.6's named refusals (M6-01) ======
+
+;; Three engine operations have no adapter in this build: an inspector, an
+;; accessibility export and a permission handler.  Section 3.6 asks for each row
+;; to be implemented or to fail with a reason and a test, so each has a command.
+;; The command asks the host, the host asks the engine, and an engine without the
+;; capability answers capability-missing with the capability's own name; the
+;; sentence reaches the echo area instead of a key that silently does nothing.
+(define %devtools-command "devtools")
+(define %accessibility-tree-command "accessibility-tree")
+(define %permission-command "permission")
+
+;; Send one command to one view and answer whatever the host answered.  A closed
+;; socket is the host leaving and is re-raised; every other refusal is the
+;; command's own sentence, which is the same rule the clear and proxy paths use.
+(define (session-view-command! session procedure view command arguments)
+  (catch 'ipc-error
+    (lambda ()
+      (ask session
+           %view-command
+           (list (cons "view" view)
+                 (cons "command" command)
+                 (cons "arguments" arguments))))
+    (lambda (key error)
+      (if (eq? (ipc-error-kind error) 'closed)
+        (throw key error)
+        (refuse-command procedure "~a" (ipc-error-message error))))))
+
+;; Offer a stored permission decision to the focused view's engine.  There is no
+;; refusal when the engine has no permission handler: the decision is already
+;; stored, and the sentence says so, because failing the command would suggest
+;; the record was lost too.
+(define (session-permission-applied! session origin kind verdict)
+  (let* ((window (session-window session))
+         (view (and window (window-view window)))
+         ;; The store canonicalises its key; the engine must be given the same
+         ;; origin, so a decision for `https://Example.ORG:443/page' reaches the
+         ;; site it was made for.
+         (canonical (or (url-origin origin) origin)))
+    (when view
+      (catch 'ipc-error
+        (lambda ()
+          (ask session
+               %view-command
+               (list (cons "view" view)
+                     (cons "command" %permission-command)
+                     (cons "arguments"
+                           (list (cons "origin" canonical)
+                                 (cons "kind" (symbol->string kind))
+                                 (cons "verdict"
+                                       (if (eq? verdict 'allow) "allow" "deny")))))))
+        (lambda (key error)
+          (if (eq? (ipc-error-kind error) 'closed)
+            (throw key error)
+            (session-say!
+             session
+             (format #f
+                     "the ~a decision for ~a is remembered, but this engine cannot apply it: ~a"
+                     kind
+                     canonical
+                     (ipc-error-message error)))))))))
+
+(define (devtools session)
+  "Open the focused page's inspector, or say why this engine has none.
+
+This is the `devtools` command.  The engine either opens its inspector or refuses
+by name: this build's Chromium opens none and exposes no inspector endpoint, so
+the host answers capability-missing with `devtools` as the reason and that
+sentence is this command's refusal.  A refusal a person can read is Section 3.6's
+rule; a key that does nothing would leave them unsure the key arrived.
+
+@example
+(devtools session)
+@end example"
+  (let ((view (session-page-view session 'devtools)))
+    (session-view-command! session 'devtools view %devtools-command '())
+    (session-say! session "opened the page's inspector")))
+
+(define (accessibility-tree session)
+  "Show the focused page's accessibility tree, or say why this engine has none.
+
+This is the `accessibility-tree` command.  The answer is the engine's own export,
+reported as its size, because the tree is the page's and the core does not
+re-render it.  This build's Chromium declares no accessibility export, so the
+host answers capability-missing with `accessibility-tree` as the reason and the
+command refuses with that sentence (Section 3.6).
+
+@example
+(accessibility-tree session)
+@end example"
+  (let* ((view (session-page-view session 'accessibility-tree))
+         (answer (session-view-command! session
+                                        'accessibility-tree
+                                        view
+                                        %accessibility-tree-command
+                                        '()))
+         (tree (and (list? answer) (assoc-ref answer "tree"))))
+    (session-say!
+     session
+     (if (string? tree)
+       (format #f "the page's accessibility tree is ~a characters" (string-length tree))
+       "the page's accessibility tree is empty"))))
 
 (define (permission-decision session)
   "Ask for a permission on the focused page and remember the answer (M5).
@@ -3197,6 +3307,17 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
     (define-command registry 'save-page '()
                     "Save the focused page as a PDF or a BMP screenshot."
                     save-page
+                    #:interactive '())
+    ;; Section 3.6's named refusals (M6-01): an engine operation this build has
+    ;; no adapter for is a command that refuses with the engine's sentence, not
+    ;; a key that does nothing.
+    (define-command registry 'devtools '()
+                    "Open the focused page's inspector, or say why this engine has none."
+                    devtools
+                    #:interactive '())
+    (define-command registry 'accessibility-tree '()
+                    "Show the focused page's accessibility tree, or say why this engine has none."
+                    accessibility-tree
                     #:interactive '())
     ;; The bookmarks (M4-05, M4-06).  Every one takes no argument and asks what it
     ;; needs in a prompt instead: a name, a folder or a path is chosen from a list

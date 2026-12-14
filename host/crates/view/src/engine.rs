@@ -77,6 +77,10 @@ pub enum EngineCapability {
     Video,
     /// The engine can export the page's accessibility tree.
     AccessibilityTree,
+    /// The engine can ask for, and apply an answer to, a page's permission request.
+    Permissions,
+    /// The engine can open an inspector for the page.
+    Devtools,
     /// The engine can reach the network through a proxy context for a view.
     Proxy,
     /// The engine can clear one origin's site data for a view.
@@ -85,7 +89,7 @@ pub enum EngineCapability {
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Navigate,
         Self::Reload,
         Self::Stop,
@@ -96,6 +100,8 @@ impl EngineCapability {
         Self::Frames,
         Self::Video,
         Self::AccessibilityTree,
+        Self::Permissions,
+        Self::Devtools,
         Self::Proxy,
         Self::Storage,
     ];
@@ -114,6 +120,8 @@ impl EngineCapability {
             Self::Frames => "frames",
             Self::Video => "video",
             Self::AccessibilityTree => "accessibility-tree",
+            Self::Permissions => "permissions",
+            Self::Devtools => "devtools",
             Self::Proxy => "proxy",
             Self::Storage => "storage",
         }
@@ -132,8 +140,10 @@ impl EngineCapability {
             Self::Frames => 7,
             Self::Video => 8,
             Self::AccessibilityTree => 9,
-            Self::Proxy => 10,
-            Self::Storage => 11,
+            Self::Permissions => 10,
+            Self::Devtools => 11,
+            Self::Proxy => 12,
+            Self::Storage => 13,
         }
     }
 }
@@ -1046,6 +1056,54 @@ pub trait Engine: fmt::Debug {
     /// `Ok(None)` is not a failure: a child-view engine's surface is always live and it
     /// has nothing to hand over, and an engine between two paints has nothing new.
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError>;
+
+    /// Open the inspector for `view`'s page, if the engine has one.
+    ///
+    /// An engine that cannot refuses with [`EngineError::Unsupported`] naming
+    /// [`EngineCapability::Devtools`]; the host turns that into a `capability-missing`
+    /// answer whose reason is `devtools`, and the core shows the sentence.  It is not a
+    /// silent no-op: a person who asked for an inspector must be able to read that this
+    /// build has none (Section 3.6).
+    fn open_devtools(&mut self, view: ViewId) -> Result<(), EngineError> {
+        let _ = view;
+        Err(EngineError::Unsupported {
+            capability: EngineCapability::Devtools,
+            reason: "this engine opens no inspector and exposes no inspector endpoint",
+        })
+    }
+
+    /// Export `view`'s page accessibility tree, as the engine's own JSON text.
+    ///
+    /// An engine that cannot refuses with [`EngineError::Unsupported`] naming
+    /// [`EngineCapability::AccessibilityTree`], for the same reason: the answer is the
+    /// page's tree or a sentence, never an empty export that looks like an empty page.
+    fn accessibility_tree(&mut self, view: ViewId) -> Result<String, EngineError> {
+        let _ = view;
+        Err(EngineError::Unsupported {
+            capability: EngineCapability::AccessibilityTree,
+            reason: "this engine does not export the page's accessibility tree",
+        })
+    }
+
+    /// Apply `allow` or `deny` for `kind` at `origin` in `view`, as a page's request
+    /// was decided.
+    ///
+    /// An engine that cannot refuses with [`EngineError::Unsupported`] naming
+    /// [`EngineCapability::Permissions`].  The core stores its decision either way, so
+    /// a refusal costs a person the sentence and not the record.
+    fn apply_permission(
+        &mut self,
+        view: ViewId,
+        origin: &str,
+        kind: &str,
+        allow: bool,
+    ) -> Result<(), EngineError> {
+        let _ = (view, origin, kind, allow);
+        Err(EngineError::Unsupported {
+            capability: EngineCapability::Permissions,
+            reason: "this engine installs no permission handler, so a decision cannot be applied",
+        })
+    }
 
     /// The pointer did something in `view`.
     fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError>;

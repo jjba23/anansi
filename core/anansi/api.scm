@@ -399,6 +399,11 @@
                ;; M6-01: save the focused page as a PDF or a BMP screenshot.  The
                ;; path's suffix chooses the writer; the host writes the file.
                save-page
+               ;; M6-01: Section 3.6's named refusals.  An engine this build
+               ;; cannot drive answers capability-missing, and the sentence is
+               ;; the command's refusal.
+               devtools
+               accessibility-tree
                ;; M3-08: the command registry a mode file defines its commands
                ;; in.  A mode adds commands through `define-command', and this is
                ;; the registry the session dispatches against.

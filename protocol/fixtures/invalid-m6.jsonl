@@ -1,3 +1,5 @@
 {"id":95,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"png","path":"/tmp/anansi-page.png"}}}
 {"id":96,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"pdf"}}}
 {"id":97,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"screenshot","path":""}}}
+{"id":98,"method":"view.command","params":{"view":"v9","command":"devtools","arguments":null}}
+{"id":99,"method":"view.command","params":{"view":"v9","command":"permission","arguments":"allow"}}

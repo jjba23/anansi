@@ -444,6 +444,8 @@ impl anansi_view::Engine for NoEngine {
                 | anansi_view::EngineCapability::Frames
                 | anansi_view::EngineCapability::Video
                 | anansi_view::EngineCapability::AccessibilityTree
+                | anansi_view::EngineCapability::Permissions
+                | anansi_view::EngineCapability::Devtools
                 | anansi_view::EngineCapability::Proxy
                 | anansi_view::EngineCapability::Storage => {
                     "this host has no engine process to attach"
@@ -1870,10 +1872,62 @@ impl Browser {
                     })?;
                 Ok(json!({}))
             }
+            "devtools" => {
+                no_arguments(
+                    "devtools",
+                    "the engine opens an inspector for the page it is showing",
+                    &arguments,
+                )?;
+                announce(&format!("view.command {handle} devtools"));
+                let (id, engine) = (view.id, &mut view.engine);
+                engine
+                    .open_devtools(id)
+                    .map_err(|error| refused_command(&handle, &error))?;
+                Ok(json!({}))
+            }
+            "accessibility-tree" => {
+                no_arguments(
+                    "accessibility-tree",
+                    "the engine exports the page's accessibility tree",
+                    &arguments,
+                )?;
+                announce(&format!("view.command {handle} accessibility-tree"));
+                let (id, engine) = (view.id, &mut view.engine);
+                let tree = engine
+                    .accessibility_tree(id)
+                    .map_err(|error| refused_command(&handle, &error))?;
+                Ok(json!({ "tree": tree }))
+            }
+            "permission" => {
+                let origin = origin_argument(&arguments)?;
+                let kind = text(&arguments, "kind", "permission")?;
+                let verdict = text(&arguments, "verdict", "permission")?;
+                let allow = match verdict.as_str() {
+                    "allow" => true,
+                    "deny" => false,
+                    other => {
+                        return Err(ErrorBody::new(
+                            ErrorKind::Malformed,
+                            format!(
+                                "permission needs verdict to be allow or deny, not {other:?}"
+                            ),
+                        )
+                        .with_reason("verdict"));
+                    }
+                };
+                announce(&format!(
+                    "view.command {handle} permission {verdict} {kind} {origin}"
+                ));
+                let (id, engine) = (view.id, &mut view.engine);
+                engine
+                    .apply_permission(id, &origin, &kind, allow)
+                    .map_err(|error| refused_command(&handle, &error))?;
+                Ok(json!({}))
+            }
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate, find, proxy, clear-storage and save-page"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate, find, proxy, clear-storage, save-page, devtools, accessibility-tree and permission"
                 ),
             )
             .with_reason("command")),
@@ -4477,13 +4531,69 @@ mod tests {
                 }),
                 &mut events,
             )
-            .expect_err("zero is not a zoom factor");
+            .expect_err("a zoom of zero is not a zoom");
         assert_eq!(refusal.kind, ErrorKind::Malformed);
-        assert!(
-            refusal.message.contains("greater than zero"),
-            "the refusal says why zero is not a factor, got {:?}",
-            refusal.message
-        );
+        assert_eq!(refusal.reason.as_deref(), Some("factor"));
+    }
+
+    #[test]
+    fn the_three_operations_this_engine_lacks_refuse_by_name() {
+        // Section 3.6: a command this build cannot serve is a named error, not a
+        // silent no-op and not a crash.  The engine's default methods answer
+        // Unsupported with the capability's name, and the host turns that into
+        // capability-missing with the same reason.
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        browser.create().expect("the double can attach a view");
+        let mut events = Vec::new();
+        for (command, arguments, reason) in [
+            ("devtools", json!({}), "devtools"),
+            ("accessibility-tree", json!({}), "accessibility-tree"),
+            (
+                "permission",
+                json!({
+                    "origin": "https://example.org",
+                    "kind": "notifications",
+                    "verdict": "allow"
+                }),
+                "permissions",
+            ),
+        ] {
+            let refusal = browser
+                .command(
+                    &json!({ "view": "v1", "command": command, "arguments": arguments }),
+                    &mut events,
+                )
+                .expect_err("this engine does not serve the operation");
+            assert_eq!(
+                refusal.kind,
+                ErrorKind::CapabilityMissing,
+                "{command} is a capability this engine lacks"
+            );
+            assert_eq!(refusal.reason.as_deref(), Some(reason), "{command}");
+            assert!(
+                refusal.message.contains(reason),
+                "{command} names the capability it lacks: {}",
+                refusal.message
+            );
+        }
+
+        let refusal = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "permission",
+                    "arguments": {
+                        "origin": "https://example.org",
+                        "kind": "notifications",
+                        "verdict": "maybe"
+                    }
+                }),
+                &mut events,
+            )
+            .expect_err("a verdict is allow or deny");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert_eq!(refusal.reason.as_deref(), Some("verdict"));
     }
 
     #[test]
