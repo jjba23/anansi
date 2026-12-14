@@ -32,7 +32,15 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.31.1=, a window crash fix: a very long
+🧪 *Experimental.*  The last tag is =v0.32.0=, which starts M8: =maak release=
+cuts a release from now on -- a version check, a dry run that writes identical
+artifacts twice (a source tarball, a CycloneDX SBOM, the notes and their
+manifest), the tag and the notes, then publish; the policy bundle and the
+window state line are frozen as the port contract in
+=docs/port-contract.org=, the state line versioned and refused by name when its
+version is not spoken; and the API reference is generated from the live
+=(anansi api)= into =docs/api.org=, gated with the manual-coverage check, beside
+the v0.4 migration note.  =v0.31.1= was a window crash fix: a very long
 URL in the mode line (or a long tab title) used to widen the window past the
 GPU's largest texture, which aborted the window process in GSK; titles and URLs
 are now ellipsized and width-capped, the page area ignores an empty allocation,
@@ -242,6 +250,9 @@ The full command list, the key schemes and the modes are in the
 | [[file:docs/architecture.org][architecture.org]]         | invariants, planes, processes, display, chrome, tiers, capabilities  |
 | [[file:docs/core.org][core.org]]                         | the Guile core: object model, event loop, config, trees, tabs, REPL  |
 | [[file:docs/host.org][host.org]]                         | the Rust host, IPC, key routing and the engine layer                |
+| [[file:docs/port-contract.org][port-contract.org]]           | the window state line, the page surface and the policy bundle, for ports |
+| [[file:docs/api.org][api.org]]                           | the public Scheme surface and its docstrings, generated (M8-04) |
+| [[file:docs/migration.org][migration.org]]                 | what a v0.4 (navigisto) config, script or habit has to change |
 | [[file:docs/quality.org][quality.org]]                   | budgets, security and privacy, testing and CI                        |
 | [[file:docs/repository.org][repository.org]]             | repository layout and the task runner                                |
 | [[file:docs/roadmap.org][roadmap.org]]                   | the release line and links to the GitHub milestones                  |

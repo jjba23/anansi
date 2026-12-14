@@ -51,7 +51,7 @@ of its own, so you can run one while iterating.
 | 0 | =maak toolchain= | a tool the gate runs that is not on this machine: cargo, rustc, sift, veritas, timeout, pkg-config, Guile with =(json)=, GTK 4.18 -- with one sentence per missing program (#28) |
 | 1 | =maak fmt-check= | files that are not formatted (=cargo fmt=, =sift format=) |
 | 2 | =maak lint= | clippy warnings, sift warnings/errors, an OS conditional outside =platform/=, =view/= or an engine adapter |
-| 3 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one; checkdoc rules on the *live* registry |
+| 3 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale =docs/api.org=; checkdoc rules on the *live* registry (=maak api-docs= rewrites the reference) |
 | 3.5 | =maak siblings= | a pinned sibling whose three toolchain files disagree |
 | 4 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
 | 5 | =maak unit= | the Rust suite and the Veritas suite |

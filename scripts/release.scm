@@ -156,10 +156,19 @@ is in front of the reader and not swallowed into a string."
   (string-append "v" version))
 
 (define (tag-commit version)
-  "Return the commit the release's tag points at, or #f when there is no tag."
-  (let-values (((status text)
-                (capture "git" "-C" %repo "rev-list" "-n" "1" (tag-name version))))
-    (and (zero? status) (trimmed text))))
+  "Return the commit the release's tag points at, or #f when there is no tag.
+
+`git tag --list` is asked first because it exits 0 with no output when the tag
+does not exist, while `rev-list` on a missing tag writes git's own fatal message
+to the terminal; this check runs on every `release-check`, most of the time before
+the tag exists, and a release task should not print an error it expects."
+  (let-values (((status listed)
+                (capture "git" "-C" %repo "tag" "--list" (tag-name version))))
+    (if (or (not (zero? status)) (string-null? (trimmed listed)))
+      #f
+      (let-values (((status text)
+                    (capture "git" "-C" %repo "rev-list" "-n" "1" (tag-name version))))
+        (and (zero? status) (trimmed text))))))
 
 (define (dirty-files)
   "Return the working tree's changed or untracked paths, as a list."
@@ -179,7 +188,7 @@ is in front of the reader and not swallowed into a string."
     (and text
       (find (lambda (line)
               (or (string-prefix? (string-append "* " (tag-name version) " ") line)
-                  (string=? line (string-append "* " (tag-name version)))))
+                (string=? line (string-append "* " (tag-name version)))))
             (string-split text #\newline)))))
 
 (define (version-findings)
@@ -191,28 +200,28 @@ is in front of the reader and not swallowed into a string."
       [(not cargo)
        (list "Cargo.toml names no version in [workspace.package]")]
       [else
-       (append
-        (if (equal? core cargo)
-          '()
-          (list (format #f "the core reports ~a and Cargo.toml names ~a"
-                        (or core "no version") cargo)))
-        (if (equal? guix cargo)
-          '()
-          (list (format #f "guix.scm names ~a and Cargo.toml names ~a"
-                        (or guix "no version") cargo)))
-        (if (release-notes-heading cargo)
-          '()
-          (list (format #f "docs/release-notes.org has no entry for v~a" cargo)))
-        ;; A tag for this version, when there is one, has to name this commit:
-        ;; a tag that points somewhere else is the disagreement the issue names.
-        (let ((tagged (tag-commit cargo))
-              (head (git-head)))
-          (if (and tagged head (not (equal? tagged head)))
-            (list (format #f "the tag ~a points at ~a, and HEAD is ~a"
-                          (tag-name cargo)
-                          (substring tagged 0 (min 12 (string-length tagged)))
-                          (substring head 0 (min 12 (string-length head)))))
-            '())))])))
+        (append
+         (if (equal? core cargo)
+           '()
+           (list (format #f "the core reports ~a and Cargo.toml names ~a"
+                         (or core "no version") cargo)))
+         (if (equal? guix cargo)
+           '()
+           (list (format #f "guix.scm names ~a and Cargo.toml names ~a"
+                         (or guix "no version") cargo)))
+         (if (release-notes-heading cargo)
+           '()
+           (list (format #f "docs/release-notes.org has no entry for v~a" cargo)))
+         ;; A tag for this version, when there is one, has to name this commit:
+         ;; a tag that points somewhere else is the disagreement the issue names.
+         (let ((tagged (tag-commit cargo))
+               (head (git-head)))
+           (if (and tagged head (not (equal? tagged head)))
+             (list (format #f "the tag ~a points at ~a, and HEAD is ~a"
+                           (tag-name cargo)
+                           (substring tagged 0 (min 12 (string-length tagged)))
+                           (substring head 0 (min 12 (string-length head)))))
+             '())))])))
 
 (define (check)
   "Refuse when the version copies disagree; return the version otherwise."
@@ -224,8 +233,8 @@ is in front of the reader and not swallowed into a string."
                 findings)
       (refuse "the version copies disagree (~a finding~a)"
               (length findings) (if (= 1 (length findings)) "" "s")))
-    (format #t "release: version ~a agrees in Cargo.toml, core/anansi/api.scm, guix.scm and docs/release-notes.org~%"
-            version)
+    (format #t "release: version ~a agrees in Cargo.toml, core/anansi/api.scm, ~a and ~a~%"
+            version "guix.scm" "docs/release-notes.org")
     version))
 
 (define (require-clean-tree! action)
@@ -247,7 +256,7 @@ is in front of the reader and not swallowed into a string."
       (cond
         [(null? rest) '()]
         [(or (string-prefix? (string-append "* " (tag-name version) " ") (car rest))
-             (string=? (car rest) (string-append "* " (tag-name version))))
+           (string=? (car rest) (string-append "* " (tag-name version))))
          ;; Collect until the next top-level heading (`* ...').
          (let collect ((rest rest) (kept '()))
            (cond
@@ -267,9 +276,9 @@ is in front of the reader and not swallowed into a string."
     (let ((cells (string-trim-both line)))
       (and (every (lambda (character)
                     (or (char=? character #\|)
-                        (char=? character #\-)
-                        (char=? character #\+)
-                        (char=? character #\space)))
+                      (char=? character #\-)
+                      (char=? character #\+)
+                      (char=? character #\space)))
                   (string->list cells))
         (string-index cells #\-)))))
 
@@ -287,7 +296,7 @@ is in front of the reader and not swallowed into a string."
       [(string-prefix? "#+end_src" (string-trim (car rest)))
        (emit "```")]
       [(or (string-prefix? "#+begin_quote" (string-trim (car rest)))
-           (string-prefix? "#+end_quote" (string-trim (car rest))))
+         (string-prefix? "#+end_quote" (string-trim (car rest))))
        (loop (cdr rest) kept)]
       [(string-prefix? "** " (car rest))
        (emit (string-append "### " (inline-markup (substring (car rest) 3))))]
@@ -307,7 +316,7 @@ is in front of the reader and not swallowed into a string."
 (define (tag-subject version)
   "Return the tag's one-line subject from the notes heading."
   (let* ((heading (or (release-notes-heading version)
-                      (refuse "no release-notes heading for ~a" (tag-name version))))
+                    (refuse "no release-notes heading for ~a" (tag-name version))))
          (subject (substring heading 2))
          (dash (string-contains subject " -- ")))
     (if dash
@@ -315,7 +324,11 @@ is in front of the reader and not swallowed into a string."
       subject)))
 
 (define (tag-body version)
-  "Return the tag's paragraph(s): the entry's prose before its first section."
+  "Return the tag's paragraph(s): the entry's prose before its first section, as text.
+
+The prose is converted with the same inline pass the Markdown notes use, so a
+`=code=` span in the release notes becomes a backtick span in the tag message
+instead of leaving Org markup in a forge's tag page."
   (let loop ((rest (if (pair? (release-notes-entry version))
                      (cdr (release-notes-entry version))
                      '()))
@@ -323,7 +336,7 @@ is in front of the reader and not swallowed into a string."
     (cond
       [(null? rest) (string-join (reverse kept) "\n")]
       [(string-prefix? "** " (car rest)) (string-join (reverse kept) "\n")]
-      [else (loop (cdr rest) (cons (car rest) kept))])))
+      [else (loop (cdr rest) (cons (inline-markup (car rest)) kept))])))
 
 ;; ====== The artifacts ======
 
@@ -357,13 +370,21 @@ is in front of the reader and not swallowed into a string."
     (run! "sh" "-c" script "sh" %repo (string-append "anansi-" version) path)
     path))
 
+;; The first double-quoted value on LINE, or #f when there is none.  Cargo.lock
+;; writes `version = 3' at the top (a schema number, not a string) beside the
+;; packages' `version = "1.2.3"', so a reader that assumed quotes would refuse
+;; the lockfile's own header.
+(define (quoted-value line)
+  (let* ((open (string-index line #\"))
+         (close (and open (string-index line #\" (+ open 1)))))
+    (and close (substring line (+ open 1) close))))
+
 ;; One `[[package]]' block of Cargo.lock: its name, version and checksum, or #f
 ;; for a block without a checksum (a workspace member has none).
 (define (cargo-lock-checksums)
   "Return an alist of ((name . version) . checksum) from Cargo.lock."
   (let ((text (read-text (repo-path "Cargo.lock"))))
-    (if (not text)
-      '()
+    (if text
       (let loop ((lines (string-split text #\newline)) (name #f) (version #f)
                  (checksum #f) (kept '()))
         (define (flush)
@@ -376,19 +397,20 @@ is in front of the reader and not swallowed into a string."
            (loop (cdr lines) #f #f #f (flush))]
           [(string-prefix? "name = " (string-trim-both (car lines)))
            (loop (cdr lines)
-                 (cadr (string-split (string-trim-both (car lines)) #\"))
+                 (quoted-value (car lines))
                  version checksum kept)]
           [(string-prefix? "version = " (string-trim-both (car lines)))
            (loop (cdr lines)
                  name
-                 (cadr (string-split (string-trim-both (car lines)) #\"))
+                 (quoted-value (car lines))
                  checksum kept)]
           [(string-prefix? "checksum = " (string-trim-both (car lines)))
            (loop (cdr lines)
                  name version
-                 (cadr (string-split (string-trim-both (car lines)) #\"))
+                 (quoted-value (car lines))
                  kept)]
-          [else (loop (cdr lines) name version checksum kept)])))))
+          [else (loop (cdr lines) name version checksum kept)]))
+      '())))
 
 (define (sbom-components version)
   "Return the SBOM's components: every cargo package and the pinned siblings."
@@ -453,8 +475,8 @@ is in front of the reader and not swallowed into a string."
                     (left-version (assoc-ref left "version"))
                     (right-version (assoc-ref right "version")))
                 (or (string<? left-name right-name)
-                    (and (string=? left-name right-name)
-                      (string<? left-version right-version)))))))))
+                  (and (string=? left-name right-name)
+                    (string<? left-version right-version)))))))))
 
 (define (sbom-document version)
   "Return the CycloneDX 1.5 document for VERSION as a value."
@@ -526,6 +548,11 @@ is in front of the reader and not swallowed into a string."
          (manifest (write-manifest! version directory (list tarball sbom notes))))
     (map basename (list tarball sbom notes manifest))))
 
+(define (sorted-files directory)
+  "Return the file names DIRECTORY holds, sorted, without `.` and `..`."
+  (sort (scandir directory (lambda (name) (not (member name '("." "..")))))
+        string<?))
+
 (define (clear-directory! directory)
   (when (file-exists? directory)
     (run! "rm" "-rf" directory))
@@ -533,8 +560,8 @@ is in front of the reader and not swallowed into a string."
 
 (define (compare-artifacts! left right)
   "Refuse unless LEFT and RIGHT hold the same files, byte for byte."
-  (let ((left-files (sort (scandir left (lambda (name) (not (member name '("." ".."))))) string<?))
-        (right-files (sort (scandir right (lambda (name) (not (member name '("." ".."))))) string<?)))
+  (let ((left-files (sorted-files left))
+        (right-files (sorted-files right)))
     (unless (equal? left-files right-files)
       (refuse "the two dry runs wrote different files: ~s and ~s" left-files right-files))
     (for-each (lambda (name)
@@ -555,9 +582,9 @@ is in front of the reader and not swallowed into a string."
          (published (string-append base (string-append "/anansi-" version))))
     (clear-directory! first)
     (clear-directory! second)
-    (let* ((first-files (emit-artifacts version first))
-           (_ (emit-artifacts version second))
-           (compared (compare-artifacts! first second)))
+    (emit-artifacts version first)
+    (emit-artifacts version second)
+    (let ((compared (compare-artifacts! first second)))
       ;; Keep the canonical set where `cut' and `publish' find it.
       (clear-directory! published)
       (for-each (lambda (name)
@@ -582,27 +609,28 @@ is in front of the reader and not swallowed into a string."
   "Check, dry-run, and create the annotated tag for VERSION."
   (let* ((head (or (git-head) (refuse "this is not a git checkout")))
          (existing (tag-commit version))
-         (message-path (repo-path "reports/release" (format #f "tag-~a.txt" (tag-name version)))))
+         (message-path (repo-path "reports/release"
+                                  (format #f "tag-~a.txt" (tag-name version)))))
     (dry-run version)
     (cond
       [(and existing (string=? existing head))
        (format #t "release: the tag ~a already points at HEAD (~a)~%"
                (tag-name version) (substring head 0 12))]
       [existing
-       (refuse "the tag ~a points at ~a, not at HEAD (~a)"
-               (tag-name version)
-               (substring existing 0 12)
-               (substring head 0 12))]
+        (refuse "the tag ~a points at ~a, not at HEAD (~a)"
+                (tag-name version)
+                (substring existing 0 12)
+                (substring head 0 12))]
       [else
-       (let* ((subject (tag-subject version))
-              (body (string-trim-both (tag-body version)))
-              (message (if (string-null? body)
-                         (string-append subject "\n")
-                         (string-append subject "\n\n" body "\n"))))
-         (write-text! message-path message)
-         (run! "git" "-C" %repo "tag" "-a" (tag-name version) "-F" message-path)
-         (format #t "release: created the annotated tag ~a~%  ~a~%"
-                 (tag-name version) subject))])
+        (let* ((subject (tag-subject version))
+               (body (string-trim-both (tag-body version)))
+               (message (if (string-null? body)
+                          (string-append subject "\n")
+                          (string-append subject "\n\n" body "\n"))))
+          (write-text! message-path message)
+          (run! "git" "-C" %repo "tag" "-a" (tag-name version) "-F" message-path)
+          (format #t "release: created the annotated tag ~a~%  ~a~%"
+                  (tag-name version) subject))])
     (format #t "release: notes are in ~a~%"
             (repo-path "reports/release" (string-append "anansi-" version)
                        (format #f "anansi-~a.notes.md" version)))
@@ -649,6 +677,6 @@ is in front of the reader and not swallowed into a string."
       [(string=? command "cut") (cut (check)) (exit 0)]
       [(string=? command "publish") (publish (check)) (exit 0)]
       [else
-       (refuse "unknown command ~s (expected check, dry-run, cut or publish)" command)])))
+        (refuse "unknown command ~s (expected check, dry-run, cut or publish)" command)])))
 
 (main (cdr (command-line)))

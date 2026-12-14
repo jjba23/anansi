@@ -55,6 +55,10 @@ documentation map in the README says which file holds which section.
 
 ** 5.3 IPC
 
+The port contract a chrome window on another platform implements -- the window
+state line, the window's own lines, the page surface and (for a port that
+executes policy) the policy bundle -- is [[file:port-contract.org][port-contract.org]].
+
 - Transport: private socket in the runtime directory (Unix domain socket, or
   named pipe/loopback on Windows), mode =0600=, and a handshake token of 32
   random bytes written as 64 lowercase hex characters.  The socket's mode keeps

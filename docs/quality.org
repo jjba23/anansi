@@ -339,7 +339,9 @@ include confinement are proven in `core/tests/veritas/unit/config.scm`; and the
 threat model with its findings is `docs/security.org` (no P0).
 
 CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); the
-toolchain preflight; unit
+toolchain preflight; the docs gate (every command documented, reachable and
+named in the manual, every public export documented, =docs/api.org= compared
+with the live module); unit
 tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
 (=--check-config=, =--dump-default-config=, =--print-config=); the tree round
 trip and index rebuild; the job fixture suite (crawl, robots, link check)

@@ -53,7 +53,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
+  #:export (api-docs bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
            cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
            lint release release-check release-dry-run release-publish soak
            toolchain tor-exit siblings siblings-fetch siblings-test unit window)
@@ -259,6 +259,17 @@ rather than aspirational (README.org, Section 2)."
   ;; promise.  It runs on every interpreter the tree already needs, because it
   ;; uses nothing but the standard library.
   (run (list "guile" %portability-lint) #:verbose? #t))
+
+(define (api-docs)
+  "Write `docs/api.org' from the live `(anansi api)' module.
+
+The writing half of the docs gate's reference check: the gate refuses a stale
+`docs/api.org', and this task regenerates it from the running module (the names
+and the docstrings the image holds, sorted), so the reference a reader opens is
+the docstrings themselves and cannot drift from them."
+  (run (list (core-interpreter) %docs-gate "--write-api")
+       #:env (list "GUILE_LOAD_PATH=./core:.")
+       #:verbose? #t))
 
 (define (docs)
   "Fail when a command cannot be discovered or a public export cannot be described.

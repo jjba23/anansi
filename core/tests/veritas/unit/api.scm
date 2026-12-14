@@ -41,6 +41,7 @@
   #:use-module (anansi api)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 rdelim)
+  #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
   #:export (spec))
 
@@ -343,6 +344,23 @@ no such key."
   (and (file-exists? %cargo-file)
     (call-with-input-file %cargo-file workspace-version-in)))
 
+;; The package's @code{(version "...")} in guix.scm.  The package is the only
+;; sexp that names a version there, and `scripts/release.scm check' reads the
+;; same form, so the gate and the release task cannot disagree about which copy
+;; is the package's.
+(define %guix-file
+  "guix.scm")
+
+(define %guix-version-regexp
+  (make-regexp "\\(version \"([^\"]*)\"\\)"))
+
+(define (guix-package-version)
+  "Return the version @code{guix.scm}'s package names, or @code{#f}."
+  (and (file-exists? %guix-file)
+    (let* ((text (call-with-input-file %guix-file get-string-all))
+           (match (regexp-exec %guix-version-regexp text)))
+      (and match (match:substring match 1)))))
+
 (define api-suite
   (suite "the core's public surface"
     (test "the module publishes the version as a procedure"
@@ -368,6 +386,16 @@ no such key."
           #:got (reported-version)
           #:name
           "the core reports what the workspace names")))
+    (test "the version is the one the Guix package names"
+      ;; `scripts/release.scm check' reads the same three copies; a bump that
+      ;; forgot guix.scm is a red gate here before it is a release task refusal.
+      (let ((workspace-version (cargo-workspace-version))
+            (package-version (guix-package-version)))
+        (assert-true (and package-version #t)
+          #:name "guix.scm names a package version")
+        (assert-equal #:expect workspace-version
+          #:got package-version
+          #:name "the Guix package names what the workspace names")))
     (test "the module exports exactly what the tasks promise"
       (let ((names (published-names)))
         (assert-length #:expect (length %expected-exports)

@@ -21,6 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.32.0 starts M8: `maak release` cuts the next one (checks, a reproducible dry
+# run with a CycloneDX SBOM, the tag and the notes, then publish); the policy
+# bundle and the window state line are frozen as the port contract
+# (`docs/port-contract.org`, the state line versioned 1 and refused by name when
+# unknown); and the API reference is generated from the live `(anansi api)`
+# (`docs/api.org`, checked by the docs gate), the manual-coverage check and the
+# v0.4 migration note are in.
 # 0.31.1 is the window crash fix: a mode-line span or tab title is ellipsized and
 # width-capped so a very long URL cannot make the window (and the page area)
 # wider than the GPU's largest texture, which GSK aborted on; the draw function
@@ -84,7 +91,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.31.1"
+version = "0.32.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

@@ -243,6 +243,15 @@ const POLL: Duration = Duration::from_millis(16);
 /// forever would be a browser that never said why there is no window.
 const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 
+/// The version of the state line this host writes and this window reads.
+///
+/// The state line is the port contract a chrome backend written for another
+/// platform implements (M8-03, `docs/port-contract.org`): the chrome state plus
+/// the frame's panes, one JSON object per line.  A receiver refuses a version it
+/// does not speak by name rather than guessing at a shape, and unknown fields are
+/// ignored so an additive change within this version does not need a bump.
+pub const WINDOW_STATE_VERSION: u32 = 1;
+
 /// What the window program writes when it is on screen.
 const READY: &str = "ready";
 
@@ -352,6 +361,11 @@ impl WindowState {
 /// to another; a caller in this tree uses [`WindowState`] and never the format.
 #[derive(Debug, Deserialize, Serialize)]
 struct WireState {
+    /// The contract version, [`WINDOW_STATE_VERSION`].
+    ///
+    /// It comes first so a reader sees what shape it is looking at before the
+    /// shape; the reader refuses a version it does not speak (`read_states`).
+    version: u32,
     chrome: ChromeState,
     panes: Vec<WirePane>,
 }
@@ -384,6 +398,7 @@ impl WireState {
     /// The wire form of `state`.
     fn new(state: &WindowState) -> Self {
         Self {
+            version: WINDOW_STATE_VERSION,
             chrome: state.chrome.clone(),
             panes: state
                 .panes
@@ -871,7 +886,20 @@ fn read_states<R: BufRead>(lines: R, inbox: &Inbox) {
         match line {
             Ok(line) if line.trim().is_empty() => {}
             Ok(line) => match serde_json::from_str::<WireState>(&line) {
-                Ok(state) => inbox.offer(Message::State(Box::new(state.into_state()))),
+                Ok(state) if state.version == WINDOW_STATE_VERSION => {
+                    inbox.offer(Message::State(Box::new(state.into_state())));
+                }
+                // A version this window does not speak is refused by name, with
+                // both numbers in the sentence: a window that guessed at a shape
+                // it was never written for would draw the wrong state quietly.
+                Ok(state) => {
+                    inbox.offer(Message::Invalid(format!(
+                        "the window state is version {}, and this window speaks \
+                         {WINDOW_STATE_VERSION}",
+                        state.version
+                    )));
+                    return;
+                }
                 Err(error) => {
                     inbox.offer(Message::Invalid(error.to_string()));
                     return;
@@ -1008,8 +1036,9 @@ mod tests {
     use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{
-        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WindowInput, WindowLine, WindowState,
-        WireState, page_directory, parse_line, read_states, which_key_margins,
+        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, WINDOW_STATE_VERSION, WindowInput,
+        WindowLine, WindowState, WireState, page_directory, parse_line, read_states,
+        which_key_margins,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -1208,6 +1237,106 @@ mod tests {
             one, painted,
             "a page that painted is a change: the window must draw it"
         );
+    }
+
+    /// The state the port-contract fixture describes.  It is the one value both
+    /// `the_window_state_fixture_is_the_line_this_writer_makes` and the fixture
+    /// file name, so the document and the writer cannot drift.
+    fn fixture_state() -> WindowState {
+        WindowState::new(
+            chrome("Example").with_echo(Echo::error("the page failed to load")),
+            vec![
+                pane(0, 640, true).showing(Some(PageFrame::new(
+                    FrameSerial::new(9),
+                    Size::new(640, 800),
+                ))),
+                pane(640, 640, false),
+            ],
+        )
+    }
+
+    #[test]
+    fn the_window_state_fixture_is_the_line_this_writer_makes() {
+        // The canonical state line `docs/port-contract.org` documents and a port's
+        // own tests parse.  It is pinned byte for byte: adding a field to the
+        // chrome state or a pane without updating the fixture and the contract
+        // fails here, which is what makes the document a contract instead of a
+        // description of what the code happened to emit.
+        let fixture = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../protocol/fixtures/window-state.jsonl"
+        ))
+        .expect("the fixture is in the tree");
+        let line =
+            serde_json::to_string(&WireState::new(&fixture_state())).expect("a state is JSON");
+        assert_eq!(
+            fixture.trim(),
+            line,
+            "the window-state fixture must be the line this writer makes"
+        );
+    }
+
+    #[test]
+    fn a_state_line_carries_the_window_state_version() {
+        let line = state_line(1);
+        assert!(
+            line.starts_with(&format!("{{\"version\":{WINDOW_STATE_VERSION},")),
+            "the version leads the line: {line}"
+        );
+        let back = serde_json::from_str::<WireState>(&line)
+            .expect("a state line parses")
+            .into_state();
+        assert_eq!(back, state_at(1));
+    }
+
+    #[test]
+    fn a_state_of_another_version_is_refused_by_name() {
+        let inbox = Inbox::new();
+        let mut wire = WireState::new(&state_at(1));
+        wire.version = WINDOW_STATE_VERSION + 1;
+        let line = serde_json::to_string(&wire).expect("a state is JSON");
+        read_states(std::io::Cursor::new(format!("{line}\n")), &inbox);
+        let Some(Message::Invalid(reason)) = inbox.take() else {
+            panic!("a state of another version must be refused");
+        };
+        assert!(
+            reason.contains(&format!("version {}", WINDOW_STATE_VERSION + 1)),
+            "the refusal names the version it was given: {reason}"
+        );
+        assert!(
+            reason.contains(&format!("speaks {WINDOW_STATE_VERSION}")),
+            "and the version this window speaks: {reason}"
+        );
+        assert!(inbox.take().is_none(), "and no state reaches the window");
+    }
+
+    #[test]
+    fn a_state_without_a_version_is_refused() {
+        let inbox = Inbox::new();
+        let line = state_line(1);
+        let without = line.replacen(&format!("\"version\":{WINDOW_STATE_VERSION},"), "", 1);
+        assert_ne!(line, without, "the line carried a version to remove");
+        read_states(std::io::Cursor::new(format!("{without}\n")), &inbox);
+        let Some(Message::Invalid(reason)) = inbox.take() else {
+            panic!("a state with no version must be refused");
+        };
+        assert!(
+            reason.contains("version"),
+            "the refusal names the missing field: {reason}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_field_in_a_state_line_is_ignored() {
+        let inbox = Inbox::new();
+        let line = state_line(2);
+        let extended = line.replacen('{', "{\"from_a_later_window\":true,", 1);
+        read_states(std::io::Cursor::new(format!("{extended}\n")), &inbox);
+        let Some(Message::State(state)) = inbox.take() else {
+            panic!("an unknown field must not stop the state");
+        };
+        assert_eq!(*state, state_at(2));
+        assert_eq!(inbox.take(), Some(Message::HostGone));
     }
 
     #[test]

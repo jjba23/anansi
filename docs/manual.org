@@ -460,6 +460,7 @@ and the prompt previews whether it is a command, a prefix, a passthrough or
 unbound.  Return opens a result prompt with the command and its documentation,
 which stays until Return or =ESC=; the same description is left in the echo area.
 It reads the sequence as text rather than capturing the next key event.  The
+command is =M-x describe-key=, so the same question can be asked by name.  The
 passthrough chord (=C-z= in the emacs and cua schemes) is the one chord a page
 keeps whatever the grammar says.
 

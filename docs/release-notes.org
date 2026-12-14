@@ -1,3 +1,87 @@
+* v0.32.0 -- M8 starts: the release ritual, the port contract and the API reference
+
+This is =v0.32.0=.  It starts M8 (packaging and 1.0) with three of its tasks: the
+release ritual as a task and an SBOM (M8-05), the policy bundle and the chrome
+state frozen as the port contract (M8-03), and the API reference, the
+manual-coverage check and the v0.4 migration note (M8-04's first slice).  It is
+the first release cut by =maak release= rather than by hand.
+
+** The release ritual, as a task (M8-05)
+
+=scripts/release.scm= owns the ritual in four named steps, each a =maak= task:
+
+- =maak release-check= refuses when the version copies disagree: =Cargo.toml='s
+  =[workspace.package]= version, the core's =anansi-version=, =guix.scm='s
+  package version, the release-notes entry, and a tag for the version that points
+  somewhere other than =HEAD=.  The Veritas spec for =(anansi api)= now checks
+  =guix.scm= too, so a bump that forgets a copy is a red gate before it is a
+  release refusal;
+- =maak release-dry-run= writes the artifacts twice and requires them to be
+  byte-identical: a source tarball from =git archive= (which stamps the commit's
+  timestamp and sorts the tree) gzipped with =-n=, a CycloneDX 1.5 SBOM of every
+  cargo package and the two pinned siblings (purl, licence, the Cargo.lock
+  checksum, the sibling commit), the release notes rendered as Markdown, and a
+  manifest naming each with its size and sha256.  Nothing reads the clock, the
+  user or the machine;
+- =maak release= checks, dry-runs, and creates the annotated tag and the Markdown
+  notes from the version's entry in =docs/release-notes.org=;
+- =maak release-publish= pushes the trunk and the tag and creates the GitHub
+  release with those notes, refusing unless the tree is clean, the tag points at
+  =HEAD= and the release does not exist yet.
+
+** The port contract (M8-03)
+
+The window state line -- the host-to-window value a chrome backend on another
+platform implements -- now carries a version: ={"version":1,"chrome":{...},
+"panes":[...]}=, with =WINDOW_STATE_VERSION= exported from =anansi-chrome=.  A
+window refuses a version it does not speak by name ("the window state is version
+2, and this window speaks 1") and ends the session; a state with no version is
+refused; an unknown field is ignored, so an additive change within a version does
+not need a bump.  The canonical line is =protocol/fixtures/window-state.jsonl=
+and a test pins it byte for byte to what the writer emits, so a field added to
+the chrome state cannot land without the document and the fixture moving with it.
+
+=docs/port-contract.org= is the document a port is written against: the window
+state line field by field (the chrome's mode line, echo, tabs, prompt, faces and
+which-key; the panes; the four enums and their wire spellings), the window's own
+lines (=ready=, =closed=, =input <json>=, =prompt=), the page surface's header
+and pixel layout, and the policy bundle's seven sections and their rules -- with
+the versioning and compatibility rules that cover all of them (unknown version
+refused by name, unknown field ignored, unknown enum value refused).  It is
+linked from =docs/host.org= and the README.
+
+** The API reference and the manual (M8-04 slice)
+
+=docs/api.org= is generated from the running =(anansi api)= module: the 290
+exports that carry a docstring, rendered as Org with their docstrings, and the 53
+that carry none (record predicates and accessors) listed by name so the gap is
+visible.  =maak api-docs= rewrites it and the docs gate refuses when the file and
+the live module disagree -- the gate never writes, the same rule as =maak fmt=.
+
+The docs gate also checks that every registered command is named somewhere in
+=docs/manual.org=; it found =describe-key= missing from the prose and the manual
+now names it.  =docs/migration.org= is the v0.4 migration note: the rename from
+*navigisto* (binaries, modules, =anansi!=, the =NAVIGISTO_*= variables, the
+config, cache, data and state paths, the =anansi:start= page), the config
+sandbox's refusals and include confinement that a v0.4 file has to change for,
+and the public-surface diff since v0.4 (only =navigisto-version= was renamed;
+133 names and 37 commands were added, none removed).
+
+** Checks
+
+The tree is =0.32.0=.  =maak ci= is green: 44 files, 55 suites, 707 tests and
+3,239 assertions, plus 106 sibling tests.  =maak budget= is green over 9
+scenarios.  =maak release-dry-run= wrote the same four artifacts twice (the
+tarball, SBOM, notes and manifest digests agree across two runs), and
+=maak release= and =maak release-publish= created the tag, the notes and the
+GitHub release for this version.  =anansi-host --version= is 0.32.0.
+
+Not in this slice: =dokgen check= still reports the record accessors without
+docstrings (the ones =docs/api.org= lists in its last section) -- their
+docstrings are the rest of #16; the Guix and distribution packages (M8-01), the
+platform stubs (M8-02) and the socket's peer-credential check are their own
+tasks.
+
 * v0.31.1 -- the window survives a long URL, and the chrome stops re-setting accessible roles
 
 This is =v0.31.1=.  A patch for the window process, where two bugs met on a page
@@ -10,7 +94,7 @@ whole text's width.  A search URL is thousands of characters, so the window's
 minimum width became tens of thousands of pixels; the compositor gave the window
 that width, the page area was allocated it, and GSK's cairo upload refused an
 image larger than the GPU's maximum texture size --
-=gsk_gpu_upload_cairo_op: assertion failed: (image != NULL)= -- which aborted
+~gsk_gpu_upload_cairo_op: assertion failed: (image != NULL)~ -- which aborted
 the window process and ended the session.
 
 Mode-line spans and tab labels now ellipsize and cap the width they ask the

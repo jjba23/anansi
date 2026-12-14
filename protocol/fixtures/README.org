@@ -269,3 +269,13 @@ section is ignored and kept for a dump, which is what lets a newer core stay
 loadable in an older host.  An absent *prompt* is =false=, not =null=, because
 the core's absent value is Scheme's =#f= and =(json)= writes it as =false=; the
 decoder accepts a =null= too.
+
+* window-state.jsonl
+
+The window state line (M8-03): one line of the host-to-window pipe, the value
+=host/crates/chrome/src/window.rs= writes and a chrome window program on another
+platform reads.  It is not a socket message and =protocol/schema.json= does not
+describe it; the contract is =docs/port-contract.org=, and the fixture is pinned
+byte for byte by =the_window_state_fixture_is_the_line_this_writer_makes= in that
+file's tests, so a field added to the chrome state or the panes cannot land
+without the document and the fixture moving with it.
