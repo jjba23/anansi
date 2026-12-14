@@ -379,8 +379,27 @@ pub struct Report {
     pub view_backends: Vec<BackendEntry>,
     /// The CEF versions this build pins and the machine holds (M6-03).
     pub cef: CefReport,
+    /// The WebKitGTK adapter this build carries and the library version it links (M9).
+    pub webkit: WebKitReport,
     /// The engines this build can drive, and why it cannot drive the others.
     pub engines: Vec<Availability>,
+}
+
+/// What this build knows about the WebKitGTK adapter and the library it links.
+///
+/// Unlike CEF, WebKitGTK is a system library rather than a pinned download, so the
+/// only question is whether the adapter was compiled in and which version of the
+/// shared library answers `webkit_get_*_version()` (ADR-064).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WebKitReport {
+    /// Whether the adapter is compiled into this build (`webkit-runtime`).
+    pub adapter: bool,
+    /// The WebKitGTK version the linked library reports, when this build links it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Why this build cannot drive WebKit, when the adapter is not compiled in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The engines anansi knows how to talk to, and why this build cannot drive each.
@@ -486,10 +505,10 @@ fn chromium(cef: &CefReport, reason: &str) -> Availability {
 /// (ADR-064).
 fn webkit(reason: &str) -> Availability {
     if let Some(why) = anansi_engine_webkit::unavailable_reason() {
-        return Availability::absent("webkit", why);
+        return Availability::absent("webkit", why).with_version(anansi_engine_webkit::version());
     }
     if cfg!(feature = "webkit-runtime") {
-        Availability::present("webkit")
+        Availability::present("webkit").with_version(anansi_engine_webkit::version())
     } else {
         Availability::absent("webkit", reason)
     }
@@ -595,6 +614,11 @@ pub fn report() -> Report {
         platform: Doctor::for_platform(&crate::platform::platform()),
         view_backends: view_backends(),
         cef,
+        webkit: WebKitReport {
+            adapter: anansi_engine_webkit::unavailable_reason().is_none(),
+            version: anansi_engine_webkit::version(),
+            reason: anansi_engine_webkit::unavailable_reason().map(str::to_owned),
+        },
         engines,
     }
 }

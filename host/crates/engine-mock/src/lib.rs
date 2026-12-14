@@ -799,6 +799,19 @@ impl Engine for MockEngine {
         }
     }
 
+    fn set_preload_scripts(&mut self, view: ViewId, scripts: &[String]) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require(view)?;
+        if !scripts.is_empty() {
+            state.require_capability(EngineCapability::Preload)?;
+        }
+        state.record.push(Received::PreloadScripts {
+            view,
+            scripts: scripts.to_vec(),
+        });
+        Ok(())
+    }
+
     fn find(&mut self, view: ViewId, request: &FindRequest) -> Result<(), EngineError> {
         let mut state = self.state.borrow_mut();
         state.require_capability(EngineCapability::Find)?;
@@ -929,6 +942,7 @@ pub fn capability(capability: EngineCapability) -> Support {
         EngineCapability::Stop => Support::Yes,
         EngineCapability::Zoom => Support::Yes,
         EngineCapability::Evaluate => Support::Yes,
+        EngineCapability::Preload => Support::Yes,
         EngineCapability::Find => Support::Yes,
         EngineCapability::ForwardedInput => Support::Yes,
         EngineCapability::Frames => Support::Yes,

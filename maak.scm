@@ -1013,56 +1013,95 @@ refusal instead of a build log (README.org, Section 3's requirements)."
                    (string-append "ANANSI_RUNTIME_DIR=" (demo-runtime-dir)))
        #:verbose? #t))
 
-(define (browse)
-  "Visit a page in the real Chromium engine, through the whole pipeline.
+(define (chosen-engine)
+  "Return the engine @env{ANANSI_ENGINE} names for `browse' and `window'.
 
-The URL is @env{ANANSI_URL}, defaulting to @code{%browse-url}
-(https://news.ycombinator.com/).  Run it from the environment the tree is built
-in -- @code{guix time-machine --channels=channels.scm -- shell -m manifest.scm},
-or any shell with the same tools -- with @env{ANANSI_CEF} naming the cache
-root the bindings find their pinned CEF distribution in (ADR-041; @code{maak cef}
-runs the probe that proves the distribution works on this machine).
+Unset or empty means =chromium=, which is what `anansi` defaults to.  =webkit= is the
+other real engine (ADR-064).  The tasks that only have one engine -- `maak cef',
+`maak webkit' -- name it themselves; these two can drive either, so a WebKit session
+is @code{ANANSI_ENGINE=webkit maak window}."
+  (let ((name (named-env "ANANSI_ENGINE")))
+    (if name name "chromium")))
+
+(define (require-known-engine! task engine)
+  "Refuse TASK when ENGINE is neither =chromium= nor =webkit=."
+  (unless (or (string=? engine "chromium") (string=? engine "webkit"))
+    (task-error (string-append task " drives chromium or webkit, not " engine)
+                #:hint "Set ANANSI_ENGINE to `chromium' (the default) or `webkit'.")))
+
+(define (browse)
+  "Visit a page in a real engine, through the whole pipeline.
+
+The engine is @env{ANANSI_ENGINE}, defaulting to =chromium=; =ANANSI_ENGINE=webkit=
+drives WebKitGTK through the adapter of ADR-064.  The URL is @env{ANANSI_URL},
+defaulting to @code{%browse-url} (https://news.ycombinator.com/).  Run it from the
+environment the tree is built in -- @code{guix time-machine --channels=channels.scm
+-- shell -m manifest.scm}, or any shell with the same tools.  Chromium needs
+@env{ANANSI_CEF} naming the cache root the bindings find their pinned CEF
+distribution in (ADR-041; @code{maak cef} proves it works); WebKitGTK needs its
+development files on pkg-config's path, which the pinned Guix shell carries.
 
 What happens: the launcher starts the host and the core, the core opens the URL
-through its command registry, the host drives Chromium windowless on the thread
-CEF owns (ADR-042), and the core prints the mode line from the @code{view.*}
-events the real page reported.  It opens no window -- @code{maak window} is the
-same page in one -- so this is the engine and the pipeline seen from outside it."
+through its command registry, the host drives the engine windowless on the thread
+the engine owns (ADR-042 for CEF, ADR-064 for WebKit), and the core prints the mode
+line from the @code{view.*} events the real page reported.  It opens no window --
+@code{maak window} is the same page in one -- so this is the engine and the
+pipeline seen from outside it."
   (require-gtk-chrome! "maak browse")
-  (let* ((root (cef-root))
+  (let* ((engine (chosen-engine))
          (url (or (getenv "ANANSI_URL") %browse-url)))
-    (unless root
-      (task-error "no CEF distribution is named, so there is no Chromium to visit a page in"
-                  #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch` to fill the standard cache."))
-    (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
-               "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
-         #:env (list (string-append "CEF_PATH=" root))
-         #:verbose? #t)
-    (log-info "visiting ~a" url)
-    (run (list "target/debug/anansi")
-         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
-                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
-                     "ANANSI_ENGINE=chromium"
-                     (string-append "ANANSI_OPEN_URL=" url)
-                     (string-append "CEF_PATH=" root)
-                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
-                     (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
-         #:verbose? #t)))
+    (require-known-engine! "maak browse" engine)
+    (cond
+      [(string=? engine "chromium")
+       (let ((root (cef-root)))
+         (unless root
+           (task-error "no CEF distribution is named, so there is no Chromium to visit a page in"
+                       #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch` to fill the standard cache."))
+         (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
+                    "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+              #:env (list (string-append "CEF_PATH=" root))
+              #:verbose? #t)
+         (log-info "visiting ~a in Chromium" url)
+         (run (list "target/debug/anansi")
+              #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                          (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                          "ANANSI_ENGINE=chromium"
+                          (string-append "ANANSI_OPEN_URL=" url)
+                          (string-append "CEF_PATH=" root)
+                          (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                          (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
+                          (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
+              #:verbose? #t))]
+      [(string=? engine "webkit")
+       (require-webkit! "maak browse")
+       (run (list "cargo" "build" "--locked" "--features" "anansi-host/webkit-runtime"
+                  "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+            #:verbose? #t)
+       (log-info "visiting ~a in WebKitGTK" url)
+       (run (append (webkit-display) (list "target/debug/anansi"))
+            #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                        (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                        "ANANSI_ENGINE=webkit"
+                        (string-append "ANANSI_OPEN_URL=" url)
+                        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
+                        (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
+            #:verbose? #t)]) ))
 
 (define (window)
-  "Open the browser window on a real page: the frame, the chrome, and Chromium.
+  "Open the browser window on a real page: the frame, the chrome, and the engine.
 
-This is `browse', with the one thing the tree did not have: a window.  The host
-starts the window process beside itself, tells it the frame the core laid out and
-the mode line the engine's events describe, and the page loads off-screen in
-Chromium while the mode line reports what it said.  The page's own pixels are
-composited into that pane too: the host puts every frame it takes in a page
-surface, and the window draws it (ADR-034, ADR-044).  The page in it is a page you
-can use: clicks, the wheel, keys and typed text go from the window to that pane's
-engine on the host's frame clock (ADR-045), and the mode line follows a title the
-page changes while you type.  What this task shows is the window, the frame, the
-chrome and the page, live.
+This is `browse', with the one thing the tree did not have: a window.  The engine is
+@env{ANANSI_ENGINE}, defaulting to =chromium=; =ANANSI_ENGINE=webkit= puts the
+WebKitGTK adapter behind the same window and page surface.  The host starts the
+window process beside itself, tells it the frame the core laid out and the mode line
+the engine's events describe, and the page loads off-screen in the engine while the
+mode line reports what it said.  The page's own pixels are composited into that pane
+too: the host puts every frame it takes in a page surface, and the window draws it
+(ADR-034, ADR-044).  The page in it is a page you can use: clicks, the wheel, keys
+and typed text go from the window to that pane's engine on the host's frame clock
+(ADR-045), and the mode line follows a title the page changes while you type.  What
+this task shows is the window, the frame, the chrome and the page, live.
 
 Closing the window -- or typing @code{C-x C-c} in it -- ends the session: the host
 closes the socket, the core stops through its clean `closed' path, and the launcher
@@ -1070,39 +1109,59 @@ stops the other process.  So this task is a session to sit in front of, not a ru
 that ends by itself; the URL is @env{ANANSI_URL}, defaulting to
 @code{%browse-url}.
 
-It needs what `browse' needs and one thing more: @env{ANANSI_CEF} naming the
-pinned CEF distribution (@code{maak cef} proves it works), and a display.  With no
-display the host reports what GTK said and this task fails; it does not hang behind
-a window that cannot exist.  A session whose page surface cannot be created fails
-the same way, before the core connects, with the operating system's sentence: a
-page area with nowhere to put a page is not a window to serve behind.
+It needs what `browse' needs and one thing more: a display (or @code{xvfb-run} around
+the command for a headless smoke run).  With no display the host reports what GTK
+said and this task fails; it does not hang behind a window that cannot exist.  A
+session whose page surface cannot be created fails the same way, before the core
+connects, with the operating system's sentence: a page area with nowhere to put a
+page is not a window to serve behind.
 
-Without CEF there is still a window: @code{ANANSI_WINDOW=1 maak demo} runs the
+Without an engine there is still a window: @code{ANANSI_WINDOW=1 maak demo} runs the
 scripted double behind the same window, which is the path the tests and a machine
 with no browser use.  Both tasks build the window binary beside the host, because
 the host starts it as a sibling and refuses the session when it is missing."
   (require-gtk-chrome! "maak window")
-  (let* ((root (cef-root))
+  (let* ((engine (chosen-engine))
          (url (or (getenv "ANANSI_URL") %browse-url)))
-    (unless root
-      (task-error "no CEF distribution is named, so there is no Chromium to show in the window"
-                  #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `ANANSI_WINDOW=1 maak demo' for the scripted double."))
-    (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
-               "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
-         #:env (list (string-append "CEF_PATH=" root))
-         #:verbose? #t)
-    (log-info "opening the window on ~a" url)
-    (run (list "target/debug/anansi")
-         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
-                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
-                     "ANANSI_ENGINE=chromium"
-                     "ANANSI_WINDOW=1"
-                     (string-append "ANANSI_OPEN_URL=" url)
-                     (string-append "CEF_PATH=" root)
-                     (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
-                     (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
-         #:verbose? #t)))
+    (require-known-engine! "maak window" engine)
+    (cond
+      [(string=? engine "chromium")
+       (let ((root (cef-root)))
+         (unless root
+           (task-error "no CEF distribution is named, so there is no Chromium to show in the window"
+                       #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `ANANSI_WINDOW=1 maak demo' for the scripted double."))
+         (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
+                    "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+              #:env (list (string-append "CEF_PATH=" root))
+              #:verbose? #t)
+         (log-info "opening the window on ~a in Chromium" url)
+         (run (list "target/debug/anansi")
+              #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                          (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                          "ANANSI_ENGINE=chromium"
+                          "ANANSI_WINDOW=1"
+                          (string-append "ANANSI_OPEN_URL=" url)
+                          (string-append "CEF_PATH=" root)
+                          (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                          (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
+                          (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
+              #:verbose? #t))]
+      [(string=? engine "webkit")
+       (require-webkit! "maak window")
+       (run (list "cargo" "build" "--locked" "--features" "anansi-host/webkit-runtime"
+                  "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+            #:verbose? #t)
+       (log-info "opening the window on ~a in WebKitGTK" url)
+       (run (list "target/debug/anansi")
+            #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                        (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                        "ANANSI_ENGINE=webkit"
+                        "ANANSI_WINDOW=1"
+                        (string-append "ANANSI_OPEN_URL=" url)
+                        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
+                        (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
+            #:verbose? #t)])))
 
 (define (gif)
   "Film the window, its chrome and the config as one reproducible demo GIF.

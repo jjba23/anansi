@@ -131,8 +131,18 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
     );
     for (entry, (name, reason)) in entries.iter().zip(anansi_host::cli::ENGINES) {
         assert_eq!(entry["name"], *name);
-        // This environment has no CEF, no WebKit and no Servo, so every one of
-        // them is absent -- and an absent engine must say what is missing.
+        if *name == "webkit" && cfg!(feature = "webkit-runtime") {
+            // A build that carries the adapter can drive WebKitGTK; the row says so
+            // and needs no absence sentence.
+            assert_eq!(entry["available"], true, "this build carries WebKitGTK");
+            assert!(
+                entry.get("reason").is_none(),
+                "an available engine has no reason"
+            );
+            continue;
+        }
+        // This environment has no CEF, no WebKit adapter and no Servo, so every
+        // one of them is absent -- and an absent engine must say what is missing.
         assert_eq!(entry["available"], false, "{name} cannot be available here");
         let reported = entry["reason"].as_str().unwrap_or_default();
         if *name == "chromium" {
@@ -285,13 +295,21 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
         .iter()
         .find(|entry| entry["engine"] == "webkit")
         .expect("webkit has an adapter, so it has rows");
-    assert_eq!(webkit["available"], false, "webkit is not in this build");
-    assert!(
-        webkit["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty()),
-        "webkit says what is missing"
-    );
+    if cfg!(feature = "webkit-runtime") {
+        assert_eq!(webkit["available"], true, "this build carries the adapter");
+        assert!(
+            webkit.get("reason").is_none(),
+            "no reason for an available engine"
+        );
+    } else {
+        assert_eq!(webkit["available"], false, "webkit is not in this build");
+        assert!(
+            webkit["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty()),
+            "webkit says what is missing"
+        );
+    }
     let webkit_rows = webkit["rows"].as_array().expect("webkit's rows");
     assert_eq!(
         webkit_rows.len(),
@@ -363,6 +381,50 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
             .expect("the same engine table");
         assert_eq!(capability["available"], entry["available"]);
         assert_eq!(capability["reason"], entry["reason"]);
+    }
+}
+
+#[test]
+fn doctor_reports_the_webkit_adapter_and_its_library_version_when_built() {
+    let report = printed_json(&["--doctor"]);
+    let webkit = &report["webkit"];
+    if cfg!(feature = "webkit-runtime") {
+        assert_eq!(webkit["adapter"], true, "this build carries the adapter");
+        let version = webkit["version"]
+            .as_str()
+            .expect("a built adapter names the WebKitGTK version it links");
+        assert!(
+            version.split('.').count() >= 2
+                && version
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || character == '.'),
+            "the version is WebKitGTK's own number: {version}"
+        );
+        assert!(
+            webkit.get("reason").is_none(),
+            "a built adapter has no absence sentence"
+        );
+    } else {
+        assert_eq!(webkit["adapter"], false, "this build has no adapter");
+        assert!(webkit.get("version").is_none(), "no library is linked");
+        assert!(
+            webkit["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("webkit-runtime")),
+            "the absence names the feature: {webkit}"
+        );
+    }
+    let engines = report["engines"].as_array().expect("a list of engines");
+    let entry = engines
+        .iter()
+        .find(|entry| entry["name"] == "webkit")
+        .expect("webkit is in the engine table");
+    assert_eq!(entry["available"], cfg!(feature = "webkit-runtime"));
+    if cfg!(feature = "webkit-runtime") {
+        assert_eq!(
+            entry["version"], webkit["version"],
+            "the engine row and the doctor report agree about the version"
+        );
     }
 }
 
@@ -641,6 +703,15 @@ fn a_machine_with_no_distribution_is_named_and_not_guessed() {
         "the sentence names the absence: {reason}"
     );
     for entry in report["engines"].as_array().expect("a list") {
+        if entry["name"] == "webkit" && cfg!(feature = "webkit-runtime") {
+            // WebKitGTK is a system library, not a fetched distribution, so the
+            // adapter this build carries is available whatever HOME holds.
+            assert_eq!(
+                entry["available"], true,
+                "the compiled adapter is available: {entry}"
+            );
+            continue;
+        }
         assert_eq!(
             entry["available"], false,
             "no engine is available without its library: {entry}"
@@ -754,6 +825,16 @@ fn a_directory_is_not_a_webkit_or_a_servo() {
             .iter()
             .find(|entry| entry["name"] == name)
             .expect("the engine is in the table");
+        if name == "webkit" && cfg!(feature = "webkit-runtime") {
+            // A build with the adapter drives the linked WebKitGTK; a directory in
+            // the environment neither adds nor removes that.
+            assert_eq!(
+                entry["available"], true,
+                "the compiled adapter is available: {entry}"
+            );
+            assert!(entry.get("reason").is_none());
+            continue;
+        }
         assert_eq!(
             entry["available"], false,
             "a directory with no adapter is not {name}: {entry}"

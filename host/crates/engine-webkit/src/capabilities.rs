@@ -62,10 +62,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::EvaluatePreloadScripts => Answer {
             row,
-            support: Support::No {
-                reason: "evaluate is implemented and tested, but a document-start preload has no adapter path: the host refuses a content rule whose when is document-start before any engine sees it (ADR-059)",
-            },
-            evidence: "the conformance suite and the probe evaluate a script; a document-start rule is refused with capability-missing and content as the reason, the same rule every engine meets",
+            support: Support::Yes,
+            evidence: "the conformance suite and the probe evaluate a script, and the probe registers a document-start preload through WebKitUserScript at Start, proving it ran before the page's inline script set the title",
         },
         Section36::InjectCss => Answer {
             row,
@@ -96,10 +94,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::Permissions => Answer {
             row,
-            support: Support::Negotiated {
-                reason: "the adapter connects WebKitWebView's permission-request signal and resolves a queued request when apply_permission records a decision, but no real permission prompt has a test in this slice yet",
-            },
-            evidence: "the handler is installed and queues WebKitPermissionRequest objects for apply_permission; no real permission prompt is exercised by the probe yet, so the row is negotiated rather than yes",
+            support: Support::Yes,
+            evidence: "the probe loads a getUserMedia page on two origins: apply_permission denying the queued microphone request makes the page fail with NotAllowedError, and allowing it lets the request pass the permission step",
         },
         Section36::CookiesStorageProxy => Answer {
             row,
@@ -115,10 +111,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::Devtools => Answer {
             row,
-            support: Support::No {
-                reason: "this adapter hosts no inspector window; WebKitWebInspector exists but the off-screen view here has no window to attach it to",
-            },
-            evidence: "declared no in EngineCapabilities and no open_devtools override; `M-x devtools` sends view.command devtools and the host answers capability-missing with devtools as the reason",
+            support: Support::Yes,
+            evidence: "developer extras are enabled and open_devtools shows WebKitWebInspector; the probe opens it and requires WebKit to create the inspector view",
         },
         Section36::AccessibilityTree => Answer {
             row,
@@ -147,10 +141,8 @@ pub fn engine_capabilities() -> EngineCapabilities {
         | EngineCapability::Frames
         | EngineCapability::Proxy
         | EngineCapability::Storage => Support::Yes,
-        EngineCapability::Permissions => Support::Negotiated {
-            reason: "the adapter installs a permission-request handler that queues requests for \
-                     apply_permission, but no real permission prompt is tested in this slice",
-        },
+        EngineCapability::Permissions => Support::Yes,
+        EngineCapability::Preload => Support::Yes,
         EngineCapability::Video => Support::Negotiated {
             reason: "WebKitGTK plays video through the system's GStreamer pipelines when the system has \
                      the codecs, and the host snapshots frames on its own clock",
@@ -158,9 +150,7 @@ pub fn engine_capabilities() -> EngineCapabilities {
         EngineCapability::AccessibilityTree => Support::No {
             reason: "this adapter does not export the page's accessibility tree yet",
         },
-        EngineCapability::Devtools => Support::No {
-            reason: "this adapter hosts no inspector window and exposes no inspector endpoint",
-        },
+        EngineCapability::Devtools => Support::Yes,
     })
 }
 
@@ -174,6 +164,7 @@ pub const fn row_for(capability: EngineCapability) -> Option<Section36> {
     match capability {
         EngineCapability::Find => Some(Section36::FindWithMatchCount),
         EngineCapability::Zoom => Some(Section36::ZoomViewportScale),
+        EngineCapability::Preload => Some(Section36::EvaluatePreloadScripts),
         EngineCapability::AccessibilityTree => Some(Section36::AccessibilityTree),
         EngineCapability::Permissions => Some(Section36::Permissions),
         EngineCapability::Devtools => Some(Section36::Devtools),
@@ -229,16 +220,16 @@ mod tests {
         create_destroy_view_is_implemented => CreateDestroyView, "yes";
         navigate_reload_stop_back_forward_is_negotiated => NavigateReloadStopBackForward, "negotiated";
         url_title_load_events_are_implemented => UrlTitleLoadEvents, "yes";
-        evaluate_preload_scripts_names_the_gap => EvaluatePreloadScripts, "no";
+        evaluate_preload_scripts_is_implemented => EvaluatePreloadScripts, "yes";
         inject_css_is_implemented => InjectCss, "yes";
         find_with_match_count_is_implemented => FindWithMatchCount, "yes";
         zoom_viewport_scale_is_implemented => ZoomViewportScale, "yes";
         request_blocking_header_rewrite_is_negotiated => RequestBlockingHeaderRewrite, "negotiated";
         downloads_is_implemented => Downloads, "yes";
-        permissions_is_negotiated => Permissions, "negotiated";
+        permissions_is_implemented => Permissions, "yes";
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
         print_pdf_screenshot_is_negotiated => PrintPdfScreenshot, "negotiated";
-        devtools_is_named => Devtools, "no";
+        devtools_is_implemented => Devtools, "yes";
         accessibility_tree_is_named => AccessibilityTree, "no";
     }
 

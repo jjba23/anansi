@@ -64,8 +64,10 @@ host/                       Rust workspace (anansi-host)
     engine-chromium-cef/    CEF adapter (the 1.0 engine), behind cef-runtime
     engine-webkit/          WebKitGTK 6.0 adapter (M9, Linux), behind
                             webkit-runtime: an in-process view in a minimized
-                            GTK window, snapshot frames, its own probe binary
-                            and conformance driver (ADR-064)
+                            GTK window, snapshot frames, document-start
+                            preloads through WebKitUserContentManager
+                            (ADR-065), its own probe binary and conformance
+                            driver (ADR-064)
     engine-webview2/ engine-servo/
   cef/                      small C++/Rust shim, pinned CEF version
   tests/conformance/        engine + platform + view scenarios
@@ -74,7 +76,8 @@ protocol/                   one schema per peer -- the host IPC and the client
                             socket -- generated both ways
 chrome-ui/                  native chrome client (may live in host/)
 webkit-helper/              optional WebKitGTK helper; not used by the v0.43.0
-                            slice, which hosts the view in-process (ADR-064)
+                            or v0.44.0 slice, which hosts the view in-process
+                            (ADR-064)
 servo-helper/               optional Servo crash boundary (M12)
 cef/                        pinned CEF distribution and license notes
 siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
@@ -104,7 +107,10 @@ a named skip when their engine is absent; =maak
 cef-fetch= fetches the pinned CEF distribution into the cache root and =maak cef=
 runs the real Chromium adapter when one is there, and
 =maak browse= visits a page in it (=ANANSI_URL=, default
-Hacker News); =maak webkit-probe= runs the WebKit adapter's own probe and =maak
+Hacker News) -- the engine is =ANANSI_ENGINE=, default =chromium=, and
+=ANANSI_ENGINE=webkit= runs =maak browse= or =maak window= on WebKitGTK 6.0, while
+a name that is neither is refused by name; =maak webkit-probe= runs the WebKit
+adapter's own probe and =maak
 webkit= the whole pipeline with WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=), neither
 of them a requirement of the gate -- all of them run from the tree's own shell --
 =guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell

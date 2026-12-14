@@ -90,6 +90,52 @@ fn download_page() -> Result<String, String> {
     Ok(format!("http://127.0.0.1:{port}/file"))
 }
 
+/// A one-page HTTP origin that asks for the notification permission.
+fn permission_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("permission page: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("permission page: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let body = "<title>permission</title><script>navigator.mediaDevices.getUserMedia({audio: true}).then(function () { document.title = 'perm:granted'; }).catch(function (e) { document.title = 'perm:' + e.name; });</script>";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// A slow attachment origin, so a download can be cancelled while it runs.
+fn slow_download_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("slow download: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("slow download: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"slow.txt\"\r\nContent-Length: 100000\r\nConnection: close\r\n\r\nstart";
+            let _ = stream.write_all(response.as_bytes());
+            std::thread::sleep(Duration::from_secs(4));
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/slow"))
+}
+
 /// A one-page HTTP origin with a cookie and local storage, for the clear check.
 fn storage_page() -> Result<String, String> {
     let listener =
@@ -129,6 +175,24 @@ fn wait_events(
         std::thread::sleep(Duration::from_millis(10));
     }
     events
+}
+
+/// Wait until the view's document title starts with `prefix`, and return it.
+fn wait_title(engine: &mut WebKitEngine, id: ViewId, prefix: &str) -> Result<String, String> {
+    let deadline = Instant::now() + DEADLINE;
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        let mut discard = Vec::new();
+        engine.drain_events(&mut discard);
+        last = engine.evaluate(id, "document.title").unwrap_or_default();
+        if last.starts_with(prefix) {
+            return Ok(last);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err(format!(
+        "no title starting with {prefix:?} appeared; the last title was {last:?}"
+    ))
 }
 
 fn main() {
@@ -250,6 +314,81 @@ fn main() {
             Ok(answer) => Err(format!("the heading's colour is {answer:?}")),
             Err(error) => Err(format!("injecting the style failed: {error}")),
         },
+    );
+
+    // --- document-start preload ---
+    check(
+        "a document-start preload runs before the page's own script, and clearing it stops",
+        (|| {
+            let url = "data:text/html,<title>preload</title><script>document.title = 'preload:' + String(window.__anansiPreload);</script>";
+            engine
+                .set_preload_scripts(id, &["window.__anansiPreload = 'yes';".to_owned()])
+                .map_err(|error| format!("setting the preload failed: {error}"))?;
+            engine
+                .navigate(id, url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url: finished,
+                            ..
+                        } if finished == url
+                    )
+                })
+            });
+            let title = engine
+                .evaluate(id, "document.title")
+                .map_err(|error| format!("reading the title failed: {error}"))?;
+            if title != "preload:yes" {
+                return Err(format!("the page saw {title:?}, expected preload:yes"));
+            }
+            engine
+                .set_preload_scripts(id, &[])
+                .map_err(|error| format!("clearing the preload failed: {error}"))?;
+            engine
+                .navigate(id, url)
+                .map_err(|error| format!("second navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url: finished,
+                            ..
+                        } if finished == url
+                    )
+                })
+            });
+            let title = engine
+                .evaluate(id, "document.title")
+                .map_err(|error| format!("reading the second title failed: {error}"))?;
+            if title != "preload:undefined" {
+                return Err(format!(
+                    "with the preload cleared the page saw {title:?}, expected preload:undefined"
+                ));
+            }
+            // Put the scenario page back: the checks after this one search it.
+            engine
+                .navigate(id, EXAMPLE_URL)
+                .map_err(|error| format!("restoring the scenario page failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url: finished,
+                            ..
+                        } if finished == EXAMPLE_URL
+                    )
+                })
+            });
+            Ok(())
+        })(),
     );
 
     // --- evaluate a throwing script refuses ---
@@ -602,6 +741,115 @@ fn main() {
                     "the downloaded file holds {:?}",
                     String::from_utf8_lossy(&bytes)
                 ));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- download cancellation ---
+    check(
+        "a download in progress can be cancelled and refuses a second cancel",
+        (|| {
+            let url = slow_download_page()?;
+            engine
+                .navigate(id, &url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut progressing: Option<String> = None;
+            while Instant::now() < deadline && progressing.is_none() {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                for report in engine.take_downloads() {
+                    if report.status() == DownloadStatus::InProgress {
+                        progressing = Some(report.id().to_owned());
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let id = progressing.ok_or("no in-progress download was reported")?;
+            engine
+                .cancel_download(&id)
+                .map_err(|error| format!("cancel_download failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut cancelled = false;
+            while Instant::now() < deadline && !cancelled {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                for report in engine.take_downloads() {
+                    if report.id() == id && report.status() == DownloadStatus::Cancelled {
+                        cancelled = true;
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !cancelled {
+                return Err("the cancelled download reported no cancelled end".to_owned());
+            }
+            if engine.cancel_download(&id).is_ok() {
+                return Err("a cancelled download accepted a second cancel".to_owned());
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- devtools ---
+    check(
+        "the Web Inspector opens and creates an inspector view",
+        engine
+            .open_devtools(id)
+            .map_err(|error| format!("open_devtools failed: {error}")),
+    );
+
+    // --- permission requests ---
+    check(
+        "a page's permission request is denied or allowed by apply_permission",
+        (|| {
+            let denied_url = permission_page()?;
+            engine
+                .navigate(id, &denied_url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            ..
+                        }
+                    )
+                })
+            });
+            engine
+                .apply_permission(id, denied_url.trim_end_matches('/'), "microphone", false)
+                .map_err(|error| format!("denying failed: {error}"))?;
+            let denied = wait_title(&mut engine, id, "perm:")?;
+            if denied != "perm:NotAllowedError" {
+                return Err(format!("the denied page's title is {denied:?}"));
+            }
+
+            let allowed_url = permission_page()?;
+            engine
+                .navigate(id, &allowed_url)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            ..
+                        }
+                    )
+                })
+            });
+            engine
+                .apply_permission(id, allowed_url.trim_end_matches('/'), "microphone", true)
+                .map_err(|error| format!("allowing failed: {error}"))?;
+            let allowed = wait_title(&mut engine, id, "perm:")?;
+            if allowed == "perm:NotAllowedError" {
+                return Err(format!("the allowed page was still denied: {allowed:?}"));
             }
             Ok(())
         })(),

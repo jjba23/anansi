@@ -142,6 +142,13 @@ pub enum Received {
         /// The script, verbatim.
         script: String,
     },
+    /// The engine was given the scripts a view's documents run before they start.
+    PreloadScripts {
+        /// The view.
+        view: ViewId,
+        /// The scripts, in the order the host installed them.
+        scripts: Vec<String>,
+    },
     /// The engine was asked to search the view's page.
     ///
     /// The query is recorded verbatim, including the empty query that stops a find, and
@@ -182,6 +189,7 @@ impl Received {
             | Self::Proxied { view, .. }
             | Self::ClearedStorage { view, .. }
             | Self::Evaluated { view, .. }
+            | Self::PreloadScripts { view, .. }
             | Self::Found { view, .. }
             | Self::Input { view, .. } => *view,
         }
@@ -231,6 +239,7 @@ impl Record {
             | Received::Proxied { .. }
             | Received::ClearedStorage { .. }
             | Received::Evaluated { .. }
+            | Received::PreloadScripts { .. }
             | Received::Found { .. } => None,
         })
     }

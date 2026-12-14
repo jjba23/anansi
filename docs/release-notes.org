@@ -1,3 +1,160 @@
+* v0.44.0 -- M9 continues: WebKit's first gaps closed
+
+This is =v0.44.0=.  It keeps M9 going and closes the first of the gaps the WebKit
+adapter named in =v0.43.0=: devtools and permissions stop being =no= and
+=negotiated=, a document-start preload becomes a real engine capability instead of
+a blanket refusal, download cancellation gets its check, the WebKitGTK the machine
+holds gets a version report, and =ANANSI_ENGINE= chooses the engine =maak browse=
+and =maak window= drive.
+
+** Devtools on WebKit is yes
+
+The adapter enables WebKit's developer extras on each view, and
+=open_devtools(view)= calls =WebKitWebInspector::show()=.  The call needs WebKit
+to create an inspector view, so the adapter holds the =WebViewBase= wrapper alive
+while it checks for one -- a =show()= that answers nothing is a refusal and not a
+success.  The probe has a check of its own, "the Web Inspector opens and creates
+an inspector view", and Section 3.6's =devtools= row is =yes= for WebKit;
+=EngineCapability::Devtools= is =yes= as well.
+
+Chromium's =devtools= row is still =no= and its capability is still =no=.  Nothing
+about CEF changed in this release, and =M-x devtools= on Chromium still refuses
+with =capability-missing= and =devtools= in the reason.  The accessibility tree
+stays =no= on both engines.
+
+** Permissions on WebKit is yes, and it used to be negotiated
+
+The row answered =negotiated= because nothing proved a request was resolved.
+=v0.44.0= proves it: the adapter enables the media stream, a page's
+=permission-request= queues a =WebKitPermissionRequest=, and =apply_permission=
+resolves that queue -- including a decision that was stored before the request
+arrived, which is the ordinary case when the core has already answered.  The probe
+loads a =getUserMedia({audio:true})= page on two local origins:
+=apply_permission(..., "microphone", false)= makes the page reject with
+=NotAllowedError=, and =apply_permission(..., "microphone", true)= lets the request
+past the permission step.  A machine with no microphone can still fail the request
+after that step, which is not a permission denial and is not what the probe
+checks.  Section 3.6's =permissions= row and =EngineCapability::Permissions= are
+both =yes=.
+
+** A new engine capability: document-start preloads (ADR-065)
+
+=EngineCapability::Preload= (report name =preload=) joins the engine contract in
+=anansi-view= and means "the engine can run a script in a document before the
+document starts".  The set now has fifteen capabilities, in the order a report
+prints them: navigate, reload, stop, zoom, evaluate, *preload*, find,
+forwarded-input, frames, video, accessibility-tree, permissions, devtools, proxy,
+storage.
+
+The =Engine= trait gains a defaulted =set_preload_scripts(view, scripts)=: it
+installs scripts to run in every document of that view before the page's own
+scripts, *replacing* any previous set; an empty slice removes them; and an engine
+without the capability refuses a non-empty slice with =EngineError::Unsupported=
+naming =Preload=.
+
+The host's half is =Browser::set_policy=, which no longer refuses every
+=document-start= content rule.  It asks the engine for the =Preload= capability:
+an engine without it still gets the same =capability-missing= with =content= in
+the reason and the same sentence that says the rule must use =document-end=, so
+ADR-059 still stands for Chromium.  An engine that answers gets the rules compiled
+into preload scripts (each rule's file is read at policy-set time, not per
+document), installed on existing non-suspended views when the content changes,
+installed on a new view in =view.create=, restored on a suspended view in
+=view.resume=, and cleared by an empty list when the bundle drops the rule.
+=document-end= rules still run through =evaluate= after the load and skip the
+=document-start= ones, so a rule has one path.
+
+WebKit implements it with the view's =WebKitUserContentManager=:
+=remove_all_scripts()= and then one =UserScript::new(source, AllFrames, Start, ...)=
+per script.  The probe sets =window.__anansiPreload= to the string ='yes'= and
+loads a page whose inline script builds its title from that value; the check
+requires the title to be =preload:yes=, which the page can only produce if the
+preload ran before its inline script, and then clears the set and requires the
+next load to report =preload:undefined=.
+
+The scripted double answers =Preload= =yes= by default and =set_preload_scripts=
+records the call as =Received::PreloadScripts= (the view and the script list); a
+mock built with =anansi_engine_mock::without(EngineCapability::Preload)= still
+refuses, so both halves of the host's rule have a test.  The host's unit tests
+cover the refusal,
+the forwarding on view create, the absence of a second evaluation after the load,
+and the clearing when the bundle drops the rule.  Chromium still answers =Preload=
+=no= and its Section 3.6 =evaluate script, preload scripts= row stays =no=; WebKit's
+row is =yes=, on the evidence of the probe check.
+
+** Download cancellation is tested on WebKit
+
+The probe starts a slow =Content-Disposition= attachment, waits for an
+in-progress report, cancels by id, requires a =Cancelled= terminal report, and
+requires a second cancel to be refused.  The adapter only attaches a URL to the
+cancel report when it has one, because a cancelled download may have no URL to
+name.
+
+** The WebKitGTK version is reported
+
+=anansi-engine-webkit::version()= asks the library this build links --
+=webkit_get_major_version=, =_minor_= and =_micro_= -- and answers =None= in a
+build without the =webkit-runtime= feature, so the answer is what the machine that
+renders the page holds and not a pin or a =.pc= file (ADR-058's rule, applied to
+the second engine).  =anansi --doctor= gains a ="webkit"= object with =adapter=
+(bool), =version= (omitted when absent) and =reason= (omitted when present), and
+the WebKit entry of =--engines= and =--doctor= carries =version= when there is
+one.  The CLI tests are feature-aware: a build with =webkit-runtime= reports
+WebKit available, and one without reports it absent naming the feature.
+
+** =maak browse= and =maak window= choose the engine with =ANANSI_ENGINE=**
+
+=ANANSI_ENGINE= selects the engine both tasks drive, defaulting to =chromium=:
+=ANANSI_ENGINE=webkit maak window= puts WebKitGTK 6.0 behind the same window and
+page surface, and =maak browse= likewise.  A name that is neither =chromium= nor
+=webkit= is refused by name.  The untouched CEF default path still requires
+=ANANSI_CEF= or the standard cache, and the WebKit path requires
+=webkitgtk-6.0.pc= on pkg-config's path.  =maak webkit=, =maak webkit-probe= and
+=maak conformance-webkit= are unchanged.
+
+** What is not here
+
+- *No accessibility tree.*  The row stays =no= on both engines: neither adapter
+  exports the page's tree yet, so =M-x accessibility-tree= refuses by name.
+- *No headless PDF writer.*  =print/PDF/screenshot= stays =negotiated=: a BMP
+  screenshot is =yes= (the snapshot), and a PDF would need WebKit's print dialog,
+  so a =.pdf= destination is refused with a reason on WebKit.
+- *Request rules are still block only.*  Block rules go through
+  =WebKitUserContentFilter= and upgrade, redirect and header rewrite are refused
+  by name, so the row stays =negotiated=.
+- *No native WebKit widget in the chrome window.*  The WebKit view is still the
+  host-side off-screen view plus the page surface; embedding the widget in
+  =anansi-window= crosses that process boundary (ADR-043) and is follow-up work.
+- *No preloads on Chromium.*  A =document-start= content rule there is still
+  refused with =capability-missing= and =content= in the reason (ADR-059).
+- *No WebKit budgets on Linux, and no macOS WKWebView.*  WebKit's budgets are
+  M9's own gate (Section 7) and the WKWebView adapter is M10.
+- *Packaging tasks were not run for this release.*  =maak guix-package= and =maak
+  nix-package= are not claimed as run here.
+
+** Checks
+
+The tree is =0.44.0=.  =maak ci= is green: =maak fmt=, =maak lint=, =maak docs=,
+=maak build=, =maak unit=, =maak tiers= and =maak siblings= all passed.  The core
+is unchanged: 45 files, 56 suites, 712 tests and 3,245 assertions.  The Rust
+workspace is 668 tests across 91 test binaries, 0 failed.
+
+=maak webkit-probe= passed its *23 checks* against real WebKitGTK 6.0 -- the 19
+that =v0.43.0= had (load and failure events, evaluate, find and scroll, zoom, frame
+and pixels, BMP screenshot, typing into a focused field, injected style, new-tab
+request, an attachment download written and read back, per-origin clear storage,
+proxy, block filter and refused header rule) plus the document-start preload,
+download cancellation, the inspector and the permission deny/allow pair.
+=maak conformance-webkit= passed *13 conformance checks with 1 named skip*
+(unchanged).  =maak webkit= still drives a real WebKitGTK page through the
+launcher, the host and the core, and its mode line settles with the engine
+=webkit=.  The sandbox was on for every run: bubblewrap enabled and
+=WEBKIT_DISABLE_SANDBOX= unset.
+
+The version is still one number in four places (=Cargo.toml=,
+=core/anansi/api.scm=, =guix.scm=, the release-notes heading) with =default.nix=
+carrying the same, and =maak release-check= refuses any copy that disagrees.
+
 * v0.43.0 -- M9 starts: the WebKit adapter
 
 This is =v0.43.0=.  It opens M9 with a second engine in the tree: an adapter that

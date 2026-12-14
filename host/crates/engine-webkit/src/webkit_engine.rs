@@ -498,11 +498,13 @@ impl WebKitEngine {
         }
         download.terminal = true;
         download.download.cancel();
-        let update =
+        let mut update =
             DownloadUpdate::new(id.to_owned(), download.name.clone(), download.path.clone())
-                .with_url(download.url.clone().unwrap_or_default())
                 .with_received(download.received)
                 .with_status(DownloadStatus::Cancelled);
+        if let Some(url) = download.url.clone() {
+            update = update.with_url(url);
+        }
         state.download_reports.push(update);
         Ok(())
     }
@@ -697,6 +699,12 @@ impl Engine for WebKitEngine {
         };
         let user_content = webkit6::UserContentManager::new();
         let settings = webkit6::Settings::new();
+        // The Web Inspector is behind this setting; without it `inspector.show()` is a
+        // no-op and the devtools command would claim a capability it cannot honour.
+        settings.set_enable_developer_extras(true);
+        // Media capture is off by default; the permission path needs a request to ask
+        // about, and the probe uses getUserMedia as that request.
+        settings.set_enable_media_stream(true);
         let mut builder = webkit6::WebView::builder();
         builder = builder
             .network_session(&session)
@@ -1833,6 +1841,66 @@ impl Engine for WebKitEngine {
             known.user_content.add_filter(&filter);
         }
         Ok(())
+    }
+
+    fn set_preload_scripts(&mut self, view: ViewId, scripts: &[String]) -> Result<(), EngineError> {
+        let user_content = self
+            .state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.user_content.clone())
+            .ok_or(EngineError::NoView { view })?;
+        // Replacing the set is remove-then-add: the user content manager holds the
+        // scripts of the policy that is in force, so a rule a new bundle dropped runs
+        // no document again.
+        user_content.remove_all_scripts();
+        for source in scripts {
+            let script = webkit6::UserScript::new(
+                source,
+                webkit6::UserContentInjectedFrames::AllFrames,
+                webkit6::UserScriptInjectionTime::Start,
+                &[],
+                &[],
+            );
+            user_content.add_script(&script);
+        }
+        Ok(())
+    }
+
+    fn open_devtools(&mut self, view: ViewId) -> Result<(), EngineError> {
+        let web_view = self
+            .state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.web_view.clone())
+            .ok_or(EngineError::NoView { view })?;
+        let inspector = web_view.inspector().ok_or(EngineError::Unsupported {
+            capability: anansi_view::EngineCapability::Devtools,
+            reason: "this WebKitWebView has no WebInspector",
+        })?;
+        inspector.show();
+        pump_pending();
+        let mut opened = inspector.web_view();
+        if opened.is_none() {
+            // The front end is created asynchronously when the inspector is shown; give
+            // WebKit a moment before refusing, because a slow start is not an absence.
+            pump_until(
+                || {
+                    opened = inspector.web_view();
+                    opened.is_some()
+                },
+                Duration::from_secs(5),
+            );
+        }
+        if opened.is_some() {
+            Ok(())
+        } else {
+            Err(EngineError::Refused {
+                reason: "WebKit did not create an inspector view when asked to show it".to_owned(),
+            })
+        }
     }
 
     fn apply_permission(

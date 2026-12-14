@@ -107,6 +107,30 @@ pub const fn unavailable_reason() -> Option<&'static str> {
     }
 }
 
+/// The WebKitGTK version the linked library reports, when this build links it.
+///
+/// The version is asked of WebKitGTK itself (`webkit_get_major_version` and its two
+/// companions), not read from a pin or from a `.pc` file: `--doctor` should answer
+/// what the machine that will render the page actually holds (the same rule M6-03
+/// set for CEF's distribution).  A build without the adapter links no WebKitGTK and
+/// answers `None`.
+#[must_use]
+pub fn version() -> Option<String> {
+    #[cfg(feature = "webkit-runtime")]
+    {
+        Some(format!(
+            "{}.{}.{}",
+            webkit6::functions::major_version(),
+            webkit6::functions::minor_version(),
+            webkit6::functions::micro_version()
+        ))
+    }
+    #[cfg(not(feature = "webkit-runtime"))]
+    {
+        None
+    }
+}
+
 #[cfg(not(feature = "webkit-runtime"))]
 /// The engine's name, as `--doctor` and the protocol spell it.
 pub const NAME: &str = "webkit";

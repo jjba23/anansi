@@ -144,6 +144,10 @@ pub fn engine_capabilities() -> EngineCapabilities {
         | EngineCapability::Find
         | EngineCapability::ForwardedInput
         | EngineCapability::Frames => Support::Yes,
+        EngineCapability::Preload => Support::No {
+            reason: "a document-start preload has no adapter path: a content rule whose when is \
+                     document-start is refused before anything is applied",
+        },
         EngineCapability::Video => Support::Negotiated {
             reason: "OSR playback exists, but the codecs are the pinned distribution's and \
                      the pacing is the host's compositor",
@@ -176,6 +180,7 @@ pub const fn row_for(capability: EngineCapability) -> Option<Section36> {
         EngineCapability::AccessibilityTree => Some(Section36::AccessibilityTree),
         EngineCapability::Permissions => Some(Section36::Permissions),
         EngineCapability::Devtools => Some(Section36::Devtools),
+        EngineCapability::Preload => Some(Section36::EvaluatePreloadScripts),
         EngineCapability::Proxy | EngineCapability::Storage => Some(Section36::CookiesStorageProxy),
         EngineCapability::Navigate
         | EngineCapability::Reload

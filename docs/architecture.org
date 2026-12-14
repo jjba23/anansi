@@ -284,7 +284,10 @@ still a 1.1.0 column, not a 1.0 requirement, and what landed is the host-side
 adapter -- an off-screen WebKitGTK view, its frames on the page surface, its
 capability rows and its conformance driver.  A native WebKit widget in the chrome
 window, WebKit's budgets and the macOS WKWebView are what the rest of the tier's
-row still asks for.
+row still asks for.  =v0.44.0= continues the same slice: devtools, permissions,
+document-start preloads, download cancellation and a WebKitGTK version report are
+in, and the accessibility tree, a headless PDF writer, request rules beyond
+block, the native widget and WebKit's budgets are still asked for.
 
 ** 3.6 Engine capability matrix
 
@@ -293,16 +296,16 @@ row still asks for.
 | create/destroy view | yes | yes | yes |
 | navigate/reload/stop/back/forward | yes | yes | yes |
 | URL/title/load events | yes | yes | yes |
-| evaluate script, preload scripts | yes | no: evaluate yes, preload not yet | yes |
+| evaluate script, preload scripts | yes | yes: =evaluate=, and a document-start preload through =WebKitUserScript= at =Start= | yes |
 | inject CSS | yes | yes | yes |
 | find with match count | yes | native (=WebKitFindController=) | partial |
 | zoom / viewport / device scale | yes | yes | partial |
 | request blocking / header rewrite | request interception | content filters, block only | network hooks |
 | downloads | handler | native | partial |
-| permissions | yes | native | partial |
+| permissions | yes | yes: a queued request resolved by =apply_permission= | partial |
 | cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session | partial |
 | print / PDF / screenshot | yes | negotiated: snapshot BMP, no headless PDF | partial |
-| devtools | CEF window | no: no inspector window hosted | no |
+| devtools | CEF window | yes: =WebKitWebInspector=, developer extras on | no |
 | accessibility tree | yes | no: not exported yet | partial |
 
 Everything outside this table is optional and negotiated.  An unsupported
@@ -327,15 +330,37 @@ rows and one sentence: its column above is the target, not a claim about an
 engine this build cannot drive.  A row an adapter does not implement is a named
 gap, not a blank.
 
-WebKit's gaps are in its own rows and not in a footnote.  =evaluate= works and
-there is no preload-script call, so script is =no= and the host refuses a
-=document-start= content rule by name (ADR-059); block rules are applied through
-=WebKitUserContentManager=/=WebKitUserContentFilter=, so upgrade, redirect and
-header rewrite are refused by name and request rules are =negotiated=; a
-snapshot writes a 24-bit BMP while a PDF would need WebKit's print dialog, so
-print/PDF/screenshot is =negotiated=; and neither an inspector window nor the
-accessibility tree is exported yet, so devtools and the accessibility tree are
-=no=.  Everything else in the column is =yes= on the adapter's own evidence.
+The engine contract's own vocabulary is narrower than this table and is a
+different list: =EngineCapability=, the view-seam capability an adapter declares
+and a caller negotiates.  It has fifteen names since =v0.44.0=, in the order a
+report prints them: navigate, reload, stop, zoom, evaluate, *preload*, find,
+forwarded-input, frames, video, accessibility-tree, permissions, devtools, proxy,
+storage.  =preload= is the new one (ADR-065): "the engine can run a script in a
+document before the document starts".  A Section 3.6 row may bundle more than one
+capability with behaviour that is not a capability at all, which is why the table
+and the set are not the same list.
+
+WebKit's answers are in its own column, and its gaps are named in them rather
+than in a footnote.  Since =v0.44.0= the
+preload half of the script row is real: =EngineCapability::Preload= (report name
+=preload=) says an engine can run a script in a document before the document
+starts, =Engine= carries =set_preload_scripts(view, scripts)=, and WebKit runs
+each script as a =WebKitUserScript= at =Start= through the view's
+=WebKitUserContentManager= (ADR-065); the probe proves a preload ran before the
+page's inline script, and clearing it makes the next load see nothing.  Devtools
+is =yes= because the adapter enables developer extras and =open_devtools= calls
+=WebKitWebInspector::show()=, which needs WebKit to create an inspector view --
+the probe opens it and requires that view.  Permissions is =yes= because a
+=permission-request= queues a =WebKitPermissionRequest= and =apply_permission=
+resolves it, which the probe proves on two local origins: denying the microphone
+makes a =getUserMedia({audio:true})= page reject with =NotAllowedError=, and
+allowing it lets the request past the permission step.  What stays a gap: block
+rules are applied through =WebKitUserContentManager=/=WebKitUserContentFilter=,
+so upgrade, redirect and header rewrite are refused by name and request rules are
+=negotiated=; a snapshot writes a 24-bit BMP while a PDF would need WebKit's
+print dialog, so print/PDF/screenshot is =negotiated=; and the accessibility tree
+is not exported yet, so that row is =no=.  Everything else in the column is =yes=
+on the adapter's own evidence.
 
 The navigation row is =negotiated=, and the condition is the design; both
 adapters answer it the same way.  =back= and
@@ -345,9 +370,10 @@ visit's URL, so the adapter has no back or forward call and needs none.  An
 engine history kept beside Guile's tree would be a second writer of the same
 state, which invariant 2 forbids.  The two rows that bundle a working half with a
 missing one name the missing half rather than hiding it: a =document-start=
-content rule is refused with =capability-missing= and =content= as the reason
-(ADR-059), and an intercept action outside =block=, =upgrade=, =redirect= and
-=headers= is refused at =intercept[0].action=.  Chromium's request row is =yes=:
+content rule on an engine that answers =Preload= =no= is refused with
+=capability-missing= and =content= as the reason (ADR-059, and ADR-065 for the
+engines that do answer it), and an intercept action outside =block=, =upgrade=,
+=redirect= and =headers= is refused at =intercept[0].action=.  Chromium's request row is =yes=:
 all four actions are applied in the resource handler, and the M6-01 check proves
 the block and the header rewrite against local listeners -- the header rule sets
 its pair on a navigation and replaces the value the page set exactly once.
@@ -363,3 +389,11 @@ no adapter and a cache nobody named are absent, each with its own sentence: the
 report answers what the loader can use, not what exists on disk.  A
 distribution without =include/cef_version.h= is loaded with its version reported
 as unknown, because a missing header is not evidence of an old engine.
+
+The same report has a =webkit= object since =v0.44.0=: =adapter= (whether this
+build carries the adapter), =version= (the WebKitGTK the linked library reports,
+omitted when there is none) and =reason= (why it is absent, omitted when the
+version is there).  The version is asked of the library itself --
+=webkit_get_major_version= and its two companions -- and not read from a pin or
+a =.pc= file, which is ADR-058's rule applied to the second engine; the WebKit
+entry of =--engines= carries the same =version= when the library answers.

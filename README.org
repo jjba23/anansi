@@ -32,8 +32,37 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.43.0=, which starts M9 with a WebKit
-adapter: =host/crates/engine-webkit= (package =anansi-engine-webkit=, crate
+🧪 *Experimental.*  The last tag is =v0.44.0=, which continues M9 and closes the
+first gaps of the WebKit adapter =v0.43.0= shipped.  Devtools on WebKit is =yes=
+(the adapter enables WebKit's developer extras, =open_devtools= shows
+=WebKitWebInspector=, and the probe requires WebKit to create an inspector view);
+permissions is =yes= (the probe loads a =getUserMedia({audio:true})= page on two
+local origins, denies the microphone with =NotAllowedError=, and then lets the
+request past the permission step); and a fifteenth engine capability,
+=EngineCapability::Preload= (report name =preload=), means "the engine can run a
+script in a document before the document starts".  =Engine= gained a defaulted
+=set_preload_scripts(view, scripts)=, the host compiles =document-start= content
+rules into preload scripts and installs them on existing, new and resumed views
+(an empty list clears them when the bundle drops the rule), and WebKit runs them
+through a =WebKitUserScript= at =Start= on the view's =WebKitUserContentManager=
+(ADR-065); Chromium still answers =Preload= =no= and still refuses a
+=document-start= rule by name, so ADR-059 stands there.  Download cancellation is
+tested on WebKit, and =anansi_engine_webkit::version()= asks the linked library,
+so =anansi --doctor= has a =webkit= object and =--engines= prints the WebKit
+version when there is one.  =ANANSI_ENGINE= now chooses the engine =maak browse=
+and =maak window= drive: =ANANSI_ENGINE=webkit maak window= puts WebKitGTK 6.0
+behind the same window and page surface (=maak webkit=, =maak webkit-probe= and
+=maak conformance-webkit= are unchanged).  What is still not here is named
+rather than implied: the accessibility tree is =no= on both engines, a headless
+PDF writer is absent (the snapshot writes a BMP; a PDF needs WebKit's print
+dialog), request rules on WebKit are block only (upgrade, redirect and header
+rewrite are refused by name), the native WebKit widget is still not in the
+chrome window, Chromium has no preloads, and WebKit's budgets on Linux and the
+macOS WKWebView are M9's and M10's own work.  =maak webkit-probe= passes 23
+checks against real WebKitGTK 6.0, =maak conformance-webkit= 13 checks with one
+named skip, and the Rust workspace 668 tests across 91 test binaries.  =v0.43.0=
+started M9 with a WebKit adapter: =host/crates/engine-webkit= (package
+=anansi-engine-webkit=, crate
 =anansi_engine_webkit=) implements =anansi_view::Engine= over WebKitGTK 6.0
 through the =webkit6= bindings on GTK 4, behind a =webkit-runtime= feature that
 is off by default so =maak ci= still needs no engine.  Each view is a WebView in
@@ -50,10 +79,11 @@ session is not ephemeral.  =Bitmap= and =BitmapError= moved to =anansi-view= so
 the host is engine-agnostic about engine pixels; =anansi-host= grew a
 =webkit-runtime= feature, =ANANSI_ENGINE=webkit= and WebKit's Section 3.6 rows
 in =--capabilities= (from the adapter's always-compiled audit), and =maak
-webkit=, =maak webkit-probe= and =maak conformance-webkit= drive it.  WebKit's
-gaps are named rather than implied: no devtools, no accessibility tree, no
-headless PDF, no document-start preload, no header rewrite, and no native widget
-in the chrome window yet.  =v0.42.0= finished M8 with packaging:
+webkit=, =maak webkit-probe= and =maak conformance-webkit= drive it.  In
+=v0.43.0= WebKit's gaps were named rather than implied -- no devtools, no
+accessibility tree, no headless PDF, no document-start preload, no header
+rewrite, and no native widget in the chrome window yet -- and =v0.44.0= closed
+the first of them.  =v0.42.0= finished M8 with packaging:
 =guix.scm= and =default.nix= (exposed by the flake as =packages.<system>.anansi=)
 install the three binaries, the core and the configuration vocabulary, wrap the
 launcher so =anansi= runs from the store, and =maak guix-package= / =maak
@@ -128,13 +158,15 @@ settings page.
 | Guile 3 with =guile-json=                     | the core                                                                         | the gate picks an interpreter that can =(use-modules (json))=                                                                                                                   |
 | GTK 4.18 or newer, with its development files | the browser window, and the =anansi-chrome= crate every workspace build compiles | =gtk4-devel= on Void and Fedora, =libgtk-4-dev= on Debian, =gtk4= on Arch; 4.16 is too old for =gtk4-rs=' =v4_18= feature.  Build-time only, no display is needed to compile it |
 | A CEF distribution                            | only for the real engine                                                         | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below                                                                                                        |
-| WebKitGTK 6.0 development files (=webkitgtk-6.0.pc=), optional | only for the WebKit engine                                             | =webkitgtk6.0-devel= on Void and Fedora, =libwebkitgtk-6.0-dev= on Debian, =webkitgtk-6.0= on Arch; =maak ci= and =maak build= never need it, and =maak conformance-webkit= prints a named skip when the file is absent |
+| WebKitGTK 6.0 development files (=webkitgtk-6.0.pc=), optional | only for the WebKit engine                                             | =webkitgtk6.0-devel= on Void and Fedora, =libwebkitgtk-6.0-dev= on Debian, =webkitgtk-6.0= on Arch; =maak ci= and =maak build= never need it, and =maak conformance-webkit= prints a named skip when the file is absent.  It is also what =ANANSI_ENGINE=webkit maak browse= and =ANANSI_ENGINE=webkit maak window= need |
 | About 3.5 GB of disk                          | the pinned CEF runtime                                                           | not needed for =maak demo= or =maak ci=                                                                                                                                         |
 
 macOS and Windows are planned ports; Servo and the Emacs client are post-1.0.
 WebKit has an adapter on Linux (M9, =v0.43.0=) and no adapter elsewhere yet, and
 it is never a build requirement: no engine other than Chromium is required to
-build.
+build.  =v0.44.0= closed the first of that adapter's gaps -- devtools,
+permissions, document-start preloads, download cancellation and a WebKitGTK
+version report -- and named the rest.
 
 * Install
 :PROPERTIES:
@@ -208,6 +240,7 @@ for why the distribution is pinned and fetched rather than vendored.
 #+begin_src shell
 maak demo                  # the whole pipeline, no browser, no display
 maak window                # the real browser window and real Chromium
+ANANSI_ENGINE=webkit maak window  # the same window and page surface, on WebKitGTK
 maak cef                   # the adapter's own probe against real Chromium
 maak webkit-probe          # the WebKit adapter's own probe against real WebKitGTK
 maak webkit                # the WebKit pipeline: launcher, host and core
@@ -216,14 +249,18 @@ maak conformance-chromium  # the same contract, with real Chromium
 maak conformance-webkit    # the same contract, with real WebKitGTK 6.0
 #+end_src
 
-=maak webkit= drives the same launcher, host and core as =maak browse=, with
-=ANANSI_ENGINE=webkit=; set =ANANSI_ENGINE=webkit= yourself to run any other
-task against WebKit.
+=ANANSI_ENGINE= chooses the engine =maak browse= and =maak window= drive: it
+defaults to =chromium=, =ANANSI_ENGINE=webkit= puts WebKitGTK 6.0 behind the
+same window and page surface, and a name that is neither =chromium= nor =webkit=
+is refused by name.  =maak webkit= drives the same launcher, host and core as
+=maak browse=, with =ANANSI_ENGINE=webkit=; set =ANANSI_ENGINE=webkit= yourself
+to run any other task against WebKit.
 
 Every command that builds the tree, =maak demo= and =maak ci= included, needs
 GTK 4.18's development files; =maak window= also needs a fetched CEF
 distribution, and =maak webkit=, =maak webkit-probe= and =maak conformance-webkit=
-need WebKitGTK 6.0's development files.  A display is not needed to build.
+need WebKitGTK 6.0's development files, as does =ANANSI_ENGINE=webkit= on =maak
+browse= or =maak window=.  A display is not needed to build.
 =maak conformance-chromium= prints a named skip when the machine has no
 distribution, =maak conformance-webkit= prints one when =webkitgtk-6.0.pc= is
 absent, and =maak tor-exit= prints one when no Tor daemon listens at

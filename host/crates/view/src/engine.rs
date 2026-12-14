@@ -66,6 +66,10 @@ pub enum EngineCapability {
     Zoom,
     /// The engine can run a script in the page and answer with a value.
     Evaluate,
+    /// The engine can run a script in a document *before* the document starts
+    /// (a document-start preload), for the content rules a mode asks for at that
+    /// moment.
+    Preload,
     /// The engine can search the view's page for text, move to a match and report how
     /// many matches the page has.
     Find,
@@ -89,12 +93,13 @@ pub enum EngineCapability {
 
 impl EngineCapability {
     /// Every engine capability, in the order a report prints them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Navigate,
         Self::Reload,
         Self::Stop,
         Self::Zoom,
         Self::Evaluate,
+        Self::Preload,
         Self::Find,
         Self::ForwardedInput,
         Self::Frames,
@@ -115,6 +120,7 @@ impl EngineCapability {
             Self::Stop => "stop",
             Self::Zoom => "zoom",
             Self::Evaluate => "evaluate",
+            Self::Preload => "preload",
             Self::Find => "find",
             Self::ForwardedInput => "forwarded-input",
             Self::Frames => "frames",
@@ -135,15 +141,16 @@ impl EngineCapability {
             Self::Stop => 2,
             Self::Zoom => 3,
             Self::Evaluate => 4,
-            Self::Find => 5,
-            Self::ForwardedInput => 6,
-            Self::Frames => 7,
-            Self::Video => 8,
-            Self::AccessibilityTree => 9,
-            Self::Permissions => 10,
-            Self::Devtools => 11,
-            Self::Proxy => 12,
-            Self::Storage => 13,
+            Self::Preload => 5,
+            Self::Find => 6,
+            Self::ForwardedInput => 7,
+            Self::Frames => 8,
+            Self::Video => 9,
+            Self::AccessibilityTree => 10,
+            Self::Permissions => 11,
+            Self::Devtools => 12,
+            Self::Proxy => 13,
+            Self::Storage => 14,
         }
     }
 }
@@ -978,6 +985,32 @@ pub trait Engine: fmt::Debug {
     ) -> Result<String, EngineError> {
         let _ = within;
         self.evaluate(view, script)
+    }
+
+    /// Install `scripts` to run in every document of `view` before the page's own
+    /// scripts start, replacing any preload set installed for the view before.
+    ///
+    /// The scripts are the host's compiled `document-start` content rules
+    /// (README.org, Section 3.6's preload row): a mode may need to make a change
+    /// before a page's first inline script runs, which an `evaluate` after the load
+    /// cannot do.  An empty slice removes the scripts the view was given, which is how
+    /// a policy change that drops a `document-start` rule reaches a page already open.
+    ///
+    /// An engine that cannot run a script before the document starts refuses a
+    /// non-empty slice with [`EngineError::Unsupported`] naming
+    /// [`EngineCapability::Preload`]; the host checks the capability before it
+    /// accepts a policy with a `document-start` rule, and the refusal is what makes
+    /// that refusal a named one instead of a silent no-op.
+    fn set_preload_scripts(&mut self, view: ViewId, scripts: &[String]) -> Result<(), EngineError> {
+        let _ = (view, scripts);
+        if scripts.is_empty() {
+            Ok(())
+        } else {
+            Err(EngineError::Unsupported {
+                capability: EngineCapability::Preload,
+                reason: "this engine cannot run a script before a document starts",
+            })
+        }
     }
 
     /// Search `view`'s page for `request`'s text and report the matches.

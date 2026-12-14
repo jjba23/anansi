@@ -6,7 +6,8 @@
 - Related: ADR-034 (view backend default), ADR-042 (the CEF thread owns the main
   loop), ADR-043 (the window is a process), ADR-044 (page pixels in the window),
   ADR-058 (the engine's version is probed before it loads), ADR-059 (content
-  rules are applied after a load)
+  rules are applied after a load), ADR-065 (the engine runs document-start
+  preloads)
 
 ## Context
 
@@ -126,22 +127,23 @@ record:
 | create/destroy view | yes | a WebView in its own GTK window |
 | navigate/reload/stop/back/forward | negotiated | back and forward are the core's visit tree, as for Chromium |
 | URL/title/load events | yes | WebKit's own signals |
-| evaluate script, preload scripts | no | `evaluate` works; a document-start content rule is refused by name by the host (ADR-059) and there is no preload-script call yet |
+| evaluate script, preload scripts | yes | `evaluate` works, and a document-start preload is a `WebKitUserScript` added at `Start` to the view's `WebKitUserContentManager` (ADR-065); the probe proves the preload ran before the page's inline script |
 | inject CSS | yes | the host's content rule is applied by an `evaluate` script that appends a style element; the probe reads the changed computed colour back |
 | find with match count | yes | `WebKitFindController`'s search and `found-text`, which counts |
 | zoom / viewport / device scale | yes | `set_zoom_level` |
 | request blocking / header rewrite | negotiated | block rules are applied through `WebKitUserContentManager`/`WebKitUserContentFilter`; upgrade, redirect and header rewrite are refused by name |
 | downloads | yes | the session's download-started signal and `WebKitDownload`'s decide-destination, received-data, finished and failed; the probe downloads a real attachment and reads the bytes back |
-| permissions | negotiated | a request is queued and resolved by `apply_permission`, but no real permission prompt is tested in this slice |
+| permissions | yes | a `permission-request` queues a `WebKitPermissionRequest` and `apply_permission` resolves it; the probe loads a `getUserMedia({audio:true})` page on two local origins, denies it with `NotAllowedError` and then lets it past the permission step |
 | cookies / clear storage / proxy | yes | `WebKitCookieManager`, `WebKitWebsiteDataManager`'s per-origin removal, and the per-view session's proxy |
 | print / PDF / screenshot | negotiated | the snapshot writes a 24-bit BMP; PDF needs WebKit's print dialog and this adapter has no headless PDF writer |
-| devtools | no | no inspector window is hosted |
+| devtools | yes | developer extras are enabled and `open_devtools` calls `WebKitWebInspector::show()`, which needs WebKit to create an inspector view; the probe opens it and requires that view |
 | accessibility tree | no | not exported yet |
 
-`EngineCapabilities` answers `Video` and `Permissions` as negotiated (GStreamer's
-codecs are the system's, not ours, and the permission prompt has no test yet) and
-*yes* to every other view-seam capability except accessibility and devtools, which
-are `no`.
+`EngineCapabilities` answers `Video` as negotiated (GStreamer's codecs are the
+system's, not ours) and *yes* to every other view-seam capability except the
+accessibility tree, which is `no`.  Print/PDF/screenshot and request blocking are
+Section 3.6 rows and not `EngineCapabilities`; both stay negotiated, for the
+reasons their rows give.
 
 ## Spike findings
 
@@ -196,10 +198,12 @@ looked like something else first.
   `anansi-view` is the visible half: the engine contract's frames are
   premultiplied BGRA whoever produced them.  The chromium crate re-exports the
   two names, so the move cost no caller a change.
-- **The gaps are named, not implied.**  No document-start shim, no header
-  rewrite, no headless PDF, no devtools, no accessibility tree and no native
-  widget in the chrome window are all refusals with a reason and a sentence in
-  the report -- not silent no-ops, and not rows that say yes.
+- **The gaps are named, not implied.**  At the time of this decision no
+  document-start shim, no header rewrite, no headless PDF, no devtools, no
+  accessibility tree and no native widget in the chrome window were refusals
+  with a reason and a sentence in the report -- not silent no-ops, and not rows
+  that say yes.  Devtools and document-start preloads are no longer gaps: the
+  update below is where they closed.
 - **The minimized window is a host-side detail, and it is visible to a window
   manager.**  A user who lists windows may see one undecorated entry per view.
   That is the cost of a mapped GTK surface, and the alternative (option 3) is
@@ -219,4 +223,87 @@ Embedding a native WebKitGTK widget in the chrome window process (option 3),
 the macOS WKWebView adapter (M10), any WebKit helper protocol (option 1, should a
 crash boundary ever be worth a wire), a headless PDF writer, a document-start
 preload path, and WebKit's budgets on Linux (Section 7, M9's own gate).  Those
-are tasks and later decisions.
+are tasks and later decisions.  The document-start preload path asked about here
+is ADR-065's decision, and it landed in v0.44.0.
+
+## Update 2026-12-15: v0.44.0 closes the first gaps
+
+The rows above were written for the slice that shipped in v0.43.0, and the
+sentence that followed them named its gaps.  v0.44.0 keeps M9 going and closes
+the first of them: devtools and permissions stop being `no` and `negotiated`, a
+fifteenth engine capability makes a document-start preload a real path instead of
+a refusal, download cancellation gets its check, and the WebKitGTK the machine
+holds gets a version report.  Each one is recorded here because the table and the
+paragraph above had to change with it.
+
+**Devtools on WebKit is `yes`.**  The adapter enables WebKit's developer extras
+on every view, and `open_devtools(view)` calls `WebKitWebInspector::show()`.  The
+call needs WebKit to create an inspector view, so the adapter holds the
+`WebViewBase` wrapper alive while it checks for one: a `show()` that answers
+nothing is a refusal, not a success.  The probe has a check of its own -- "the
+Web Inspector opens and creates an inspector view" -- and
+`EngineCapability::Devtools` is `yes` for WebKit.  Chromium's devtools row is
+still `no` and its capability is still `no`: nothing about CEF changed in this
+release, and the `anansi-host` refusal for `M-x devtools` on Chromium is the one
+v0.43.0 had.
+
+**Permissions on WebKit is `yes`, and it used to be `negotiated`.**  The row said
+negotiated because nothing proved a request was resolved; v0.44.0 proves it.  The
+adapter enables the media stream, `permission-request` queues a
+`WebKitPermissionRequest` and `apply_permission` resolves that queue -- including
+a decision that was stored before the request arrived, which is the ordinary case
+when the host answers a prompt the core already knows about.  The probe loads a
+`getUserMedia({audio:true})` page on two local origins: denying `microphone`
+makes the page reject with `NotAllowedError`, and allowing it lets the request
+past the permission step, where it may then fail for missing hardware -- a
+machine with no microphone is not a permission denial, and the probe says so by
+checking the step and not the device.  Section 3.6's `permissions` row and
+`EngineCapability::Permissions` are both `yes`.
+
+**A new engine capability, `EngineCapability::Preload` (ADR-065).**  The report
+names it `preload` and it means "the engine can run a script in a document before
+the document starts"; it joins the engine contract in `anansi-view`, which now
+has fifteen capabilities, and the `Engine` trait gains a defaulted
+`set_preload_scripts(view, scripts)`.  The host no longer refuses every
+`document-start` content rule: `Browser::set_policy` checks the capability,
+compiles the rules into preload scripts (reading their files at policy-set time),
+installs them on existing non-suspended views, on new views in `view.create` and
+again on `view.resume`, and sends an empty list when the bundle drops the rule.
+An engine without the capability still gets the same `capability-missing` with
+`content` as the reason and the same "must use document-end" sentence, so ADR-059
+still stands for Chromium, which answers `Preload` `no`.  WebKit implements it
+with the view's `WebKitUserContentManager`: `remove_all_scripts()` and then one
+`UserScript::new(source, AllFrames, Start, ...)` per script; the probe proves a
+preload ran before the page's inline script (`preload:yes`) and that clearing it
+makes the next load report `preload:undefined`.  The mock answers `Preload` yes
+by default and records `Received::PreloadScripts { view, scripts }`, and a mock
+built with `anansi_engine_mock::without(EngineCapability::Preload)` still refuses
+-- so both halves of the host's rule have a test.  Section 3.6's `evaluate
+script, preload scripts` row is `yes` for WebKit and stays `no` for Chromium.
+
+**Download cancellation is tested.**  The adapter already connected
+`WebKitDownload`; what was missing was a proof that cancelling one ends the way
+the contract says.  The probe starts a slow `Content-Disposition` attachment,
+waits for an in-progress report, cancels by id, requires a `Cancelled` terminal
+report, and requires a second cancel to be refused.  The adapter only attaches a
+URL to the cancel report when it has one, because a cancelled download may have
+no URL to name.
+
+**The WebKitGTK version is reported.**  `anansi-engine-webkit::version()` asks the
+library this build links -- `webkit_get_major_version`,
+`webkit_get_minor_version`, `webkit_get_micro_version` -- and answers `None` in a
+build without the `webkit-runtime` feature, so the answer is what the machine
+that renders the page holds and not a pin or a `.pc` file, the rule ADR-058 set
+for CEF.  `anansi --doctor` gains a `"webkit"` object -- `adapter`, `version` and
+`reason`, the last two omitted when they do not apply -- and the WebKit entry of
+`--engines` and `--doctor` carries `version` when there is one.  The CLI tests
+are feature-aware: a build with `webkit-runtime` reports WebKit available, and one
+without reports it absent naming the feature.
+
+What the update does *not* change: the accessibility tree is still `no` on both
+engines, a headless PDF writer is still absent (the snapshot writes a BMP; a PDF
+needs WebKit's print dialog, so `print/PDF/screenshot` stays `negotiated`),
+request rules stay block-only (`WebKitUserContentFilter`; upgrade, redirect and
+header rewrite are refused by name), the native widget is still not in the chrome
+window, Chromium still has no preload path, and WebKit's budgets on Linux and the
+macOS WKWebView are still M9's and M10's own work.

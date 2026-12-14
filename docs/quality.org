@@ -366,3 +366,15 @@ no WebKitGTK (v0.43.0, ADR-064).  The real-engine proofs are the two optional
 tasks above, and each names what it skipped: a green =maak ci= says the contract
 and the declarations hold, and a green =maak conformance-chromium= or =maak
 conformance-webkit= with no skip line in its output says the engine ran.
+
+=v0.44.0='s additions are held to the same split.  The new engine capability
+(=EngineCapability::Preload=, ADR-065) has host tests that the gate runs against
+the scripted double -- the refusal, the forwarding on =view.create=, the absence
+of a second evaluation after the load, and the clearing when the bundle drops a
+rule -- and a mock built with =anansi_engine_mock::without(EngineCapability::Preload)=
+for the refusal half; the WebKit adapter's proof is the probe's preload check, and
+devtools, the permission deny/allow pair and a cancelled download are one probe
+check each.  The WebKitGTK version report has feature-aware CLI tests: a build
+with =webkit-runtime= reports WebKit available, one without reports it absent
+naming the feature.  =maak webkit-probe= passed 23 checks and =maak
+conformance-webkit= 13 with its one named skip in the release that added them.

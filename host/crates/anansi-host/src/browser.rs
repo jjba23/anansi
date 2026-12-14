@@ -224,6 +224,21 @@ pub(crate) enum SavePageError {
 }
 
 impl Engines {
+    /// What the engine this host drives can do, without reaching a view.
+    ///
+    /// The host asks before it accepts a policy naming a document-start preload, so
+    /// the refusal is the engine's own capability answer and not a failed call.
+    fn capabilities(&self) -> anansi_view::EngineCapabilities {
+        match self {
+            Self::Mock(engine) => engine.capabilities(),
+            #[cfg(feature = "cef-runtime")]
+            Self::Chromium(engine) => engine.capabilities(),
+            #[cfg(feature = "webkit-runtime")]
+            Self::WebKit(engine) => engine.capabilities(),
+            Self::Absent { .. } => anansi_view::Engine::capabilities(&NoEngine),
+        }
+    }
+
     /// Install the bundle's request rules in the engine this host drives.
     ///
     /// One call is enough because the host holds one engine: every view's handle
@@ -494,6 +509,7 @@ impl anansi_view::Engine for NoEngine {
                 | anansi_view::EngineCapability::Stop
                 | anansi_view::EngineCapability::Zoom
                 | anansi_view::EngineCapability::Evaluate
+                | anansi_view::EngineCapability::Preload
                 | anansi_view::EngineCapability::Find
                 | anansi_view::EngineCapability::ForwardedInput
                 | anansi_view::EngineCapability::Frames
@@ -1223,6 +1239,10 @@ impl Browser {
             .content()
             .iter()
             .find(|rule| rule.when() == Some(When::DocumentStart))
+            && !self
+                .engine
+                .capabilities()
+                .supports(EngineCapability::Preload)
         {
             return Err(ErrorBody::new(
                 ErrorKind::CapabilityMissing,
@@ -1264,11 +1284,42 @@ impl Browser {
         let content_changed = self.content != content;
         self.content = content;
         if content_changed {
+            let scripts = self.preload_scripts();
             for index in 0..self.views.len() {
+                if self.views[index].suspended {
+                    continue;
+                }
+                let id = self.views[index].id;
+                if let Err(error) = self.views[index].engine.set_preload_scripts(id, &scripts) {
+                    return Err(ErrorBody::new(
+                        ErrorKind::CapabilityMissing,
+                        format!(
+                            "the {engine} engine refused the policy's document-start scripts: {error}"
+                        ),
+                    )
+                    .with_reason("content"));
+                }
                 self.apply_content(index, true);
             }
         }
         Ok(json!({}))
+    }
+
+    /// The JavaScript of every `document-start` rule, in the order the bundle states.
+    ///
+    /// A rule's file is read when the policy is installed, the same moment its
+    /// document-end sibling is applied, so a person editing a script between two
+    /// navigations gets the file they saved.  A rule with no usable text is skipped,
+    /// because one unreadable file is not a failed policy.
+    fn preload_scripts(&self) -> Vec<String> {
+        self.content
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| rule.when() == Some(When::DocumentStart))
+            .filter_map(|(position, rule)| {
+                content_text(rule).map(|text| content_script(rule, position, &text))
+            })
+            .collect()
     }
 
     /// Put the policy's content rules into one open view (M6-05).
@@ -1292,6 +1343,11 @@ impl Browser {
         }
         let rules = self.content.clone();
         for (position, rule) in rules.iter().enumerate() {
+            // A document-start rule is the preload set installed before each document,
+            // not an `evaluate` after this one finished.
+            if rule.when() == Some(When::DocumentStart) {
+                continue;
+            }
             let Some(text) = content_text(rule) else {
                 continue;
             };
@@ -1403,6 +1459,18 @@ impl Browser {
                 )
                 .with_reason("attach")
             })?;
+        let scripts = self.preload_scripts();
+        if let Err(error) = control.set_preload_scripts(id, &scripts) {
+            let _ = self.backend.destroy(id);
+            return Err(ErrorBody::new(
+                ErrorKind::CapabilityMissing,
+                format!(
+                    "the {} engine refused the policy's document-start scripts for {handle}: {error}",
+                    self.engine.name()
+                ),
+            )
+            .with_reason("content"));
+        }
         self.views.push(OpenView {
             handle: handle.clone(),
             id,
@@ -2325,6 +2393,7 @@ impl Browser {
                     format!("could not rebuild {handle}'s surface: {error}"),
                 )
             })?;
+        let scripts = self.preload_scripts();
         let attached = (|| -> Result<(), ErrorBody> {
             control
                 .set_view_rect(id, rect, window_scale())
@@ -2353,6 +2422,13 @@ impl Browser {
                         )
                     })?;
             }
+            control.set_preload_scripts(id, &scripts).map_err(|error| {
+                refusal(
+                    event,
+                    "content",
+                    format!("could not restore {handle}'s document-start scripts: {error}"),
+                )
+            })?;
             self.backend.focus(id, focused).map_err(|error| {
                 refusal(
                     event,
@@ -4012,7 +4088,11 @@ mod tests {
 
     #[test]
     fn a_document_start_content_rule_is_refused_by_name() {
-        let mut browser = mock();
+        let engine = MockEngine::with_capabilities(
+            Script::new().answering_any_url(),
+            anansi_engine_mock::without(anansi_view::EngineCapability::Preload),
+        );
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
         let mut bundle: serde_json::Value =
             serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
                 .expect("the fixture is the bundle --dump-policy prints");
@@ -4022,12 +4102,79 @@ mod tests {
             "when": "document-start",
             "text": "window.early = true;"
         }]);
-        let refused = browser
-            .set_policy(&bundle)
-            .expect_err("the host cannot inject before the document starts");
+        let refused = browser.set_policy(&bundle).expect_err(
+            "an engine without the capability cannot inject before the document starts",
+        );
         assert_eq!(refused.kind, ErrorKind::CapabilityMissing);
         assert_eq!(refused.reason.as_deref(), Some("content"));
         assert!(refused.message.contains("document-end"), "{refused:?}");
+    }
+
+    #[test]
+    fn a_document_start_content_rule_is_installed_as_preload_scripts() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["content"] = json!([{
+            "kind": "script",
+            "mode": "early",
+            "when": "document-start",
+            "text": "window.early = true;"
+        }]);
+        browser
+            .set_policy(&bundle)
+            .expect("an engine with the capability accepts a document-start rule");
+        browser.create().expect("a view can be created");
+        let record = engine.record();
+        let scripts: Vec<String> = record
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Received::PreloadScripts { scripts, .. } => Some(scripts.join("\n")),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            scripts
+                .iter()
+                .any(|script| script.contains("window.early = true;")),
+            "the document-start script reached the engine: {scripts:?}"
+        );
+        let evaluated = record
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Received::Evaluated { script, .. } => Some(script.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !evaluated
+                .iter()
+                .any(|script| script.contains("window.early = true;")),
+            "a document-start rule is not re-run after the load: {evaluated:?}"
+        );
+
+        bundle["content"] = json!([]);
+        browser
+            .set_policy(&bundle)
+            .expect("a bundle with no content is accepted");
+        let last = engine
+            .record()
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Received::PreloadScripts { scripts, .. } => Some(scripts.clone()),
+                _ => None,
+            });
+        assert_eq!(
+            last,
+            Some(Vec::new()),
+            "dropping the rule clears the view's preload set"
+        );
     }
 
     #[test]

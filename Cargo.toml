@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.44.0 continues M9 by closing the first named WebKit gaps: developer tools
+# (WebKitWebInspector), a tested permission prompt (getUserMedia deny/allow),
+# download cancellation, WebKitGTK version probing in `--doctor`/`--engines`, an
+# engine choice for `maak browse`/`maak window`, and document-start preloads through
+# a new `EngineCapability::Preload` + `Engine::set_preload_scripts` (ADR-065) that
+# WebKit implements with `WebKitUserScript` at document start (Chromium still
+# refuses a document-start rule by name).  Accessibility export, headless PDF and a
+# native widget in the chrome window remain named gaps.
 # 0.43.0 opens M9 with the WebKit adapter: `anansi-engine-webkit` implements the same
 # `Engine` contract over WebKitGTK 6.0 behind a `webkit-runtime` feature (ADR-064),
 # `Bitmap` moves to `anansi-view` so the host is engine-agnostic about pixels, the
@@ -133,7 +141,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.43.0"
+version = "0.44.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

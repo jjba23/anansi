@@ -436,9 +436,29 @@ content rules after a document finishes: a sheet becomes a constructable
 stylesheet in =document.adoptedStyleSheets=, a script is evaluated, and a new
 bundle removes the old sheets first.  An adopted sheet is used because a strict
 =style-src= policy blocks an inserted =style= element and would silently disable
-every mode.  Chromium cannot inject before a document starts, so a
-=document-start= rule is refused with =capability-missing= and =content= in the
-reason before any part of the bundle is applied.
+every mode.
+
+A =document-start= rule is the one content rule that is not applied after the
+load, and since =v0.44.0= it is a path of its own (ADR-065).
+=EngineCapability::Preload= (report name =preload=) means "the engine can run a
+script in a document before the document starts", and =Engine= carries a defaulted
+=set_preload_scripts(view, scripts)= that installs scripts to run in every
+document of that view before the page's own scripts, replacing any set already
+installed; an empty slice removes it.  The host's =Browser::set_policy= asks the
+engine whether it answers =Preload=: an engine that does not still gets the
+refusal ADR-059 described, =capability-missing= with =content= in the reason and
+the same sentence that says the rule must use =document-end=, before any part of
+the bundle is applied.  An engine that does gets the rule compiled into preload
+scripts -- the rule's file is read at policy-set time, not per document --
+installed on every open view that is not suspended, again in =view.create= for a
+new view, and again on =view.resume= for a suspended one; a bundle that drops the
+rule sends an empty list.  =document-end= rules still go through =evaluate= after
+the load and skip a rule whose =when= is =document-start=, so a rule has one path.
+Chromium answers =Preload= =no=, so its refusal is exactly the one it had in
+v0.43.0; the scripted double answers =yes= by default, records the call as
+=Received::PreloadScripts= (the view and the script list) and refuses when it is
+built with =anansi_engine_mock::without(EngineCapability::Preload)=, which is how
+the host's tests cover both halves.
 
 ** 6.2 Chromium (required, M0)
 
@@ -508,30 +528,59 @@ reason before any part of the bundle is applied.
   directory when the session is not ephemeral.
 - *Control*: in-process adapter calls (WebKitGTK APIs) for load, script, user
   styles, find, zoom, print, screenshot, downloads, permissions, cookies,
-  storage and proxy.  A =webkit-webdriver= adapter stays available for CI and
-  headless runs, behind the same capability table; it is not what the host
-  drives.
+  storage, proxy and the Web Inspector.  A =webkit-webdriver= adapter stays
+  available for CI and headless runs, behind the same capability table; it is
+  not what the host drives.
 - *Not WebDriver alone*: =WebKitWebDriver= exposes a subset (no content
   blockers, no native permission or download policy, no inspector control)
   and a second browser stack.
 - *Native strengths*: =WebKitUserContentManager=/=WebKitUserContentFilter=
-  block rules, =WebKitWebsiteDataManager= ephemeral sessions and per-origin
-  removal, =WebKitCookieManager=, =WebKitNetworkSession= proxy/cookies,
+  block rules, =WebKitUserScript= at =Start= for a document-start preload,
+  =WebKitWebsiteDataManager= ephemeral sessions and per-origin removal,
+  =WebKitCookieManager=, =WebKitNetworkSession= proxy/cookies,
   =WebKitFindController= (search and =found-text= for the count),
   =WebKitDownload= (decide-destination, received-data, finished, failed),
-  permission requests (queued and resolved by =apply_permission=), WebKit's
-  media pipelines, print/PDF and its Web Inspector.
+  permission requests (a =permission-request= queues a
+  =WebKitPermissionRequest=, which =apply_permission= resolves -- including a
+  decision stored before the request arrives), WebKit's media pipelines,
+  print/PDF and its Web Inspector.
+- *Devtools*: developer extras are enabled on each view and =open_devtools= calls
+  =WebKitWebInspector::show()=, requiring WebKit to create an inspector view (the
+  adapter holds the =WebViewBase= wrapper alive while it checks).  The probe's
+  check "the Web Inspector opens and creates an inspector view" is the evidence
+  behind =devtools= being =yes= since =v0.44.0=.
+- *Permissions*: =yes= since =v0.44.0=.  The adapter enables the media stream and
+  the probe loads a =getUserMedia({audio:true})= page on two local origins:
+  =apply_permission(..., "microphone", false)= makes the page reject with
+  =NotAllowedError=, and =apply_permission(..., "microphone", true)= lets the
+  request past the permission step (it may then fail for missing hardware, which
+  is not a permission denial).
+- *Preloads*: =EngineCapability::Preload= is =yes=.  =set_preload_scripts= calls
+  the view's =WebKitUserContentManager='s =remove_all_scripts()= and then adds
+  one =UserScript::new(source, AllFrames, Start, ...)= per script (ADR-065).  The
+  probe proves the preload ran before the page's inline script, and that clearing
+  it makes the next load see nothing.
+- *Downloads*: the session's =download-started=, =WebKitDownload='s
+  =decide-destination=, =received-data=, =finished= and =failed=; the probe
+  downloads a real attachment, reads its bytes back, and (since =v0.44.0=)
+  cancels one by id: the terminal report is =Cancelled= and a second cancel is
+  refused.  The adapter only attaches a URL to the cancel report when it has one.
+- *Version and availability*: =anansi-engine-webkit::version()= asks the library
+  this build links (=webkit_get_major_version=, =_minor_=, =_micro_=) and answers
+  =None= without the =webkit-runtime= feature, so =--doctor= reports what the
+  machine that renders the page holds.  =--doctor= has a =webkit= object --
+  =adapter=, =version= and =reason=, the last two omitted when they do not apply
+  -- and =--engines= carries =version= on the WebKit entry when there is one.
 - *Sandbox*: bubblewrap and the Web/Network processes stay on;
   =WEBKIT_DISABLE_SANDBOX= is never set.  A distribution that cannot build
   the sandbox reports WebKit unavailable.
 - *What this slice does not do*: no native widget embedded in the chrome
   window process (a widget would have to cross the window's process boundary,
-  ADR-043; follow-up), no inspector window (=devtools= is =no=), no
-  accessibility tree export (=no=), no headless PDF and a 24-bit BMP snapshot
-  (=print/PDF/screenshot= is =negotiated=), no document-start preload (script
-  is =no=; a =document-start= content rule is still refused by name, ADR-059)
-  and no upgrade, redirect or header rewrite (request rules are =negotiated=,
-  block only).
+  ADR-043; follow-up), no accessibility tree export (=no=), no headless PDF and a
+  24-bit BMP snapshot (=print/PDF/screenshot= is =negotiated=) and no upgrade,
+  redirect or header rewrite (request rules are =negotiated=, block only).  The
+  preload only reaches a document the view loads after it is set; a rule's file
+  is read at policy-set time.
 - *Fallback*: if WebKit cannot be built or packaged, =--engines= says so and
   nothing else changes.  WebKit is never a build requirement.
 

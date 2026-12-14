@@ -19,7 +19,9 @@ pinned and fetched per ADR-041), the platform layer (=platform-linux=), the
 background jobs (crawl and link check), and the files anansi writes.  It reads
 the code and the tests rather than a deployment: there is no server, no account
 and no telemetry in this tree.  The tree has since gained a second engine adapter
-(WebKitGTK 6.0, =v0.43.0=, ADR-064); what that adds is noted under *The WebKit
+(WebKitGTK 6.0, =v0.43.0=, ADR-064, extended in =v0.44.0= with an inspector,
+permission resolution and document-start preloads, ADR-065); what those add is
+noted under *The WebKit
 adapter* below and in the review log.  Servo is still absent from the tree.
 
 Severity is about who has to act to reach the asset:
@@ -82,10 +84,22 @@ same rules as Chromium's:
   the real adapter the way =cef-runtime= gates Chromium's, so a build that has no
   WebKitGTK links no WebKit library at all.  Availability is the feature plus the
   library, and a build without either says so with a sentence.
-- *The gaps are refusals, not silent passes.*  No document-start preload, no
-  upgrade, redirect or header rewrite, no headless PDF, no inspector window and no
-  accessibility tree export are named in the adapter's capability rows and
-  refused with a reason.
+- *The gaps are refusals, not silent passes.*  No upgrade, redirect or header
+  rewrite, no headless PDF and no accessibility tree export are named in the
+  adapter's capability rows and refused with a reason.
+- *A preload is the host's compiled policy, not page script.*  Since =v0.44.0= the
+  WebKit adapter runs document-start preloads (ADR-065): the scripts are the
+  host's compiled =document-start= content rules, read from disk when the policy
+  is set, and they are installed through the view's =WebKitUserContentManager=.
+  A page cannot ask for one, and an engine without the =Preload= capability --
+  Chromium -- refuses the rule by name rather than running it late.
+- *The inspector is the user's, and permission answers are the core's.*  Since
+  =v0.44.0= the adapter enables WebKit's developer extras and =open_devtools=
+  shows =WebKitWebInspector=, which is a local tool the user asked for and not an
+  interface a page can reach; and a page's =permission-request= is queued as a
+  =WebKitPermissionRequest= and resolved by =apply_permission=, so the answer
+  comes from the core's privacy store (=docs/manual.org, permissions) and not
+  from the page.
 
 Servo is still not in the tree; its unprivileged, no-sandbox-claim rule below is a
 post-1.0 design statement, not a description of code.
@@ -243,7 +257,10 @@ one.
   (=v0.43.0=, *The WebKit adapter* above): the note there states the properties
   the adapter is held to -- sandbox on, an ephemeral session per view, frames on
   the page surface, a feature that is off by default -- and it is not a line-by-line
-  reading of the adapter's code.
+  reading of the adapter's code.  =v0.44.0= added the inspector, permission
+  resolution and document-start preloads to it, and the same note covers what
+  those are held to; none of them changed the sandbox, the session, the feature or
+  the socket, and none is a line-by-line reading either.
 - The password backends' own security (=pass=, =keepassxc=): anansi shells out
   to them and never stores a secret in a browser file; their contract is theirs.
 - The CEF distribution's own CVEs: a Chromium CVE is a release blocker
@@ -255,3 +272,4 @@ one.
 +------+---------+-------------+
 | 2026-12-14 | =v0.31.0= | Initial review: R-1 to R-6; no P0. |
 | 2026-12-15 | =v0.43.0= | Amendment: the WebKit adapter is in the tree (ADR-064). The sandbox, session and feature rules it is held to are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, and the note adds no finding of its own. |
+| 2026-12-15 | =v0.44.0= | Amendment: the WebKit adapter opens an inspector, resolves permission requests and runs document-start preloads (ADR-065). The three are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, no sandbox, session or feature rule changed, and the note adds no finding of its own. |

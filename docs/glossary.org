@@ -35,6 +35,12 @@
   (=cef-runtime=, =webkit-runtime=).
 - *capability*: a renderer or platform feature that may not exist; the UI
   negotiates it and tests assert its absence.
+- *preload* (document-start preload): a script the engine runs in every document
+  of a view before the page's own scripts start.  It is one engine capability
+  (=EngineCapability::Preload=, report name =preload=, ADR-065) and one trait
+  call (=set_preload_scripts=); WebKit runs it as a =WebKitUserScript= at =Start=,
+  Chromium answers the capability =no= and refuses a =document-start= content
+  rule by name.
 - *policy bundle*: the versioned data compiled from Scheme commands, modes
   and hooks for the host to execute per event.
 - *key-spec*: one row of the configuration inventory (name, type, default,

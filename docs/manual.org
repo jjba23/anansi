@@ -28,7 +28,11 @@ a small process for the window:
 Today the skeleton walks: a page really loads in Chromium, the core prints a mode
 line built from what that page reported, and =maak window= puts the frame and that
 mode line on screen.  Since =v0.43.0= a page also loads in WebKitGTK 6.0 on Linux
-(=ANANSI_ENGINE=webkit=, =maak webkit=), behind a feature that is off by default.
+(=ANANSI_ENGINE=webkit=, =maak webkit=), behind a feature that is off by default,
+and since =v0.44.0= =ANANSI_ENGINE= selects the engine =maak browse= and =maak
+window= drive.  That release also gave the WebKit adapter devtools, permissions,
+document-start preloads, download cancellation and a report of the WebKitGTK
+version the machine holds.
 
 * Install
 
@@ -100,6 +104,8 @@ WebKitGTK 6.0 is GTK 4, so the GTK 4.18 development files the window already nee
 are the rest of the build-time requirement.  WebKitGTK's own sandbox (bubblewrap)
 stays on: =WEBKIT_DISABLE_SANDBOX= is never set, and a machine where the sandbox
 cannot run gets WebKit reported unavailable instead of a weakened browser.
+Nothing is pinned: since =v0.44.0= =anansi --doctor= reports the version of the
+WebKitGTK this build actually links.
 
 ** Checking the engine
 
@@ -133,8 +139,9 @@ are the session's visit tree (see [[*Navigation][Navigation]]), and the core
 navigates every pane to the visit's URL, so the engine has no back or forward
 call and needs none -- an engine history beside the visit tree would be a second
 writer of the same state.  A =no= that names a rule is a refusal you can read:
-a =document-start= content rule fails with =capability-missing= and =content= as
-the reason, and an intercept action outside =block=, =upgrade=, =redirect= and
+on an engine whose =preload= capability answers =no= -- Chromium, since =v0.44.0=
+-- a =document-start= content rule fails with =capability-missing= and =content=
+as the reason, and an intercept action outside =block=, =upgrade=, =redirect= and
 =headers= fails at =intercept[0].action=.
 
 The =cef= object names =pinned= (the release the bindings were generated for),
@@ -144,6 +151,16 @@ adapter loads), =named= (whether the environment named the root), and
 states in its =include/cef_version.h=, whether it is =supported=, and the reason
 when it is not.  The same version appears on the =chromium= row of =--engines=,
 and both reports answer availability from the same probe.
+
+The =webkit= object is the second engine's answer, and since =v0.44.0= it holds
+=adapter= (whether this build carries the adapter), =version= (the WebKitGTK the
+linked library reports, omitted when there is none) and =reason= (the sentence why
+it is absent, omitted when the version is there).  The version is asked of the
+library itself -- =webkit_get_major_version= and its two companions -- rather
+than read from a pin or from =webkitgtk-6.0.pc=, so it is what the machine that
+renders the page holds; the WebKit entry of =--engines= carries the same
+=version= when the library answers, and there is no floor to refuse, because
+WebKitGTK is not pinned here.
 
 A root can hold more than one unpacked release; the newest *supported* one is
 the reported engine, so an old directory that a previous download left behind
@@ -175,8 +192,8 @@ which is a packaging fact and not a report.
 | =maak cef= | the adapter's probe, then the pipeline with real Chromium | CEF | yes (or =xvfb-run=) |
 | =maak webkit-probe= | the WebKit adapter's own probe against real WebKitGTK 6.0 | WebKitGTK (optional) | yes (or =xvfb-run=) |
 | =maak webkit= | the whole pipeline with real WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=) | WebKitGTK (optional) | yes (or =xvfb-run=) |
-| =maak browse= | visits =ANANSI_URL= (default Hacker News) in real Chromium | CEF | yes (or =xvfb-run=) |
-| =maak window= | the same visit, with the browser window, until you close it | CEF | yes |
+| =maak browse= | visits =ANANSI_URL= (default Hacker News) in the engine =ANANSI_ENGINE= names (default =chromium=) | CEF, or WebKitGTK under =ANANSI_ENGINE=webkit= | yes (or =xvfb-run=) |
+| =maak window= | the same visit, with the browser window, until you close it | the same engine choice | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
 | =maak conformance-chromium= | the same suite against real Chromium | CEF (skips) | yes (or =xvfb-run=) |
@@ -268,10 +285,20 @@ surface and the surface must not be in your face (ADR-064).  A frame comes from
 =webkit_web_view_get_snapshot=, is resampled to the contract's size, and reaches
 the browser window on the page surface Chromium's frames take.  The sandbox stays
 on — =WEBKIT_DISABLE_SANDBOX= is never set — and each view has its own ephemeral
-session, so a per-view proxy and per-view cookies are the engine's own.  The gaps
-are refused by name rather than ignored: no devtools, no accessibility tree, no
-headless PDF, no document-start preload, and no header rewrite (see *Inspector and
-accessibility tree* and *Saving a page as a PDF or a screenshot* below).
+session, so a per-view proxy and per-view cookies are the engine's own.
+
+Since =v0.44.0= the adapter also opens an inspector (developer extras are on, and
+=M-x devtools= shows =WebKitWebInspector=), answers a page's permission request
+(a queued =WebKitPermissionRequest= is resolved by =apply_permission=) and runs
+document-start preloads (a =WebKitUserScript= at =Start= on the view's
+=WebKitUserContentManager=; ADR-065).  =maak webkit-probe= passes 23 checks
+against real WebKitGTK 6.0, and the new ones are the preload, a cancelled
+download, the inspector and the permission deny/allow pair.
+
+What the adapter still does not do is refused by name rather than ignored: no
+accessibility tree, no headless PDF, and no header rewrite — request rules are
+block only (see *Inspector and accessibility tree* and *Saving a page as a PDF or
+a screenshot* below).
 
 ** =maak conformance= — the engine contract, with and without a browser
 
@@ -306,17 +333,28 @@ view.
 #+begin_src shell
 maak browse
 ANANSI_URL=https://en.wikipedia.org/wiki/Guile_(programming_language) maak browse
+ANANSI_ENGINE=webkit maak browse
 #+end_src
 
-The visit ends when the page settles: =maak browse= opens no window, and what you
-watch is the engine, the IPC and the core doing their jobs.
+The engine is =ANANSI_ENGINE=, defaulting to =chromium=; =ANANSI_ENGINE=webkit=
+drives WebKitGTK 6.0 through the WebKit adapter instead, and needs
+=webkitgtk-6.0.pc= on pkg-config's path.  A name that is neither =chromium= nor
+=webkit= is refused by name before anything starts.  The visit ends when the page
+settles: =maak browse= opens no window, and what you watch is the engine, the IPC
+and the core doing their jobs.
 
 ** =maak window= — the browser window
 
 #+begin_src shell
 maak window
 ANANSI_URL=https://example.org maak window
+ANANSI_ENGINE=webkit maak window
 #+end_src
+
+=ANANSI_ENGINE= chooses the engine here too: =ANANSI_ENGINE=webkit maak window=
+puts WebKitGTK 6.0 behind the same window and page surface, so the frame the core
+laid out, the chrome bar and the mode line are the same code with a different
+engine underneath.  An unknown name is refused by name.
 
 The same page, in a window: the frame the core laid out -- the pane it placed and
 the focus it stated -- and the chrome bar under it, whose mode line is the core's
@@ -618,11 +656,18 @@ sheet survives that policy.  A =url= rule's file is read when the rule is
 applied, so an edited sheet takes effect on the next page.  A new bundle removes
 the sheets the old one installed before it applies the new ones, which is what
 makes a mode toggle act on an open page.  A script's own effects are not undone:
-disabling a mode removes its sheet, not the DOM a script changed.  Chromium cannot inject
-before the document starts, so a rule whose =when= is =document-start= is
-refused by name when the bundle arrives, and the page is left as it was rather
-than half-styled.  A file that cannot be read is reported and skipped; one bad
-rule does not blank the page.
+disabling a mode removes its sheet, not the DOM a script changed.  A rule whose
+=when= is =document-start= is the exception, and since =v0.44.0= it has a path of
+its own (ADR-065): an engine that answers =EngineCapability::Preload= -- WebKit
+does, through a =WebKitUserScript= at =Start=, and the scripted double does --
+gets the rule compiled into a *preload script*, its file read when the policy is
+set, installed on every open view, on a new view and on a resumed one, and cleared
+by sending an empty list when the bundle drops the rule.  Chromium answers that
+capability =no= (it cannot inject before the document starts), so there a
+=document-start= rule is still refused by name with =capability-missing= and
+=content= as the reason when the bundle arrives, and the page is left as it was
+rather than half-styled.  A file that cannot be read is reported and skipped; one
+bad rule does not blank the page.
 
 #+begin_src scheme
 (define (blocklist-rules session buffer mode)
@@ -1232,10 +1277,11 @@ Switch tabs from the keyboard with =C-x t o= (=tab-next=) and =C-x t O=
 releases its engine surface and keeps its row; =C-x t p= pins it.  No mouse is
 needed for any of them.
 
-The *page's* own accessibility tree is the engine's, not the core's: this build's
-Chromium adapter does not export one yet, so =M-x accessibility-tree= refuses by
-name (Section 3.6's accessibility-tree row), and a screen reader reaches the
-chrome's tree but not the page through it until that row is implemented.
+The *page's* own accessibility tree is the engine's, not the core's: neither this
+build's Chromium adapter nor the WebKit one exports a tree yet -- the row is =no=
+in both columns of Section 3.6 -- so =M-x accessibility-tree= refuses by name, and
+a screen reader reaches the chrome's tree but not the page through it until that
+row is implemented.
 
 The browser's *page tree* -- which pages exist, where they are and what they
 show -- is the core's, and =M-x page-tree= writes it out: every tab in the strip
@@ -1616,7 +1662,14 @@ focused view's engine after it is stored: an engine with a permission handler
 applies it to that origin's next request.  This build's Chromium installs none,
 so the host answers =capability-missing= with =permissions= as the reason and
 the echo area says the decision is remembered but cannot be applied -- the
-record is never lost to a refusal.  Routing Chromium's own permission prompt
+record is never lost to a refusal.  The WebKit adapter has such a handler since
+=v0.44.0=: a page's =permission-request= queues a =WebKitPermissionRequest= and
+=apply_permission= resolves that queue — including a decision stored before the
+request arrived — so =M-x permission-decision= reaches a real WebKit page (the
+probe proves both answers on two local origins: denying the microphone makes a
+=getUserMedia= page reject with =NotAllowedError=, and allowing it lets the
+request past the permission step, where it may then fail for missing hardware).
+Routing Chromium's own permission prompt
 into these commands is M6-01c, and until it lands a page's Chromium prompt is
 still Chromium's.  The
 blocklist mode's rules reach the policy bundle and its prompt lists the
@@ -1761,17 +1814,23 @@ there with a reason rather than written empty.
 =M-x devtools= asks the focused page's engine for an inspector, and
 =M-x accessibility-tree= asks it for the page's accessibility tree (reported as
 its size, because the tree is the page's and the core does not re-render it).
-Neither works in this build on either engine: Chromium's rows in Section 3.6
-answer =no= for both, and WebKit's column answers =no= for both too — no inspector
-window is hosted and the accessibility tree is not exported yet — so the host
-answers =capability-missing= with =devtools= or =accessibility-tree= as the
-reason and the command refuses with that sentence in the echo area.
+
+On WebKit the inspector works since =v0.44.0=: the adapter enables WebKit's
+developer extras and =open_devtools= calls =WebKitWebInspector::show()=, which
+needs WebKit to create an inspector view — the probe's check "the Web Inspector
+opens and creates an inspector view" is the evidence behind the row's =yes=.
+The accessibility tree is still =no= on both engines: WebKit's adapter exports
+none yet, and Chromium's rows in Section 3.6 answer =no= for both commands.  An
+engine that does not answer the capability gets =capability-missing= with
+=devtools= or =accessibility-tree= as the reason, and the command refuses with
+that sentence in the echo area.
 
 That refusal is the documented behavior and not a missing command.  Section 3.6
 asks a row to be implemented or to fail with a reason and a test, and both
 commands have one at the host and in the core's suite.  A key that did nothing
-would leave a person unsure the key arrived.  When the adapters arrive the
-commands keep their names and start answering with the inspector or the tree.
+would leave a person unsure the key arrived.  When an adapter arrives the command
+keeps its name and starts answering with the inspector or the tree — which is what
+happened to =M-x devtools= on WebKit in =v0.44.0=.
 
 =M-x page-tree= is the other tree and it is the core's: it writes the browser's
 own pages -- tabs, their children, each pane and its buffer -- to the page tree
@@ -1787,7 +1846,7 @@ explicit row wins.
 | Variable | Meaning | Default |
 |----------+---------+---------|
 | =ANANSI_CONFIG= | configuration file when =--config= is absent | the platform path above |
-| =ANANSI_ENGINE= | the engine the host drives: =chromium=, =webkit= or =mock= | =chromium= |
+| =ANANSI_ENGINE= | the engine the host drives: =chromium=, =webkit= or =mock=; also the engine =maak browse= and =maak window= run (an unknown name is refused by name) | =chromium= |
 | =ANANSI_OPEN_URL= | the page the core opens once it is connected | unset: no page |
 | =ANANSI_CEF= | cache root holding the pinned CEF distribution | unset: =~/.cache/anansi/cef=, else no Chromium |
 | =ANANSI_CACHE_DIR= | where the browser profile and cache live (Chromium's profile, or WebKit's data directory when its per-view session is not ephemeral) | a temp directory |
@@ -1883,7 +1942,19 @@ pkg-config --modversion webkitgtk-6.0   # required to build the adapter
 
 Package names are in *WebKit* in the install section above.  A machine whose
 sandbox cannot run gets WebKit reported unavailable rather than a weakened
-browser, because =WEBKIT_DISABLE_SANDBOX= is never set.
+browser, because =WEBKIT_DISABLE_SANDBOX= is never set.  =anansi --doctor= has a
+=webkit= object that answers the same two facts -- =adapter=, and =version= or
+=reason= -- and the =version= it prints is the WebKitGTK the linked library
+reports, not a pin.
+
+** =ANANSI_ENGINE= names an engine the task does not know
+
+=maak browse= and =maak window= take the engine from =ANANSI_ENGINE=, which
+defaults to =chromium=; =webkit= is the other name they accept.  Any other name
+is refused by name before anything starts.  =maak webkit= is unchanged and always
+drives WebKit (=ANANSI_ENGINE=webkit=), the WebKit path needs =webkitgtk-6.0.pc=
+on pkg-config's path, and the Chromium path still needs =ANANSI_CEF= or the
+standard cache.
 
 ** "no CEF distribution is named"
 
