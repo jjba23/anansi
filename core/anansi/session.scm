@@ -91,6 +91,14 @@
 ;; switch hides the views of the tab being left and shows the new tab's, and the
 ;; strip is published as one `tab.strip` event only when a rendered row changes.
 ;;
+;; *A sitemap reading is a job and a file (M6-07).*  `sitemap` starts the host's
+;; `crawl` job with `sitemap-first` and the outline file `(anansi outline-file)`
+;; derives for the focused page.  The job's id and that path are the session's,
+;; so the finished event reads the file the child wrote rather than a path guessed
+;; again, and the pages the outline lists open as one command prompt titled with
+;; the outline's `source` -- `sitemap` or `crawl` -- so one command serves the site
+;; that publishes a sitemap and the site that had to be walked.
+;;
 ;; *What the session deliberately does not build.*  There is no event loop (M0-09+
 ;; owns the loop over the socket, the REPL socket and timers).  The prompt *model*
 ;; is M2-01's `(anansi prompt)'; the session owns the one open prompt and the
@@ -115,8 +123,10 @@
 ;;
 ;; Nothing here names an OS or an environment variable, nothing here resolves a
 ;; path (the configuration file is a value its caller gave), and nothing here
-;; opens a socket or reads a file: the session is browser policy, and the
-;; transport and the reader are somebody else's (invariant 12).
+;; opens a socket: the session is browser policy, and the transport is somebody
+;; else's (invariant 12).  The one file the session reads is the outline a job it
+;; started wrote (`sitemap', M6-07): its path is the value `(anansi outline-file)'
+;; answers, and reading it is how the pages a child found reach a prompt.
 
 (define-module (anansi session)
   #:declarative? #t
@@ -198,7 +208,17 @@
                 #:select (checks-file load-checks checks-rows checks-summary
                                       checks-failing))
   #:use-module ((anansi tree)
-                #:select (tree-node-parent))
+                #:select (tree-node-parent
+                          tree-node-id
+                          tree-node-field
+                          tree-children
+                          tree-roots))
+  ;; The outline file a crawl writes and the sitemap reading reads (M6-06,
+  ;; M6-07).  The core's half of a sitemap reading is a path and a reader: the
+  ;; child the host owns writes the file, and `sitemap' below hands the path to
+  ;; the job and reads what came back.
+  #:use-module ((anansi outline-file)
+                #:select (default-outline-file load-outline-file))
   #:use-module ((anansi history)
                 #:select (make-history
                           history-chrome
@@ -323,6 +343,7 @@
             devtools
             accessibility-tree
             check-bookmarks
+            sitemap
             checks
             apply-buffer-zoom!
             note-view-load!
@@ -545,7 +566,13 @@
                  ;; The intercept and content rules the host was last sent (M6-01,
                  ;; M6-05), so a focus move, mode or reload that compiles the same
                  ;; rules sends nothing.
-                 policy-sent)
+                 policy-sent
+                 ;; The outline file each sitemap job was told to write (M6-07),
+                 ;; by the id the host minted for it.  It is a hash because a
+                 ;; session may have two readings in flight, and it holds paths
+                 ;; and not outlines: the child writes the file, and the core
+                 ;; reads it once when the job ends.
+                 sitemap-jobs)
   %session?
   (request %session-request)
   (close %session-close)
@@ -662,7 +689,12 @@
   (privacy %session-privacy %set-session-privacy!)
   (privacy-file %session-privacy-file %set-session-privacy-file!)
   (privacy-loaded %session-privacy-loaded? %set-session-privacy-loaded?!)
-  (password-backend %session-password-backend %set-session-password-backend!))
+  (password-backend %session-password-backend %set-session-password-backend!)
+  ;; The outline file each sitemap job was told to write (M6-07), by job id.  A
+  ;; hash rather than an alist because a reading may be started for several
+  ;; sites in one session and an id is what the finished event names; it holds
+  ;; paths and not trees, because the file the child wrote is the truth.
+  (sitemap-jobs %session-sitemap-jobs))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -865,7 +897,9 @@ is reachable through `session-workspace' and the policy through
                                  config config-file '() 'unseen #f
                                  faces theme #f '() #f
                                  privacy privacy-file #f
-                                 password-backend (list '() '()))))
+                                 password-backend (list '() '())
+                                 ;; M6-07: no sitemap reading is in flight yet.
+                                 (make-hash-table))))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -3161,6 +3195,13 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
                     "Check every bookmark's link as a job, and report where each leads."
                     check-bookmarks
                     #:interactive '())
+    ;; The sitemap reading (M6-07): the focused site's sitemap as a job, and the
+    ;; pages the outline it writes offers as one prompt.  It takes no argument,
+    ;; like the other job commands, so `M-x' reaches it.
+    (define-command registry 'sitemap '()
+                    "Read the focused site's sitemap as a job and offer its pages."
+                    sitemap
+                    #:interactive '())
     (define-command registry 'checks '()
                     "Show the *Checks* buffer: what the last link check found."
                     checks
@@ -4169,7 +4210,15 @@ recorded: an id nobody minted would be a row nothing could ever end."
       ;; and sends it to the index as bookmark rows (M4-07).  Every other job's
       ;; end is its rows and nothing else.
       (when (equal? (job-kind job) "check-bookmarks")
-        (note-check-finished! session job)))
+        (note-check-finished! session job))
+      ;; A sitemap reading's outline is a file the child wrote, and the id that
+      ;; named it is forgotten here, whether the job ended well or not: a job is
+      ;; reported once, and a second finished event for it is not a second
+      ;; reading (M6-07).
+      (let ((outline (hash-ref (%session-sitemap-jobs session) id)))
+        (when outline
+          (hash-remove! (%session-sitemap-jobs session) id)
+          (note-sitemap-finished! session job event outline))))
     job))
 
 ;; The status a wire name means.  A name the protocol does not have becomes `failed`
@@ -4868,6 +4917,168 @@ running job says so by name instead of opening an empty prompt."
       (prompt-refresh! prompt)
       (session-show-prompt! session prompt)
       prompt)))
+
+;; ====== A site's sitemap (M6-07) ======
+;;
+;; Reading a site's sitemap is a job, like a crawl.  The child the host owns reads
+;; robots.txt and the site's sitemaps -- fetching no page at all -- and writes one
+;; outline file: the same `anansi-outline' tree a crawl writes, whose root's
+;; `source' says which reading produced it.  The core's half is this: name the
+;; file `(anansi outline-file)' derives for the site, start the job, and turn the
+;; pages the outline lists into a prompt once the job has ended.  The prompt is a
+;; command prompt like every other, so choosing a page is an ordinary
+;; `open-url' and nothing here navigates a view itself.
+
+;; The focused buffer's http(s) address, or `#f` when it has none.  A start page,
+;; an internal page and a buffer with no URL have none, and a sitemap is something
+;; a *site* publishes: there is no robots.txt for `anansi:jobs`.
+(define (session-web-address session)
+  (let* ((buffer (session-buffer session))
+         (url (and buffer (buffer-url buffer))))
+    (and (string? url)
+      (or (string-prefix? "https://" url) (string-prefix? "http://" url))
+      url)))
+
+;; The outline file a sitemap reading of URL writes, or `#f` when the machine
+;; names no data directory.  It is the one `(anansi outline-file)' derives -- one
+;; file per site -- so a reading of the same site twice reads the same path, and
+;; the child and the core cannot disagree about where the outline lives.
+(define (sitemap-outline-file url)
+  (default-outline-file url))
+
+;; The root node of an outline, or `#f` for an outline no node was written into.
+(define (outline-root outline)
+  (let ((roots (tree-roots outline)))
+    (and (pair? roots) (car roots))))
+
+;; The pages an outline offers: its root's children, in the file's order.  The
+;; root is the seed and not a page, so it is never one of the rows; a child
+;; discovered from the root is what the site said it has.
+(define (outline-pages outline)
+  (let ((root (outline-root outline)))
+    (if root (tree-children outline (tree-node-id root)) '())))
+
+;; Which reading produced an outline: the root's `source' field as a symbol, and
+;; `crawl` when the file does not say.  A file written before the field existed
+;; came from a crawl, and a title that named a word the file spells differently
+;; would be a title that guessed.
+(define (outline-source outline)
+  (let* ((root (outline-root outline))
+         (source (and root (tree-node-field root 'source))))
+    (cond
+      [(symbol? source) source]
+      [(and (string? source) (not (string-null? source))) (string->symbol source)]
+      [else 'crawl])))
+
+;; The rows one outline offers: one per page, in the file's order.  A sitemap names
+;; addresses and not titles, so a page whose outline has no title is titled with
+;; its URL -- a row with no title is a row a person cannot read.  Choosing a row
+;; is `open-url`, the same navigation a history row is.
+(define (outline-choice-rows session outline)
+  (map (lambda (node)
+         (let ((url (tree-node-field node 'url))
+               (title (tree-node-field node 'title)))
+           (make-prompt-row
+            #:id (format #f "page-~a" (tree-node-id node))
+            #:title (if (and (string? title) (not (string-null? title)))
+                      title
+                      (or url ""))
+            #:detail (or url "")
+            #:preview url
+            #:action (lambda (row) (open-url session url)))))
+       (outline-pages outline)))
+
+;; Open the prompt an outline's pages are chosen from, or say why there is no
+;; prompt to open.  The title names the reading -- `Pages (sitemap)` when the
+;; child read the site's sitemap and `Pages (crawl)` when it had to walk the site
+;; -- so a person can tell which reading they are looking at, and an outline with
+;; no page says so instead of opening a prompt with nothing in it.
+(define (show-sitemap-prompt! session outline)
+  (let ((source (outline-source outline)))
+    (if (null? (outline-pages outline))
+      (session-say! session
+                    (if (eq? source 'sitemap)
+                      "the sitemap listed no pages"
+                      "the crawl found none"))
+      (show-command-prompt! session
+                            (format #f "Pages (~a)" source)
+                            source
+                            (lambda (query) (outline-choice-rows session outline))))))
+
+;; Whether a finished crawl job ended with an outline to read.  The protocol's
+;; word for a clean end is `exited`; `failed`, `cancelled` and `budget` are the
+;; other three and none of them wrote an outline the core should offer.  The
+;; sitemap-first contract spells the clean end `done`, so both words count and
+;; nothing else does -- a job that ended either way is a job whose file is read.
+(define (job-wrote-outline? job event)
+  (or (eq? (job-status job) 'exited)
+    (equal? (assoc-ref event "status") "done")))
+
+;; What a finished sitemap job leaves: the outline's pages as one prompt, or one
+;; sentence saying why there is no prompt.  A job that ended badly is reported
+;; with its own summary, because the host's sentence is the only one that says
+;; what happened to the child; a file this build cannot read is reported with the
+;; reader's sentence and never repaired; and a file that is not there at all is
+;; said plainly rather than read as a site with no pages.
+(define (note-sitemap-finished! session job event outline)
+  (cond
+    [(not (job-wrote-outline? job event))
+     (session-say! session (job-summary job))]
+    [(not (and (string? outline) (file-exists? outline)))
+     (session-say! session
+                   (format #f "the sitemap job wrote no outline at ~a" outline))]
+    [else
+      ;; `let*` and not `let`: the reader's `on-torn` is called while the tree is
+      ;; being read, so the flag it writes has to be bound before the read starts.
+      (let* ((torn #f)
+             (tree (load-outline-file
+                    outline
+                    #:on-torn (lambda (message) (set! torn message)))))
+        (if torn
+          (session-say! session torn)
+          (show-sitemap-prompt! session tree)))]))
+
+(define (sitemap session)
+  "Read the focused site's sitemap as a job and offer the pages it lists.
+
+This is the `sitemap` command.  It starts the host's `crawl` job with the focused
+buffer's address, the outline file `(anansi outline-file)` derives for that site,
+and `sitemap-first`, so the child reads robots.txt and the site's sitemaps
+without fetching a page and falls back to a bounded crawl when the site publishes
+none.  The job's id and its outline path are recorded, and when the job ends the
+pages the outline lists open as one prompt titled `Pages (sitemap)` or
+`Pages (crawl)`; choosing a row is an ordinary `open-url`.
+
+A page that is not on the web refuses by name before any job is started, because
+a sitemap is a thing a *site* publishes, and an outline with no page says so
+instead of opening an empty prompt.
+
+@example
+(sitemap session)
+@end example"
+  (let ((url (session-web-address session)))
+    (unless url
+      (refuse-command 'sitemap
+                      "the focused page has no address to read a sitemap for"))
+    (let ((outline (sitemap-outline-file url)))
+      (unless (and (string? outline) (not (string-null? outline)))
+        (refuse-command
+         'sitemap
+         (string-append "no outline file can be named for ~a: set XDG_DATA_HOME "
+                        "or HOME")
+         url))
+      (let ((job (session-start-job! session "crawl"
+                                     #:arguments (list (cons "url" url)
+                                                       (cons "outline" outline)
+                                                       (cons "sitemap-first" "1")))))
+        ;; The path is recorded before the job can end, and by the id the host
+        ;; minted: `note-job-finished!' is what reads it, and it may be called
+        ;; the moment this returns.
+        (hash-set! (%session-sitemap-jobs session) (job-id job) outline)
+        (session-say! session
+                      (format #f "reading the sitemap of ~a as a job ~a"
+                              url (job-id job)))
+        session))))
 
 (define (describe-policy session)
   "Show @var{session}'s policy bundle as one row per section, in the echo area.

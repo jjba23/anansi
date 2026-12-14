@@ -143,6 +143,14 @@ const CRAWL_EXCLUDE_VARIABLE: &str = "ANANSI_CRAWL_EXCLUDE";
 const CRAWL_SUBDOMAINS_VARIABLE: &str = "ANANSI_CRAWL_SUBDOMAINS";
 const CRAWL_ROBOTS_VARIABLE: &str = "ANANSI_CRAWL_ROBOTS";
 
+/// The variable that asks a crawl to read the site's sitemap before it walks
+/// (M6-07).
+///
+/// It is set to `1` when `--sitemap-first` was given and *left unset* otherwise:
+/// the core treats unset and empty as off, so setting `0` would be a second
+/// spelling of a fact the variable's absence already states.
+pub const CRAWL_SITEMAP_FIRST_VARIABLE: &str = "ANANSI_CRAWL_SITEMAP_FIRST";
+
 /// The name of the host program, before [`std::env::consts::EXE_SUFFIX`] is
 /// appended.
 const HOST_PROGRAM: &str = "anansi-host";
@@ -269,6 +277,7 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
             ref exclude,
             subdomains,
             robots,
+            sitemap_first,
         } => run_crawl(
             url,
             outline.as_deref(),
@@ -281,6 +290,7 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
             exclude,
             subdomains,
             robots,
+            sitemap_first,
         ),
         Action::Dump => run_config_action("dump", None),
         Action::Check(path) => run_config_action("check", resolved_config(path)),
@@ -458,7 +468,9 @@ fn core_command(action: &str, config: Option<PathBuf>) -> std::process::Command 
 /// The child of the `crawl` job, and the same program a person runs by hand.
 /// The seed and every bound travel as the variables the core reads, so the
 /// subcommand parses its own flags and the core has one description of what a
-/// crawl is.  Standard output is inherited: one JSON progress line per page
+/// crawl is.  `--sitemap-first` travels the same way, as a variable that is either
+/// `1` or absent (see [`CRAWL_SITEMAP_FIRST_VARIABLE`]).
+/// Standard output is inherited: one JSON progress line per page
 /// reaches the job supervisor (or the terminal), and the core's sentences go to
 /// standard error.
 ///
@@ -481,7 +493,47 @@ fn run_crawl(
     exclude: &[String],
     subdomains: bool,
     robots: bool,
+    sitemap_first: bool,
 ) -> ExitCode {
+    let mut command = crawl_command(
+        url,
+        outline,
+        sitemap,
+        no_sitemap,
+        max_urls,
+        max_depth,
+        delay,
+        include,
+        exclude,
+        subdomains,
+        robots,
+        sitemap_first,
+    );
+    let error = command.exec();
+    eprintln!("{LAUNCHER}: could not run crawl: {error}");
+    ExitCode::FAILURE
+}
+
+/// The core command one crawl would be run with, before it is executed.
+///
+/// It is a function of its own because [`run_crawl`] *replaces* this process: a
+/// test that wants to read the environment a crawl hands the core would otherwise
+/// have no child left to ask.
+#[allow(clippy::too_many_arguments)]
+fn crawl_command(
+    url: &str,
+    outline: Option<&Path>,
+    sitemap: Option<&Path>,
+    no_sitemap: bool,
+    max_urls: Option<u32>,
+    max_depth: Option<u32>,
+    delay: Option<&str>,
+    include: &[String],
+    exclude: &[String],
+    subdomains: bool,
+    robots: bool,
+    sitemap_first: bool,
+) -> std::process::Command {
     let mut command = core_command("crawl", None);
     command.env(CRAWL_URL_VARIABLE, url);
     if let Some(path) = outline {
@@ -514,9 +566,13 @@ fn run_crawl(
         if subdomains { "1" } else { "0" },
     );
     command.env(CRAWL_ROBOTS_VARIABLE, if robots { "1" } else { "0" });
-    let error = command.exec();
-    eprintln!("{LAUNCHER}: could not run crawl: {error}");
-    ExitCode::FAILURE
+    if sitemap_first {
+        // Only the "on" is set.  A `0` here would be unset's second spelling, and
+        // the core reads both as off, so the variable is simply not there when the
+        // flag was not given.
+        command.env(CRAWL_SITEMAP_FIRST_VARIABLE, "1");
+    }
+    command
 }
 
 /// Run `check-bookmarks` in the core and return its status (M4-07).
@@ -1198,6 +1254,78 @@ mod tests {
             resolved_config_with(None, &from_environment),
             Some(PathBuf::from("/tmp/from-environment.scm")),
             "without the flag, the environment names the file"
+        );
+    }
+
+    /// The value a command carries for @var{variable}, if it carries one at all.
+    fn carried(command: &std::process::Command, variable: &str) -> Option<String> {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == OsStr::new(variable))
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned())
+    }
+
+    /// A crawl command with every bound at its default, and the flag as given.
+    fn crawl_with_sitemap_first(sitemap_first: bool) -> std::process::Command {
+        crawl_command(
+            "https://example.org/",
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            false,
+            true,
+            sitemap_first,
+        )
+    }
+
+    #[test]
+    fn a_crawl_that_reads_the_sitemap_first_says_so_in_the_child_environment() {
+        assert_eq!(
+            carried(
+                &crawl_with_sitemap_first(true),
+                CRAWL_SITEMAP_FIRST_VARIABLE
+            )
+            .as_deref(),
+            Some("1"),
+            "--sitemap-first reaches the core as a variable set to 1"
+        );
+    }
+
+    #[test]
+    fn a_crawl_without_the_flag_leaves_the_variable_unset() {
+        // Not "0": the core reads unset and empty as off, so a zero would be a
+        // second spelling of a fact the variable's absence already states.
+        assert_eq!(
+            carried(
+                &crawl_with_sitemap_first(false),
+                CRAWL_SITEMAP_FIRST_VARIABLE
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_crawl_command_still_carries_the_seed_and_the_other_bounds() {
+        // The flag must not have displaced what a crawl already sent: the seed is
+        // required, and the two switches travel as "1" or "0" as they did before.
+        let command = crawl_with_sitemap_first(true);
+        assert_eq!(
+            carried(&command, CRAWL_URL_VARIABLE).as_deref(),
+            Some("https://example.org/")
+        );
+        assert_eq!(
+            carried(&command, CRAWL_ROBOTS_VARIABLE).as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            carried(&command, CRAWL_SUBDOMAINS_VARIABLE).as_deref(),
+            Some("0")
         );
     }
 }

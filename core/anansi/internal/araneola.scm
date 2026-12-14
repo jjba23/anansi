@@ -39,6 +39,7 @@
             crawl-robots
             crawl-allowed?
             crawl-crawl-delay
+            crawl-robots-sitemaps
             crawl-analyze
             crawl-in-scope?
             crawl-sitemap-open
@@ -325,6 +326,32 @@ documented policy rather than raising, so a crawl can say what it did.
   "Return the @code{Crawl-delay} in @var{rules}, in seconds, or @code{#f}."
   (require-crawl-module 'crawl-crawl-delay %araneola-robots "robots.txt")
   ((crawl-ref %araneola-robots 'robots-crawl-delay) rules))
+
+(define* (crawl-robots-sitemaps url #:key
+                                (user-agent %default-crawl-user-agent)
+                                (timeout 30))
+  "Return the sitemap URLs @var{url}'s robots.txt names, in order.
+
+The answer is the @code{Sitemap} lines of the site's robots.txt, as the file wrote
+them: a site may name several, an index among them, and the order is the file's
+because that is the order the site published.  A site with no robots.txt, a
+robots.txt that names no sitemap, and a robots.txt that could not be read all
+answer the empty list rather than raising -- the same policy
+@code{crawl-robots} applies to the rules -- so a caller can say \"this site
+publishes no sitemap\" without catching anything.
+
+Nothing but robots.txt is fetched: this is the first of the two reads a sitemap
+job makes, and the documents it names are the caller's next question.
+
+@example
+(crawl-robots-sitemaps \"https://example.org/\")
+@result{} (\"https://example.org/sitemap.xml\")
+@end example"
+  (require-crawl-module 'crawl-robots-sitemaps %araneola-robots "robots.txt")
+  (let* ((fetch (crawl-ref %araneola-robots 'fetch-robots))
+         (sitemaps (crawl-ref %araneola-robots 'robots-sitemaps))
+         (robots (fetch url #:user-agent user-agent #:timeout timeout)))
+    (or (sitemaps robots) '())))
 
 ;; The text of an SXML node, with the attributes skipped and the words joined by
 ;; one space.  A title element may carry nested elements, so this walks instead of

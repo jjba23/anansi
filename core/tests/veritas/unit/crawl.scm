@@ -120,7 +120,7 @@
 ;; fetches, which is how the cancellation test drives a clean mid-run stop.
 (define* (run-crawl site seed #:key (max-urls 100) (max-depth #f) (delay 0)
                     (include '()) (exclude '()) (robots? #t) (sitemap #f)
-                    (cancel-after #f))
+                    (source #f) (cancel-after #f))
   (let* ((table (site-table site))
          (calls '())
          (sleeps '())
@@ -133,30 +133,35 @@
                     (response url)
                     (response url #:status 404 #:type #f #:error 'http-error))))
          (analyze (fake-analyze table))
-         (result (crawl-site seed
-                             #:max-urls max-urls
-                             #:max-depth max-depth
-                             #:delay delay
-                             #:include include
-                             #:exclude exclude
-                             #:robots? robots?
-                             #:fetch fetch
-                             #:robots (fake-robots)
-                             #:analyze analyze
-                             #:html? fake-html?
-                             #:allowed? fake-allowed?
-                             #:delay-of fake-delay-of
-                             #:in-scope? (lambda (page) (same-site? seed page))
-                             #:sleep (lambda (seconds)
-                                       (set! sleeps (cons seconds sleeps)))
-                             #:progress (lambda (fraction urls message)
-                                          (set! reports
-                                                (cons (list fraction urls)
-                                                      reports)))
-                             #:sitemap sitemap
-                             #:cancelled? (if cancel-after
-                                            (lambda () (>= fetches cancel-after))
-                                            (lambda () #f)))))
+         ;; SOURCE is passed only when the test names one, so the default the
+         ;; crawl applies is the one a real run applies.
+         (result (apply crawl-site
+                        seed
+                        (append
+                         (list #:max-urls max-urls
+                               #:max-depth max-depth
+                               #:delay delay
+                               #:include include
+                               #:exclude exclude
+                               #:robots? robots?
+                               #:fetch fetch
+                               #:robots (fake-robots)
+                               #:analyze analyze
+                               #:html? fake-html?
+                               #:allowed? fake-allowed?
+                               #:delay-of fake-delay-of
+                               #:in-scope? (lambda (page) (same-site? seed page))
+                               #:sleep (lambda (seconds)
+                                         (set! sleeps (cons seconds sleeps)))
+                               #:progress (lambda (fraction urls message)
+                                            (set! reports
+                                                  (cons (list fraction urls)
+                                                        reports)))
+                               #:sitemap sitemap
+                               #:cancelled? (if cancel-after
+                                              (lambda () (>= fetches cancel-after))
+                                              (lambda () #f)))
+                         (if source (list #:source source) '())))))
     (values result
             (reverse calls)
             (reverse sleeps)
@@ -281,6 +286,26 @@
           (assert-equal #:expect 1.0
             #:got (caar (last-pair reports))
             #:name "the last report names the URL budget as complete"))))
+
+    (test "the root says where the outline came from, and no other node does"
+      (call-with-values
+        (lambda () (run-crawl flat-site root))
+        (lambda (result calls sleeps reports)
+          (let* ((outline (crawl-result-outline result))
+                 (root-node (node-at outline root))
+                 (a-node (node-at outline a)))
+            (assert-equal #:expect "crawl"
+              #:got (tree-node-field root-node 'source)
+              #:name "a walk's outline names the crawl as its source")
+            (assert-equal #:expect #f
+              #:got (assq 'source (tree-node-fields a-node))
+              #:name "a child carries no source, because discovered-from already names it"))))
+      (call-with-values
+        (lambda () (run-crawl flat-site root #:source "sitemap"))
+        (lambda (result calls sleeps reports)
+          (assert-equal #:expect "sitemap"
+            #:got (tree-node-field (node-at (crawl-result-outline result) root) 'source)
+            #:name "a caller that names another source keeps it"))))
 
     (test "the URL budget stops before the next page, and keeps what it has"
       (call-with-values

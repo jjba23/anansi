@@ -96,6 +96,11 @@
                                      crawl-result-sitemap-path))
   #:use-module ((anansi outline-file)
                 #:select (write-outline-file! default-outline-file))
+  ;; M6-07: a site's sitemap is read by the crawl child, before any page is
+  ;; fetched; the outline it writes is the same file a crawl writes.
+  #:use-module ((anansi sitemap)
+                #:select (sitemap-outline sitemap-result-outline
+                                          sitemap-result-count))
   #:use-module ((anansi internal lenkesamler)
                 #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
@@ -1497,6 +1502,13 @@ launcher's decoder validates it before the text reaches a person, and
 (define %crawl-robots-variable
   "ANANSI_CRAWL_ROBOTS")
 
+;; M6-07: read the site's sitemap before walking it.  The flag is the launcher's
+;; `--sitemap-first'; the child reads robots.txt and the sitemaps it names and
+;; writes the outline without fetching a page, and falls back to the bounded walk
+;; when there is no sitemap to read.
+(define %crawl-sitemap-first-variable
+  "ANANSI_CRAWL_SITEMAP_FIRST")
+
 ;; A named value, or #f when the variable is unset or empty.  An empty string is
 ;; how a caller says "none" for the sitemap, which is different from "unset, so
 ;; use the default".
@@ -1570,7 +1582,8 @@ pages, and the finish path still writes the pages it has."
          (include (crawl-pattern-list %crawl-include-variable))
          (exclude (crawl-pattern-list %crawl-exclude-variable))
          (subdomains? (crawl-boolean %crawl-subdomains-variable #f))
-         (robots? (crawl-boolean %crawl-robots-variable #t)))
+         (robots? (crawl-boolean %crawl-robots-variable #t))
+         (sitemap-first (crawl-boolean %crawl-sitemap-first-variable #f)))
     (cond
       [(not url)
        (stop-with (format #f "~a names no URL to crawl" %crawl-url-variable))]
@@ -1600,67 +1613,110 @@ pages, and the finish path still writes the pages it has."
        (stop-with
         (format #f "~a is ~s, and it is on or off"
                 %crawl-robots-variable (getenv %crawl-robots-variable)))]
+      [(eq? sitemap-first 'invalid)
+       (stop-with
+        (format #f "~a is ~s, and it is on or off"
+                %crawl-sitemap-first-variable
+                (getenv %crawl-sitemap-first-variable)))]
       [else
-        (let ((cancelled? #f))
+        (let* ((cancelled? #f)
+               (bound (if (eq? max-urls 'unset)
+                        (crawl-default-max-urls)
+                        max-urls))
+               ;; M6-07: a sitemap that cannot be read is not a reason to fail
+               ;; the command; the fallback walks the site as M6-06 does.
+               (offered (and sitemap-first
+                          (catch #t
+                                 (lambda ()
+                                   (sitemap-outline url #:max-urls bound))
+                                 (lambda (key . arguments) #f)))))
           ;; The handler only sets a flag; the walk polls it between pages, so a
           ;; signal never unwinds a fetch or leaves a half-written sitemap.
           (sigaction SIGINT (lambda (signal) (set! cancelled? #t)))
           (sigaction SIGTERM (lambda (signal) (set! cancelled? #t)))
-          (catch 'crawl-error
-                 (lambda ()
-                   (let ((result
-                          (crawl-site url
-                                      #:max-urls (if (eq? max-urls 'unset)
-                                                   (crawl-default-max-urls)
-                                                   max-urls)
-                                      #:max-depth (if (eq? max-depth 'unset)
-                                                    #f
-                                                    max-depth)
-                                      #:delay (if (eq? delay 'unset) 0 delay)
-                                      #:include include
-                                      #:exclude exclude
-                                      #:subdomains? subdomains?
-                                      #:robots? robots?
-                                      #:sitemap sitemap
-                                      #:progress report-crawl-progress
-                                      #:cancelled? (lambda () cancelled?))))
-                     (catch #t
-                            (lambda ()
-                              (write-outline-file!
-                               outline (crawl-result-outline result))
-                              (report-crawl-progress
-                               1.0
-                               (crawl-counter result 'attempted)
-                               (format #f "outline ~a; sitemap ~a"
-                                       outline
-                                       (or (crawl-result-sitemap-path result)
-                                         "none")))
-                              (format (current-error-port) "anansi: ~a~%"
-                                      (crawl-summary result))
-                              (format (current-error-port)
-                                      "anansi: outline ~a~%" outline)
-                              (when (crawl-result-sitemap-path result)
+          (if offered
+            ;; The sitemap named the pages, so no page was fetched.  The outline
+            ;; is the same file a crawl writes, with `source' saying `sitemap'.
+            (catch #t
+                   (lambda ()
+                     (write-outline-file!
+                      outline (sitemap-result-outline offered))
+                     (report-crawl-progress
+                      1.0
+                      (sitemap-result-count offered)
+                      (format #f "sitemap ~a; outline ~a"
+                              (sitemap-result-count offered) outline))
+                     (format (current-error-port)
+                             "anansi: sitemap: ~a page~a from ~a; outline ~a~%"
+                             (sitemap-result-count offered)
+                             (if (= (sitemap-result-count offered) 1) "" "s")
+                             url
+                             outline)
+                     0)
+                   (lambda (key . arguments)
+                     (stop-with
+                      (format
+                       #f
+                       "the outline could not be written to ~a: ~a"
+                       outline
+                       (if (and (>= (length arguments) 2)
+                             (string? (cadr arguments)))
+                         (apply format #f (cadr arguments) (caddr arguments))
+                         "the operating system refused it")))))
+            (catch 'crawl-error
+                   (lambda ()
+                     (let ((result
+                            (crawl-site url
+                                        #:max-urls bound
+                                        #:max-depth (if (eq? max-depth 'unset)
+                                                      #f
+                                                      max-depth)
+                                        #:delay (if (eq? delay 'unset) 0 delay)
+                                        #:include include
+                                        #:exclude exclude
+                                        #:subdomains? subdomains?
+                                        #:robots? robots?
+                                        #:sitemap sitemap
+                                        #:source "crawl"
+                                        #:progress report-crawl-progress
+                                        #:cancelled? (lambda () cancelled?))))
+                       (catch #t
+                              (lambda ()
+                                (write-outline-file!
+                                 outline (crawl-result-outline result))
+                                (report-crawl-progress
+                                 1.0
+                                 (crawl-counter result 'attempted)
+                                 (format #f "outline ~a; sitemap ~a"
+                                         outline
+                                         (or (crawl-result-sitemap-path result)
+                                           "none")))
+                                (format (current-error-port) "anansi: ~a~%"
+                                        (crawl-summary result))
                                 (format (current-error-port)
-                                        "anansi: sitemap ~a~%"
-                                        (crawl-result-sitemap-path result)))
-                              0)
-                            (lambda (key . arguments)
-                              (stop-with
-                               (format
-                                #f
-                                "the outline could not be written to ~a: ~a"
-                                outline
-                                (if (and (>= (length arguments) 2)
-                                      (string? (cadr arguments)))
-                                  (apply format #f (cadr arguments)
-                                         (caddr arguments))
-                                  "the operating system refused it")))))))
-                 (lambda (key . arguments)
-                   (stop-with
-                    (if (and (>= (length arguments) 2)
-                          (string? (cadr arguments)))
-                      (apply format #f (cadr arguments) (caddr arguments))
-                      "the crawl refused the request")))))])))
+                                        "anansi: outline ~a~%" outline)
+                                (when (crawl-result-sitemap-path result)
+                                  (format (current-error-port)
+                                          "anansi: sitemap ~a~%"
+                                          (crawl-result-sitemap-path result)))
+                                0)
+                              (lambda (key . arguments)
+                                (stop-with
+                                 (format
+                                  #f
+                                  "the outline could not be written to ~a: ~a"
+                                  outline
+                                  (if (and (>= (length arguments) 2)
+                                        (string? (cadr arguments)))
+                                    (apply format #f (cadr arguments)
+                                           (caddr arguments))
+                                    "the operating system refused it")))))))
+                   (lambda (key . arguments)
+                     (stop-with
+                      (if (and (>= (length arguments) 2)
+                            (string? (cadr arguments)))
+                        (apply format #f (cadr arguments) (caddr arguments))
+                        "the crawl refused the request"))))))])))
 
 (define (main)
   "Run the core and return the process's exit code.

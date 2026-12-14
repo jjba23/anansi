@@ -125,11 +125,30 @@ fn answer(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) 
 }
 
 /// A page of the fixture site.  `port` is in every absolute URL because the
-/// listener's port is not known until it is bound.
-fn page(port: u16, path: &str) -> (String, String) {
+/// listener's port is not known until it is bound.  `sitemap` says whether the
+/// site publishes one: robots.txt then names `/sitemap.xml`, which lists `/a`
+/// and `/b` and nothing else.
+fn page(port: u16, path: &str, sitemap: bool) -> (String, String) {
     let root = format!("http://127.0.0.1:{port}");
     let (status, body) = match path {
-        "/robots.txt" => ("200 OK", "User-agent: *\nDisallow: /private\n".to_string()),
+        "/robots.txt" => (
+            "200 OK",
+            if sitemap {
+                format!("User-agent: *\nDisallow: /private\nSitemap: {root}/sitemap.xml\n")
+            } else {
+                "User-agent: *\nDisallow: /private\n".to_string()
+            },
+        ),
+        "/sitemap.xml" if sitemap => (
+            "200 OK",
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+                 <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+                 <url><loc>{root}/a</loc></url>\
+                 <url><loc>{root}/b</loc></url>\
+                 </urlset>"
+            ),
+        ),
         "/" => (
             "200 OK",
             format!(
@@ -192,6 +211,7 @@ fn serve(
     stop: Arc<AtomicBool>,
     seen: Arc<Mutex<Vec<String>>>,
     pause: Duration,
+    sitemap: bool,
 ) {
     listener
         .set_nonblocking(true)
@@ -210,7 +230,7 @@ fn serve(
                     thread::sleep(pause);
                 }
                 let port = listener.local_addr().expect("a bound address").port();
-                let (head, body) = page(port, &path);
+                let (head, body) = page(port, &path, sitemap);
                 let mut parts = head.splitn(2, '|');
                 let status = parts.next().unwrap_or("200 OK");
                 let content_type = parts.next().unwrap_or("text/html; charset=utf-8");
@@ -226,22 +246,31 @@ fn serve(
 
 /// The launcher command for a crawl of `root`, writing into `directory`.
 fn crawl_command(root: &str, directory: &Path) -> Command {
+    crawl_command_with(root, directory, false)
+}
+
+/// The same, with `--sitemap-first` when the test asks for the site's sitemap
+/// before any page.
+fn crawl_command_with(root: &str, directory: &Path, sitemap_first: bool) -> Command {
     let outline = directory.join("outline.scm");
     let sitemap = directory.join("sitemap.xml");
     let mut command = Command::new(env!("CARGO_BIN_EXE_anansi"));
+    command.args([
+        "crawl",
+        root,
+        "--outline",
+        outline.to_str().expect("a UTF-8 temporary path"),
+        "--sitemap",
+        sitemap.to_str().expect("a UTF-8 temporary path"),
+        "--delay",
+        "0",
+        "--max-urls",
+        "20",
+    ]);
+    if sitemap_first {
+        command.arg("--sitemap-first");
+    }
     command
-        .args([
-            "crawl",
-            root,
-            "--outline",
-            outline.to_str().expect("a UTF-8 temporary path"),
-            "--sitemap",
-            sitemap.to_str().expect("a UTF-8 temporary path"),
-            "--delay",
-            "0",
-            "--max-urls",
-            "20",
-        ])
         .env("ANANSI_GUILE", interpreter())
         .env("ANANSI_CORE_DIR", core_dir())
         .env("GUILE_LOAD_PATH", guile_load_path())
@@ -258,6 +287,13 @@ fn crawl(root: &str, directory: &Path) -> Output {
         .expect("the launcher is built beside this test")
 }
 
+/// Run the launcher's crawl with the site's sitemap read before any page.
+fn crawl_first(root: &str, directory: &Path) -> Output {
+    crawl_command_with(root, directory, true)
+        .output()
+        .expect("the launcher is built beside this test")
+}
+
 /// A fixture server and the handles a test uses to stop it and read its log.
 struct Fixture {
     port: u16,
@@ -266,7 +302,7 @@ struct Fixture {
     server: thread::JoinHandle<()>,
 }
 
-fn start_server(pause: Duration) -> Fixture {
+fn start_server(pause: Duration, sitemap: bool) -> Fixture {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
     let port = listener.local_addr().expect("a bound address").port();
     let stop = Arc::new(AtomicBool::new(false));
@@ -274,7 +310,7 @@ fn start_server(pause: Duration) -> Fixture {
     let server = {
         let stop = Arc::clone(&stop);
         let seen = Arc::clone(&seen);
-        thread::spawn(move || serve(listener, stop, seen, pause))
+        thread::spawn(move || serve(listener, stop, seen, pause, sitemap))
     };
     Fixture {
         port,
@@ -296,7 +332,7 @@ fn a_crawl_writes_the_outline_and_the_sitemap_and_skips_robots() {
         stop,
         seen,
         server,
-    } = start_server(Duration::ZERO);
+    } = start_server(Duration::ZERO, false);
     let root = format!("http://127.0.0.1:{port}/");
 
     let directory = TemporaryDirectory::new("crawl");
@@ -370,6 +406,117 @@ fn a_crawl_writes_the_outline_and_the_sitemap_and_skips_robots() {
 }
 
 #[test]
+fn a_sitemap_first_crawl_offers_the_sitemap_without_fetching_a_page() {
+    if let Err(reason) = can_crawl() {
+        eprintln!("m6-07 sitemap: skip -- {reason}");
+        return;
+    }
+
+    let Fixture {
+        port,
+        stop,
+        seen,
+        server,
+    } = start_server(Duration::ZERO, true);
+    let root = format!("http://127.0.0.1:{port}/");
+    let directory = TemporaryDirectory::new("sitemap-first");
+    let output = crawl_first(&root, directory.path());
+
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("the fixture server stops");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the sitemap reading failed: stdout {stdout:?}, stderr {stderr:?}"
+    );
+    assert!(
+        stderr.contains("sitemap:") && stderr.contains("outline"),
+        "the summary says the pages came from the sitemap and names the file: {stderr:?}"
+    );
+
+    let outline = std::fs::read_to_string(directory.path().join("outline.scm"))
+        .expect("the outline the sitemap reading writes");
+    assert!(
+        outline.contains("(source \"sitemap\")"),
+        "the outline's root says where the pages came from: {outline}"
+    );
+    for path in ["/a", "/b"] {
+        assert!(
+            outline.contains(&format!("\"http://127.0.0.1:{port}{path}\"")),
+            "the sitemap's page {path} is offered: {outline}"
+        );
+    }
+    assert!(
+        !directory.path().join("sitemap.xml").exists(),
+        "a sitemap that was read is not written back as a crawl's sitemap"
+    );
+
+    let seen = seen.lock().expect("the request log");
+    assert!(
+        !seen.iter().any(|path| path == "/"),
+        "no page was fetched: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|path| path == "/a" || path == "/b"),
+        "not one page the sitemap listed was fetched: {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|path| path == "/sitemap.xml"),
+        "the sitemap robots.txt named was fetched: {seen:?}"
+    );
+}
+
+#[test]
+fn a_site_without_a_sitemap_falls_back_to_the_bounded_crawl() {
+    if let Err(reason) = can_crawl() {
+        eprintln!("m6-07 fallback: skip -- {reason}");
+        return;
+    }
+
+    let Fixture {
+        port,
+        stop,
+        seen,
+        server,
+    } = start_server(Duration::ZERO, false);
+    let root = format!("http://127.0.0.1:{port}/");
+    let directory = TemporaryDirectory::new("sitemap-fallback");
+    let output = crawl_first(&root, directory.path());
+
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("the fixture server stops");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the fallback crawl failed: stdout {stdout:?}, stderr {stderr:?}"
+    );
+    let outline = std::fs::read_to_string(directory.path().join("outline.scm"))
+        .expect("the fallback crawl writes its outline");
+    assert!(
+        outline.contains("(source \"crawl\")"),
+        "the outline says the pages came from a crawl: {outline}"
+    );
+    assert!(
+        outline.contains(&format!("\"http://127.0.0.1:{port}/\"")),
+        "the seed was crawled: {outline}"
+    );
+    assert!(
+        directory.path().join("sitemap.xml").exists(),
+        "the bounded M6-06 walk still writes its sitemap"
+    );
+
+    let seen = seen.lock().expect("the request log");
+    assert!(
+        seen.iter().any(|path| path == "/"),
+        "the site was walked when it published no sitemap: {seen:?}"
+    );
+}
+
+#[test]
 fn a_cancelled_crawl_writes_what_it_has_and_leaves_no_child() {
     if let Err(reason) = can_crawl() {
         eprintln!("m6-06 cancel: skip -- {reason}");
@@ -381,7 +528,7 @@ fn a_cancelled_crawl_writes_what_it_has_and_leaves_no_child() {
         stop,
         seen,
         server,
-    } = start_server(Duration::from_millis(300));
+    } = start_server(Duration::from_millis(300), false);
     let root = format!("http://127.0.0.1:{port}/");
     let directory = TemporaryDirectory::new("cancel");
     let mut child = crawl_command(&root, directory.path())

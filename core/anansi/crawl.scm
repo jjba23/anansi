@@ -187,10 +187,13 @@ be a crawl the two places draw differently.
     (refuse procedure "the timeout is a positive number of seconds, not ~s" value))
   value)
 
-(define (check-user-agent procedure value)
+(define (check-label procedure name value)
   (unless (and (string? value) (not (string-null? value)))
-    (refuse procedure "the user agent is a non-empty string, not ~s" value))
+    (refuse procedure "~a is a non-empty string, not ~s" name value))
   value)
+
+(define (check-user-agent procedure value)
+  (check-label procedure "the user agent" value))
 
 (define (compile-pattern procedure pattern)
   (cond
@@ -279,6 +282,7 @@ be a crawl the two places draw differently.
                      (exclude '())
                      (subdomains? #f)
                      (robots? #t)
+                     (source "crawl")
                      (user-agent %default-user-agent)
                      (timeout %default-timeout)
                      (fetch #f)
@@ -318,8 +322,13 @@ cancels.  When @var{sitemap} names a path, the crawl writes one sitemap there
 The outline is an @code{anansi-outline} tree.  Each node carries @code{url},
 @code{title}, @code{depth} and @code{discovered-from}; the tree's parent is the
 page that linked it.  A @code{noindex} page is in the outline but not in the
-sitemap; a page with a canonical URL is listed under that URL once.  The
-caller writes the outline with `(anansi outline-file)'.
+sitemap; a page with a canonical URL is listed under that URL once.  The root
+node carries one field no other node does: @code{source}, the word that says
+where the outline came from.  It is @code{\"crawl\"} unless @var{source} names
+another -- a job that read a site's sitemap instead of walking it labels its
+outline @code{\"sitemap\"} -- so a reader of an outline file can tell the two
+apart without a second file.  The caller writes the outline with
+`(anansi outline-file)'.
 
 @example
 (crawl-result-stopped-by (crawl-site \"https://example.org/\"))
@@ -335,6 +344,7 @@ caller writes the outline with `(anansi outline-file)'.
     (check-seconds 'crawl-site "the delay" delay)
     (check-timeout 'crawl-site timeout)
     (check-user-agent 'crawl-site user-agent)
+    (check-label 'crawl-site "the outline's source" source)
     (let* ((include (compile-patterns 'crawl-site include))
            (exclude (compile-patterns 'crawl-site exclude))
            (fetch (or fetch (default-fetch user-agent timeout)))
@@ -407,16 +417,24 @@ caller writes the outline with `(anansi outline-file)'.
           [else
             (hash-set! (state-queued state) page #t)
             (enq! (state-frontier state) (list page depth parent-id parent-url))]))
+      (define (node-fields page depth parent-url title)
+        ;; The four facts every node carries, and -- on the root only -- the word
+        ;; that says where the whole outline came from.  A child's source would be
+        ;; the page above it, which `discovered-from' already names.
+        (append (list (cons 'url page)
+                      (cons 'title title)
+                      (cons 'depth depth)
+                      (cons 'discovered-from parent-url))
+                (if (= depth 0)
+                  (list (cons 'source source))
+                  '())))
       (define (node-for page depth parent-id parent-url title)
         (let ((known (hash-ref (state-outlined state) page)))
           (if known
             (tree-node (state-outline state) known)
             (let ((node (tree-add! (state-outline state)
                                    parent-id
-                                   (list (cons 'url page)
-                                         (cons 'title title)
-                                         (cons 'depth depth)
-                                         (cons 'discovered-from parent-url)))))
+                                   (node-fields page depth parent-url title))))
               (hash-set! (state-outlined state) page (tree-node-id node))
               node))))
       (define (visit! item)

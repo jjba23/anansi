@@ -287,6 +287,11 @@
                session-start-job!
                jobs
                job-cancel
+               ;; M6-07: a site's sitemap read as a job, and the pages the outline
+               ;; it writes offers as one prompt.  The file itself is
+               ;; `(anansi outline-file)'s and stays internal: what a user runs is
+               ;; the command.
+               sitemap
                ;; M4-09: the downloads a session watches.  `session-downloads' is the
                ;; registry the host's events fill, and `downloads', `download-cancel',
                ;; `download-open' and `download-reveal' are the commands that show and
@@ -643,6 +648,13 @@
 ;;          slice adds `context-menu': a right click's event opens the command's
 ;;          prompt, `M-x context-menu' opens it from the keyboard, and the click
 ;;          point adds a link row and a selected-text row when the page has them.
+;;   M6-07   a site's sitemap as one command.  `sitemap' names the outline file
+;;          `(anansi outline-file)' derives for the focused page, starts the
+;;          host's `crawl' job with `sitemap-first', and offers the pages the
+;;          outline the child writes lists -- so a site whose sitemap is read
+;;          costs the core one file and no fetched page.  The reading is the
+;;          child's and the file is `(anansi outline-file)'s; the surface gains
+;;          the command and nothing else.
 
 (define %version
   "0.26.0")

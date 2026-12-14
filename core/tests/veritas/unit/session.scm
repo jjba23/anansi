@@ -67,6 +67,14 @@
   #:use-module (anansi hook)
   #:use-module (anansi config)
   #:use-module (anansi face)
+  ;; The sitemap reading's two ends (M6-07): the outline file a job's child writes
+  ;; and the tree the property builds in its place, so a property drives the same
+  ;; file the child would have left.
+  #:use-module ((anansi outline-file)
+                #:select (write-outline-file! default-outline-file))
+  #:use-module ((anansi tree)
+                #:select (make-tree tree-add! tree-node-id))
+  #:use-module ((anansi file) #:select (ensure-directory))
   #:use-module (anansi session)
   #:use-module (anansi privacy)
   #:use-module (anansi password)
@@ -1218,7 +1226,7 @@
                               stop restart back forward visit-tree
                               describe-mode describe-key
                               describe-face list-faces describe-policy
-                              jobs check-bookmarks checks job-cancel
+                              jobs check-bookmarks sitemap checks job-cancel
                               downloads download-cancel download-open download-reveal
                               permission-decision permissions permission-revoke
                               certificate-exceptions certificate-exception-add
@@ -6597,6 +6605,280 @@
                      '(password-fill password-save password-list))
           #:name "and none asks an argument")))))
 
+;; ====== The sitemap reading is a job and a prompt (M6-07) ======
+;;
+;; The two halves are driven separately, as the host drives them: the command
+;; sends `job.start` and records the outline path it was given, and the finished
+;; event is what makes the core read that path.  The file is a real one, written
+;; by `(anansi outline-file)' to the path the command recorded -- so a core that
+;; recorded a different path from the one it asked for would fail here, and the
+;; reader's digest is checked by the same write and read a real run does.
+
+;; The seeds the sitemap properties open.  One host per property that writes an
+;; outline, because an outline is one file per host: a property that shared a host
+;; with another would write the file the other reads.  The names are the property's
+;; own, so a failure says which one it was.
+(define %sitemap-url
+  "https://sitemap.example/")
+
+(define %crawl-url
+  "https://crawl.example/")
+
+(define %exited-url
+  "https://exited.example/")
+
+(define %empty-url
+  "https://empty.example/")
+
+(define %torn-url
+  "https://torn.example/")
+
+;; The data directory these properties write their outlines under.  It is named
+;; once, while this file is being loaded, rather than inside a property: `setenv`
+;; while fibers are running is something Guile warns about, and a directory a
+;; later property re-derived could differ from the one an earlier property's
+;; command recorded.  Nothing is restored -- every outline of this file goes to
+;; one temporary directory, so no property can write into a person's home.
+(define %sitemap-data-directory
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (path (format #f "~a/anansi-session-sitemaps-~a-~a"
+                       (temporary-directory) (getpid) nanoseconds)))
+    (ensure-directory path)
+    (setenv "XDG_DATA_HOME" path)
+    path))
+
+;; A conversation with a host that also mints job ids: the requests recorded, the
+;; events sent, how many views and how many jobs it has answered.  The shape is
+;; `make-conversation''s plus the job counter, because a sitemap command's first
+;; request is `job.start` and the id it answers with is what a property drives.
+(define (make-job-conversation)
+  (vector '() '() 0 0))
+
+;; The host side of a sitemap session: `job.start` answers j1, j2, ..., and
+;; `view.create` answers a fresh handle the way `conversation-request` does.
+(define (job-request conversation)
+  (lambda (method parameters)
+    (vector-set! conversation 0
+                 (cons (cons method parameters) (vector-ref conversation 0)))
+    (cond
+      [(equal? "job.start" method)
+       (let ((number (+ 1 (vector-ref conversation 3))))
+         (vector-set! conversation 3 number)
+         (list (cons "job" (format #f "j~a" number))))]
+      [(equal? "view.create" method)
+       (let ((number (+ 1 (vector-ref conversation 2))))
+         (vector-set! conversation 2 number)
+         (list (cons "view" (format #f "v~a" number))))]
+      [else '()])))
+
+;; A session over that host.
+(define (sitemap-session conversation)
+  (make-session #:request (job-request conversation)
+                #:close (lambda () #t)
+                #:send (conversation-send conversation)))
+
+;; The parameters of the newest `job.start` a session sent, or #f.
+(define (last-job-start conversation)
+  (let ((starts (filter (lambda (request) (equal? "job.start" (car request)))
+                        (conversation-requests conversation))))
+    (and (pair? starts) (cdr (last starts)))))
+
+;; The outline path a session recorded for job ID, read from the slot the command
+;; writes.  The slot is deliberately not exported, and a property that re-derived
+;; the path would prove nothing about what the command recorded.
+(define (recorded-outline session id)
+  (hash-ref ((@@ (anansi session) %session-sitemap-jobs) session) id))
+
+;; An outline as the crawl's child writes one: a root for the seed, carrying the
+;; reading's SOURCE, and one child per page.  PAGES is a list of `(url . title)`
+;; pairs, and a title of #f is a page the reading named only by its address.
+(define* (sitemap-outline #:key (source "sitemap") (pages '()))
+  (let* ((outline (make-tree #:kind 'anansi-outline))
+         (root (tree-add! outline #f
+                          (list (cons 'url %sitemap-url)
+                                (cons 'title "sitemap.example")
+                                (cons 'depth 0)
+                                (cons 'discovered-from #f)
+                                (cons 'source source)))))
+    (for-each
+     (lambda (page)
+       (tree-add! outline (tree-node-id root)
+                  (list (cons 'url (car page))
+                        (cons 'title (or (cdr page) (car page)))
+                        (cons 'depth 1)
+                        (cons 'discovered-from %sitemap-url))))
+     pages)
+    outline))
+
+;; A `job.finished` for ID with STATUS, in the shape the host sends one.
+(define (finished-event id status)
+  (list (cons "event" "job.finished")
+        (cons "job" id)
+        (cons "kind" "crawl")
+        (cons "status" status)))
+
+;; Drive a sitemap job to its end: start it, write the outline the child would
+;; have written, and report the job finished with STATUS.  The answer is the prompt
+;; the session opened, or #f.  A job that did not end cleanly leaves no file, which
+;; is what the host does too: the child writes its outline on the way out.
+(define* (finish-sitemap-job! session #:key (id "j1") (status "done")
+                              (source "sitemap") (pages '()))
+  (session-dispatch session 'sitemap '())
+  (unless (member status '("failed" "cancelled" "budget"))
+    (write-outline-file! (recorded-outline session id)
+                         (sitemap-outline #:source source #:pages pages)))
+  (note-job-finished! session (finished-event id status))
+  (session-prompt-buffer session))
+
+;; One row as a property spells it: what it is titled and where it goes.
+(define (sitemap-row-pair row)
+  (cons (prompt-row-title row) (prompt-row-detail row)))
+
+(define sitemap-suite
+  (suite "a sitemap is read as a job and offered as a prompt"
+    (test "M6-07 sitemap starts a sitemap-first crawl and records its outline"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %sitemap-url))
+        (session-dispatch session 'sitemap '())
+        (let ((parameters (last-job-start conversation)))
+          (assert-equal #:expect "crawl"
+            #:got (assoc-ref parameters "kind")
+            #:name "the job it starts is the crawl kind")
+          (assert-equal
+            #:expect (list (cons "url" %sitemap-url)
+                           (cons "outline" (default-outline-file %sitemap-url))
+                           (cons "sitemap-first" "1"))
+            #:got (assoc-ref parameters "arguments")
+            #:name
+            (string-append "with exactly the seed, the outline file and "
+                           "sitemap-first"))
+          (assert-equal #:expect (default-outline-file %sitemap-url)
+            #:got (recorded-outline session "j1")
+            #:name "and the id the host minted is recorded beside that path")
+          (assert-true (string-prefix? %sitemap-data-directory
+                                       (recorded-outline session "j1"))
+            #:name "a path under the data directory this file writes into")
+          (assert-true (and (any (lambda (message) (string-contains message "sitemap"))
+                                 (session-echo session))
+                         #t)
+            #:name "the echo area says a sitemap is being read as a job"))))
+
+    (test "M6-07 a finished sitemap job offers the pages its outline lists"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %sitemap-url))
+        (let ((prompt
+               (finish-sitemap-job! session
+                                    #:pages '(("https://sitemap.example/one" . "One")
+                                              ("https://sitemap.example/two" . "Two")))))
+          (assert-true (prompt? prompt)
+            #:name "the finished job opens a prompt")
+          (assert-equal #:expect "Pages (sitemap)"
+            #:got (prompt-title prompt)
+            #:name "whose title names the reading that produced the outline")
+          (assert-equal #:expect '(("One" . "https://sitemap.example/one")
+                                   ("Two" . "https://sitemap.example/two"))
+            #:got (map sitemap-row-pair (prompt-rows prompt))
+            #:name "with one row per page, titled and addressed")
+          (assert-equal #:expect #f
+            #:got (recorded-outline session "j1")
+            #:name "and the recorded id is forgotten once its outline is read")
+          (prompt-set-input! prompt "two")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "https://sitemap.example/two"
+            #:got (last-request-url conversation "view.command")
+            #:name "choosing a row navigates the focused buffer to that page"))))
+
+    (test "M6-07 an outline the crawl wrote titles the prompt with the crawl"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %crawl-url))
+        (let ((prompt
+               (finish-sitemap-job! session
+                                    #:source "crawl"
+                                    #:pages '(("https://crawl.example/one" . #f)))))
+          (assert-equal #:expect "Pages (crawl)"
+            #:got (prompt-title prompt)
+            #:name "the title names the crawl the child had to fall back to")
+          (assert-equal #:expect '(("https://crawl.example/one" . "https://crawl.example/one"))
+            #:got (map sitemap-row-pair (prompt-rows prompt))
+            #:name "and a page the reading named only by address is its own title"))))
+
+    ;; The contract spells the successful end `done`; the protocol closes the set
+    ;; of job statuses at exited, failed, cancelled and budget, and a real host
+    ;; reports a clean end as `exited`.  Both words are driven here, because a
+    ;; reader of this file should see which of them the core accepts and why.
+    (test "M6-07 a clean end named exited opens the prompt too"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %exited-url))
+        (let ((prompt (finish-sitemap-job! session
+                                           #:status "exited"
+                                           #:pages '(("https://exited.example/one" . "One")))))
+          (assert-equal #:expect "Pages (sitemap)"
+            #:got (and prompt (prompt-title prompt))
+            #:name "the protocol's word for a clean end is read the same way"))))
+
+    (test "M6-07 a failed sitemap job says how it ended and opens no prompt"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %sitemap-url))
+        (assert-false (finish-sitemap-job! session #:status "failed")
+          #:name "a job that failed opens no prompt")
+        (assert-true (and (any (lambda (message) (string-contains message "-- failed"))
+                               (session-messages session))
+                       #t)
+          #:name "the job's own sentence is left in *Messages*")
+        (assert-equal #:expect #f
+          #:got (recorded-outline session "j1")
+          #:name "and its outline is never read")))
+
+    (test "M6-07 an outline with no page says so instead of opening an empty prompt"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %empty-url))
+        (assert-false (finish-sitemap-job! session)
+          #:name "an outline whose root has no child opens no prompt")
+        (assert-true (any (lambda (message)
+                            (equal? message "the sitemap listed no pages"))
+                          (session-messages session))
+          #:name "and the echo area says the sitemap listed no pages")))
+
+    (test "M6-07 an outline the reader refuses is reported by the reader's sentence"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (session-dispatch session 'open-url (list %torn-url))
+        (session-dispatch session 'sitemap '())
+        (let ((path (recorded-outline session "j1")))
+          ;; A file that is not an outline at all -- the shape a child killed mid
+          ;; write would leave -- is refused by the reader rather than loaded.
+          (ensure-directory (dirname path))
+          (call-with-output-file path
+                                 (lambda (port) (display "(not an outline" port)))
+          (note-job-finished! session (finished-event "j1" "done"))
+          (assert-false (session-prompt-buffer session)
+            #:name "a torn outline opens no prompt")
+          (assert-true (and (any (lambda (message)
+                                   (and (string? message)
+                                     (string-contains message path)))
+                                 (session-messages session))
+                         #t)
+            #:name "and the reader's sentence, which names the file, is said"))))
+
+    (test "M6-07 the sitemap command refuses a page that is not on the web"
+      (let* ((conversation (make-job-conversation))
+             (session (sitemap-session conversation)))
+        (assert-matches
+          #:pattern (make-regexp "no address to read a sitemap for")
+          #:got (refusal-message (lambda () (session-dispatch session 'sitemap '())))
+          #:name "a session on its start page has no site to read a sitemap for")
+        (assert-equal #:expect '()
+          #:got (conversation-methods conversation)
+          #:name "and the refusal started no job")))))
+
 (define (spec)
   (veritas-run session-suite privacy-suite capabilities-suite password-suite
-    faces-suite chrome-rows-suite policy-reload-suite mode-line-suite))
+    faces-suite chrome-rows-suite policy-reload-suite mode-line-suite
+    sitemap-suite))

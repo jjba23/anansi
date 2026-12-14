@@ -22,7 +22,8 @@
 //! # What the kinds run today
 //!
 //! The launcher, with the subcommand its own CLI names: `anansi crawl --url URL`
-//! (M6-06), `anansi check-bookmarks` (M4-07) and `anansi import-history FILE`.
+//! (M6-06) plus the outline and `--sitemap-first` a request may add (M6-07),
+//! `anansi check-bookmarks` (M4-07) and `anansi import-history FILE`.
 //! A subcommand that does not exist yet fails with the launcher's usage sentence,
 //! which is what a supervised job does with a program that cannot do the work.
 //!
@@ -83,22 +84,24 @@ pub fn launcher() -> PathBuf {
 
 /// The arguments a request's kind adds to the launcher.
 ///
-/// `crawl` takes the URL it starts from, `import-history` the file it reads, and
-/// `check-bookmarks` nothing.  An argument the kind does not take is refused by
-/// name: a request that carried `{"url": …}` to a link check meant something the
-/// host cannot honour, and silently ignoring it would run a job about something
-/// else.
+/// The table below says what each kind takes and how it reaches the command line:
+/// `crawl` needs the URL it starts from and may add an outline file and
+/// `--sitemap-first`, `import-history` the file it reads, and `check-bookmarks` the
+/// file it reads and the file it writes.  An argument the kind does not take is
+/// refused by name: a request that carried `{"url": …}` to a link check meant
+/// something the host cannot honour, and silently ignoring it would run a job about
+/// something else.
 fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<String>, ErrorBody> {
     let empty = Map::new();
     let given = given.unwrap_or(&empty);
-    let (wanted, required): (&[&str], bool) = match kind {
-        "crawl" => (&["url"], true),
-        "import-history" => (&["file"], true),
-        "check-bookmarks" => (&["file", "results"], false),
-        _ => (&[], false),
+    let takes: &[Taken] = match kind {
+        "crawl" => &CRAWL_TAKES,
+        "import-history" => &IMPORT_HISTORY_TAKES,
+        "check-bookmarks" => &CHECK_BOOKMARKS_TAKES,
+        _ => &[],
     };
     for name in given.keys() {
-        if !wanted.contains(&name.as_str()) {
+        if !takes.iter().any(|taken| taken.name == name.as_str()) {
             return Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!("the {kind} job takes no argument named {name}"),
@@ -106,25 +109,120 @@ fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<Strin
         }
     }
     let mut arguments = Vec::new();
-    for name in wanted {
-        match given.get(*name).and_then(Value::as_str) {
-            Some(value) => {
-                // Flags, not a bare pair: the launcher's subcommand parses its own
-                // options, and `--file F` is what a person would type too.
-                arguments.push(format!("--{name}"));
-                arguments.push(value.to_string());
-            }
-            None if required => {
+    for taken in takes {
+        let Some(value) = given.get(taken.name) else {
+            if taken.shape == Shape::Value {
                 return Err(ErrorBody::new(
                     ErrorKind::Malformed,
-                    format!("the {kind} job needs a {name}"),
+                    format!("the {kind} job needs a {}", taken.name),
                 ));
             }
-            None => {}
+            continue;
+        };
+        match taken.shape {
+            Shape::Switch => {
+                // The flag is bare, so the value only says whether to pass it: the
+                // four words below are the protocol's "yes", and anything else is a
+                // request that asked for nothing the host could run.
+                if !value.as_str().is_some_and(is_on) {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!(
+                            "the {kind} job's {} argument is 1, true, yes or on, not {value}",
+                            taken.name
+                        ),
+                    ));
+                }
+                arguments.push(format!("--{}", taken.name));
+            }
+            Shape::Value | Shape::OptionalValue => match value.as_str() {
+                // Flags, not a bare pair: the launcher's subcommand parses its own
+                // options, and `--file F` is what a person would type too.
+                Some(text) => {
+                    arguments.push(format!("--{}", taken.name));
+                    arguments.push(text.to_string());
+                }
+                None if taken.shape == Shape::Value => {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!("the {kind} job needs a {}", taken.name),
+                    ));
+                }
+                None => {}
+            },
         }
     }
     Ok(arguments)
 }
+
+/// Whether a request's switch argument asked for on.
+///
+/// The protocol carries an argument as a string, and a caller has four ways to say
+/// yes.  A host that guessed at the fifth would run a job about something else; a
+/// core that is not asked at all reads the variable as off, which is the same fact
+/// spelled once.
+fn is_on(value: &str) -> bool {
+    matches!(value, "1" | "true" | "yes" | "on")
+}
+
+/// How one of a kind's arguments reaches the launcher's command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// A value, `--name VALUE`, that a request must carry.
+    Value,
+    /// A value, `--name VALUE`, that a request may leave out.
+    OptionalValue,
+    /// An on/off value that becomes the bare `--name` when it is on.
+    Switch,
+}
+
+/// One argument a request may carry, and the flag it becomes.
+struct Taken {
+    /// The name in the request, which is also the flag's name.
+    name: &'static str,
+    /// What a present value becomes.
+    shape: Shape,
+}
+
+/// The arguments the `crawl` kind takes, in the order the launcher receives them
+/// (M6-06, M6-07).
+///
+/// The seed is what a crawl cannot be without, the outline names the file it
+/// writes, and `sitemap-first` asks the core to read the site's sitemap before it
+/// walks, falling back to the walk when there is none.
+const CRAWL_TAKES: [Taken; 3] = [
+    Taken {
+        name: "url",
+        shape: Shape::Value,
+    },
+    Taken {
+        name: "outline",
+        shape: Shape::OptionalValue,
+    },
+    Taken {
+        name: "sitemap-first",
+        shape: Shape::Switch,
+    },
+];
+
+/// The arguments the `import-history` kind takes: the file it reads.
+const IMPORT_HISTORY_TAKES: [Taken; 1] = [Taken {
+    name: "file",
+    shape: Shape::Value,
+}];
+
+/// The arguments the `check-bookmarks` kind takes: the file it reads and the file
+/// it writes.
+const CHECK_BOOKMARKS_TAKES: [Taken; 2] = [
+    Taken {
+        name: "file",
+        shape: Shape::OptionalValue,
+    },
+    Taken {
+        name: "results",
+        shape: Shape::OptionalValue,
+    },
+];
 
 /// The jobs this host is supervising, behind a lock because two things reach it: the
 /// request handler (start, cancel) and the frame clock (tick).
@@ -340,6 +438,11 @@ fn budget(value: Option<&Value>) -> Result<Budget, ErrorBody> {
 mod tests {
     use super::*;
 
+    /// The argv a request's `arguments` object decodes to.
+    fn argv(kind: &str, given: Value) -> Result<Vec<String>, ErrorBody> {
+        arguments(kind, given.as_object())
+    }
+
     #[test]
     fn the_kind_table_is_the_one_a_report_lists() {
         assert_eq!(kinds(), ["crawl", "check-bookmarks", "import-history"]);
@@ -390,6 +493,62 @@ mod tests {
             .expect_err("a link check takes no url");
         assert_eq!(refusal.kind, ErrorKind::Malformed);
         assert!(refusal.message.contains("url"), "{refusal:?}");
+    }
+
+    #[test]
+    fn a_crawl_job_passes_the_url_the_outline_and_the_sitemap_first_flag() {
+        for on in ["1", "true", "yes", "on"] {
+            assert_eq!(
+                argv(
+                    "crawl",
+                    json!({
+                        "url": "https://example.org/",
+                        "outline": "/tmp/outline.scm",
+                        "sitemap-first": on,
+                    })
+                )
+                .expect("the arguments should decode"),
+                [
+                    "--url",
+                    "https://example.org/",
+                    "--outline",
+                    "/tmp/outline.scm",
+                    "--sitemap-first",
+                ],
+                "the seed, then the outline, then the bare flag"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crawl_job_with_only_a_url_passes_only_the_url() {
+        assert_eq!(
+            argv("crawl", json!({ "url": "https://example.org/" }))
+                .expect("the arguments should decode"),
+            ["--url", "https://example.org/"],
+            "the two optional arguments leave no trace when they are absent"
+        );
+    }
+
+    #[test]
+    fn a_sitemap_first_value_that_is_not_a_yes_is_refused_by_name() {
+        let refusal = argv(
+            "crawl",
+            json!({ "url": "https://example.org/", "sitemap-first": "maybe" }),
+        )
+        .expect_err("a switch has four words, and maybe is not one of them");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(refusal.message.contains("sitemap-first"), "{refusal:?}");
+        assert!(
+            argv(
+                "crawl",
+                json!({ "url": "https://x/", "sitemap": "out.xml" })
+            )
+            .expect_err("a crawl takes no sitemap argument")
+            .message
+            .contains("sitemap"),
+            "an argument the kind does not take is still refused by name"
+        );
     }
 
     #[test]

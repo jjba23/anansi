@@ -108,6 +108,9 @@ pub enum Action {
         subdomains: bool,
         /// Ask robots.txt before each page (the default).
         robots: bool,
+        /// Read robots.txt for the site's sitemap and offer its URLs instead of
+        /// walking, falling back to the bounded crawl when there is none (M6-07).
+        sitemap_first: bool,
     },
     /// Check every link a bookmarks file holds (M4-07).  The job child.
     CheckBookmarks {
@@ -137,7 +140,7 @@ usage: anansi [--config FILE]
        anansi crawl URL [--outline FILE] [--sitemap FILE] [--max-urls N]
                         [--max-depth N] [--delay SECONDS] [--include PATTERN]
                         [--exclude PATTERN] [--subdomains] [--no-robots]
-                        [--no-sitemap]
+                        [--no-sitemap] [--sitemap-first]
        anansi repl
        anansi --help
 
@@ -154,6 +157,9 @@ usage: anansi [--config FILE]
   --capabilities           print Section 3.6's engine capability matrix (JSON)
   check-bookmarks          check every link the bookmarks file holds (a job child)
   crawl                    crawl one site into an outline and a sitemap (a job child)
+  --sitemap-first          read robots.txt for the site's sitemap and offer its
+                           URLs without crawling; fall back to the bounded crawl
+                           when there is no sitemap
   repl                   evaluate Scheme in the running core's REPL socket
   --help                 show this text
 ";
@@ -185,6 +191,8 @@ fn option_value(
 /// is what the manual shows; `--url` is the same value for a caller that builds a
 /// command line and already has a flag.  Every bound is optional: the core's
 /// defaults are one thousand pages, no depth limit and no pause beyond robots.txt.
+/// `--sitemap-first` is a switch, not a bound: it changes where the URLs come from
+/// (robots.txt's sitemap first, the walk second) rather than how far the walk goes.
 fn parse_crawl(arguments: &[String]) -> Result<Action, String> {
     let mut url = None;
     let mut outline = None;
@@ -197,6 +205,7 @@ fn parse_crawl(arguments: &[String]) -> Result<Action, String> {
     let mut exclude = Vec::new();
     let mut subdomains = false;
     let mut robots = true;
+    let mut sitemap_first = false;
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
@@ -266,13 +275,14 @@ fn parse_crawl(arguments: &[String]) -> Result<Action, String> {
                 exclude.push(value);
                 index = next;
             }
-            "--no-sitemap" | "--subdomains" | "--no-robots" => {
+            "--no-sitemap" | "--subdomains" | "--no-robots" | "--sitemap-first" => {
                 if inline.is_some() {
                     return Err(format!("{name} takes no value"));
                 }
                 match name {
                     "--no-sitemap" => no_sitemap = true,
                     "--subdomains" => subdomains = true,
+                    "--sitemap-first" => sitemap_first = true,
                     _ => robots = false,
                 }
                 index += 1;
@@ -301,6 +311,7 @@ fn parse_crawl(arguments: &[String]) -> Result<Action, String> {
         exclude,
         subdomains,
         robots,
+        sitemap_first,
     })
 }
 
@@ -578,6 +589,7 @@ mod tests {
                 exclude: Vec::new(),
                 subdomains: false,
                 robots: true,
+                sitemap_first: false,
             }
         );
         assert_eq!(
@@ -610,6 +622,7 @@ mod tests {
                 exclude: vec!["/private".to_string()],
                 subdomains: true,
                 robots: false,
+                sitemap_first: false,
             }
         );
         assert_eq!(
@@ -626,7 +639,69 @@ mod tests {
                 exclude: Vec::new(),
                 subdomains: false,
                 robots: true,
+                sitemap_first: false,
             }
+        );
+    }
+
+    #[test]
+    fn crawl_can_read_the_sitemap_before_it_walks() {
+        // The flag on its own, then beside the bounds it is meant to replace: a
+        // crawl that asked for the sitemap is still allowed every bound, because a
+        // site with no sitemap falls back to the walk.
+        assert_eq!(
+            parse_ok(&["crawl", "--sitemap-first", "https://example.org/"]),
+            Action::Crawl {
+                url: "https://example.org/".to_string(),
+                outline: None,
+                sitemap: None,
+                no_sitemap: false,
+                max_urls: None,
+                max_depth: None,
+                delay: None,
+                include: Vec::new(),
+                exclude: Vec::new(),
+                subdomains: false,
+                robots: true,
+                sitemap_first: true,
+            }
+        );
+        assert_eq!(
+            parse_ok(&[
+                "crawl",
+                "https://example.org/",
+                "--sitemap-first",
+                "--outline",
+                "out.scm",
+                "--max-urls",
+                "5",
+                "--no-robots",
+            ]),
+            Action::Crawl {
+                url: "https://example.org/".to_string(),
+                outline: Some(PathBuf::from("out.scm")),
+                sitemap: None,
+                no_sitemap: false,
+                max_urls: Some(5),
+                max_depth: None,
+                delay: None,
+                include: Vec::new(),
+                exclude: Vec::new(),
+                subdomains: false,
+                robots: false,
+                sitemap_first: true,
+            }
+        );
+    }
+
+    #[test]
+    fn the_sitemap_first_flag_belongs_to_crawl_alone() {
+        // It is a crawl option, so a command line that is not a crawl refuses it by
+        // name instead of quietly accepting a flag it will not honour.
+        assert!(parse_err(&["--sitemap-first"]).contains("unknown option --sitemap-first"));
+        assert!(parse_err(&["check-bookmarks", "--sitemap-first"]).contains("--sitemap-first"));
+        assert!(
+            parse_err(&["crawl", "--sitemap-first=1", "https://x/"]).contains("takes no value")
         );
     }
 

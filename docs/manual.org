@@ -1282,6 +1282,25 @@ served, because that is the address a person saw.
 | =--exclude PATTERN= | keep a URL and its subtree out; repeatable |
 | =--subdomains= | follow links below the seed's host too |
 | =--no-robots= | do not ask robots.txt (for a site you own) |
+| =--sitemap-first= | read the site's sitemap and offer its pages without crawling |
+
+=--sitemap-first= reads robots.txt for a =Sitemap:= line, fetches the sitemap
+(or the parts a sitemap index names, one level) and writes the outline from the
+URLs it lists.  No page is fetched: the outline's root says =source: sitemap= and
+its children are the sitemap's pages.  A site with no sitemap, or a sitemap that
+cannot be read, falls back to the bounded walk above, and the outline's root says
+=source: crawl= instead.  The two commands therefore write the same file with
+the same digest; the field says which of them found the pages.
+
+=M-x sitemap= is the same work as a job, and it offers what the job wrote.  It
+starts a =crawl= job for the focused page's site with =--sitemap-first= and the
+outline's default path; when the job ends cleanly the core reads that outline
+and opens a prompt of its pages, titled =Pages (sitemap)= or =Pages (crawl)= so
+the source is the first thing a person reads.  Choosing a row opens the URL as
+an ordinary navigation.  A job that fails says why and opens no prompt; an
+outline with no pages says so instead of opening an empty prompt.  =M-x crawl=
+does not exist on purpose: a crawl is a job or the CLI above, and the prompt the
+command opens is the reading of the file the job wrote.
 
 The outline is one versioned s-expression with a SHA-256 digest over its text,
 written atomically and mode =0600=.  A file whose digest does not match is
