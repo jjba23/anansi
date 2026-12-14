@@ -1,3 +1,37 @@
+* v0.36.0 -- M8-02: the last two OS permission calls go through the platform trait
+
+This is =v0.36.0=.  It continues M8-02: the two =std::os::unix::fs= uses that
+still lived outside the platform crates -- the IPC socket's mode and the
+launcher's private runtime directory -- now go through the =Platform= trait.
+
+** Three private-filesystem capabilities
+
+=anansi_platform::Platform= grows three methods with refusing defaults:
+=make_private_directory= (create a directory mode 0700 with its parents),
+=make_private_socket= (set a socket mode 0600) and =is_socket= (whether a path is
+a socket).  A platform crate that has not implemented them returns an
+=Unsupported= error naming the path, so the stub crates compile unchanged and
+refuse by name; =platform-linux= implements all three in its paths module.
+
+** The transport and the launcher use them
+
+=ipc::transport::Listener::bind= and =ipc::Server::bind= take a =&dyn Platform=
+and set the socket's mode through =make_private_socket=, asking =is_socket= for
+the stale-socket check.  The launcher's =prepare= creates the runtime directory
+through =make_private_directory= and checks the stale socket through
+=is_socket=.  Neither module imports =std::os::unix::fs= any more; the only
+=std::os::unix= uses left outside the platform crates are the launcher's
+=CommandExt= for its child processes and the REPL client's =UnixStream=, which
+belong to the tier's process and transport model rather than to a file mode.
+
+** Checks
+
+The tree is =0.36.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions, plus 106 sibling tests.  =platform-linux= has a test that
+creates a private directory and a socket and asserts their modes; the ipc and host
+tests bind against =LinuxPlatform= as the host does; the portability lint is
+clean; =anansi-host --version= is 0.36.0.
+
 * v0.35.0 -- M8-02's platform stubs: one trait the three tiers implement
 
 This is =v0.35.0=.  It takes the first slice of M8-02: the portable platform

@@ -22,10 +22,16 @@ path = "src/lib.rs"
 serde_json.workspace = true
 tokio.workspace = true
 getrandom.workspace = true
+# The portable platform contract (M8-02): the transport sets the socket's mode
+# through the Platform trait instead of naming a unix API of its own.
+anansi-platform = { path = "../platform" }
 
 # A dev-dependency only: validating a schema is a test's job, and the host that
 # ships must not carry a validator it never calls.  Default features are off
 # because they pull in an HTTP retriever and a TLS stack, and this schema
-# resolves every reference inside itself.
+# resolves every reference inside itself.  `anansi-platform-linux` is the
+# platform the socket tests bind against, so the transport is tested through the
+# same trait the host uses.
 [dev-dependencies]
+anansi-platform-linux = { path = "../platform-linux" }
 jsonschema = { version = "0.64.1", default-features = false }

@@ -51,6 +51,7 @@ use anansi_chrome::{
 };
 use anansi_engine_mock::{MockEngine, Page, Script};
 use anansi_ipc::{Client, Endpoint, Listener, Method, Server};
+use anansi_platform_linux::LinuxPlatform;
 use anansi_prompt_rank::{Candidate, rank as rank_prompt_rows};
 use anansi_view::{Damage, Frame, FrameSerial, LoadState, Rect, Scale, ViewBackend, ViewId};
 use anansi_view_frame::FrameBackend;
@@ -297,7 +298,7 @@ async fn ipc_round_trip() -> Option<Histogram> {
     // connects to a socket nobody has bound yet fails with ENOENT, and a
     // benchmark that measures the race instead of the round trip measures the
     // wrong thing.
-    let listener = Listener::bind(&endpoint)
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new())
         .map_err(|error| eprintln!("bench: cannot bind: {error}"))
         .ok()?;
     let server = tokio::spawn(async move {

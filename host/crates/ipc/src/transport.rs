@@ -63,10 +63,10 @@
 
 use std::fmt;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use anansi_platform::Platform;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -99,9 +99,6 @@ const TOKEN_HEX_CHARS: usize = TOKEN_BYTES * 2;
 /// the syscall count low for a burst of small messages, and the frame bound is
 /// enforced on the accumulated buffer, not on the read.
 const READ_CHUNK: usize = 8192;
-
-/// The mode the socket file is given: owner read and write, nobody else.
-const SOCKET_MODE: u32 = 0o600;
 
 /// Where the host's socket is and what token proves the peer is the core.
 ///
@@ -427,21 +424,23 @@ impl Listener {
     /// window in which the socket exists with the process's umask -- a window
     /// nobody can widen from outside, and one the token covers: a peer that
     /// connects in it still cannot get past the handshake.
-    pub fn bind(endpoint: &Endpoint) -> Result<Self, BindError> {
+    ///
+    /// `platform` supplies the two operations this module must not name a unix
+    /// API for itself (M8-02): whether a path is a socket, and the mode the
+    /// socket file is given.
+    pub fn bind(endpoint: &Endpoint, platform: &dyn Platform) -> Result<Self, BindError> {
         let path = endpoint.path().to_path_buf();
-        match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_socket() => {
+        match platform.is_socket(&path) {
+            Ok(true) => {
                 std::fs::remove_file(&path).map_err(BindError::Io)?;
             }
-            Ok(_) => return Err(BindError::Occupied { path }),
+            Ok(false) => return Err(BindError::Occupied { path }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(BindError::Io(error)),
         }
 
         let listener = UnixListener::bind(&path).map_err(BindError::Io)?;
-        if let Err(error) =
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_MODE))
-        {
+        if let Err(error) = platform.make_private_socket(&path) {
             // A socket that cannot be made private must not be left behind: a
             // peer could connect to it, and the mode is one of the two gates.
             let _ = std::fs::remove_file(&path);

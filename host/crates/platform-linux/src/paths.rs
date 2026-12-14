@@ -148,6 +148,13 @@ pub const SESSION_FILE: &str = "session.sexp";
 /// would be a puzzle.
 pub const PRIVATE_DIR_MODE: u32 = 0o700;
 
+/// The mode of a socket that only this user may connect to.
+///
+/// Owner read and write.  It is the second gate of Section 5.3: a peer that can
+/// open the socket still has to pass the handshake, and a peer that cannot open
+/// it never gets that far.
+pub const PRIVATE_SOCKET_MODE: u32 = 0o600;
+
 /// Which of the four directories a rule, an error or a sentence is about.
 ///
 /// It is an enum rather than a string because three of the four rules are the same
@@ -571,4 +578,22 @@ fn private_dir(kind: DirKind, path: &Path) -> Result<(), PathError> {
             error,
         },
     )
+}
+
+/// Create `path` as a directory only its owner can enter (mode 0700), and its
+/// parents.
+pub(crate) fn make_private_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_DIR_MODE))
+}
+
+/// Make the socket at `path` private to its owner (mode 0600).
+pub(crate) fn make_private_socket(path: &Path) -> std::io::Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_SOCKET_MODE))
+}
+
+/// Whether `path` is a socket.
+pub(crate) fn is_socket(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::FileTypeExt as _;
+    Ok(std::fs::metadata(path)?.file_type().is_socket())
 }

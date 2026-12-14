@@ -89,9 +89,17 @@ impl Server {
     }
 
     /// Bind the endpoint and serve it, for a host that has nothing to do between
-    /// the two.
-    pub fn bind(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<Self, BindError> {
-        Ok(Self::new(Listener::bind(endpoint)?, handshake_timeout))
+    /// the two.  `platform` supplies the private-filesystem operations the bind
+    /// needs (M8-02).
+    pub fn bind(
+        endpoint: &Endpoint,
+        handshake_timeout: Duration,
+        platform: &dyn anansi_platform::Platform,
+    ) -> Result<Self, BindError> {
+        Ok(Self::new(
+            Listener::bind(endpoint, platform)?,
+            handshake_timeout,
+        ))
     }
 
     /// The path the socket is bound to, for a log line or a diagnostic.

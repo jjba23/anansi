@@ -130,6 +130,7 @@ anansi-ipc = { path = "../ipc" }
 # The CLI's report is composed from these rather than restated: the platform
 # crate owns the directories and services, and the view backends answer for
 # their own capabilities.  `serde` is here only for the report's derives.
+anansi-platform = { path = "../platform" }
 anansi-platform-linux = { path = "../platform-linux" }
 # M2-02's fuzzy prompt ranking: the scorer, top-N selection and debouncer live
 # in their own crate so the host's request handler and the benchmark use the

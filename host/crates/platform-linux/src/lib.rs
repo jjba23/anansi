@@ -57,9 +57,9 @@
 //! Every public item here is `PathBuf`, `String`, a number or one of this crate's
 //! own types.  A caller never names a Unix type, which is what Section 5.1 asks of
 //! a `platform-*` module ("must never leak OS types into the core") and what makes
-//! `platform-windows` a counterpart rather than a rewrite.  The single
-//! `std::os::unix` import in the crate is inside [`paths::Paths::create`], where a
-//! directory mode is set, and it is named there for what it selects.
+//! `platform-windows` a counterpart rather than a rewrite.  The unix imports in
+//! the crate live in [`paths`], where a directory or socket mode is set or a
+//! path's type is read, and each is named there for what it selects.
 //!
 //! # No `unsafe`, no threads, no blocking call on an interactive path
 //!
@@ -77,6 +77,8 @@
 pub mod doctor;
 pub mod paths;
 pub mod services;
+
+use std::path::Path;
 
 pub use doctor::{Doctor, PathsReport, Platform, ReportedPaths, ServiceReport, VersionReport};
 pub use paths::{DirKind, PathError, Paths};
@@ -147,5 +149,17 @@ impl anansi_platform::Platform for LinuxPlatform {
                 anansi_platform::ServiceStatus::unavailable(service.name(), service.reason())
             })
             .collect()
+    }
+
+    fn make_private_directory(&self, path: &Path) -> std::io::Result<()> {
+        crate::paths::make_private_directory(path)
+    }
+
+    fn make_private_socket(&self, path: &Path) -> std::io::Result<()> {
+        crate::paths::make_private_socket(path)
+    }
+
+    fn is_socket(&self, path: &Path) -> std::io::Result<bool> {
+        crate::paths::is_socket(path)
     }
 }

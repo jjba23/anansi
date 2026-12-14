@@ -36,6 +36,9 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+use std::io;
+use std::path::Path;
+
 /// The twelve services of Section 3.5 plus the socket's peer-credential gate, in
 /// the order every platform crate reports them.
 ///
@@ -112,6 +115,65 @@ pub trait Platform {
     /// The service inventory, one [`ServiceStatus`] per [`SERVICE_NAMES`] entry,
     /// in that order.
     fn services(&self) -> Vec<ServiceStatus>;
+
+    /// Create `path` as a directory only this user can enter (mode 0700 on
+    /// Linux), creating any missing parents.
+    ///
+    /// The default refuses with [`io::ErrorKind::Unsupported`] naming the path: a
+    /// platform crate that has not implemented this capability must not leave a
+    /// world-readable directory behind a silent success.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's error when the directory cannot be created or made
+    /// private, or [`io::ErrorKind::Unsupported`] from the default.
+    fn make_private_directory(&self, path: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "this platform crate has no private-directory support yet: {}",
+                path.display()
+            ),
+        ))
+    }
+
+    /// Make the socket at `path` readable and writable only by its owner (mode
+    /// 0600 on Linux).
+    ///
+    /// The default refuses; see [`Platform::make_private_directory`].
+    ///
+    /// # Errors
+    ///
+    /// The operating system's error when the mode cannot be set, or
+    /// [`io::ErrorKind::Unsupported`] from the default.
+    fn make_private_socket(&self, path: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "this platform crate has no private-socket support yet: {}",
+                path.display()
+            ),
+        ))
+    }
+
+    /// Whether `path` is a socket.
+    ///
+    /// The default refuses; see [`Platform::make_private_directory`].
+    ///
+    /// # Errors
+    ///
+    /// The operating system's error when the path cannot be inspected (including
+    /// [`io::ErrorKind::NotFound`] for a missing path), or
+    /// [`io::ErrorKind::Unsupported`] from the default.
+    fn is_socket(&self, path: &Path) -> io::Result<bool> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "this platform crate cannot tell a socket yet: {}",
+                path.display()
+            ),
+        ))
+    }
 }
 
 /// Check that `services` covers [`SERVICE_NAMES`] in order and that every stated
@@ -180,6 +242,26 @@ mod tests {
                 .into_iter()
                 .map(|name| ServiceStatus::unavailable(name, "the test platform has no service"))
                 .collect()
+        }
+    }
+
+    #[test]
+    fn the_unimplemented_capabilities_refuse_by_name() {
+        let platform = FakePlatform;
+        for error in [
+            platform
+                .make_private_directory(std::path::Path::new("/x"))
+                .unwrap_err(),
+            platform
+                .make_private_socket(std::path::Path::new("/x"))
+                .unwrap_err(),
+            platform.is_socket(std::path::Path::new("/x")).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+            assert!(
+                error.to_string().contains("/x"),
+                "the refusal names the path: {error}"
+            );
         }
     }
 

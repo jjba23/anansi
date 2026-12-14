@@ -32,3 +32,56 @@ fn linux_answers_the_platform_trait_and_covers_the_inventory() {
         );
     }
 }
+
+#[test]
+fn linux_makes_directories_and_sockets_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::net::UnixListener;
+
+    let root = std::env::temp_dir().join(format!(
+        "anansi-platform-linux-{}-private",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let nested = root.join("runtime");
+    let platform = LinuxPlatform::new();
+
+    platform
+        .make_private_directory(&nested)
+        .expect("a private runtime directory is created");
+    let mode = std::fs::metadata(&nested)
+        .expect("the directory exists")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o700, "the runtime directory is private to its owner");
+
+    assert!(
+        !platform
+            .is_socket(&nested)
+            .expect("a directory can be probed"),
+        "a directory is not a socket"
+    );
+    let missing = platform
+        .is_socket(&nested.join("missing"))
+        .expect_err("a missing path is an error, not a socket");
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+
+    let socket = nested.join("anansi.sock");
+    let listener = UnixListener::bind(&socket).expect("a unix socket binds");
+    assert!(
+        platform.is_socket(&socket).expect("a socket can be probed"),
+        "a unix socket is reported as one"
+    );
+    platform
+        .make_private_socket(&socket)
+        .expect("the socket is made private");
+    let mode = std::fs::metadata(&socket)
+        .expect("the socket exists")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "the socket is mode 0600");
+    drop(listener);
+    let _ = std::fs::remove_dir_all(&root);
+}

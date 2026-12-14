@@ -29,6 +29,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use anansi_ipc::{Endpoint, Served, Server};
+use anansi_platform_linux::LinuxPlatform;
 
 /// How long the handshake may take.
 const HANDSHAKE: Duration = Duration::from_secs(2);
@@ -115,7 +116,7 @@ async fn the_socat_transcript_shows_a_working_conversation() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(handler)
             .await

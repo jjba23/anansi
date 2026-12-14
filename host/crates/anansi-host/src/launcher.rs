@@ -44,18 +44,14 @@
 //!    desktop has: the process id makes it this run's own directory, so two
 //!    launchers cannot share a socket by accident.
 //!
-//! The directory is created with mode 0700 -- *this is the one place in the crate
-//! that sets a Unix mode*, and it is here rather than in the ipc crate because
-//! the ipc crate is handed a path it must not have to create.  The path *rules*
-//! (XDG, cache, config, temp) belong to `platform-linux` from M0-04, whose job is
-//! to be the only module that knows what this OS calls a runtime directory; when
-//! it lands, this function becomes a call to it and the table above becomes its
-//! documentation.  Until then the rule is written here, in plain `std`, and with
-//! no `cfg(target_os)` and no `cfg!(...)` anywhere: this module never asks which
-//! OS it is on, which is invariant 12 of README.org, Section 2.  Two `std::os`
-//! imports do the two things `std` only offers per platform -- the directory mode
-//! above and the stale-socket check below -- and they are named here so that a
-//! port sees both at once instead of discovering one at a time.
+//! The directory is created with mode 0700 through the `Platform` trait
+//! (`make_private_directory`, `is_socket`), the same capability the ipc transport
+//! uses for the socket's mode (M8-02): this module names no unix API for either
+//! job, so the two `std::os::unix::fs` imports the launcher used to carry are
+//! gone.  The path *rules* (XDG, cache, config, temp) belong to `platform-linux`
+//! from M0-04; the runtime-directory rule is here, in plain `std`, with no
+//! `cfg(target_os)` and no `cfg!(...)` anywhere: this module never asks which OS
+//! it is on, which is invariant 12 of README.org, Section 2.
 //!
 //! # What this launcher deliberately does not do
 //!
@@ -84,7 +80,6 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
@@ -96,6 +91,8 @@ use crate::config_cli::{
 };
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use anansi_ipc::{Endpoint, EndpointError};
+use anansi_platform::Platform;
+use anansi_platform_linux::LinuxPlatform;
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{Instant, sleep, timeout};
@@ -161,9 +158,6 @@ const RUNTIME_DIR_NAME: &str = "anansi";
 
 /// The socket's file name inside the runtime directory.
 const SOCKET_FILE: &str = "anansi.sock";
-
-/// The mode of the runtime directory: owner read, write and traverse.
-const RUNTIME_DIR_MODE: u32 = 0o700;
 
 /// How long the host has to bind its socket before the launcher gives up.
 ///
@@ -736,24 +730,22 @@ impl Plan {
     /// file it did not create.
     fn prepare(&self) -> Result<(), LauncherError> {
         let directory = &self.runtime_dir.path;
-        std::fs::create_dir_all(directory).map_err(|error| LauncherError::Io {
-            doing: format!("create the runtime directory {}", directory.display()),
-            error,
-        })?;
-        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(RUNTIME_DIR_MODE))
+        let platform = LinuxPlatform::new();
+        platform
+            .make_private_directory(directory)
             .map_err(|error| LauncherError::Io {
                 doing: format!("make the runtime directory {} private", directory.display()),
                 error,
             })?;
         let path = self.endpoint.path();
-        match std::fs::metadata(path) {
-            Ok(metadata) if metadata.file_type().is_socket() => {
+        match platform.is_socket(path) {
+            Ok(true) => {
                 std::fs::remove_file(path).map_err(|error| LauncherError::Io {
                     doing: format!("remove the stale socket {}", path.display()),
                     error,
                 })?;
             }
-            Ok(_) => {}
+            Ok(false) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(LauncherError::Io {

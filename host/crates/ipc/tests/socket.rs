@@ -23,6 +23,7 @@ use anansi_ipc::{
     Client, ClientError, Connection, Deadline, Endpoint, ErrorBody, ErrorKind, EventName,
     HandshakeError, Message, Method, Outgoing, Peer, RecvError, ServeError, Served, Server,
 };
+use anansi_platform_linux::LinuxPlatform;
 
 /// How long a handshake may take in a test.  It is short because a test that
 /// waits on a broken handshake should fail quickly, and because a peer that
@@ -184,13 +185,15 @@ async fn binding_replaces_a_stale_socket_but_never_someone_elses_file() {
 
     // The first bind creates the socket; dropping the listener leaves the file
     // behind, which is exactly the state a killed host leaves.
-    let first = Listener::bind(&endpoint).expect("the first bind must succeed");
+    let first =
+        Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the first bind must succeed");
     assert_eq!(mode(&path), 0o600, "a fresh socket is mode 0600");
     drop(first);
     assert!(path.exists(), "a dropped listener leaves the socket file");
 
     // The second bind removes the stale socket and takes the path back.
-    let second = Listener::bind(&endpoint).expect("a stale socket must not stop a restart");
+    let second = Listener::bind(&endpoint, &LinuxPlatform::new())
+        .expect("a stale socket must not stop a restart");
     assert_eq!(mode(&path), 0o600);
     drop(second);
 
@@ -199,7 +202,7 @@ async fn binding_replaces_a_stale_socket_but_never_someone_elses_file() {
     std::fs::write(&path, b"not a socket").expect("a regular file is writable");
     assert!(
         matches!(
-            Listener::bind(&endpoint),
+            Listener::bind(&endpoint, &LinuxPlatform::new()),
             Err(anansi_ipc::BindError::Occupied { .. })
         ),
         "a regular file at the socket path must be reported, not deleted"
@@ -225,7 +228,7 @@ async fn the_handshake_tells_the_handler_who_connected() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(|peer: &Peer, method: Method, _params: Value| match method {
                 Method::Quit => Ok(Value::Null),
@@ -292,7 +295,7 @@ async fn an_accepted_connection_carries_the_peer_and_serves_itself() {
     let path = socket_path("peer-accepted");
     let endpoint =
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-    let listener = Listener::bind(&endpoint).expect("the socket must bind");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
 
     let client_endpoint = endpoint.clone();
     let client = tokio::spawn(async move {
@@ -342,7 +345,7 @@ async fn the_socket_is_private_and_a_client_round_trips() {
     let served_endpoint = endpoint.clone();
 
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(echo_handler)
             .await
@@ -422,7 +425,7 @@ async fn the_handshake_refuses_a_wrong_token_without_serving() {
     let path = socket_path("wrong-token");
     let endpoint =
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-    let listener = Listener::bind(&endpoint).expect("the socket must bind");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
     let server = tokio::spawn(async move { listener.accept(HANDSHAKE).await });
 
     let impostor = Endpoint::new(&path, "a".repeat(64)).expect("a 64 hex-char token is valid");
@@ -453,7 +456,7 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
     let path = socket_path("protocol-host");
     let endpoint =
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-    let listener = Listener::bind(&endpoint).expect("the socket must bind");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
     let server = tokio::spawn(async move { listener.accept(HANDSHAKE).await });
 
     let mut raw = Connection::new(
@@ -496,7 +499,7 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
     let path = socket_path("protocol-client");
     let endpoint =
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-    let listener = Listener::bind(&endpoint).expect("the socket must bind");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
     let server = tokio::spawn(async move {
         let mut connection = listener
             .accept_raw()
@@ -538,7 +541,7 @@ async fn a_request_without_an_answer_returns_a_timeout() {
     let path = socket_path("timeout");
     let endpoint =
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-    let listener = Listener::bind(&endpoint).expect("the socket must bind");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
 
     // A host that completes the handshake and then says nothing: the case a
     // timeout exists for.
@@ -579,7 +582,7 @@ async fn an_unknown_method_is_answered_in_the_schemas_error_shape() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             // A handler that would answer anything: if the unknown method reached
             // it, or was silently dropped, the test would see ok or nothing.
@@ -660,7 +663,7 @@ async fn a_malformed_line_that_names_its_request_is_answered_malformed() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(|_, _, _| Ok(json!({})))
             .await
@@ -725,7 +728,7 @@ async fn a_line_that_cannot_be_answered_closes_the_connection() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(|_, _, _| Ok(json!({})))
             .await
@@ -764,7 +767,7 @@ async fn a_request_with_no_id_is_not_answered_with_an_invented_one() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(|_, _, _| Ok(json!({})))
             .await
@@ -797,7 +800,7 @@ async fn a_line_over_the_bound_closes_the_connection() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(|_, _, _| Ok(json!({})))
             .await
@@ -867,7 +870,7 @@ async fn a_reply_with_an_unknown_id_is_an_error_and_an_event_is_not_lost() {
     let path = socket_path("ids-and-events");
     let endpoint =
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-    let listener = Listener::bind(&endpoint).expect("the socket must bind");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
     let server = tokio::spawn(async move {
         let mut connection = listener
             .accept(HANDSHAKE)
@@ -964,7 +967,7 @@ async fn a_serve_failure_names_the_handshake() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve(|_, _, _| Ok(json!({})))
             .await
@@ -1058,7 +1061,7 @@ async fn an_answer_precedes_the_events_it_caused_and_the_events_are_schema_valid
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve_with_events(|_peer, method, _params, events| {
                 if method == Method::ViewCommand {
@@ -1152,7 +1155,7 @@ async fn a_core_event_reaches_the_host_and_the_connection_keeps_serving() {
     let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&seen);
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve_with_notifications(
                 |_peer, _method, _params, _events| Ok(json!({})),
@@ -1217,7 +1220,7 @@ async fn a_routed_command_reaches_the_core_between_requests() {
     let served_endpoint = endpoint.clone();
     let (commands, command_events) = tokio::sync::mpsc::unbounded_channel();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve_with_notifications_and_commands(
                 |_peer, _method, _params, _events| Ok(json!({})),
@@ -1277,7 +1280,7 @@ async fn an_event_in_the_wrong_direction_closes_the_connection() {
         Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
     let served_endpoint = endpoint.clone();
     let server = tokio::spawn(async move {
-        Server::bind(&served_endpoint, HANDSHAKE)
+        Server::bind(&served_endpoint, HANDSHAKE, &LinuxPlatform::new())
             .expect("the socket must bind")
             .serve_with_notifications(
                 |_peer, _method, _params, _events| Ok(json!({})),
