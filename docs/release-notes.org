@@ -1,3 +1,58 @@
+* v0.39.0 -- M8-02: the launcher and the REPL client name no OS type
+
+This is =v0.39.0=.  It continues M8-02 by moving the last three OS calls the host
+made for itself -- replacing a process, listening for a stop request and
+connecting to a local socket -- behind the =Platform= trait.
+
+** Three more capabilities
+
+=anansi_platform::Platform= grows three methods, each with a default that refuses
+with =io::ErrorKind::Unsupported= and names what it needs:
+=exec= (replace this process with a =std::process::Command=, returning the
+operating system's error when it cannot), =stop_request= (a =StopFuture= that
+completes when the session asks this process to stop) and =connect_local= (a
+=LocalConnection=: the reader and the writer halves of a connected local socket).
+The refusal is a sentence and never a silent no-op: a tier that cannot replace itself
+has to say so, because a launcher that fell back to waiting would orphan the child.
+
+** Linux answers, macOS and Windows refuse by name
+
+=platform-linux= implements all three: a =process= module (=exec= through
+=CommandExt=, =stop_request= through tokio's signal driver for SIGINT and SIGTERM)
+and a =transport= module (=connect_local= over a Unix socket, with =try_clone= for
+the second direction).  tokio is the crate's third dependency and the reason is
+narrow: it is the only way to install a signal handler without =unsafe=, which this
+crate forbids.  The macOS and Windows stubs override all three with their own
+sentences, naming =execvp= and =EVFILT_SIGNAL= and =AF_UNIX= for macOS (M10) and
+=CreateProcess=, =SetConsoleCtrlHandler= and a named pipe for Windows (M11).
+
+** The host uses them, and the imports are gone
+
+=launcher.rs= drops =std::os::unix::process::CommandExt= and
+=tokio::signal::unix=: the crawl, the bookmark check and the history import replace
+the launcher through =Platform::exec=, and =supervise= awaits
+=Platform::stop_request= beside its two children.  =repl.rs= drops
+=std::os::unix::net::UnixStream= and connects through =Platform::connect_local=.
+No file under =host/crates/anansi-host/src= names an OS module any more.
+
+** Checks
+
+The tree is =0.39.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions in the core, plus 106 sibling tests, and the workspace's Rust
+suites gain seven checks.  =anansi-platform='s fake platform asserts each of the
+three defaults refuses by name; =platform-linux= proves =connect_local= against a
+real listening socket and =stop_request= against a real SIGTERM sent by a shell,
+and a =harness = false= binary proves =exec= by having a child process *become* a
+shell that exits 7 rather than a wrapper that waits for one; the launcher's own
+SIGTERM test and the REPL client's socket test pass unchanged through the new
+path; the portability lint is clean; the docs gate reports nothing (78 commands,
+343 public exports); =anansi-host --version= is 0.39.0.
+
+Not in this slice: the host still reaches a Unix socket through the ipc crate's
+transport and a GTK window through the chrome crate, which are the Windows (M11)
+and macOS (M10) ports' own work, and the engine lookup under =$HOME= has not yet
+moved to =Platform::paths=.
+
 * v0.38.0 -- M8-02: paths become a platform capability
 
 This is =v0.38.0=.  It continues M8-02 by moving the =Paths= value and its error

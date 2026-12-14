@@ -18,14 +18,22 @@ publish = false
 name = "anansi_platform_linux"
 path = "src/lib.rs"
 
-# Dependencies are the point of the list, so there is exactly one, and the
-# reasoning for its absence is as important as the one for its presence.
+# Dependencies are the point of the list, so there are exactly three, and the
+# reasoning for each absence is as important as the one for each presence.
 #
 # serde is here because the doctor report is the JSON `--doctor` prints
 # (README.org, Section 11, M0-09): the type derives `Serialize` once, in the
 # crate that owns the report, instead of the CLI growing a hand-written mirror of
 # it that could drift.  It is a workspace dependency, so this crate picks no
 # version and no feature of its own.
+#
+# tokio is here for one capability and one only: `process::stop_request` installs
+# the SIGINT and SIGTERM handlers with tokio's signal driver (M8-02), which is the
+# only way to listen for a signal without `unsafe` code -- and this crate forbids
+# `unsafe`.  The driver belongs to the runtime the launcher is already running, so
+# nothing here starts a thread, owns a clock or spawns a task.  It is a workspace
+# dependency for the same reason as serde: the version and the features are named
+# once, in the root `Cargo.toml`.
 #
 # What is deliberately *not* here: libc (the crate has no `unsafe` code and no
 # syscall of its own), any GTK/D-Bus/portal client (a build dependency this
@@ -35,6 +43,7 @@ path = "src/lib.rs"
 [dependencies]
 anansi-platform = { path = "../platform" }
 serde.workspace = true
+tokio.workspace = true
 
 # A dev-dependency, and only for the tests and the `doctor` example: they print
 # and parse the report as JSON to prove its shape.  The library itself never
@@ -49,4 +58,13 @@ serde_json.workspace = true
 [[test]]
 name = "paths"
 path = "tests/paths.rs"
+harness = false
+
+# The process capability is proved the same way and for a sharper reason: `exec`
+# does not return, so a libtest case that called it would replace the harness
+# rather than report on it.  `tests/process.rs` runs itself as a child that is
+# replaced, and reads the exit status the exec'd shell leaves behind.
+[[test]]
+name = "process"
+path = "tests/process.rs"
 harness = false

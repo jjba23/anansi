@@ -221,11 +221,17 @@ canvas.
 
 - =platform-linux=, =platform-macos=, =platform-windows= implement one
   trait: paths, clipboard, IME, notifications, menus, URL scheme, single
-  instance, file dialogs, fonts, dark mode, power events, signing hooks.
+  instance, file dialogs, fonts, dark mode, power events, signing hooks -- and
+  the four capabilities the host used to reach an OS for on its own: the
+  private filesystem, replacing this process with the core (=exec=), hearing the
+  session ask for a stop (=stop_request=) and connecting to a local socket
+  (=connect_local=).
   =anansi-platform= holds the portable vocabulary (=Service=, =ServiceError=,
-  =Clipboard=, =Notifications=, =Paths= and =PathError=) and the trait
+  =Clipboard=, =Notifications=, =Paths=, =PathError=, =LocalConnection= and
+  =StopFuture=) and the trait
   (identity, service inventory, path resolution and creation, the
-  private-filesystem capabilities, extending both service traits);
+  private-filesystem, process and local-transport capabilities, extending both
+  service traits);
   =platform-linux= implements it, and =platform-macos= and =platform-windows=
   are compile-checked stubs that refuse every service by name until the macOS
   (M10) and Windows (M11) ports arrive.

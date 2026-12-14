@@ -18,8 +18,11 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+use std::path::Path;
+
 use anansi_platform::{
-    Clipboard, Notifications, Platform, SERVICE_NAMES, Service, ServiceError, ServiceStatus,
+    Clipboard, LocalConnection, Notifications, Platform, SERVICE_NAMES, Service, ServiceError,
+    ServiceStatus, StopFuture,
 };
 
 /// The name this crate answers to, in a report and in a sentence.
@@ -85,6 +88,30 @@ impl Platform for WindowsPlatform {
             .map(|(name, reason)| ServiceStatus::unavailable(name, reason))
             .collect()
     }
+
+    fn exec(&self, command: std::process::Command) -> std::io::Error {
+        WindowsPlatform::stub(
+            &format!(
+                "no process can be replaced ({} was not started)",
+                command.get_program().to_string_lossy()
+            ),
+            "CreateProcess",
+        )
+    }
+
+    fn stop_request(&self) -> std::io::Result<StopFuture> {
+        Err(WindowsPlatform::stub(
+            "this process cannot listen for a stop request",
+            "SetConsoleCtrlHandler",
+        ))
+    }
+
+    fn connect_local(&self, path: &Path) -> std::io::Result<LocalConnection> {
+        Err(WindowsPlatform::stub(
+            &format!("no local socket can be connected ({})", path.display()),
+            "a named pipe's WaitNamedPipe and CreateFile",
+        ))
+    }
 }
 
 impl Clipboard for WindowsPlatform {
@@ -100,6 +127,17 @@ impl Clipboard for WindowsPlatform {
 impl Notifications for WindowsPlatform {
     fn notify(&self, _summary: &str, _body: &str) -> Result<(), ServiceError> {
         Err(ServiceError::new(Service::Notifications, REASONS[1]))
+    }
+}
+
+impl WindowsPlatform {
+    /// The Windows refusal for a capability this stub has not implemented: what
+    /// cannot be done, and the Win32 call that would do it.
+    fn stub(what: &str, api: &str) -> std::io::Error {
+        std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!("{what} on Windows: it needs {api}, which arrives with the Windows port (M11)"),
+        )
     }
 }
 
@@ -144,6 +182,41 @@ mod tests {
         assert!(
             platform.paths().is_err(),
             "the Windows path rules arrive with the Windows port (M11)"
+        );
+    }
+
+    #[test]
+    fn the_windows_stub_refuses_the_process_and_transport_capabilities_by_name() {
+        let platform = WindowsPlatform::new();
+
+        let replaced = platform.exec(std::process::Command::new("anansi-core"));
+        assert_eq!(replaced.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            replaced.to_string().contains("CreateProcess"),
+            "the refusal names the Win32 call it needs: {replaced}"
+        );
+        assert!(
+            replaced.to_string().contains("anansi-core"),
+            "the refusal names the program that was not started: {replaced}"
+        );
+
+        let stop = match platform.stop_request() {
+            Err(error) => error,
+            Ok(_) => panic!("the Windows stub cannot listen for a stop request"),
+        };
+        assert_eq!(stop.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            stop.to_string().contains("SetConsoleCtrlHandler"),
+            "the refusal names the Win32 call: {stop}"
+        );
+
+        let connected = platform
+            .connect_local(std::path::Path::new("\\\\.\\pipe\\anansi-repl"))
+            .expect_err("the Windows stub has no local socket");
+        assert_eq!(connected.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            connected.to_string().contains("anansi-repl"),
+            "the refusal names the pipe: {connected}"
         );
     }
 }

@@ -24,14 +24,25 @@
 //! own [`SERVICE_NAMES`], and [`check_inventory`] is the shared assertion the
 //! platform crates' tests make, so three crates cannot disagree about the list.
 //!
-//! # What is not here yet
+//! The trait extends [`Clipboard`] and [`Notifications`], which is where the two
+//! service calls the chrome makes live.  On top of that it carries the three
+//! groups of capabilities the host used to reach an OS for on its own:
 //!
-//! The trait does not carry paths or the clipboard and notification methods
-//! yet: `platform-linux` owns the `Paths`, `Clipboard` and `Notifications` shapes
-//! M0-04 landed, and lifting them behind this trait is the rest of M8-02.  Today
-//! the trait is the identity and the service inventory, which is what the macOS
-//! and Windows stubs compile against and what a host can ask without naming a
-//! platform crate.
+//! - the *directories*: [`Platform::paths`] and [`Platform::create_paths`], with
+//!   the [`Paths`] value and its [`PathError`] in [`paths`];
+//! - the *private filesystem*: [`Platform::make_private_directory`],
+//!   [`Platform::make_private_socket`] and [`Platform::is_socket`], so no file
+//!   mode is set outside a platform crate;
+//! - the *process and the local transport*: [`Platform::exec`] (a one-shot
+//!   action that becomes the core), [`Platform::stop_request`] (the session
+//!   asking this process to stop) and [`Platform::connect_local`] (a connected
+//!   socket as its two directions), so the launcher and the REPL client name no
+//!   OS type either.
+//!
+//! Every one of them has a default that refuses with a sentence naming what is
+//! missing, never a silent no-op: a tier that cannot do something says so, which
+//! is what makes the macOS and Windows stubs compile-checks rather than
+//! emulators (README.org, Section 3.5).
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
@@ -39,8 +50,11 @@
 pub mod paths;
 
 use std::fmt;
-use std::io;
+use std::future::Future;
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::pin::Pin;
+use std::process::Command;
 
 use serde::{Serialize, Serializer};
 
@@ -237,6 +251,35 @@ pub trait Notifications {
     fn notify(&self, summary: &str, body: &str) -> Result<(), ServiceError>;
 }
 
+/// A connected local socket, as the two directions a caller reads and writes.
+///
+/// The halves are separate handles rather than one stream with a `try_clone`,
+/// because a clone is the Unix socket's word for "a second handle" and the
+/// caller -- the REPL client -- needs exactly one end for each direction.  What
+/// the socket *is* stays the platform crate's business: a Unix socket on Linux,
+/// and a named pipe on the Windows tier when it arrives (M11).
+pub struct LocalConnection {
+    /// What the peer sent.
+    pub reader: Box<dyn Read + Send>,
+    /// What this end sends.
+    pub writer: Box<dyn Write + Send>,
+}
+
+impl fmt::Debug for LocalConnection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("LocalConnection")
+    }
+}
+
+/// A pending request that this process stop, from the session or the user.
+///
+/// The type is a boxed [`Future`] and not a stream, because the launcher asks one
+/// question -- "has this process been asked to stop?" -- and awaits the answer
+/// beside the two children it is waiting for.  Which mechanism delivers it
+/// (`SIGINT` and `SIGTERM` on Linux, the console's control handler on the
+/// Windows tier) is the platform crate's, and nothing above it learns which.
+pub type StopFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// One service's state on one platform: its name and, when it is unavailable,
 /// the sentence saying what it still needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,14 +315,15 @@ impl ServiceStatus {
     }
 }
 
-/// One platform crate's answer about itself and its services.
+/// One platform crate's answer about itself, its services and its capabilities.
 ///
 /// The host builds against one platform crate and asks it through this trait, so
 /// a caller writes `Platform` and not `LinuxPlatform`; the three crates are
 /// interchangeable at compile time, and the macOS and Windows ones are
 /// compile-checked stubs today.  The trait extends [`Clipboard`] and
 /// [`Notifications`], so one value answers the identity, the service inventory,
-/// the private-filesystem capabilities and the two service traits M0-04 named.
+/// the directories, the private-filesystem capabilities, the process and local
+/// transport capabilities, and the two service traits M0-04 named.
 pub trait Platform: Clipboard + Notifications {
     /// The platform's name, as the tier table spells it: `linux`, `macos` or
     /// `windows`.
@@ -383,6 +427,75 @@ pub trait Platform: Clipboard + Notifications {
         Err(PathError::Unsupported {
             reason: "this platform crate cannot create its directories yet",
         })
+    }
+
+    /// Replace this process with `command`.
+    ///
+    /// This is the launcher's one-shot shape (README.org, Section 4.8): a job
+    /// the supervisor started -- a crawl, a bookmark check, a history import --
+    /// must *become* the core, so that a cancel reaches the process doing the
+    /// work instead of a wrapper that would leave it behind.  On success this
+    /// call does not return; it returns the operating system's error when the
+    /// replacement could not be made.
+    ///
+    /// The default refuses with [`io::ErrorKind::Unsupported`] naming the
+    /// program: a tier that cannot replace a process has to say so, because a
+    /// launcher that fell back to waiting would silently orphan the child.
+    fn exec(&self, command: Command) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "this platform crate cannot replace itself with {}",
+                command.get_program().to_string_lossy()
+            ),
+        )
+    }
+
+    /// A future that completes when the session asks this process to stop.
+    ///
+    /// `SIGINT` and `SIGTERM` on Linux; whatever the tier's console asks with
+    /// elsewhere.  The future answers once and is not a stream: the launcher's
+    /// question is "was this session asked to stop?", and the answer ends the
+    /// session.
+    ///
+    /// The default refuses with [`io::ErrorKind::Unsupported`].  A default that
+    /// answered `never` would turn a launcher that cannot listen into one that
+    /// ignores its user.
+    ///
+    /// # Errors
+    ///
+    /// The platform's error when it cannot listen, or [`io::ErrorKind::Unsupported`]
+    /// from the default.
+    fn stop_request(&self) -> io::Result<StopFuture> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this platform crate cannot listen for a stop request yet",
+        ))
+    }
+
+    /// Connect to the local socket at `path`, as its two directions.
+    ///
+    /// The socket is how two anansi processes reach each other: the core's REPL
+    /// (README.org, Section 4.8) and, with its own framing, the host's half of
+    /// the protocol.  The platform crate answers with a connection, so a caller
+    /// holds two ends and no OS type -- which is what keeps the REPL client free
+    /// of `std::os::unix`.
+    ///
+    /// The default refuses with [`io::ErrorKind::Unsupported`] naming the path.
+    ///
+    /// # Errors
+    ///
+    /// The platform's error when nothing is listening or the connection is
+    /// refused (including [`io::ErrorKind::NotFound`]), or
+    /// [`io::ErrorKind::Unsupported`] from the default.
+    fn connect_local(&self, path: &Path) -> io::Result<LocalConnection> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "this platform crate cannot connect to a local socket yet: {}",
+                path.display()
+            ),
+        ))
     }
 }
 
@@ -543,6 +656,36 @@ mod tests {
                 "the refusal names the path: {error}"
             );
         }
+    }
+
+    #[test]
+    fn the_process_and_transport_capabilities_refuse_by_name() {
+        let platform = FakePlatform;
+        let refused = platform.exec(std::process::Command::new("anansi-core"));
+        assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            refused.to_string().contains("anansi-core"),
+            "the refusal names the program: {refused}"
+        );
+
+        let stop = match platform.stop_request() {
+            Err(error) => error,
+            Ok(_) => panic!("a tier with no signal handling refuses"),
+        };
+        assert_eq!(stop.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            stop.to_string().contains("stop request"),
+            "the refusal says what it cannot do: {stop}"
+        );
+
+        let connect = platform
+            .connect_local(std::path::Path::new("/run/anansi/repl.sock"))
+            .expect_err("a tier with no local socket refuses");
+        assert_eq!(connect.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            connect.to_string().contains("/run/anansi/repl.sock"),
+            "the refusal names the path: {connect}"
+        );
     }
 
     #[test]

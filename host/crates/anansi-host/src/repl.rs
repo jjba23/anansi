@@ -27,9 +27,11 @@
 //! naming the path -- the honest answer when somebody forgot the row.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::ExitCode;
+
+use anansi_platform::Platform;
+use anansi_platform_linux::LinuxPlatform;
 
 /// The file name of the core's REPL socket, which the launcher's runtime
 /// directory holds (M3-07).  The core's `(anansi repl)` spells the same name, and
@@ -87,8 +89,8 @@ fn run_with(
     mut output: impl Write,
     mut errors: impl Write,
 ) -> ExitCode {
-    let stream = match UnixStream::connect(path) {
-        Ok(stream) => stream,
+    let connection = match LinuxPlatform::new().connect_local(path) {
+        Ok(connection) => connection,
         Err(error) => {
             eprintln!(
                 "anansi: no REPL is listening on {}: {error}",
@@ -98,10 +100,8 @@ fn run_with(
             return ExitCode::FAILURE;
         }
     };
-    let mut writer = stream
-        .try_clone()
-        .expect("a socket can be cloned for its two directions");
-    let mut reader = BufReader::new(stream);
+    let mut writer = connection.writer;
+    let mut reader = BufReader::new(connection.reader);
     let mut line = String::new();
     loop {
         line.clear();

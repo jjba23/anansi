@@ -46,9 +46,11 @@
 //!
 //! The directory is created with mode 0700 through the `Platform` trait
 //! (`make_private_directory`, `is_socket`), the same capability the ipc transport
-//! uses for the socket's mode (M8-02): this module names no unix API for either
-//! job, so the two `std::os::unix::fs` imports the launcher used to carry are
-//! gone.  The path *rules* (XDG, cache, config, temp) belong to `platform-linux`
+//! uses for the socket's mode (M8-02).  So are the two calls that used to name a
+//! unix API here: replacing this process with the core (`exec`, for the one-shot
+//! job actions) and hearing the session ask for a stop (`stop_request`, the
+//! SIGINT and SIGTERM listeners).  This module therefore names no unix API at
+//! all.  The path *rules* (XDG, cache, config, temp) belong to `platform-linux`
 //! from M0-04; the runtime-directory rule is here, in plain `std`, with no
 //! `cfg(target_os)` and no `cfg!(...)` anywhere: this module never asks which OS
 //! it is on, which is invariant 12 of README.org, Section 2.
@@ -76,11 +78,12 @@
 //!   to this crate.  A portable "ask this child to stop" belongs with the other
 //!   process services in `platform-*` (M0-04); until then the observable promise
 //!   is the one the tests assert -- the launcher exits 0 promptly and leaves no
-//!   socket behind.
+//!   socket behind.  *Which* signal asked is the platform's answer: the launcher
+//!   awaits `stop_request` and treats SIGINT and SIGTERM alike, because both mean
+//!   the session was asked to end.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 use std::time::Duration;
@@ -94,7 +97,6 @@ use anansi_ipc::{Endpoint, EndpointError};
 use anansi_platform::Platform;
 use anansi_platform_linux::LinuxPlatform;
 use tokio::process::{Child, Command};
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{Instant, sleep, timeout};
 
 /// The name this program answers to, in the sentences it prints.
@@ -489,7 +491,7 @@ fn run_crawl(
     robots: bool,
     sitemap_first: bool,
 ) -> ExitCode {
-    let mut command = crawl_command(
+    let command = crawl_command(
         url,
         outline,
         sitemap,
@@ -503,7 +505,7 @@ fn run_crawl(
         robots,
         sitemap_first,
     );
-    let error = command.exec();
+    let error = LinuxPlatform::new().exec(command);
     eprintln!("{LAUNCHER}: could not run crawl: {error}");
     ExitCode::FAILURE
 }
@@ -587,7 +589,7 @@ fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitC
     if let Some(path) = results {
         command.env(CHECK_RESULTS_VARIABLE, path);
     }
-    let error = command.exec();
+    let error = LinuxPlatform::new().exec(command);
     eprintln!("{LAUNCHER}: could not run check-bookmarks: {error}");
     ExitCode::FAILURE
 }
@@ -607,7 +609,7 @@ fn run_history_action(action: &str, source: Option<PathBuf>) -> ExitCode {
     }
     // This is also a supervised one-shot job; exec keeps the core as the PID the
     // supervisor started, so a cancel reaches the import instead of its wrapper.
-    let error = command.exec();
+    let error = LinuxPlatform::new().exec(command);
     eprintln!(
         "{LAUNCHER}: could not run {action} with {}: {error}",
         PathBuf::from(guile).display()
@@ -870,7 +872,8 @@ async fn session(plan: &Plan) -> Result<ExitCode, LauncherError> {
 /// that stopped the *other* child from inside the `select` would need the same
 /// child both borrowed and used.
 enum Ended {
-    /// SIGINT or SIGTERM reached the launcher.
+    /// The session asked the launcher to stop: SIGINT or SIGTERM on Linux, through
+    /// the platform's [`anansi_platform::Platform::stop_request`].
     Signalled,
     /// The host exited on its own.
     Host(io::Result<ExitStatus>),
@@ -879,12 +882,16 @@ enum Ended {
 }
 
 /// Wait for a signal or a child, and stop what is left.
+///
+/// The stop request comes from the platform (SIGINT and SIGTERM on Linux, and the
+/// tier's own mechanism elsewhere), so this function awaits one future for the
+/// session being asked to end rather than naming a signal of its own.
 async fn supervise(host: &mut Child, core: &mut Child) -> Result<ExitCode, LauncherError> {
-    let mut terminate = signal(SignalKind::terminate()).map_err(LauncherError::Signal)?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(LauncherError::Signal)?;
+    let asked_to_stop = LinuxPlatform::new()
+        .stop_request()
+        .map_err(LauncherError::Signal)?;
     let ended = tokio::select! {
-        _ = terminate.recv() => Ended::Signalled,
-        _ = interrupt.recv() => Ended::Signalled,
+        _ = asked_to_stop => Ended::Signalled,
         status = host.wait() => Ended::Host(status),
         status = core.wait() => Ended::Core(status),
     };

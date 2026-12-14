@@ -18,8 +18,11 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+use std::path::Path;
+
 use anansi_platform::{
-    Clipboard, Notifications, Platform, SERVICE_NAMES, Service, ServiceError, ServiceStatus,
+    Clipboard, LocalConnection, Notifications, Platform, SERVICE_NAMES, Service, ServiceError,
+    ServiceStatus, StopFuture,
 };
 
 /// The name this crate answers to, in a report and in a sentence.
@@ -85,6 +88,33 @@ impl Platform for MacOsPlatform {
             .map(|(name, reason)| ServiceStatus::unavailable(name, reason))
             .collect()
     }
+
+    fn exec(&self, command: std::process::Command) -> std::io::Error {
+        std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "no process can be replaced on macOS yet: it needs execvp, which arrives with the macOS port (M10), so {} was not started",
+                command.get_program().to_string_lossy()
+            ),
+        )
+    }
+
+    fn stop_request(&self) -> std::io::Result<StopFuture> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "macOS cannot listen for a stop request yet: it needs a kqueue EVFILT_SIGNAL source, which arrives with the macOS port (M10)",
+        ))
+    }
+
+    fn connect_local(&self, path: &Path) -> std::io::Result<LocalConnection> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "no macOS local socket can be connected yet: it needs an AF_UNIX connect, which arrives with the macOS port (M10): {}",
+                path.display()
+            ),
+        ))
+    }
 }
 
 impl Clipboard for MacOsPlatform {
@@ -144,6 +174,37 @@ mod tests {
         assert!(
             platform.paths().is_err(),
             "the macOS path rules arrive with the macOS port (M10)"
+        );
+    }
+
+    #[test]
+    fn the_macos_stub_refuses_the_process_and_transport_capabilities_by_name() {
+        let platform = MacOsPlatform::new();
+
+        let replaced = platform.exec(std::process::Command::new("anansi-core"));
+        assert_eq!(replaced.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            replaced.to_string().contains("M10"),
+            "the refusal names the port that brings it: {replaced}"
+        );
+
+        let stop = match platform.stop_request() {
+            Err(error) => error,
+            Ok(_) => panic!("the macOS stub cannot listen for a stop request"),
+        };
+        assert_eq!(stop.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            stop.to_string().contains("EVFILT_SIGNAL"),
+            "the refusal names the macOS API: {stop}"
+        );
+
+        let connected = platform
+            .connect_local(std::path::Path::new("/tmp/repl.sock"))
+            .expect_err("the macOS stub has no local socket");
+        assert_eq!(connected.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            connected.to_string().contains("/tmp/repl.sock"),
+            "the refusal names the path: {connected}"
         );
     }
 }

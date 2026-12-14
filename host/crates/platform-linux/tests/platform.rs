@@ -104,6 +104,47 @@ fn linux_answers_the_clipboard_and_notification_traits_by_refusing() {
 }
 
 #[test]
+fn linux_connects_a_local_socket_through_the_trait() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let root = std::env::temp_dir().join(format!(
+        "anansi-platform-linux-{}-connect",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("a directory for the socket");
+    let socket = root.join("repl.sock");
+    let listener = UnixListener::bind(&socket).expect("a unix socket binds");
+    let peer = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("one connection");
+        let mut writer = stream;
+        writeln!(writer, "42").expect("the answer is written");
+    });
+
+    let platform = LinuxPlatform::new();
+    let connection = platform
+        .connect_local(&socket)
+        .expect("the trait connects to a listening socket");
+    let mut answer = String::new();
+    BufReader::new(connection.reader)
+        .read_line(&mut answer)
+        .expect("the answer is read");
+    assert_eq!(answer.trim_end(), "42", "the reader half is the socket's");
+    peer.join().expect("the peer finished");
+
+    let missing = platform
+        .connect_local(&root.join("nothing.sock"))
+        .expect_err("nothing is listening there");
+    assert_eq!(
+        missing.kind(),
+        std::io::ErrorKind::NotFound,
+        "the refusal is the operating system's, not a sentence of this crate's: {missing}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn linux_creates_the_four_directories_through_the_trait() {
     let root = std::env::temp_dir().join(format!(
         "anansi-platform-linux-{}-create-paths",

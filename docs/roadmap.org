@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.39.0= | M8-02 continues: =Platform= gains =exec=, =stop_request= and =connect_local=, so the launcher and the REPL client carry no =std::os::unix= import and no =tokio::signal::unix= | no |
 | =0.38.0= | M8-02 continues: =Paths=, =DirKind= and =PathError= move to =anansi-platform=, and =Platform= gains =paths= and =create_paths=; the host resolves its directories through the trait | no |
 | =0.37.0= | M8-02 continues: =Service=, =ServiceError=, =Clipboard= and =Notifications= move to =anansi-platform=, and =Platform= extends both service traits; the Linux, macOS and Windows crates answer them | no |
 | =0.36.0= | M8-02 continues: the socket's mode and the launcher's private runtime directory go through the =Platform= trait (=make_private_directory=, =make_private_socket=, =is_socket=), so no file mode is set outside =platform-linux= | no |

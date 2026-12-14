@@ -32,8 +32,14 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.38.0=, which continues M8-02: =Paths=,
-=DirKind= and =PathError= move to =anansi-platform= and =Platform= gains =paths=
+🧪 *Experimental.*  The last tag is =v0.39.0=, which continues M8-02: the host's
+last unix imports go through the =Platform= trait -- =exec= (a one-shot action
+becomes the core, so the supervisor's pid is the process doing the work),
+=stop_request= (the session asking the process to stop, SIGINT and SIGTERM on
+Linux) and =connect_local= (a local socket as its two directions) -- so the
+launcher and the REPL client name no OS type, and the macOS and Windows stubs
+refuse each of the three by name.  =v0.38.0= moved =Paths=,
+=DirKind= and =PathError= to =anansi-platform= and gave =Platform= =paths=
 and =create_paths=, so the host resolves its directories through the trait.
 =v0.37.0= moved =Service=, =ServiceError=, =Clipboard= and =Notifications= into
 =anansi-platform= and made =Platform= extend both service traits.  =v0.36.0=

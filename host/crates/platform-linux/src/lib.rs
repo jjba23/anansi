@@ -24,6 +24,14 @@
 //! are a capability and not a guess (Section 4.4): with this module in place the
 //! rest of the tree may hold a `PathBuf` and no rule about where it came from.
 //!
+//! *Implemented* beside the paths are the capabilities the host used to reach an
+//! OS for on its own: the private filesystem (`make_private_directory`,
+//! `make_private_socket`, `is_socket`), the two process calls the launcher needs
+//! (`exec_command`, `stop_request`) and the local socket the REPL client connects
+//! to (`connect_local`).  They are the same kind of thing as the path rules: a
+//! Linux answer to a portable question, so that nothing outside a `platform-*`
+//! crate names `std::os::unix` or `tokio::signal::unix`.
+//!
 //! *Declared and refusing* is every other service in the list.  [`services`]
 //! carries the two traits this milestone needs ([`Clipboard`] and
 //! [`Notifications`]) and a Linux implementation of each which returns
@@ -59,16 +67,20 @@
 //! a `platform-*` module ("must never leak OS types into the core") and what makes
 //! `platform-windows` a counterpart rather than a rewrite.  The unix imports in
 //! the crate live in [`paths`], where a directory or socket mode is set or a
-//! path's type is read, and each is named there for what it selects.
+//! path's type is read, in [`transport`], where a socket is connected, and in
+//! [`process`], where a program image is replaced, and each is named there for
+//! what it selects.
 //!
-//! # No `unsafe`, no threads, no blocking call on an interactive path
+//! # No `unsafe`, no thread of our own, no blocking call on an interactive path
 //!
 //! The crate forbids unsafe code, starts no thread and has no clock: every
-//! function is a computation or a single filesystem call.  [`Paths::create`] does
-//! touch the filesystem, and it is meant to be called once, at start-up, by the
-//! process that owns the platform state (invariant 4) -- there is no UI path in
-//! this build for it to block, and there will not be one when the chrome arrives,
-//! because nothing here is called per frame.
+//! function is a computation, a single filesystem call or a call into the tokio
+//! runtime the *caller* already runs ([`process::stop_request`], which installs a
+//! signal handler and answers a future).  [`Paths::create`] does touch the
+//! filesystem, and it is meant to be called once, at start-up, by the process
+//! that owns the platform state (invariant 4) -- there is no UI path in this build
+//! for it to block, and there will not be one when the chrome arrives, because
+//! nothing here is called per frame.
 
 #![deny(missing_docs)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -76,7 +88,9 @@
 
 pub mod doctor;
 pub mod paths;
+pub mod process;
 pub mod services;
+pub mod transport;
 
 use std::path::Path;
 
@@ -173,6 +187,18 @@ impl anansi_platform::Platform for LinuxPlatform {
 
     fn create_paths(&self, paths: &Paths) -> Result<(), PathError> {
         crate::paths::PathsExt::create(paths)
+    }
+
+    fn exec(&self, command: std::process::Command) -> std::io::Error {
+        crate::process::exec_command(command)
+    }
+
+    fn stop_request(&self) -> std::io::Result<anansi_platform::StopFuture> {
+        crate::process::stop_request()
+    }
+
+    fn connect_local(&self, path: &Path) -> std::io::Result<anansi_platform::LocalConnection> {
+        crate::transport::connect_local(path)
     }
 }
 
