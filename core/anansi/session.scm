@@ -1151,16 +1151,16 @@ sentence and not the decision (M6-01)."
 ;; command's own sentence, which is the same rule the clear and proxy paths use.
 (define (session-view-command! session procedure view command arguments)
   (catch 'ipc-error
-    (lambda ()
-      (ask session
-           %view-command
-           (list (cons "view" view)
-                 (cons "command" command)
-                 (cons "arguments" arguments))))
-    (lambda (key error)
-      (if (eq? (ipc-error-kind error) 'closed)
-        (throw key error)
-        (refuse-command procedure "~a" (ipc-error-message error))))))
+         (lambda ()
+           (ask session
+                %view-command
+                (list (cons "view" view)
+                      (cons "command" command)
+                      (cons "arguments" arguments))))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (refuse-command procedure "~a" (ipc-error-message error))))))
 
 ;; Offer a stored permission decision to the focused view's engine.  There is no
 ;; refusal when the engine has no permission handler: the decision is already
@@ -1175,26 +1175,26 @@ sentence and not the decision (M6-01)."
          (canonical (or (url-origin origin) origin)))
     (when view
       (catch 'ipc-error
-        (lambda ()
-          (ask session
-               %view-command
-               (list (cons "view" view)
-                     (cons "command" %permission-command)
-                     (cons "arguments"
-                           (list (cons "origin" canonical)
-                                 (cons "kind" (symbol->string kind))
-                                 (cons "verdict"
-                                       (if (eq? verdict 'allow) "allow" "deny")))))))
-        (lambda (key error)
-          (if (eq? (ipc-error-kind error) 'closed)
-            (throw key error)
-            (session-say!
-             session
-             (format #f
-                     "the ~a decision for ~a is remembered, but this engine cannot apply it: ~a"
-                     kind
-                     canonical
-                     (ipc-error-message error)))))))))
+             (lambda ()
+               (ask session
+                    %view-command
+                    (list (cons "view" view)
+                          (cons "command" %permission-command)
+                          (cons "arguments"
+                                (list (cons "origin" canonical)
+                                      (cons "kind" (symbol->string kind))
+                                      (cons "verdict"
+                                            (if (eq? verdict 'allow) "allow" "deny")))))))
+             (lambda (key error)
+               (if (eq? (ipc-error-kind error) 'closed)
+                 (throw key error)
+                 (session-say!
+                  session
+                  (format #f
+                          "the ~a decision for ~a is remembered, but this engine cannot apply it: ~a"
+                          kind
+                          canonical
+                          (ipc-error-message error)))))))))
 
 (define (devtools session)
   "Open the focused page's inspector, or say why this engine has none.

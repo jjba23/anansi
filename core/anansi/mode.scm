@@ -201,8 +201,8 @@
     (refuse procedure "a mode's ~a rule is an alist, not ~s" slot rule))
   (for-each (lambda (entry)
               (unless (and (string? (car entry))
-                           (or (string? (cdr entry))
-                               (member (car entry) alist-keys)))
+                        (or (string? (cdr entry))
+                          (member (car entry) alist-keys)))
                 (refuse procedure
                         "a mode's ~a rule holds string keys and string values, not ~s"
                         slot
@@ -284,9 +284,9 @@
          (refuse procedure "a mode's intercept headers rule has no headers key"))
        (check-intercept-headers procedure (cdr headers))]
       [headers
-       (refuse procedure
-               "a mode's intercept ~a rule carries a headers key, and only a headers rule does"
-               action)])
+        (refuse procedure
+                "a mode's intercept ~a rule carries a headers key, and only a headers rule does"
+                action)])
     rule))
 
 ;; One content rule: a sheet or a script, given as text or as the URL of a file
