@@ -1,0 +1,654 @@
+;; anansi -- the release ritual, as a task (M8-05, ADR-026)
+;;
+;; SPDX-License-Identifier: MIT
+;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+;; The thing `maak release' runs.  Section 10's tooling note says the release is
+;; "version source, version copies, changelog, gate, tag, push, forge release";
+;; until now that ritual was done by hand, so a patch release could forget a copy
+;; or a note.  This script is the ritual, in four named steps:
+;;
+;;   check    the version in Cargo.toml, the core and guix.scm agree, and a tag
+;;            for it either does not exist yet or points where it should;
+;;   dry-run  write the artifacts twice and require them to be byte-identical,
+;;            so a release that cannot be reproduced fails before a tag exists;
+;;   cut      check, dry-run, and create the annotated tag and the Markdown
+;;            notes from `docs/release-notes.org';
+;;   publish  push the trunk and the tag and create the GitHub release with the
+;;            notes `cut' wrote.
+;;
+;; *What the artifacts are.*  Three files plus their own manifest:
+;;
+;;   anansi-<version>.tar.gz       the source tree at HEAD, from `git archive'
+;;                                 (which stamps every entry with the commit's
+;;                                 timestamp and sorts the entries), gzipped with
+;;                                 `-n' so no file name and no clock enters it;
+;;   anansi-<version>.sbom.json    a CycloneDX 1.5 document: the application and
+;;                                 every crate `cargo metadata --locked' names,
+;;                                 with purl, licence and the Cargo.lock checksum,
+;;                                 plus the two pinned siblings with their commit;
+;;   anansi-<version>.notes.md     the release-notes entry rendered as Markdown;
+;;   anansi-<version>.manifest.json  the three above with size and sha256.
+;;
+;; *Why the dry run runs twice.*  "Produces identical artifacts twice" is the
+;; property a reproducible release needs, and the cheapest way to prove it is to
+;; make the artifacts twice from the same commit and compare every byte.  Nothing
+;; in the four files reads the clock, the user or the machine: the commit id is
+;; the only identity, the gzip header carries no timestamp, the JSON is emitted
+;; with a fixed key order and components sorted by name and version, and the
+;; notes are a function of `docs/release-notes.org' at that commit.
+;;
+;; The artifacts are written under `reports/release/', which git ignores: a
+;; release is a product of the tree, not a file the tree carries.
+;;
+;; Usage:
+;;   guile scripts/release.scm check
+;;   guile scripts/release.scm dry-run
+;;   guile scripts/release.scm cut
+;;   guile scripts/release.scm publish
+;;
+;; Exit status: 0 when the step succeeded, 1 when it refused with a sentence.
+
+(use-modules (anansi file)
+             (anansi sha256)
+             (ice-9 format)
+             (ice-9 ftw)
+             (ice-9 popen)
+             (ice-9 rdelim)
+             (ice-9 regex)
+             (ice-9 textual-ports)
+             (json)
+             (srfi srfi-1)
+             (srfi srfi-11)
+             (srfi srfi-13)
+             ((siblings pins)
+              #:select (sibling-pins pin-name pin-url pin-tag pin-commit)))
+
+;; ====== Refusing with a sentence ======
+
+(define (refuse message . arguments)
+  (format (current-error-port) "release: ~a~%" (apply format #f message arguments))
+  (exit 1))
+
+;; ====== Where the tree is ======
+
+(define %repo
+  (canonicalize-path (string-append (dirname (current-filename)) "/..")))
+
+(define (repo-path . parts)
+  (string-join (cons %repo parts) "/"))
+
+(define (read-text path)
+  "Return PATH's whole text, or #f when there is no such file."
+  (and (file-exists? path)
+    (call-with-input-file path get-string-all)))
+
+(define (write-text! path text)
+  "Write TEXT to PATH, mode 0644, creating the directory it lives in."
+  (write-atomic-file! path text #:mode #o644))
+
+;; ====== Running programs ======
+
+(define (capture program . arguments)
+  "Run PROGRAM with ARGUMENTS; return the exit status and its standard output.
+
+The standard error goes to the terminal unchanged, so a failure's own sentence
+is in front of the reader and not swallowed into a string."
+  (let* ((port (apply open-pipe* OPEN_READ program arguments))
+         (text (get-string-all port))
+         (status (close-pipe port)))
+    (values (status:exit-val status) text)))
+
+(define (run! program . arguments)
+  "Run PROGRAM with ARGUMENTS and refuse with a sentence when it exits non-zero."
+  (let ((status (apply system* program arguments)))
+    (unless (eqv? status 0)
+      (refuse "~a exited with status ~a" program status))
+    status))
+
+(define (trimmed text)
+  (string-trim-both (or text "")))
+
+;; ====== The version, and the copies that must agree ======
+
+;; A table header in Cargo.toml, e.g. `[workspace.package]'.
+(define %table-header (make-regexp "^\\[([^][]*)\\]"))
+;; The version line in that table.
+(define %toml-version (make-regexp "^version[ \t]*=[ \t]*\"([^\"]*)\""))
+;; The package's version in guix.scm.
+(define %guix-version (make-regexp "\\(version \"([^\"]*)\"\\)"))
+
+(define (cargo-version)
+  "Return the version `[workspace.package]' in Cargo.toml names, or #f."
+  (let ((text (read-text (repo-path "Cargo.toml"))))
+    (and text
+      (let loop ((lines (string-split text #\newline)) (in-package? #f))
+        (cond
+          [(null? lines) #f]
+          [(string-prefix? "[" (string-trim-both (car lines)))
+           (let ((header (regexp-exec %table-header (string-trim-both (car lines)))))
+             (loop (cdr lines)
+                   (and header (string=? (match:substring header 1) "workspace.package"))))]
+          [(and in-package? (regexp-exec %toml-version (car lines)))
+           => (lambda (match) (match:substring match 1))]
+          [else (loop (cdr lines) in-package?)])))))
+
+(define (core-version)
+  "Return the version `(anansi api)' reports (`%version' in its source), or #f."
+  (let* ((text (read-text (repo-path "core/anansi/api.scm")))
+         (start (and text (string-contains text "(define %version")))
+         (open (and start (string-contains text "\"" start)))
+         (close (and open (string-contains text "\"" (+ open 1)))))
+    (and close (substring text (+ open 1) close))))
+
+(define (guix-version)
+  "Return the version the Guix package names, or #f."
+  (let* ((text (read-text (repo-path "guix.scm")))
+         (match (and text (regexp-exec %guix-version text))))
+    (and match (match:substring match 1))))
+
+(define (git-head)
+  "Return the full object name of HEAD, or #f when this is not a git checkout."
+  (let-values (((status text) (capture "git" "-C" %repo "rev-parse" "HEAD")))
+    (and (zero? status) (trimmed text))))
+
+(define (tag-name version)
+  (string-append "v" version))
+
+(define (tag-commit version)
+  "Return the commit the release's tag points at, or #f when there is no tag."
+  (let-values (((status text)
+                (capture "git" "-C" %repo "rev-list" "-n" "1" (tag-name version))))
+    (and (zero? status) (trimmed text))))
+
+(define (dirty-files)
+  "Return the working tree's changed or untracked paths, as a list."
+  (let-values (((status text)
+                (capture "git" "-C" %repo "status" "--porcelain" "--untracked-files=all")))
+    (if (or (not (zero? status)) (string-null? (trimmed text)))
+      '()
+      (filter (lambda (line) (not (string-null? line)))
+              (string-split text #\newline)))))
+
+(define (release-notes-path)
+  (repo-path "docs/release-notes.org"))
+
+(define (release-notes-heading version)
+  "Return the release-notes entry's heading for VERSION, or #f when there is none."
+  (let ((text (read-text (release-notes-path))))
+    (and text
+      (find (lambda (line)
+              (or (string-prefix? (string-append "* " (tag-name version) " ") line)
+                  (string=? line (string-append "* " (tag-name version)))))
+            (string-split text #\newline)))))
+
+(define (version-findings)
+  "Return the sentences for every copy of the version that disagrees, or '()."
+  (let ((cargo (cargo-version))
+        (core (core-version))
+        (guix (guix-version)))
+    (cond
+      [(not cargo)
+       (list "Cargo.toml names no version in [workspace.package]")]
+      [else
+       (append
+        (if (equal? core cargo)
+          '()
+          (list (format #f "the core reports ~a and Cargo.toml names ~a"
+                        (or core "no version") cargo)))
+        (if (equal? guix cargo)
+          '()
+          (list (format #f "guix.scm names ~a and Cargo.toml names ~a"
+                        (or guix "no version") cargo)))
+        (if (release-notes-heading cargo)
+          '()
+          (list (format #f "docs/release-notes.org has no entry for v~a" cargo)))
+        ;; A tag for this version, when there is one, has to name this commit:
+        ;; a tag that points somewhere else is the disagreement the issue names.
+        (let ((tagged (tag-commit cargo))
+              (head (git-head)))
+          (if (and tagged head (not (equal? tagged head)))
+            (list (format #f "the tag ~a points at ~a, and HEAD is ~a"
+                          (tag-name cargo)
+                          (substring tagged 0 (min 12 (string-length tagged)))
+                          (substring head 0 (min 12 (string-length head)))))
+            '())))])))
+
+(define (check)
+  "Refuse when the version copies disagree; return the version otherwise."
+  (let* ((findings (version-findings))
+         (version (cargo-version)))
+    (unless (null? findings)
+      (for-each (lambda (finding)
+                  (format (current-error-port) "release: ~a~%" finding))
+                findings)
+      (refuse "the version copies disagree (~a finding~a)"
+              (length findings) (if (= 1 (length findings)) "" "s")))
+    (format #t "release: version ~a agrees in Cargo.toml, core/anansi/api.scm, guix.scm and docs/release-notes.org~%"
+            version)
+    version))
+
+(define (require-clean-tree! action)
+  (let ((dirty (dirty-files)))
+    (unless (null? dirty)
+      (format (current-error-port) "release: the working tree is not clean:~%")
+      (for-each (lambda (line)
+                  (format (current-error-port) "  ~a~%" line))
+                dirty)
+      (refuse "~a runs from a commit, and these paths are not in one" action))))
+
+;; ====== The release-notes entry, as Markdown ======
+
+(define (release-notes-entry version)
+  "Return the lines of the release-notes entry for VERSION, heading included."
+  (let ((lines (string-split (or (read-text (release-notes-path)) "") #\newline)))
+    ;; Drop everything before the entry's heading.
+    (let loop ((rest lines))
+      (cond
+        [(null? rest) '()]
+        [(or (string-prefix? (string-append "* " (tag-name version) " ") (car rest))
+             (string=? (car rest) (string-append "* " (tag-name version))))
+         ;; Collect until the next top-level heading (`* ...').
+         (let collect ((rest rest) (kept '()))
+           (cond
+             [(null? rest) (reverse kept)]
+             [(and (pair? kept) (string-prefix? "* " (car rest))) (reverse kept)]
+             [else (collect (cdr rest) (cons (car rest) kept))]))]
+        [else (loop (cdr rest))]))))
+
+(define (inline-markup line)
+  "Render the inline Org markup this tree uses as Markdown: =code= and ~code~."
+  (let ((code (regexp-substitute/global #f "=([^=\n]+)=" line 'pre "`" 1 "`" 'post)))
+    (regexp-substitute/global #f "~([^~\n]+)~" code 'pre "`" 1 "`" 'post)))
+
+(define (table-separator? line)
+  "Return #t when LINE is an Org table's rule (`|----+----|')."
+  (and (string-prefix? "|" (string-trim-both line))
+    (let ((cells (string-trim-both line)))
+      (and (every (lambda (character)
+                    (or (char=? character #\|)
+                        (char=? character #\-)
+                        (char=? character #\+)
+                        (char=? character #\space)))
+                  (string->list cells))
+        (string-index cells #\-)))))
+
+(define (org->markdown lines)
+  "Return LINES (an Org entry) as the Markdown a release body can carry."
+  (let loop ((rest lines) (kept '()))
+    (define (emit text) (loop (cdr rest) (cons text kept)))
+    (cond
+      [(null? rest) (string-join (reverse kept) "\n")]
+      [(string-prefix? "#+begin_src" (string-trim (car rest)))
+       (let ((language (string-trim
+                        (string-join (cdr (string-split (string-trim (car rest)) #\space))
+                                     " "))))
+         (loop (cdr rest) (cons (string-append "```" language) kept)))]
+      [(string-prefix? "#+end_src" (string-trim (car rest)))
+       (emit "```")]
+      [(or (string-prefix? "#+begin_quote" (string-trim (car rest)))
+           (string-prefix? "#+end_quote" (string-trim (car rest))))
+       (loop (cdr rest) kept)]
+      [(string-prefix? "** " (car rest))
+       (emit (string-append "### " (inline-markup (substring (car rest) 3))))]
+      [(string-prefix? "* " (car rest))
+       (emit (string-append "## " (inline-markup (substring (car rest) 2))))]
+      [(table-separator? (car rest))
+       (emit (regexp-substitute/global #f "\\+" (string-trim-both (car rest))
+                                       'pre "|" 'post))]
+      [else (emit (inline-markup (car rest)))])))
+
+(define (notes-markdown version)
+  (let* ((entry (release-notes-entry version))
+         (text (org->markdown entry)))
+    ;; One trailing newline, and no blank run at the end.
+    (string-append (string-trim-both text) "\n")))
+
+(define (tag-subject version)
+  "Return the tag's one-line subject from the notes heading."
+  (let* ((heading (or (release-notes-heading version)
+                      (refuse "no release-notes heading for ~a" (tag-name version))))
+         (subject (substring heading 2))
+         (dash (string-contains subject " -- ")))
+    (if dash
+      (string-append (substring subject 0 dash) ": " (substring subject (+ dash 4)))
+      subject)))
+
+(define (tag-body version)
+  "Return the tag's paragraph(s): the entry's prose before its first section."
+  (let loop ((rest (if (pair? (release-notes-entry version))
+                     (cdr (release-notes-entry version))
+                     '()))
+             (kept '()))
+    (cond
+      [(null? rest) (string-join (reverse kept) "\n")]
+      [(string-prefix? "** " (car rest)) (string-join (reverse kept) "\n")]
+      [else (loop (cdr rest) (cons (car rest) kept))])))
+
+;; ====== The artifacts ======
+
+(define (artifact-names version)
+  (let ((stem (string-append "anansi-" version)))
+    (list (string-append stem ".tar.gz")
+          (string-append stem ".sbom.json")
+          (string-append stem ".notes.md")
+          (string-append stem ".manifest.json"))))
+
+(define (sha256-of path)
+  "Return the sha256 of PATH's bytes as lowercase hex, without the file name."
+  (let-values (((status text) (capture "sha256sum" path)))
+    (unless (zero? status)
+      (refuse "sha256sum could not read ~a" path))
+    (car (string-tokenize text))))
+
+(define (file-bytes path)
+  (stat:size (stat path)))
+
+(define (source-tarball version directory)
+  "Write the tree at HEAD as a reproducible tarball, and return its path."
+  (let* ((name (string-append "anansi-" version ".tar.gz"))
+         (path (string-append directory "/" name))
+         ;; `git archive' stamps every entry with the commit's timestamp and
+         ;; sorts the tree; `gzip -n' writes no name and no clock, so the bytes
+         ;; are a function of the commit alone.
+         (script (string-append
+                  "git -C \"$1\" archive --format=tar --prefix=\"$2/\" HEAD | "
+                  "gzip -n -9 > \"$3\"")))
+    (run! "sh" "-c" script "sh" %repo (string-append "anansi-" version) path)
+    path))
+
+;; One `[[package]]' block of Cargo.lock: its name, version and checksum, or #f
+;; for a block without a checksum (a workspace member has none).
+(define (cargo-lock-checksums)
+  "Return an alist of ((name . version) . checksum) from Cargo.lock."
+  (let ((text (read-text (repo-path "Cargo.lock"))))
+    (if (not text)
+      '()
+      (let loop ((lines (string-split text #\newline)) (name #f) (version #f)
+                 (checksum #f) (kept '()))
+        (define (flush)
+          (if (and name version checksum)
+            (cons (cons (cons name version) checksum) kept)
+            kept))
+        (cond
+          [(null? lines) (reverse (flush))]
+          [(string=? (string-trim-both (car lines)) "[[package]]")
+           (loop (cdr lines) #f #f #f (flush))]
+          [(string-prefix? "name = " (string-trim-both (car lines)))
+           (loop (cdr lines)
+                 (cadr (string-split (string-trim-both (car lines)) #\"))
+                 version checksum kept)]
+          [(string-prefix? "version = " (string-trim-both (car lines)))
+           (loop (cdr lines)
+                 name
+                 (cadr (string-split (string-trim-both (car lines)) #\"))
+                 checksum kept)]
+          [(string-prefix? "checksum = " (string-trim-both (car lines)))
+           (loop (cdr lines)
+                 name version
+                 (cadr (string-split (string-trim-both (car lines)) #\"))
+                 kept)]
+          [else (loop (cdr lines) name version checksum kept)])))))
+
+(define (sbom-components version)
+  "Return the SBOM's components: every cargo package and the pinned siblings."
+  (let-values (((status text)
+                (capture "cargo" "metadata" "--locked" "--format-version" "1"
+                         "--manifest-path" (repo-path "Cargo.toml"))))
+    (unless (zero? status)
+      (refuse "cargo metadata could not read the workspace"))
+    (let* ((metadata (json-string->scm text))
+           (packages (assoc-ref metadata "packages"))
+           (checksums (cargo-lock-checksums))
+           (crates
+            (map (lambda (package)
+                   (let* ((name (assoc-ref package "name"))
+                          (package-version (assoc-ref package "version"))
+                          (license (assoc-ref package "license"))
+                          (checksum (assoc-ref checksums
+                                               (cons name package-version)))
+                          (purl (format #f "pkg:cargo/~a@~a" name package-version)))
+                     (append
+                      (list (cons "type" "library")
+                            (cons "bom-ref" purl)
+                            (cons "name" name)
+                            (cons "version" package-version)
+                            (cons "purl" purl))
+                      (if (and license (not (string-null? license)))
+                        (list (cons "licenses"
+                                    (vector (list (cons "expression" license)))))
+                        '())
+                      (if checksum
+                        (list (cons "properties"
+                                    (vector (list (cons "name" "checksum")
+                                                  (cons "value" checksum)))))
+                        '()))))
+                 (vector->list packages)))
+           (siblings
+            (map (lambda (pin)
+                   (let ((name (pin-name pin))
+                         (tag (pin-tag pin))
+                         (purl (format #f "pkg:generic/~a@~a" (pin-name pin) (pin-tag pin))))
+                     (list (cons "type" "library")
+                           (cons "bom-ref" purl)
+                           (cons "name" name)
+                           (cons "version" tag)
+                           (cons "purl" purl)
+                           (cons "externalReferences"
+                                 (vector (list (cons "type" "vcs")
+                                               (cons "url" (pin-url pin)))))
+                           (cons "properties"
+                                 (vector
+                                  (list (cons "name" "commit")
+                                        (cons "value" (pin-commit pin)))
+                                  (list (cons "name" "pin")
+                                        (cons "value" tag)))))))
+                 (sibling-pins))))
+      ;; Sorted by name then version, so two runs -- and two machines -- emit
+      ;; the same bytes whatever order cargo or the pin file listed them in.
+      (sort (append crates siblings)
+            (lambda (left right)
+              (let ((left-name (assoc-ref left "name"))
+                    (right-name (assoc-ref right "name"))
+                    (left-version (assoc-ref left "version"))
+                    (right-version (assoc-ref right "version")))
+                (or (string<? left-name right-name)
+                    (and (string=? left-name right-name)
+                      (string<? left-version right-version)))))))))
+
+(define (sbom-document version)
+  "Return the CycloneDX 1.5 document for VERSION as a value."
+  (let ((commit (or (git-head) "unknown")))
+    (list (cons "bomFormat" "CycloneDX")
+          (cons "specVersion" "1.5")
+          (cons "version" 1)
+          (cons "metadata"
+                (list (cons "tools"
+                            (vector (list (cons "name" "anansi maak release")
+                                          (cons "version" version))))
+                      (cons "component"
+                            (list (cons "type" "application")
+                                  (cons "bom-ref" (format #f "anansi@~a" version))
+                                  (cons "name" "anansi")
+                                  (cons "version" version)
+                                  (cons "purl" (format #f "pkg:generic/anansi@~a" version))))
+                      (cons "properties"
+                            (vector (list (cons "name" "commit")
+                                          (cons "value" commit))
+                                    (list (cons "name" "source")
+                                          (cons "value" "https://github.com/jjba23/anansi"))))))
+          (cons "components" (list->vector (sbom-components version))))))
+
+(define (write-sbom! version directory)
+  (let* ((name (string-append "anansi-" version ".sbom.json"))
+         (path (string-append directory "/" name)))
+    (write-text! path
+                 (string-append (scm->json-string (sbom-document version) #:pretty #t)
+                                "\n"))
+    path))
+
+(define (write-notes! version directory)
+  (let* ((name (string-append "anansi-" version ".notes.md"))
+         (path (string-append directory "/" name)))
+    (write-text! path (notes-markdown version))
+    path))
+
+(define (write-manifest! version directory artifacts)
+  "Write the manifest naming ARTIFACTS (path list) under DIRECTORY."
+  (let* ((name (string-append "anansi-" version ".manifest.json"))
+         (path (string-append directory "/" name))
+         (entries
+          (map (lambda (artifact)
+                 (list (cons "name" (basename artifact))
+                       (cons "bytes" (file-bytes artifact))
+                       (cons "sha256" (sha256-of artifact))))
+               artifacts)))
+    (write-text! path
+                 (string-append
+                  (scm->json-string
+                   (list (cons "version" version)
+                         (cons "commit" (or (git-head) "unknown"))
+                         (cons "tag" (tag-name version))
+                         (cons "artifacts" (list->vector entries)))
+                   #:pretty #t)
+                  "\n"))
+    path))
+
+(define (basename path)
+  (car (reverse (string-split path #\/))))
+
+(define (emit-artifacts version directory)
+  "Write one complete set of artifacts for VERSION into DIRECTORY."
+  (run! "mkdir" "-p" directory)
+  (let* ((tarball (source-tarball version directory))
+         (sbom (write-sbom! version directory))
+         (notes (write-notes! version directory))
+         (manifest (write-manifest! version directory (list tarball sbom notes))))
+    (map basename (list tarball sbom notes manifest))))
+
+(define (clear-directory! directory)
+  (when (file-exists? directory)
+    (run! "rm" "-rf" directory))
+  (run! "mkdir" "-p" directory))
+
+(define (compare-artifacts! left right)
+  "Refuse unless LEFT and RIGHT hold the same files, byte for byte."
+  (let ((left-files (sort (scandir left (lambda (name) (not (member name '("." ".."))))) string<?))
+        (right-files (sort (scandir right (lambda (name) (not (member name '("." ".."))))) string<?)))
+    (unless (equal? left-files right-files)
+      (refuse "the two dry runs wrote different files: ~s and ~s" left-files right-files))
+    (for-each (lambda (name)
+                (let ((first (string-append left "/" name))
+                      (second (string-append right "/" name)))
+                  (unless (string=? (sha256-of first) (sha256-of second))
+                    (refuse "the two dry runs disagree about ~a (~a and ~a)"
+                            name (sha256-of first) (sha256-of second)))))
+              left-files)
+    left-files))
+
+(define (dry-run version)
+  "Write the artifacts twice and require them to be identical."
+  (require-clean-tree! "the dry run")
+  (let* ((base (repo-path "reports/release"))
+         (first (string-append base "/dry-run-a"))
+         (second (string-append base "/dry-run-b"))
+         (published (string-append base (string-append "/anansi-" version))))
+    (clear-directory! first)
+    (clear-directory! second)
+    (let* ((first-files (emit-artifacts version first))
+           (_ (emit-artifacts version second))
+           (compared (compare-artifacts! first second)))
+      ;; Keep the canonical set where `cut' and `publish' find it.
+      (clear-directory! published)
+      (for-each (lambda (name)
+                  (run! "cp" (string-append first "/" name)
+                        (string-append published "/" name)))
+                compared)
+      (format #t "release: dry run of ~a at commit ~a wrote the same ~a artifact~a twice:~%"
+              (tag-name version)
+              (substring (or (git-head) "unknown") 0 12)
+              (length compared)
+              (if (= 1 (length compared)) "" "s"))
+      (for-each (lambda (name)
+                  (let ((path (string-append published "/" name)))
+                    (format #t "  ~a  ~a bytes  sha256:~a~%"
+                            name (file-bytes path) (sha256-of path))))
+                (sort compared string<?))
+      published)))
+
+;; ====== Cutting the tag ======
+
+(define (cut version)
+  "Check, dry-run, and create the annotated tag for VERSION."
+  (let* ((head (or (git-head) (refuse "this is not a git checkout")))
+         (existing (tag-commit version))
+         (message-path (repo-path "reports/release" (format #f "tag-~a.txt" (tag-name version)))))
+    (dry-run version)
+    (cond
+      [(and existing (string=? existing head))
+       (format #t "release: the tag ~a already points at HEAD (~a)~%"
+               (tag-name version) (substring head 0 12))]
+      [existing
+       (refuse "the tag ~a points at ~a, not at HEAD (~a)"
+               (tag-name version)
+               (substring existing 0 12)
+               (substring head 0 12))]
+      [else
+       (let* ((subject (tag-subject version))
+              (body (string-trim-both (tag-body version)))
+              (message (if (string-null? body)
+                         (string-append subject "\n")
+                         (string-append subject "\n\n" body "\n"))))
+         (write-text! message-path message)
+         (run! "git" "-C" %repo "tag" "-a" (tag-name version) "-F" message-path)
+         (format #t "release: created the annotated tag ~a~%  ~a~%"
+                 (tag-name version) subject))])
+    (format #t "release: notes are in ~a~%"
+            (repo-path "reports/release" (string-append "anansi-" version)
+                       (format #f "anansi-~a.notes.md" version)))
+    (tag-name version)))
+
+;; ====== Publishing ======
+
+(define (published? version)
+  (let-values (((status _text)
+                (capture "gh" "release" "view" (tag-name version) "--json" "tagName")))
+    (zero? status)))
+
+(define (publish version)
+  "Push the trunk and the tag, and create the GitHub release with the notes."
+  (let ((tag (tag-name version))
+        (notes (repo-path "reports/release" (string-append "anansi-" version)
+                          (format #f "anansi-~a.notes.md" version)))
+        (subject (tag-subject version)))
+    (require-clean-tree! "publish")
+    (let ((head (or (git-head) (refuse "this is not a git checkout")))
+          (tagged (tag-commit version)))
+      (unless (and tagged (string=? tagged head))
+        (refuse "the tag ~a does not point at HEAD; run `maak release` first" tag)))
+    (when (published? version)
+      (refuse "the release ~a is already published" tag))
+    (unless (file-exists? notes)
+      (dry-run version))
+    (run! "git" "-C" %repo "push" "origin" "trunk")
+    (run! "git" "-C" %repo "push" "origin" tag)
+    (run! "gh" "release" "create" tag
+          "--target" "trunk"
+          "--title" subject
+          "--notes-file" notes)
+    (format #t "release: published ~a~%" tag)
+    tag))
+
+;; ====== The command line ======
+
+(define (main arguments)
+  (let ((command (if (pair? arguments) (car arguments) "check")))
+    (cond
+      [(string=? command "check") (check) (exit 0)]
+      [(string=? command "dry-run") (dry-run (check)) (exit 0)]
+      [(string=? command "cut") (cut (check)) (exit 0)]
+      [(string=? command "publish") (publish (check)) (exit 0)]
+      [else
+       (refuse "unknown command ~s (expected check, dry-run, cut or publish)" command)])))
+
+(main (cdr (command-line)))

@@ -55,8 +55,8 @@
   #:declarative? #t
   #:export (bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
            cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
-           lint soak toolchain tor-exit siblings siblings-fetch siblings-test unit
-           window)
+           lint release release-check release-dry-run release-publish soak
+           toolchain tor-exit siblings siblings-fetch siblings-test unit window)
   #:use-module (ice-9 rdelim)
   #:use-module (srfi srfi-13)
   #:use-module (maak maak))
@@ -1200,6 +1200,69 @@ unit tests."
        #:verbose? #t)
   (run (list "cargo" "run" "--locked" "--example" "bakeoff" "-p" "anansi-host")
        #:verbose? #t))
+
+;; ====== The release ritual (M8-05, ADR-026) ======
+
+;; Section 10's tooling note promised a `maak release' that runs the ritual --
+;; version source, version copies, changelog, gate, tag, push, forge release --
+;; and left it unbuilt while snapshots were cut by hand.  These four tasks are
+;; that promise's first complete slice: `scripts/release.scm' owns the checks,
+;; the deterministic artifacts and the SBOM, and each task is one named step so
+;; a maintainer runs the step they mean and nothing pushes by accident.
+;;
+;;   maak release-check     the version copies agree (Cargo.toml, the core,
+;;                           guix.scm, the notes) and a tag points where it should
+;;   maak release-dry-run   write the artifacts twice and require identical bytes
+;;   maak release           check, dry-run, and create the annotated tag and notes
+;;   maak release-publish   push the trunk and the tag and create the GitHub release
+;;
+;; Since v0.31.0 the releases themselves were cut by hand before `maak release`
+;; existed; the next one is cut by these tasks, which is M8-05's *done when*:
+;; "the tag and the notes are created by the task, not by hand".
+(define %release-script
+  "scripts/release.scm")
+
+(define (release-step step)
+  "Run the release script's STEP with the core on the load path."
+  (run (list (core-interpreter) %release-script step)
+       #:env (list "GUILE_LOAD_PATH=./core:.")
+       #:verbose? #t))
+
+(define (release-check)
+  "Fail when the version copies or the release notes disagree.
+
+The copies are @code{Cargo.toml}'s @code{[workspace.package]} version, the core's
+@code{anansi-version}, @code{guix.scm}'s package version and the release-notes
+entry; a tag for the version, when it exists, must point at @code{HEAD}.  A
+mismatch names the file and both values."
+  (release-step "check"))
+
+(define (release-dry-run)
+  "Write the release artifacts twice and fail unless they are byte-identical.
+
+The artifacts are a source tarball from @code{git archive} gzipped with
+@code{-n}, a CycloneDX 1.5 SBOM of the cargo packages and the pinned siblings,
+the release notes as Markdown and a manifest naming each with its size and
+sha256.  They are written under the git-ignored @code{reports/release/} and
+nothing is tagged or pushed."
+  (release-step "dry-run"))
+
+(define (release)
+  "Cut the release: checks, dry run, and the annotated tag and notes.
+
+The tag's subject and body come from the version's entry in
+@code{docs/release-notes.org}; the notes are rendered to Markdown for the forge
+release.  Nothing is pushed: @code{maak release-publish} is the step that
+publishes."
+  (release-step "cut"))
+
+(define (release-publish)
+  "Publish the release: push the trunk and the tag, and create the GitHub release.
+
+Refuses unless the working tree is clean, the tag points at @code{HEAD} and the
+release does not exist yet; the release body is the notes @code{maak release}
+wrote."
+  (release-step "publish"))
 
 ;; ====== The toolchain the gate runs in ======
 
