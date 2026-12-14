@@ -30,8 +30,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use crate::platform::platform;
 use anansi_platform::Platform;
-use anansi_platform_linux::LinuxPlatform;
 
 /// The file name of the core's REPL socket, which the launcher's runtime
 /// directory holds (M3-07).  The core's `(anansi repl)` spells the same name, and
@@ -89,7 +89,7 @@ fn run_with(
     mut output: impl Write,
     mut errors: impl Write,
 ) -> ExitCode {
-    let connection = match LinuxPlatform::new().connect_local(path) {
+    let connection = match platform().connect_local(path) {
         Ok(connection) => connection,
         Err(error) => {
             eprintln!(

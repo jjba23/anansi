@@ -81,6 +81,10 @@ impl Platform for WindowsPlatform {
         version()
     }
 
+    fn crate_name(&self) -> &'static str {
+        NAME
+    }
+
     fn services(&self) -> Vec<ServiceStatus> {
         SERVICE_NAMES
             .into_iter()
@@ -217,6 +221,29 @@ mod tests {
         assert!(
             connected.to_string().contains("anansi-repl"),
             "the refusal names the pipe: {connected}"
+        );
+    }
+
+    #[test]
+    fn the_windows_doctor_report_is_tier_three_and_refuses_every_service() {
+        let doctor = anansi_platform::doctor::Doctor::for_platform(&WindowsPlatform::new());
+        assert_eq!(doctor.platform.name, "windows");
+        assert_eq!(doctor.platform.tier, 3);
+        assert_eq!(
+            doctor.versions.first().map(|entry| entry.name),
+            Some("anansi-platform-windows"),
+            "the report names the crate whose version it prints"
+        );
+        assert!(
+            doctor.services.iter().all(|entry| !entry.available),
+            "every service of a stub is unavailable"
+        );
+        assert!(
+            matches!(
+                doctor.paths,
+                anansi_platform::doctor::PathsReport::Unresolved { .. }
+            ),
+            "the Windows path rules arrive with the Windows port (M11), and the report says so instead of failing"
         );
     }
 }

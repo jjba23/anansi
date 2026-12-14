@@ -43,10 +43,16 @@
 //! missing, never a silent no-op: a tier that cannot do something says so, which
 //! is what makes the macOS and Windows stubs compile-checks rather than
 //! emulators (README.org, Section 3.5).
+//!
+//! [`doctor`] is the `--doctor` report the contract derives from those answers:
+//! one report for every tier, asking the platform for its identity, its
+//! directories, its services and its own version, so `anansi --doctor` prints a
+//! macOS report on macOS without the host growing a second reporter.
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+pub mod doctor;
 pub mod paths;
 
 use std::fmt;
@@ -335,6 +341,15 @@ pub trait Platform: Clipboard + Notifications {
     /// The version the platform crate was built as.
     fn version(&self) -> &'static str;
 
+    /// The platform crate's own name, as `--doctor`'s version section spells it:
+    /// `anansi-platform-linux`, `anansi-platform-macos` or
+    /// `anansi-platform-windows`.
+    ///
+    /// It is the crate the version belongs to, which is what a bug report needs
+    /// beside the number: two tiers can carry the same version of the contract and
+    /// different answers.
+    fn crate_name(&self) -> &'static str;
+
     /// The service inventory, one [`ServiceStatus`] per [`SERVICE_NAMES`] entry,
     /// in that order.
     fn services(&self) -> Vec<ServiceStatus>;
@@ -586,6 +601,10 @@ mod tests {
 
         fn version(&self) -> &'static str {
             "0.0.0"
+        }
+
+        fn crate_name(&self) -> &'static str {
+            "anansi-platform-test"
         }
 
         fn services(&self) -> Vec<ServiceStatus> {

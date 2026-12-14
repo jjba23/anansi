@@ -11,6 +11,7 @@
 ;;   maak lint      the gate's second step on its own
 ;;   maak docs      the gate's third step on its own
 ;;   maak build     the gate's fourth step on its own
+;;   maak tiers     the host compiled against each tier's platform crate (M8-02)
 ;;   maak unit      the gate's fifth step on its own
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
@@ -55,7 +56,7 @@
   #:declarative? #t
   #:export (api-docs bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
            cef-stop ci conformance conformance-chromium demo docs fmt fmt-check gif
-           lint release release-check release-dry-run release-publish soak
+           lint release release-check release-dry-run release-publish soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit window)
   #:use-module (ice-9 rdelim)
   #:use-module (srfi srfi-13)
@@ -300,6 +301,35 @@ suites use, for the same reason: the core's protocol needs `(json)', and the fir
 and `Cargo.lock' disagree, the build fails instead of quietly resolving a
 dependency graph nobody reviewed."
   (run (list "cargo" "build" "--workspace" "--locked") #:verbose? #t))
+
+;; The two tiers this machine is not.  Linux is the default feature, and `build'
+;; and `unit' already compile and test it; these are the two the host has to
+;; answer for as well (M8-02).
+(define %tier-features
+  '("platform-macos" "platform-windows"))
+
+(define (tiers)
+  "Compile the host against every tier's platform crate.
+
+M8-02 asks that \"a three-tier host build compiles\".  Since v0.40.0 the host
+chooses its platform crate by feature (`src/platform.rs`), so the question has an
+answer a single-tier machine can check: `--no-default-features --features
+platform-macos` makes `anansi-host` answer with the macOS stub, and
+`platform-windows` with the Windows one, and both have to compile.  A host that
+still named `anansi_platform_linux` anywhere outside the seam would fail here at
+once, on the machine the gate runs on, and that is the whole point of the step.
+
+What it does not prove is a *port*, and cannot: `anansi-ipc`'s transport still
+names tokio's Unix socket types and `anansi-chrome` still links GTK 4, which are
+the Windows (M11) and macOS (M10) ports' own work.  So this checks the host's own
+code and the platform seam -- `--lib --bins`, not the tests, because the host's
+tests are the Linux tier's and start Linux processes."
+  (for-each
+   (lambda (feature)
+     (run (list "cargo" "check" "--locked" "--no-default-features"
+                "--features" feature "--lib" "--bins" "-p" "anansi-host")
+          #:verbose? #t))
+   %tier-features))
 
 ;; ====== The Veritas bound (issue #33) ======
 
@@ -1335,7 +1365,8 @@ checkout, and fails when a lint violation is introduced on purpose.  The list of
 steps is Section 10's: `maak ci' names its toolchain, formats, lints, checks the
 docs, builds and tests.  It is also the task every later milestone adds its own
 gate to -- the portability lint (M0-04), the docs gate (M1-02), the routing table
-(M1-03), the capability tests (M1-05) and the performance budgets (M0-10) -- so
+(M1-03), the capability tests (M1-05), the performance budgets (M0-10) and the
+tier seam (M8-02) -- so
 it stays a sequence of named tasks rather than a list of commands repeated here.
 
 The toolchain preflight is first because a missing program is the cheapest thing
@@ -1348,5 +1379,6 @@ expectation."
   (siblings)
   (docs)
   (build)
+  (tiers)
   (unit)
   (siblings-test))

@@ -92,10 +92,10 @@ use crate::config_cli::{
     self, Action, CHECK_FILE_VARIABLE, CHECK_RESULTS_VARIABLE, CONFIG_ACTION_VARIABLE,
     CONFIG_VARIABLE, HISTORY_VARIABLE,
 };
+use crate::platform::platform;
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use anansi_ipc::{Endpoint, EndpointError};
 use anansi_platform::Platform;
-use anansi_platform_linux::LinuxPlatform;
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -505,7 +505,7 @@ fn run_crawl(
         robots,
         sitemap_first,
     );
-    let error = LinuxPlatform::new().exec(command);
+    let error = platform().exec(command);
     eprintln!("{LAUNCHER}: could not run crawl: {error}");
     ExitCode::FAILURE
 }
@@ -589,7 +589,7 @@ fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitC
     if let Some(path) = results {
         command.env(CHECK_RESULTS_VARIABLE, path);
     }
-    let error = LinuxPlatform::new().exec(command);
+    let error = platform().exec(command);
     eprintln!("{LAUNCHER}: could not run check-bookmarks: {error}");
     ExitCode::FAILURE
 }
@@ -609,7 +609,7 @@ fn run_history_action(action: &str, source: Option<PathBuf>) -> ExitCode {
     }
     // This is also a supervised one-shot job; exec keeps the core as the PID the
     // supervisor started, so a cancel reaches the import instead of its wrapper.
-    let error = LinuxPlatform::new().exec(command);
+    let error = platform().exec(command);
     eprintln!(
         "{LAUNCHER}: could not run {action} with {}: {error}",
         PathBuf::from(guile).display()
@@ -732,7 +732,7 @@ impl Plan {
     /// file it did not create.
     fn prepare(&self) -> Result<(), LauncherError> {
         let directory = &self.runtime_dir.path;
-        let platform = LinuxPlatform::new();
+        let platform = platform();
         platform
             .make_private_directory(directory)
             .map_err(|error| LauncherError::Io {
@@ -887,9 +887,7 @@ enum Ended {
 /// tier's own mechanism elsewhere), so this function awaits one future for the
 /// session being asked to end rather than naming a signal of its own.
 async fn supervise(host: &mut Child, core: &mut Child) -> Result<ExitCode, LauncherError> {
-    let asked_to_stop = LinuxPlatform::new()
-        .stop_request()
-        .map_err(LauncherError::Signal)?;
+    let asked_to_stop = platform().stop_request().map_err(LauncherError::Signal)?;
     let ended = tokio::select! {
         _ = asked_to_stop => Ended::Signalled,
         status = host.wait() => Ended::Host(status),

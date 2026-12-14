@@ -103,7 +103,19 @@ libloading = "0.9"
 # ADR-042: CEF runs on the thread that initialised it, so a build that drives
 # Chromium needs its own runtime shape.  The feature forwards to the adapter's and
 # is off by default, which is what keeps `maak ci` offline and distribution-free.
-default = []
+#
+# The three `platform-*` features are the tier this host is built for (M8-02): one
+# of them, chosen where the host names its dependencies, and `platform-linux` by
+# default because that is the tier 1.0 ships on.  A tier's crate is an optional
+# dependency enabled by its feature, so a build links exactly the platform crate it
+# answers with -- and `src/platform.rs` refuses a build that names none or two.
+# `maak tiers` checks the host against all three on this machine, which is the
+# most a single-tier toolchain can prove about the seams that are left to M10 and
+# M11 (the ipc transport's socket and the GTK chrome).
+default = ["platform-linux"]
+platform-linux = ["dep:anansi-platform-linux"]
+platform-macos = ["dep:anansi-platform-macos"]
+platform-windows = ["dep:anansi-platform-windows"]
 cef-runtime = ["anansi-engine-chromium-cef/cef-runtime"]
 
 [dependencies]
@@ -131,7 +143,13 @@ anansi-ipc = { path = "../ipc" }
 # crate owns the directories and services, and the view backends answer for
 # their own capabilities.  `serde` is here only for the report's derives.
 anansi-platform = { path = "../platform" }
-anansi-platform-linux = { path = "../platform-linux" }
+# The three tiers, one per feature (M8-02).  `optional = true` is what makes the
+# choice a build decision rather than three links: a Linux build carries
+# `platform-linux` and no macOS or Windows code at all, and the host's own sources
+# name neither crate.
+anansi-platform-linux = { path = "../platform-linux", optional = true }
+anansi-platform-macos = { path = "../platform-macos", optional = true }
+anansi-platform-windows = { path = "../platform-windows", optional = true }
 # M2-02's fuzzy prompt ranking: the scorer, top-N selection and debouncer live
 # in their own crate so the host's request handler and the benchmark use the
 # same code the protocol method does.

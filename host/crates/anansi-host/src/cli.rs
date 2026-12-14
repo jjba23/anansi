@@ -36,7 +36,7 @@
 //! understood.
 //!
 //! The report is *composed*, not restated: the platform half is
-//! [`anansi_platform_linux::Doctor`] flattened into it, the backend half is
+//! [`anansi_platform::doctor::Doctor`] flattened into it, the backend half is
 //! each backend's own capability set, and the engine half is the probe below.
 //! A second copy of any of those answers is the drift this report exists to
 //! prevent.
@@ -47,7 +47,7 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use anansi_platform_linux::Doctor;
+use anansi_platform::doctor::Doctor;
 use anansi_view::{Capability, ViewBackend};
 
 use crate::cef::{CefReport, named_cef_root};
@@ -560,7 +560,7 @@ pub fn report() -> Report {
     let engines = engines_with(&cef);
     Report {
         host: Availability::present(&format!("{} {}", crate::NAME, crate::version())),
-        platform: Doctor::from_env(),
+        platform: Doctor::for_platform(&crate::platform::platform()),
         view_backends: view_backends(),
         cef,
         engines,

@@ -21,10 +21,10 @@
 
 use std::process::ExitCode;
 
-use anansi_platform_linux::Doctor;
+use anansi_platform_linux::{Doctor, LinuxPlatform};
 
 fn main() -> ExitCode {
-    let doctor = Doctor::from_env();
+    let doctor = Doctor::for_platform(&LinuxPlatform::new());
     match serde_json::to_string_pretty(&doctor) {
         Ok(json) => {
             println!("{json}");

@@ -22,8 +22,8 @@
 use std::path::PathBuf;
 
 use anansi_platform_linux::{
-    Clipboard, DirKind, Doctor, LinuxClipboard, LinuxServices, Notifications, PathError, Paths,
-    PathsExt, Platform, Service, TIER, paths,
+    Clipboard, DirKind, Doctor, LinuxClipboard, LinuxPlatform, LinuxServices, Notifications,
+    PathError, Paths, PathsExt, Platform, Service, TIER, paths,
 };
 use serde_json::{Value, json};
 
@@ -65,7 +65,7 @@ fn report_json(doctor: &Doctor) -> Value {
 #[test]
 fn the_report_serialises_with_the_tier_the_paths_and_every_reason() {
     let paths = resolved_paths("shape");
-    let doctor = Doctor::with_paths(&paths);
+    let doctor = Doctor::with_paths(&LinuxPlatform::new(), &paths);
     let json = report_json(&doctor);
 
     // A JSON object with four sections and no more: a report that grew a field
@@ -148,7 +148,7 @@ fn the_report_serialises_with_the_tier_the_paths_and_every_reason() {
 #[test]
 fn the_reasons_in_the_report_are_the_ones_the_services_return() {
     let paths = resolved_paths("reasons");
-    let doctor = Doctor::with_paths(&paths);
+    let doctor = Doctor::with_paths(&LinuxPlatform::new(), &paths);
 
     let clipboard = doctor
         .service(Service::Clipboard)
@@ -198,7 +198,7 @@ fn a_report_without_paths_still_reports_everything_else() {
     );
     let reason = failure.to_string();
 
-    let doctor = Doctor::from_resolution(Err(failure));
+    let doctor = Doctor::from_resolution(&LinuxPlatform::new(), Err(failure));
     let json = report_json(&doctor);
     assert_eq!(json["paths"]["state"], json!("unresolved"));
     assert_eq!(json["paths"]["reason"], json!(reason));
@@ -234,9 +234,9 @@ fn a_report_without_paths_still_reports_everything_else() {
 #[test]
 fn the_human_report_names_the_tier_the_directories_and_the_services() {
     let paths = resolved_paths("human");
-    let doctor = Doctor::with_paths(&paths);
+    let doctor = Doctor::with_paths(&LinuxPlatform::new(), &paths);
     let human = doctor.to_string();
-    assert_eq!(doctor.platform, Platform::linux());
+    assert_eq!(doctor.platform, Platform::of(&LinuxPlatform::new()));
     assert!(
         human.contains("linux (tier 1)"),
         "the human form must name the platform and its tier: {human}"

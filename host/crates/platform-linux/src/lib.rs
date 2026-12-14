@@ -157,6 +157,10 @@ impl anansi_platform::Platform for LinuxPlatform {
         version()
     }
 
+    fn crate_name(&self) -> &'static str {
+        NAME
+    }
+
     fn services(&self) -> Vec<anansi_platform::ServiceStatus> {
         Service::ALL
             .iter()

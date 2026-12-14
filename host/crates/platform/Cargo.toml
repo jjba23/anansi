@@ -23,3 +23,10 @@ path = "src/lib.rs"
 # `Service::name` rather than a derive that could drift (M0-09, M8-02).
 [dependencies]
 serde.workspace = true
+
+# serde_json is a dev-dependency and nothing more: the doctor report's own test
+# serialises a report and reads the JSON back, to prove the shape the CLI prints
+# (M0-09).  The library never encodes anything -- serialising is the caller's job
+# and the caller is the CLI.
+[dev-dependencies]
+serde_json.workspace = true

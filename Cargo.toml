@@ -21,6 +21,10 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.40.0 continues M8-02: the host's platform crate becomes a build feature
+# (`platform-linux` default, `platform-macos`, `platform-windows`) behind one
+# seam (`anansi_host::platform`), the `--doctor` report moves to `anansi-platform`
+# and derives from the trait, and `maak tiers` checks the host against each tier.
 # 0.39.0 continues M8-02: the host's last two unix imports and its signal
 # listeners go through the `Platform` trait (`exec`, `stop_request`,
 # `connect_local`), so the launcher and the REPL client name no OS type.
@@ -114,7 +118,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.39.0"
+version = "0.40.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

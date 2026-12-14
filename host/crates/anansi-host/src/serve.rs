@@ -86,13 +86,13 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
+use crate::platform::platform;
 use anansi_chrome::{ChromeWindow, WindowInput};
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
 use anansi_ipc::{
     Accepted, BindError, Endpoint, EndpointError, ErrorBody, EventName, HandshakeError, Listener,
     Method, Outgoing, ServeError, Served, Value,
 };
-use anansi_platform_linux::LinuxPlatform;
 use serde_json::json;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::oneshot;
@@ -217,7 +217,7 @@ pub fn start_from_env() -> Start {
 /// [`HostError::Serve`] when the handshake fails or the socket breaks while
 /// requests are being answered.
 pub async fn run(endpoint: &Endpoint) -> Result<Served, HostError> {
-    let listener = Listener::bind(endpoint, &LinuxPlatform::new()).map_err(HostError::Bind)?;
+    let listener = Listener::bind(endpoint, &platform()).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
     // One block for the whole session, so a handshake that fails still reaches the
     // cleanup below instead of leaving its socket behind.
@@ -287,7 +287,7 @@ pub async fn run_windowed(
     mut closed: oneshot::Receiver<()>,
     inputs: tokio::sync::mpsc::UnboundedReceiver<WindowInput>,
 ) -> Result<Ended, HostError> {
-    let listener = Listener::bind(endpoint, &LinuxPlatform::new()).map_err(HostError::Bind)?;
+    let listener = Listener::bind(endpoint, &platform()).map_err(HostError::Bind)?;
     announce(&format!("listening on {}", listener.path().display()));
     let outcome = async {
         // The window can be closed before a core ever connects, and that is a session
@@ -724,9 +724,10 @@ mod tests {
     use serde_json::json;
     use tokio::net::UnixStream;
 
-    use super::{HANDSHAKE_TIMEOUT, LinuxPlatform, OUTGOING_EVENTS, Outbox, pump, serve};
+    use super::{HANDSHAKE_TIMEOUT, OUTGOING_EVENTS, Outbox, pump, serve};
     use crate::browser::{Browser, Engines};
     use crate::jobs::Jobs;
+    use crate::platform::platform;
     use crate::store::Index;
     use anansi_chrome::{PageEvent, PageInput};
 
@@ -760,8 +761,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let browser = RefCell::new(Browser::with_sink(
             Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
             None,
@@ -890,8 +890,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let engine = MockEngine::new(Script::new().answering_any_url());
         let control = engine.clone();
         let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
@@ -1054,8 +1053,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let engine = MockEngine::new(Script::new().answering_any_url());
         let mut control = engine.clone();
         let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
@@ -1160,8 +1158,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let database = path.with_extension("sqlite");
         let _ = std::fs::remove_file(&database);
         let browser = RefCell::new(Browser::with_sink(
@@ -1681,8 +1678,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let browser = RefCell::new(Browser::with_sink(
             Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
             None,
@@ -1771,8 +1767,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let engine = MockEngine::new(Script::new().answering_any_url());
         let control = engine.clone();
         let browser = RefCell::new(Browser::with_sink(Engines::Mock(engine), None, None));
@@ -1861,8 +1856,7 @@ mod tests {
         let path = socket_path();
         let endpoint =
             Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
-        let listener =
-            Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the test socket must bind");
+        let listener = Listener::bind(&endpoint, &platform()).expect("the test socket must bind");
         let browser = RefCell::new(Browser::with_sink(
             Engines::Mock(MockEngine::new(Script::new().answering_any_url())),
             None,

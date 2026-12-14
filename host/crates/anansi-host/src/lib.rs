@@ -84,6 +84,7 @@ pub mod downloads;
 pub mod find;
 pub mod jobs;
 pub mod launcher;
+pub mod platform;
 pub mod policy;
 pub mod rank;
 pub mod repl;

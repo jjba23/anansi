@@ -1,3 +1,67 @@
+* v0.40.0 -- M8-02: the host's tier becomes a build choice
+
+This is =v0.40.0=.  It continues M8-02 by making the platform crate the host
+answers with a *feature* rather than a hardcoded import, and by moving the
+=--doctor= report into the contract so the report derives from the trait instead
+of belonging to one tier.
+
+** One seam, three crates
+
+=anansi-host= takes one of three features -- =platform-linux= (the default, the
+tier 1.0 ships on), =platform-macos= or =platform-windows= -- each enabling one
+optional dependency on that tier's platform crate.  The new =anansi_host::platform=
+module holds the one answer to "which crate implements the trait here": a
+=HostPlatform= alias selected by feature and a =platform()= accessor, and a
+=compile_error!= that refuses a build naming none or two of them.  Every other
+file in the host writes the trait: =cli.rs=, =config_cli.rs=, =launcher.rs=,
+=repl.rs=, =store.rs= and =serve.rs= no longer name =anansi_platform_linux= at
+all.  The selection is a cargo feature and not a =cfg(target_os=...)=, which is
+invariant 12 taken literally: the portability lint reads conditionals for an
+operating system and would have failed on one.
+
+** The doctor report derives from the trait
+
+=anansi-platform= now holds the =doctor= module: =Doctor=, =Platform= (the tier
+table's row), =ReportedPaths=, =PathsReport=, =ServiceReport= and =VersionReport=.
+=Doctor::for_platform(&dyn Platform)= asks the platform for its identity, its four
+directories, each service's own answer and its version -- the report cannot say
+anything the code does not do -- and it prints the same JSON on every tier, so
+`anansi --doctor` on the macOS port prints a macOS report without the host growing
+a second reporter.  The contract gains =Platform::crate_name= so the version
+section names the crate whose version it prints.  =platform-linux= keeps its
+=doctor= module as a re-export, so the names it has exported since M0-04 keep
+resolving.
+
+** The tier seam is gated
+
+=maak tiers= compiles the host against the macOS and Windows stubs
+(=cargo check --no-default-features --features platform-macos=, and =platform-windows=),
+and =maak ci= runs it after =build=.  That is the checkable form of M8-02's "a
+three-tier host build compiles" on a single-tier machine: a host that still named
+=anansi_platform_linux= outside the seam fails it at once.  What it cannot prove
+is a port -- =anansi-ipc='s transport still names tokio's Unix socket types and
+=anansi-chrome= still links GTK 4, which are the Windows (M11) and macOS (M10)
+ports' own work.
+
+** Checks
+
+The tree is =0.40.0=.  =maak ci= is green: 44 files, 55 suites, 710 tests and
+3,242 assertions in the core, plus 106 sibling tests.  New tests: =anansi-platform=
+builds a complete report from a fake platform with no operating system (the four
+JSON sections, every service asked, the crate's own version); the macOS and
+Windows stubs assert they report tier 2 and tier 3, refuse every service, and say
+why the directories could not be resolved; the host asserts its seam answers the
+tier the build named.  The Linux report's JSON is unchanged -- the existing
+=platform-linux= doctor tests pass with their assertions untouched.  =maak tiers=
+compiles the host against both other tiers' platform crates and is a step of the
+gate; the portability lint is clean; the docs gate reports nothing;
+=anansi-host --version= is 0.40.0.
+
+Not in this slice: the host still reaches a Unix socket through the ipc transport
+and a GTK window through the chrome crate (M11 and M10), the engine lookup under
+=$HOME= has not moved to =Platform::paths= yet, and the macOS and Windows path
+rules are still refusals.
+
 * v0.39.0 -- M8-02: the launcher and the REPL client name no OS type
 
 This is =v0.39.0=.  It continues M8-02 by moving the last three OS calls the host

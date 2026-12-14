@@ -81,6 +81,10 @@ impl Platform for MacOsPlatform {
         version()
     }
 
+    fn crate_name(&self) -> &'static str {
+        NAME
+    }
+
     fn services(&self) -> Vec<ServiceStatus> {
         SERVICE_NAMES
             .into_iter()
@@ -205,6 +209,29 @@ mod tests {
         assert!(
             connected.to_string().contains("/tmp/repl.sock"),
             "the refusal names the path: {connected}"
+        );
+    }
+
+    #[test]
+    fn the_macos_doctor_report_is_tier_two_and_refuses_every_service() {
+        let doctor = anansi_platform::doctor::Doctor::for_platform(&MacOsPlatform::new());
+        assert_eq!(doctor.platform.name, "macos");
+        assert_eq!(doctor.platform.tier, 2);
+        assert_eq!(
+            doctor.versions.first().map(|entry| entry.name),
+            Some("anansi-platform-macos"),
+            "the report names the crate whose version it prints"
+        );
+        assert!(
+            doctor.services.iter().all(|entry| !entry.available),
+            "every service of a stub is unavailable"
+        );
+        assert!(
+            matches!(
+                doctor.paths,
+                anansi_platform::doctor::PathsReport::Unresolved { .. }
+            ),
+            "the macOS path rules arrive with the macOS port (M10), and the report says so instead of failing"
         );
     }
 }
