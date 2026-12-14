@@ -32,10 +32,16 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.25.0=, the M6-01 capture release:
-=M-x save-page= writes the focused page as a PDF or a BMP through Chromium, and
-the download row has a real browser check.  The report answers eight rows =yes=
-and six =no=; no row is =negotiated=.  =v0.24.0= was the first M6-01 audit:
+🧪 *Experimental.*  The last tag is =v0.26.0=, which finishes M6-01: a mode can
+rewrite a request header and Chromium applies it in its resource handler;
+=M-x devtools=, =M-x accessibility-tree= and the permission step of
+=M-x permission-decision= reach the engine and refuse by name where this build
+has no adapter; and the report says =negotiated= for back and forward, because
+they are the session's visit tree and not the engine's history.  The report now
+answers nine rows =yes=, one =negotiated= and four =no=, each with the check
+behind it.  =v0.25.0= was the M6-01 capture release: =M-x save-page= writes the
+focused page as a PDF or a BMP through Chromium, and the download row has a real
+browser check.  =v0.24.0= was the first M6-01 audit:
 every row of Section 3.6 has a concrete answer and a test, and =anansi
 --capabilities= prints the table as this build answers it.  At that tag, six
 rows were =yes=, downloads was =negotiated=, and seven were =no= with a named

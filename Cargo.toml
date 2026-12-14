@@ -21,11 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.25.0 closes M6-01's download and print/PDF/screenshot rows: a real page
-# downloads two files and cancels a slow one, and `M-x save-page` writes a PDF
-# or a BMP through the host's `view.command`.  The report answers eight rows yes
-# and six no.  0.24.0 started M6-01: Section 3.6's fourteen engine rows each have
-# a test and a named answer, `anansi --capabilities` prints the matrix with
+# 0.26.0 finishes M6-01: an intercept rule can rewrite a request header and
+# Chromium applies it; the permissions, DevTools and accessibility-tree rows are
+# commands that refuse by name; and the report answers nine rows yes, one
+# negotiated and four no.  0.25.0 closed M6-01's download and
+# print/PDF/screenshot rows: a real page downloads two files and cancels a slow
+# one, and `M-x save-page` writes a PDF or a BMP through the host's
+# `view.command`.  0.24.0 started M6-01: Section 3.6's fourteen engine rows each
+# have a test and a named answer, `anansi --capabilities` prints the matrix with
 # evidence, and the report keeps the adapter's declarations separate from whether
 # this build can drive it.  0.23.1 kept the which-key panel over the page: a bounded overlay
 # at the page's bottom-left, a bare pointer motion no longer ended the prefix, and
@@ -52,7 +55,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

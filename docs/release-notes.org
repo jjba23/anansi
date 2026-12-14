@@ -1,3 +1,57 @@
+* v0.26.0 -- M6-01 finishes: a header is rewritten, and three rows refuse by name
+
+This is =v0.26.0=.  It closes M6-01's remaining checkbox: every row of Section
+3.6 is implemented in this build or is a refusal a person can read, with a test
+at the layer that owns it.
+
+** A mode can rewrite a request header
+
+An intercept rule gains a fourth action, =headers=: a host pattern and an alist
+of name/value pairs.  =make-mode= refuses the shape by name (a headers rule with
+no headers, a block rule that carries them, an entry that is not a string pair,
+an empty name), the host's decoder reads the pairs, and the Chromium adapter
+sets each one in =on_before_resource_load= with overwrite, so a header the page
+set is replaced rather than sent twice.  The M6-01 real check proves both halves
+against local listeners: with no rule the page's own =X-Anansi: page= arrives,
+and with the rule the navigation and the page's own fetch carry exactly one
+=X-Anansi: on=.
+
+** Three rows refuse by name
+
+Permissions, DevTools and the accessibility tree have no adapter in this build.
+Each now has a command that reaches the engine: =M-x devtools=,
+=M-x accessibility-tree=, and the permission step of =M-x permission-decision=.
+The view seam gains =Permissions= and =Devtools=; the host answers
+=capability-missing= with the capability's name; and the core shows the
+sentence.  =M-x permission-decision= still stores the decision when the engine
+cannot apply it, so a refusal never costs the record.
+
+The proof is at three layers: the host test drives the three commands against
+the scripted double, the core's capabilities suite asserts the request shape and
+the sentence, and =cef_capture= drives the same commands against real Chromium
+and asserts the same reasons.
+
+** The report tells the truth about navigation
+
+The navigate/back/forward row is =negotiated=, because =back= and =forward= are
+the session's visit tree and the engine's history list is deliberately unused
+(invariant 2).  The preload row is =no= and cites the tested =document-start=
+refusal (ADR-059) instead of claiming no check exists.  The report answers nine
+rows =yes=, one =negotiated= and four =no=, each with the check behind it.
+
+** Checks
+
+The tree is =0.26.0=.  =maak ci= is green: 41 files, 49 suites, 661 tests and
+3,064 assertions, plus 106 sibling tests.  =maak conformance-chromium= passed:
+13 conformance checks and 1 named skip, the M6-01 proxy, blocklist, headers,
+storage, download, cancel, print and screenshot checks, the host's save-page
+check (which also saw the three refusals by name), and the content-script check.
+
+M6-01 is closed.  M6-02 (the Chromium suite as a required CI gate), M6-04 (the
+headless frame backend) and M6-07 (a site's sitemap before its crawl) remain
+open, and #28 (the GitHub Gates runner has no =cargo=) is still an
+infrastructure problem rather than a check in this tree.
+
 * v0.25.0 -- M6-01 capture: save a page as a PDF or a BMP, and downloads pass
 
 This is =v0.25.0=.  M6-01's two open capability rows are closed by real Chromium

@@ -588,6 +588,10 @@ of the test binary prints the same skip (README.org, Section 9)."
                #:env (list (string-append "ANANSI_CEF=" root)
                            (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           ;; The reader's rules come from the core, so this
+                           ;; check runs an interpreter; name the one that can
+                           ;; load `(json)', as the popup check already does.
+                           (string-append "ANANSI_GUILE=" (core-interpreter))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content"))
                #:verbose? #t)))))
 
