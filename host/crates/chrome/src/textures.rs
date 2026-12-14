@@ -184,6 +184,14 @@ pub(crate) fn draw_page(
     panes: &[Pane],
     textures: &Textures,
 ) {
+    // A draw with no area is not a page.  GTK calls the draw function while a
+    // window is being shrunk or closed, and a cairo node with an empty or
+    // negative rectangle is a node the GPU renderer cannot upload
+    // (`gsk_gpu_upload_cairo_op: assertion failed: (image != NULL)`), so there is
+    // nothing to draw and nothing to ask of the renderer.
+    if width <= 0 || height <= 0 {
+        return;
+    }
     let placement = Placement::new(width, height);
     let (width, height) = (f64::from(width), f64::from(height));
     context.set_source_rgb(0.063, 0.067, 0.078);
@@ -200,6 +208,12 @@ pub(crate) fn draw_page(
             f64::from(pane.rect().width()),
             f64::from(pane.rect().height()),
         );
+        // A pane with no rectangle (a split the core has not sized yet) draws
+        // nothing: scaling a surface into zero points is not a picture, and the
+        // scale factor would not be finite.
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
         // Pane coordinates are the core's frame coordinates, placed by the page area's
         // `Placement`; a rectangle outside the area is clipped by cairo, which is what a
         // frame larger than this window looks like.
@@ -215,10 +229,14 @@ pub(crate) fn draw_page(
                     // The engine paints in device pixels and the pane is in points; at a
                     // scale of one they are the same size, and at any other this is the
                     // one place the difference is applied.
-                    context.scale(w / source_width, h / source_height);
-                    let _ = context.set_source_surface(surface, 0.0, 0.0);
-                    context.source().set_filter(Filter::Good);
-                    let _ = context.paint();
+                    let scale_x = w / source_width;
+                    let scale_y = h / source_height;
+                    if scale_x.is_finite() && scale_y.is_finite() {
+                        context.scale(scale_x, scale_y);
+                        let _ = context.set_source_surface(surface, 0.0, 0.0);
+                        context.source().set_filter(Filter::Good);
+                        let _ = context.paint();
+                    }
                 }
                 let _ = context.restore();
             }
@@ -246,7 +264,7 @@ mod tests {
     use anansi_view::{FrameSerial, Rect, Size, ViewId};
     use gtk4::cairo::ImageSurface;
 
-    use super::{Textures, import};
+    use super::{Textures, draw_page, import};
     use crate::page::{PageFrame, PageSurface};
     use crate::window::Pane;
 
@@ -360,6 +378,44 @@ mod tests {
             textures.get(&arrived).map(ImageSurface::width),
             Some(2),
             "and the pane draws the frame that was actually painted"
+        );
+    }
+
+    #[test]
+    fn a_draw_with_no_area_or_a_zero_pane_draws_nothing() {
+        // The window's draw function runs while a window is shrunk or closed, and a
+        // cairo node with an empty rectangle is one GSK cannot upload (the crash
+        // that followed a very long URL: a window wider than the GPU's largest
+        // texture).  A zero-size draw and a zero-size pane must leave the surface
+        // as it was rather than ask the renderer for an empty image.
+        use gtk4::cairo::{Context, Format, ImageSurface};
+
+        let pages = PageSurface::create().expect("a temporary directory is creatable");
+        let textures = Textures::new(Some(pages.directory().to_path_buf()));
+        let surface = ImageSurface::create(Format::ARgb32, 1, 1).expect("a 1x1 surface");
+        let context = Context::new(&surface).expect("a context for the surface");
+        let pane = Pane::new(ViewId::new(1), Rect::from_size(Size::new(0, 0)), true);
+
+        draw_page(&context, 0, 0, &[pane], &textures);
+        let mut data = [0_u8; 4];
+        surface
+            .with_data(|pixels| data.copy_from_slice(&pixels[..4]))
+            .expect("the surface has pixels");
+        assert_eq!(
+            data, [0; 4],
+            "a draw with no area paints nothing, so the surface is still what it was"
+        );
+
+        // A pane with no rectangle is skipped: the background is drawn for the one
+        // pixel of area, and no border is stroked for the pane.
+        draw_page(&context, 1, 1, &[pane], &textures);
+        surface
+            .with_data(|pixels| data.copy_from_slice(&pixels[..4]))
+            .expect("the surface has pixels");
+        assert_eq!(
+            data,
+            [19, 17, 16, 255],
+            "the page area's dark background, and nothing for a zero-size pane"
         );
     }
 }

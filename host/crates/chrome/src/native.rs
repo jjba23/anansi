@@ -20,9 +20,12 @@
 //! A header-less window holding a vertical box: a horizontal row of labels for the tab
 //! strip (one label per `TabRow`, the active and pinned ones styled), a prompt area (a
 //! title, input, one label per row and a preview), a horizontal row of labels for the
-//! mode line (one label per [`Span`], styled by its [`SpanRole`]), and one label for the
-//! echo area (styled by its [`EchoKind`]).  The labels are reused between renders, so a
-//! repaint sets text instead of building widgets.
+//! mode line (one label per [`Span`], styled by its [`SpanRole`]), and the echo area
+//! (styled by its [`EchoKind`]: two labels, a `Status` for a message and an `Alert` for
+//! an error, because GTK fixes a widget's accessible role once it is realised).  The
+//! labels are reused between renders, so a repaint sets text instead of building
+//! widgets.  Text that the page controls -- a title, a URL -- is ellipsized and its
+//! natural width capped, so it cannot set the window's minimum size.
 //!
 //! It draws *only* the state it is given.  There is no page content here (README.org,
 //! Section 5.1: the chrome modules must never draw page content), no hint badge, and
@@ -176,6 +179,26 @@ const WHICH_KEY_MAX_LINES: i32 = 14;
 /// the pane's bottom-left in a window of any size.
 pub(crate) const WHICH_KEY_INSET: i32 = 12;
 
+/// The most characters a mode-line span asks the layout for.
+///
+/// A span is one URL, one title or a state word, and a URL can be thousands of
+/// characters long.  A label with no ellipsis and no natural-width cap makes the
+/// whole window's minimum width grow with the text: a tiling compositor then
+/// gives the window that width, the page area is allocated tens of thousands of
+/// pixels, and GSK's cairo upload refuses an image larger than the GPU's maximum
+/// texture size (`gsk_gpu_upload_cairo_op: assertion failed: (image != NULL)`).
+/// Capping the natural width and ellipsizing what does not fit keeps the window
+/// -- and the page area -- the size of the window.  The full text is still the
+/// accessible name (`describe_mode_line`), so a reader hears the whole URL.
+const MODE_SPAN_MAX_CHARS: i32 = 120;
+
+/// The most characters a tab's label asks the strip for before it ellipsizes.
+///
+/// A page title is arbitrary text from the page; the strip must not let one
+/// grow the window (see [`MODE_SPAN_MAX_CHARS`]).  The full title remains the
+/// tab's accessible name.
+const TAB_TITLE_MAX_CHARS: i32 = 32;
+
 /// The CSS class the mode line's box carries.
 const MODE_LINE: &str = "anansi-mode-line";
 
@@ -278,6 +301,14 @@ fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
 /// The strip is a tab list (M7-03): a screen reader reaches it as a list of tabs
 /// rather than a row of anonymous labels, and each tab row says which one is
 /// selected, whether its subtree is expanded and where it sits in the strip.
+///
+/// *The role is set once, before the widget is in a realised tree.*  GTK refuses
+/// to change a widget's accessible role after its accessible context is realised
+/// and logs a `Gtk-CRITICAL` on every attempt (`gtk_widget_set_accessible_role`),
+/// so every role in this file is set at construction and the render functions
+/// only update the properties, states and relations that do change.  That is also
+/// why the echo area is two labels: a message is a `Status` and an error is an
+/// `Alert`, and a single label cannot change between them once it is on screen.
 fn name_tab_strip(tabs: &gtk::Box) {
     tabs.set_accessible_role(gtk::AccessibleRole::TabList);
     tabs.update_property(&[
@@ -293,9 +324,9 @@ fn name_tab_strip(tabs: &gtk::Box) {
 /// reader says "Documentation, tab: active" instead of spelling out markers.  The
 /// active tab is `Selected`; a tab with children in the strip is `Expanded`; a tab
 /// without is neither (the state is removed rather than set to false, because a
-/// leaf that claims to be expandable is a lie a reader acts on).
+/// leaf that claims to be expandable is a lie a reader acts on).  The `Tab` role
+/// itself is set when the label is created, before it joins the strip.
 fn describe_tab(label: &gtk::Label, row: &TabRow, index: usize, total: usize, has_children: bool) {
-    label.set_accessible_role(gtk::AccessibleRole::Tab);
     let mut facts: Vec<&str> = Vec::new();
     if row.active() {
         facts.push("active");
@@ -340,7 +371,6 @@ fn describe_prompt_row(
     total: usize,
     selected: bool,
 ) {
-    text.set_accessible_role(gtk::AccessibleRole::ListItem);
     let mut description = row.detail().to_owned();
     if !row.annotation().is_empty() {
         if !description.is_empty() {
@@ -363,23 +393,24 @@ fn describe_prompt_row(
     ]);
 }
 
-/// Name the mode line as a status region and describe it as its spans' text.
+/// Describe the mode line as its spans' text.
 ///
-/// The mode line is the chrome's status bar: role `Status`, and one accessible
-/// label joining the spans in the order they are drawn.  The individual span
-/// labels keep their own text, so a reader walking children still hears each part.
+/// The mode line is the chrome's status bar: its `Status` role is set once when
+/// the bar is built, and this updates the accessible label joining the spans in
+/// the order they are drawn.  The individual span labels keep their own text, so
+/// a reader walking children still hears each part.
 fn describe_mode_line(container: &gtk::Box, spans: &[Span]) {
-    container.set_accessible_role(gtk::AccessibleRole::Status);
     let joined: Vec<&str> = spans.iter().map(Span::text).collect();
     container.update_property(&[gtk::accessible::Property::Label(&joined.join(" "))]);
 }
 
-/// Name the echo area; an error is announced as an alert, a message as a status.
-fn describe_echo(echo: &gtk::Label, text: &str, kind: EchoKind) {
-    echo.set_accessible_role(match kind {
-        EchoKind::Error => gtk::AccessibleRole::Alert,
-        EchoKind::Message | EchoKind::None => gtk::AccessibleRole::Status,
-    });
+/// Name the echo label that is being shown.
+///
+/// The echo area is two labels with fixed roles -- `Status` for a message and
+/// `Alert` for an error -- because a widget's accessible role cannot change once
+/// it is realised; this only sets the accessible label on the one `show_echo`
+/// made visible.
+fn describe_echo(echo: &gtk::Label, text: &str) {
     echo.update_property(&[gtk::accessible::Property::Label(text)]);
 }
 
@@ -452,7 +483,11 @@ pub struct NativeChrome {
     prompt_list: gtk::Box,
     prompt_preview: gtk::Label,
     mode_line: gtk::Box,
-    echo: gtk::Label,
+    /// The echo area: two labels, one `Status` for a message and one `Alert` for
+    /// an error, so a role never has to change once the widget is on screen.
+    echo: gtk::Box,
+    echo_message: gtk::Label,
+    echo_error: gtk::Label,
     tab_labels: Vec<gtk::Label>,
     prompt_rows: Vec<PromptRowWidgets>,
     /// The callback a prompt-row click runs, installed by the window process after
@@ -543,15 +578,29 @@ impl NativeChrome {
         prompt_preview.set_lines(6);
         prompt_preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let mode_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        let echo = gtk::Label::new(None);
-        echo.set_xalign(0.0);
         // The core may send several rows (`chrome.rows`), and a label with no
         // wrapping would widen the window until a long report moved the page.
         // Wrapping keeps the text inside the strip; a message of one row draws
         // exactly as it did before rows could be several.
-        echo.set_wrap(true);
-        echo.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-        // Nothing is echoed until a state says something is.
+        //
+        // Two labels rather than one: a message is a `Status` and an error is an
+        // `Alert`, and GTK fixes a widget's accessible role when the widget is
+        // realised.  The render shows one and hides the other.
+        let echo = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let echo_message = gtk::Label::new(None);
+        let echo_error = gtk::Label::new(None);
+        for label in [&echo_message, &echo_error] {
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            label.add_css_class(ECHO_AREA);
+            // Nothing is echoed until a state says something is.
+            label.set_visible(false);
+        }
+        echo_message.set_accessible_role(gtk::AccessibleRole::Status);
+        echo_error.set_accessible_role(gtk::AccessibleRole::Alert);
+        echo.append(&echo_message);
+        echo.append(&echo_error);
         echo.set_visible(false);
         // A session before its core sends a strip has no row to draw.
         tabs.set_visible(false);
@@ -560,6 +609,12 @@ impl NativeChrome {
         for label in [&prompt_title, &prompt_input, &prompt_preview] {
             label.set_xalign(0.0);
         }
+        // A prompt's title and input are one line: a long value is cut with an
+        // ellipsis rather than widening the window (the mode line's URL does the
+        // same -- see `show_mode_line`).
+        for label in [&prompt_title, &prompt_input] {
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         let prompt_click: PromptClick = Rc::new(RefCell::new(None));
         connect_outside_click(&tabs, &prompt_click);
         connect_outside_click(&prompt_title, &prompt_click);
@@ -567,6 +622,8 @@ impl NativeChrome {
         connect_outside_click(&prompt_preview, &prompt_click);
         connect_outside_click(&mode_line, &prompt_click);
         connect_outside_click(&echo, &prompt_click);
+        connect_outside_click(&echo_message, &prompt_click);
+        connect_outside_click(&echo_error, &prompt_click);
         prompt_title.add_css_class(PROMPT_ROW);
         prompt_title.add_css_class(PROMPT_TITLE);
         prompt_input.add_css_class(PROMPT_ROW);
@@ -576,14 +633,14 @@ impl NativeChrome {
         which_key.add_css_class(WHICH_KEY);
         tabs.add_css_class(TAB_STRIP);
         mode_line.add_css_class(MODE_LINE);
-        echo.add_css_class(ECHO_AREA);
         // The accessibility tree (M7-03): the strip is a tab list, the mode line
-        // and the echo area are status regions, and the prompt is a named group
-        // holding a list of rows.  The per-row roles and states are set as the
-        // rows are drawn, because they change with the state.
+        // and the echo labels are status/alert regions, and the prompt is a named
+        // group holding a list of rows.  Every role here is set once, before the
+        // widgets are realised: GTK refuses to change a role afterwards, so the
+        // per-row roles are set when each row's label is created and only states,
+        // properties and relations are updated as the state changes.
         name_tab_strip(&tabs);
         mode_line.set_accessible_role(gtk::AccessibleRole::Status);
-        echo.set_accessible_role(gtk::AccessibleRole::Status);
         prompt.set_accessible_role(gtk::AccessibleRole::Group);
         prompt_list.set_accessible_role(gtk::AccessibleRole::List);
         prompt_list.update_property(&[gtk::accessible::Property::Label("Prompt rows")]);
@@ -609,6 +666,8 @@ impl NativeChrome {
             prompt_preview,
             mode_line,
             echo,
+            echo_message,
+            echo_error,
             tab_labels: Vec::new(),
             prompt_rows: Vec::new(),
             prompt_click,
@@ -714,6 +773,14 @@ impl NativeChrome {
                     let label = gtk::Label::new(None);
                     label.set_xalign(0.0);
                     label.add_css_class(TAB);
+                    // A long page title is cut with an ellipsis rather than
+                    // widening the strip (and with it the window): the tab's
+                    // full title is still its accessible name.
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    label.set_max_width_chars(TAB_TITLE_MAX_CHARS);
+                    // The role is set before the label is added to the strip,
+                    // while its accessible context is not yet realised.
+                    label.set_accessible_role(gtk::AccessibleRole::Tab);
                     self.tabs.append(&label);
                     self.tab_labels.push(label.clone());
                     label
@@ -780,7 +847,6 @@ impl NativeChrome {
         };
         self.prompt.set_visible(true);
         let title = prompt_title_text(prompt);
-        self.prompt.set_accessible_role(gtk::AccessibleRole::Group);
         self.prompt
             .update_property(&[gtk::accessible::Property::Label(&title)]);
         self.prompt_title.set_text(&title);
@@ -797,9 +863,13 @@ impl NativeChrome {
                     text.set_hexpand(true);
                     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
                     text.add_css_class(PROMPT_ROW);
+                    // The row's role is set before the label joins the realised
+                    // container; the render only updates its states and relations.
+                    text.set_accessible_role(gtk::AccessibleRole::ListItem);
                     let annotation = gtk::Label::new(None);
                     annotation.set_xalign(1.0);
                     annotation.set_halign(gtk::Align::End);
+                    annotation.set_ellipsize(gtk::pango::EllipsizeMode::End);
                     annotation.add_css_class(PROMPT_ROW);
                     annotation.add_css_class(PROMPT_ANNOTATION);
                     container.append(&text);
@@ -886,6 +956,13 @@ impl NativeChrome {
                 None => {
                     let label = gtk::Label::new(None);
                     label.set_xalign(0.0);
+                    // One span is usually the page's URL, which can be thousands of
+                    // characters: a label with no ellipsis makes the window's
+                    // minimum width follow the URL, and a window wider than the
+                    // GPU's maximum texture size crashes GSK when it uploads the
+                    // page area.  Ellipsize it and cap the width it asks for.
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    label.set_max_width_chars(MODE_SPAN_MAX_CHARS);
                     self.mode_line.append(&label);
                     self.mode_labels.push(label.clone());
                     label
@@ -906,23 +983,46 @@ impl NativeChrome {
         describe_mode_line(&self.mode_line, spans);
     }
 
-    /// Show `echo` in the echo label: its text, and a style for its kind.
+    /// Show `echo` in the echo area: its text, its style, and the label whose
+    /// accessible role is the one for its kind.
+    ///
+    /// A message is a `Status` and an error is an `Alert`, and GTK fixes a
+    /// widget's accessible role once it is realised: the bar therefore holds two
+    /// labels, one of each role, and this makes one visible and hides the other.
+    /// The hidden label is also emptied so a reader walking the tree does not
+    /// find the previous message beside the new one.
     fn show_echo(&mut self, echo: &Echo) {
-        self.echo.set_text(&echo.text());
-        describe_echo(&self.echo, &echo.text(), echo.kind());
-        self.echo.remove_css_class(ECHO_MESSAGE);
-        self.echo.remove_css_class(ECHO_ERROR);
-        match echo.kind() {
-            EchoKind::None => self.echo.set_visible(false),
-            EchoKind::Message => {
-                self.echo.add_css_class(ECHO_MESSAGE);
-                self.echo.set_visible(true);
+        let (shown, hidden, shown_class, hidden_class) = match echo.kind() {
+            EchoKind::None => {
+                for label in [&self.echo_message, &self.echo_error] {
+                    label.set_text("");
+                    label.set_visible(false);
+                }
+                self.echo.set_visible(false);
+                return;
             }
-            EchoKind::Error => {
-                self.echo.add_css_class(ECHO_ERROR);
-                self.echo.set_visible(true);
-            }
-        }
+            EchoKind::Message => (
+                &self.echo_message,
+                &self.echo_error,
+                ECHO_MESSAGE,
+                ECHO_ERROR,
+            ),
+            EchoKind::Error => (
+                &self.echo_error,
+                &self.echo_message,
+                ECHO_ERROR,
+                ECHO_MESSAGE,
+            ),
+        };
+        hidden.set_text("");
+        hidden.remove_css_class(hidden_class);
+        hidden.set_visible(false);
+        shown.set_text(&echo.text());
+        shown.remove_css_class(hidden_class);
+        shown.add_css_class(shown_class);
+        shown.set_visible(true);
+        self.echo.set_visible(true);
+        describe_echo(shown, &echo.text());
     }
 
     /// Install the core's stylesheet, when it changed or when the platform's dark

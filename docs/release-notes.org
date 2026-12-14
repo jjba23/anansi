@@ -1,3 +1,48 @@
+* v0.31.1 -- the window survives a long URL, and the chrome stops re-setting accessible roles
+
+This is =v0.31.1=.  A patch for the window process, where two bugs met on a page
+with a very long URL (a Google search redirect).
+
+** The crash: a long URL sized the page area past the GPU's texture limit
+
+A mode-line span had no ellipsis and no width cap, so its minimum width was the
+whole text's width.  A search URL is thousands of characters, so the window's
+minimum width became tens of thousands of pixels; the compositor gave the window
+that width, the page area was allocated it, and GSK's cairo upload refused an
+image larger than the GPU's maximum texture size --
+=gsk_gpu_upload_cairo_op: assertion failed: (image != NULL)= -- which aborted
+the window process and ended the session.
+
+Mode-line spans and tab labels now ellipsize and cap the width they ask the
+layout for (120 and 32 characters), so a long URL or page title is cut with an
+ellipsis in the chrome instead of resizing the window; the full text is still
+the accessible name (the mode line's label joins the spans' whole text).
+=draw_page= also returns on an empty allocation and skips a pane with no
+rectangle: GTK calls the draw function while a window is shrunk or closed, and a
+cairo node with no area is one the renderer cannot upload.
+
+** The warnings: accessible roles were set again on every render
+
+GTK fixes a widget's accessible role when the widget is realised and logs a
+=Gtk-CRITICAL= for every later =set_accessible_role= call (`already has an
+accessible role`).  The render functions re-set the roles of the tabs, the
+prompt, the mode line and the echo area on every state.  Every role is now set
+once when its widget is created (before it joins a realised tree), and the
+render functions update only the properties, states and relations that change.
+Because a message is a =Status= and an error is an =Alert= and a realised label
+cannot change between them, the echo area is two labels -- one of each role --
+and the render shows the one the kind names.
+
+** Checks
+
+The tree is =0.31.1=.  =maak ci= is green: 44 files, 55 suites, 706 tests and
+3,237 assertions, plus 106 sibling tests.  =maak budget= is green over 9
+scenarios.  The native smoke test measures the minimum width of a window holding
+a 20,000-character URL and a 2,000-character tab title (63 px, it was tens of
+thousands) and fails if GTK logs the repeated-role critical; the chrome's own
+=draw_page= test asserts an empty allocation paints nothing.  =anansi-host
+--version= is 0.31.1.
+
 * v0.31.0 -- M7 in full: the page tree, the frame backend, the bound and the hardening
 
 This is =v0.31.0=.  It closes the open ends of M7-01 and carries the rest of M7's

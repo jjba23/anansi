@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.31.1= | the window crash fix: long URLs and titles ellipsize instead of widening the window past the GPU's texture limit, and accessible roles are set once (the echo area is two labels) | no |
 | =0.31.0= | M7's next slices: the page tree export, the headless =frame= backend and its budget row, the budget artifact on the run, the IME wire and M7-04 matrix, the Veritas bound, and M7-05's fuzz smoke, crash drills, config sandbox and threat model | no |
 | =0.30.0= | M7-03 starts: the chrome's accessible tree (tab list, mode line, echo, prompt) and the chrome render budget | no |
 | =0.29.0= | M7-02: a 1,000-navigation memory soak with a 15% threshold and an artifact | no |

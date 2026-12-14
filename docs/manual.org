@@ -254,7 +254,11 @@ ANANSI_URL=https://example.org maak window
 The same page, in a window: the frame the core laid out -- the pane it placed and
 the focus it stated -- and the chrome bar under it, whose mode line is the core's
 own row: the buffer's name, the modes enabled on it, the load state, the title and
-the address, styled one span per role (ADR-051).  With no URL to open, the window
+the address, styled one span per role (ADR-051).  A mode-line value or a tab
+title longer than its room is cut with an ellipsis (the mode line shows about 120
+characters, a tab about 32) rather than sizing the window to the text; the full
+text is still the accessible name a screen reader reads, and the echo area wraps
+instead of widening.  With no URL to open, the window
 starts on the browser's own
 start page, which the core renders from SXML into a data URL, so the first thing
 you see names the keys rather than showing an empty pane.  Close the window or

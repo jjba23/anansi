@@ -24,6 +24,7 @@
 
 use std::env;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -333,6 +334,37 @@ fn check() -> Ending {
             if let Some(failure) = check_accessibility(&chrome) {
                 return Ending::Failed(failure);
             }
+
+            // A page's URL and title are arbitrary text: the Google search URL is
+            // thousands of characters, and a mode line that let it size the window
+            // made the page area wider than the GPU's largest texture, which GSK
+            // reports as `gsk_gpu_upload_cairo_op: assertion failed: (image != NULL)`.
+            // A long URL and a long tab title must not move the window's minimum
+            // width past a window's worth of pixels.
+            let long_url = format!("https://example.org/?q={}", "u".repeat(20_000));
+            let long_title = "T".repeat(2_000);
+            let wide =
+                ChromeState::mode_line(&long_url, &long_title, LoadState::Finished).with_tabs(
+                    TabStrip::new(1, vec![TabRow::new(1, long_title, true, false, 0)]),
+                );
+            if let Err(error) = chrome.render(&wide).and_then(|()| chrome.present()) {
+                return Ending::Failed(format!("the long-URL state must draw: {error}"));
+            }
+            let Some(window) = chrome.window() else {
+                return Ending::Failed("the native chrome has no window to measure".to_owned());
+            };
+            let (minimum, _natural, _, _) = window.measure(gtk::Orientation::Horizontal, -1);
+            if minimum > 4096 {
+                return Ending::Failed(format!(
+                    "a long URL and title must not widen the window's minimum \
+                     (measured {minimum} px); the page area would be allocated that \
+                     wide and GSK could not upload it"
+                ));
+            }
+            println!(
+                "a 20,000-character URL and a 2,000-character tab title leave the \
+                 window's minimum width at {minimum} px"
+            );
             Ending::Ok
         }
         Err(error) => {
@@ -371,7 +403,40 @@ fn check() -> Ending {
 // The harness is off, so the binary owns its process and its exit status.
 fn main() -> ExitCode {
     println!("== anansi-chrome: the native backend, where GTK may have no display ==");
-    match check() {
+    // Every role is set once, before a widget is realised: GTK refuses to change a
+    // widget's accessible role afterwards and logs a Gtk-CRITICAL instead, so a
+    // second render must not produce one.  The handler counts exactly that message
+    // and the run fails if it saw one.
+    let role_criticals: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&role_criticals);
+    let handler = gtk::glib::log_set_handler(
+        Some("Gtk"),
+        gtk::glib::LogLevels::LEVEL_CRITICAL | gtk::glib::LogLevels::LEVEL_WARNING,
+        false,
+        false,
+        move |_domain, _level, message| {
+            if message.contains("already has an accessible role")
+                && let Ok(mut seen) = sink.lock()
+            {
+                seen.push(message.to_owned());
+            }
+        },
+    );
+    let ending = check();
+    gtk::glib::log_remove_handler(Some("Gtk"), handler);
+    let repeated_roles = role_criticals
+        .lock()
+        .map(|seen| seen.clone())
+        .unwrap_or_default();
+    if let Some(first) = repeated_roles.first() {
+        eprintln!(
+            "native backend: GTK was asked {} time(s) to set an accessible role twice, \
+             which it refuses: {first}",
+            repeated_roles.len()
+        );
+        return ExitCode::FAILURE;
+    }
+    match ending {
         Ending::Ok => {
             println!("native backend: ok");
             ExitCode::SUCCESS

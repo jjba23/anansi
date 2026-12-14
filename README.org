@@ -32,7 +32,13 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.31.0=, which carries M7's next slices:
+🧪 *Experimental.*  The last tag is =v0.31.1=, a window crash fix: a very long
+URL in the mode line (or a long tab title) used to widen the window past the
+GPU's largest texture, which aborted the window process in GSK; titles and URLs
+are now ellipsized and width-capped, the page area ignores an empty allocation,
+and every accessible role is set once at creation (the echo area is a =Status=
+label and an =Alert= label), so GTK no longer logs a critical for each render.
+=v0.31.0= carried M7's next slices:
 the browser's page tree exported as a versioned file (=M-x page-tree=) beside
 the chrome's accessible tree; a headless =view-frame= display backend with its
 own budget row (=present.frame=) and the budget artifact kept on the CI run;
