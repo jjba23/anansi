@@ -43,10 +43,11 @@ Violating one of these is a design bug, not a style issue.
     transport, and the launcher's own runtime directory -- now go through the
     =Platform= trait (=anansi-platform=, M8-02), so =platform-linux= is the only
     crate that sets a file mode.  The launcher's process model goes through the
-    same trait since v0.39.0 (=exec=, =stop_request=, =connect_local=).  What is
-    still the tier's own answer is =ipc='s transport, which names tokio's Unix
-    socket types, and =anansi-chrome=, which links GTK 4: those are the Windows
-    (M11) and macOS (M10) ports' work.
+    same trait since v0.39.0 (=exec=, =stop_request=, =connect_local=), and the
+    protocol's socket since v0.41.0 (=bind_local=, =connect_local_stream= over a
+    =LocalStream=), so neither =anansi-host= nor =anansi-ipc= names an OS type.
+    What is still the tier's own answer is =anansi-chrome=, which links GTK 4 on
+    every tier: that is the macOS (M10) and Windows (M11) ports' work.
 13. *Trees are the model; indexes are derived.*  Visits, bookmarks and site
     outlines are trees whose canonical form is an s-expression.  SQLite is a
     rebuildable index of them: deleting the database must not lose a node.
@@ -230,8 +231,9 @@ canvas.
   session ask for a stop (=stop_request=) and connecting to a local socket
   (=connect_local=).
   =anansi-platform= holds the portable vocabulary (=Service=, =ServiceError=,
-  =Clipboard=, =Notifications=, =Paths=, =PathError=, =LocalConnection= and
-  =StopFuture=), the trait
+  =Clipboard=, =Notifications=, =Paths=, =PathError=, =LocalConnection=,
+  =StopFuture=, and the local transport's =LocalStream=, =BoxedStream= and
+  =LocalListener=), the trait
   (identity, service inventory, path resolution and creation, the
   private-filesystem, process and local-transport capabilities, extending both
   service traits) and the =doctor= module, which derives the =--doctor= report

@@ -21,8 +21,8 @@
 use std::path::Path;
 
 use anansi_platform::{
-    Clipboard, LocalConnection, Notifications, Platform, SERVICE_NAMES, Service, ServiceError,
-    ServiceStatus, StopFuture,
+    BoxedConnect, Clipboard, LocalConnection, LocalListener, Notifications, Platform,
+    SERVICE_NAMES, Service, ServiceError, ServiceStatus, StopFuture,
 };
 
 /// The name this crate answers to, in a report and in a sentence.
@@ -119,6 +119,29 @@ impl Platform for MacOsPlatform {
             ),
         ))
     }
+
+    fn bind_local(&self, path: &Path) -> std::io::Result<Box<dyn LocalListener>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "no macOS local endpoint can be bound yet: it needs an AF_UNIX bind, which arrives with the macOS port (M10): {}",
+                path.display()
+            ),
+        ))
+    }
+
+    fn connect_local_stream(&self, path: &Path) -> BoxedConnect {
+        let message = format!(
+            "no macOS local stream can be opened yet: it needs an AF_UNIX connect, which arrives with the macOS port (M10): {}",
+            path.display()
+        );
+        Box::pin(async move {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                message,
+            ))
+        })
+    }
 }
 
 impl Clipboard for MacOsPlatform {
@@ -209,6 +232,30 @@ mod tests {
         assert!(
             connected.to_string().contains("/tmp/repl.sock"),
             "the refusal names the path: {connected}"
+        );
+
+        let bound = match platform.bind_local(std::path::Path::new("/tmp/anansi.sock")) {
+            Err(error) => error,
+            Ok(_) => panic!("the macOS stub has no local endpoint"),
+        };
+        assert_eq!(bound.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            bound.to_string().contains("AF_UNIX bind"),
+            "the refusal names the macOS API: {bound}"
+        );
+
+        let opened = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime for one future")
+            .block_on(platform.connect_local_stream(std::path::Path::new("/tmp/anansi.sock")));
+        let opened = match opened {
+            Err(error) => error,
+            Ok(_) => panic!("the macOS stub has no local stream"),
+        };
+        assert_eq!(opened.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            opened.to_string().contains("M10"),
+            "the refusal names the port that brings it: {opened}"
         );
     }
 

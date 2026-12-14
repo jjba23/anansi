@@ -715,14 +715,16 @@ mod tests {
     use std::time::Duration;
 
     use anansi_engine_mock::{MockEngine, Received, Script};
+    // The trait, for the three questions the tests ask the seam directly: the
+    // listener they bind and the stream they connect are the platform's answers.
     use anansi_ipc::transport::{Listener, connect_as};
     use anansi_ipc::{
         Client, Connection, Deadline, Endpoint, EventName, Message, Method, Outgoing,
         PROTOCOL_VERSION, Served,
     };
+    use anansi_platform::Platform as _;
     use anansi_view::{Engine as _, KeyEvent, Modifiers, ViewId};
     use serde_json::json;
-    use tokio::net::UnixStream;
 
     use super::{HANDSHAKE_TIMEOUT, OUTGOING_EVENTS, Outbox, pump, serve};
     use crate::browser::{Browser, Engines};
@@ -787,7 +789,8 @@ mod tests {
         };
         let core = async {
             let mut connection = Connection::new(
-                UnixStream::connect(&path)
+                platform()
+                    .connect_local_stream(&path)
                     .await
                     .expect("the test core must connect"),
             );
@@ -930,9 +933,15 @@ mod tests {
             .await
         };
         let core = async {
-            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
-                .await
-                .expect("the host must complete the handshake");
+            let connection = connect_as(
+                &platform(),
+                &endpoint,
+                "anansi-core-test",
+                "0.2.1",
+                HANDSHAKE_TIMEOUT,
+            )
+            .await
+            .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             let created = client
                 .request(
@@ -1077,9 +1086,15 @@ mod tests {
             .await
         };
         let core = async {
-            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
-                .await
-                .expect("the host must complete the handshake");
+            let connection = connect_as(
+                &platform(),
+                &endpoint,
+                "anansi-core-test",
+                "0.2.1",
+                HANDSHAKE_TIMEOUT,
+            )
+            .await
+            .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             client
                 .request(
@@ -1178,7 +1193,8 @@ mod tests {
         };
         let core = async {
             let mut connection = Connection::new(
-                UnixStream::connect(&path)
+                platform()
+                    .connect_local_stream(&path)
                     .await
                     .expect("the test core must connect"),
             );
@@ -1704,9 +1720,15 @@ mod tests {
             .await
         };
         let core = async {
-            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
-                .await
-                .expect("the host must complete the handshake");
+            let connection = connect_as(
+                &platform(),
+                &endpoint,
+                "anansi-core-test",
+                "0.2.1",
+                HANDSHAKE_TIMEOUT,
+            )
+            .await
+            .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             let started = client
                 .request(
@@ -1791,9 +1813,15 @@ mod tests {
             .await
         };
         let core = async {
-            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
-                .await
-                .expect("the host must complete the handshake");
+            let connection = connect_as(
+                &platform(),
+                &endpoint,
+                "anansi-core-test",
+                "0.2.1",
+                HANDSHAKE_TIMEOUT,
+            )
+            .await
+            .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             let id = control.download("https://example.org/report.pdf", "report.pdf", Some(100));
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1871,9 +1899,15 @@ mod tests {
             serve(accepted, &browser, &unused_index(), &jobs, None, None).await
         };
         let core = async {
-            let connection = connect_as(&endpoint, "anansi-core-test", "0.2.1", HANDSHAKE_TIMEOUT)
-                .await
-                .expect("the host must complete the handshake");
+            let connection = connect_as(
+                &platform(),
+                &endpoint,
+                "anansi-core-test",
+                "0.2.1",
+                HANDSHAKE_TIMEOUT,
+            )
+            .await
+            .expect("the host must complete the handshake");
             let mut client = Client::new(connection);
             let refusal = client
                 .request(

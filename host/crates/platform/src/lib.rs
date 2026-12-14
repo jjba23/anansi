@@ -53,6 +53,7 @@
 #![forbid(unsafe_code)]
 
 pub mod doctor;
+pub mod local;
 pub mod paths;
 
 use std::fmt;
@@ -64,6 +65,7 @@ use std::process::Command;
 
 use serde::{Serialize, Serializer};
 
+pub use local::{BoxedConnect, BoxedStream, LocalListener, LocalStream};
 pub use paths::{
     BOOKMARKS_FILE, DirKind, HISTORY_FILE, PathError, Paths, SESSION_FILE, SOCKET_FILE,
 };
@@ -330,7 +332,7 @@ impl ServiceStatus {
 /// [`Notifications`], so one value answers the identity, the service inventory,
 /// the directories, the private-filesystem capabilities, the process and local
 /// transport capabilities, and the two service traits M0-04 named.
-pub trait Platform: Clipboard + Notifications {
+pub trait Platform: Clipboard + Notifications + Send + Sync {
     /// The platform's name, as the tier table spells it: `linux`, `macos` or
     /// `windows`.
     fn platform(&self) -> &'static str;
@@ -511,6 +513,64 @@ pub trait Platform: Clipboard + Notifications {
                 path.display()
             ),
         ))
+    }
+
+    /// Bind the local endpoint at `path`: the socket the host serves on.
+    ///
+    /// This is the listening half of the same transport [`Platform::connect_local`
+    /// and `connect_local_stream`] connect to, and the difference is who is
+    /// listening: the host binds, and the core -- or a probe, or a test -- connects.
+    /// The platform crate binds the socket and nothing else: the caller removes a
+    /// stale socket first and sets the file mode after, because those are two
+    /// questions the trait already answers separately ([`Platform::is_socket`] and
+    /// [`Platform::make_private_socket`]) and a bind that also guessed at a mode
+    /// would be a second answer to the same question.
+    ///
+    /// The default refuses with [`io::ErrorKind::Unsupported`] naming the path.
+    ///
+    /// *Where it is called.*  Binding a local endpoint registers it with the
+    /// asynchronous runtime that will accept on it, so this is called from inside
+    /// that runtime -- the host's serving loop, or a test's.  That is the same
+    /// context [`Platform::stop_request`] needs, and for the same reason: the
+    /// platform crate owns no runtime of its own.
+    ///
+    /// # Errors
+    ///
+    /// The platform's error when the endpoint cannot be bound (including
+    /// [`io::ErrorKind::AddrInUse`]), or [`io::ErrorKind::Unsupported`] from the
+    /// default.
+    fn bind_local(&self, path: &Path) -> io::Result<Box<dyn LocalListener>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "this platform crate cannot bind a local endpoint yet: {}",
+                path.display()
+            ),
+        ))
+    }
+
+    /// Connect to the local endpoint at `path`, as an asynchronous stream.
+    ///
+    /// The same connection [`Platform::connect_local`] makes, in the shape
+    /// `anansi-ipc` holds: the protocol's framing is asynchronous, and a host that
+    /// had to block to connect would be a host that blocks its own event loop.  The
+    /// synchronous form is beside it for the REPL client, which is a person typing
+    /// lines and has no event loop to block.
+    ///
+    /// The default answers with a future that fails with
+    /// [`io::ErrorKind::Unsupported`], so a tier without a transport fails on the
+    /// first `await` of a call that cannot be answered rather than at a distance.
+    ///
+    /// # Errors
+    ///
+    /// The platform's error when nothing is listening at `path`, or
+    /// [`io::ErrorKind::Unsupported`] from the default.
+    fn connect_local_stream(&self, path: &Path) -> BoxedConnect {
+        let message = format!(
+            "this platform crate cannot open a local stream yet: {}",
+            path.display()
+        );
+        Box::pin(async move { Err(io::Error::new(io::ErrorKind::Unsupported, message)) })
     }
 }
 
@@ -703,6 +763,38 @@ mod tests {
         assert_eq!(connect.kind(), std::io::ErrorKind::Unsupported);
         assert!(
             connect.to_string().contains("/run/anansi/repl.sock"),
+            "the refusal names the path: {connect}"
+        );
+    }
+
+    #[test]
+    fn the_async_local_transport_refuses_by_name() {
+        let platform = FakePlatform;
+        let bind = match platform.bind_local(std::path::Path::new("/run/anansi/anansi.sock")) {
+            Err(error) => error,
+            Ok(_) => panic!("a tier with no local endpoint refuses"),
+        };
+        assert_eq!(bind.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            bind.to_string().contains("/run/anansi/anansi.sock"),
+            "the refusal names the path: {bind}"
+        );
+
+        // The connect's refusal is the future's: a caller learns it on the first
+        // await, which is where a caller of an async connect is looking.
+        let answered = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime for one future")
+            .block_on(
+                platform.connect_local_stream(std::path::Path::new("/run/anansi/anansi.sock")),
+            );
+        let connect = match answered {
+            Err(error) => error,
+            Ok(_) => panic!("a tier with no local stream refuses"),
+        };
+        assert_eq!(connect.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            connect.to_string().contains("/run/anansi/anansi.sock"),
             "the refusal names the path: {connect}"
         );
     }

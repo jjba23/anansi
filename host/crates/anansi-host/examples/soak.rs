@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use anansi_host::platform::platform;
 use anansi_host::soak::{self, Sample, SuspendResume, THRESHOLD_PERCENT, Verdict};
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE, connect_as};
 use anansi_ipc::{Connection, Deadline, Endpoint, EventName, Message, Method, RecvError};
@@ -251,7 +252,7 @@ async fn connect(endpoint: &Endpoint) -> Result<Connection, String> {
     let deadline = Instant::now() + STARTUP;
     let mut last = String::from("the socket was not tried");
     while Instant::now() < deadline {
-        match connect_as(endpoint, "anansi-soak", "0.2.1", REQUEST).await {
+        match connect_as(&platform(), endpoint, "anansi-soak", "0.2.1", REQUEST).await {
             Ok(connection) => return Ok(connection),
             Err(error) => {
                 last = error.to_string();

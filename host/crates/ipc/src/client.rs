@@ -43,6 +43,7 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
+use anansi_platform::Platform;
 use serde_json::{Map, Value};
 
 use crate::codec::{ErrorBody, MAX_LINE_BYTES, Message, Method};
@@ -78,11 +79,12 @@ impl Client {
     /// first, and a client built over a connection that had not handshaked would
     /// only discover it when the host closed the socket.
     pub async fn connect(
+        platform: &dyn Platform,
         endpoint: &Endpoint,
         handshake_timeout: Duration,
     ) -> Result<Self, HandshakeError> {
         Ok(Self::new(
-            transport::connect(endpoint, handshake_timeout).await?,
+            transport::connect(platform, endpoint, handshake_timeout).await?,
         ))
     }
 

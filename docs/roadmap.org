@@ -26,6 +26,7 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.41.0= | M8-02 continues: the ipc transport's socket becomes the platform's (=bind_local=, =LocalListener::accept=, =connect_local_stream=, with =LocalStream= in the contract), so =anansi-ipc= names no OS type | no |
 | =0.40.0= | M8-02 continues: the host picks its platform crate by feature (=anansi_host::platform=), the =--doctor= report moves to =anansi-platform= and derives from the trait, and =maak tiers= compiles the host against each tier's crate | no |
 | =0.39.0= | M8-02 continues: =Platform= gains =exec=, =stop_request= and =connect_local=, so the launcher and the REPL client carry no =std::os::unix= import and no =tokio::signal::unix= | no |
 | =0.38.0= | M8-02 continues: =Paths=, =DirKind= and =PathError= move to =anansi-platform=, and =Platform= gains =paths= and =create_paths=; the host resolves its directories through the trait | no |

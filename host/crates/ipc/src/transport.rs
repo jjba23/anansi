@@ -3,12 +3,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The transport: everything in this crate that touches the operating system.
+//! The transport: the line framing, the handshake, and the two calls into the
+//! platform that put bytes on a socket.
 //!
-//! It is deliberately the only module that does.  The codec is pure, the client
-//! and the server are protocol logic, and this file holds the socket, the file
-//! mode, the line framing and the handshake, so that a port to another OS is a
-//! change in one place instead of a search for `read` calls.
+//! It is deliberately the only module in this crate that touches the operating
+//! system, and since M8-02 it does not touch it directly: the socket itself --
+//! binding it, connecting it, accepting on it -- is asked of the `Platform`
+//! trait, so this file names no OS type.  The codec is pure, the client and the
+//! server are protocol logic, and this file holds the line framing and the
+//! handshake over an [`anansi_platform::LocalStream`].
 //!
 //! # The contract this file implements (README.org, Section 5.3)
 //!
@@ -45,13 +48,15 @@
 //!
 //! # Windows
 //!
-//! This module is written against `tokio::net::{UnixListener, UnixStream}` and
-//! plain `std`, and it contains no OS conditional at all: no `cfg(target_os)` and
-//! no `cfg!(windows)`.  The Windows transport is a named pipe behind exactly
-//! these types -- [`Endpoint`], [`Listener`], [`Connection`], [`connect`] -- and
-//! it arrives with `platform-windows` (M11).  That is invariant 12 in README.org,
-//! Section 2: the OS call belongs to a platform crate, and nothing above it ever
-//! learns which OS it is running on.
+//! This module names no OS type and carries no OS conditional: no
+//! `cfg(target_os)` and no `cfg!(windows)`.  The socket is the platform's -- a
+//! Unix socket on Linux, and a named pipe on the Windows tier when it arrives
+//! (M11) -- obtained through `Platform::bind_local`, `Platform::connect_local_stream`
+//! and the [`anansi_platform::LocalListener`] a bind answers with.  Everything
+//! above those calls is the same on every tier: [`Endpoint`], [`Listener`],
+//! [`Connection`] and the two `connect` functions.  That is invariant 12 in
+//! README.org, Section 2: the OS call belongs to a platform crate, and nothing
+//! above it ever learns which OS it is running on.
 //!
 //! # Deadlines, not sleeps
 //!
@@ -66,10 +71,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anansi_platform::Platform;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{UnixListener, UnixStream};
+use anansi_platform::{BoxedStream, LocalListener, Platform};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time;
 
 use crate::PROTOCOL_VERSION;
@@ -406,7 +409,7 @@ impl Deadline {
 
 /// The host's end of the socket: bound, private, and ready to accept the core.
 pub struct Listener {
-    listener: UnixListener,
+    listener: Box<dyn LocalListener>,
     path: PathBuf,
     token: String,
 }
@@ -439,7 +442,7 @@ impl Listener {
             Err(error) => return Err(BindError::Io(error)),
         }
 
-        let listener = UnixListener::bind(&path).map_err(BindError::Io)?;
+        let listener = platform.bind_local(&path).map_err(BindError::Io)?;
         if let Err(error) = platform.make_private_socket(&path) {
             // A socket that cannot be made private must not be left behind: a
             // peer could connect to it, and the mode is one of the two gates.
@@ -543,7 +546,7 @@ impl Listener {
     /// negotiates differently can reuse the framing.  A caller that uses this
     /// owns the handshake, which means it owns the token check.
     pub async fn accept_raw(&self) -> Result<Connection, io::Error> {
-        let (stream, _address) = self.listener.accept().await?;
+        let stream = self.listener.accept().await?;
         Ok(Connection::new(stream))
     }
 }
@@ -707,8 +710,8 @@ impl std::error::Error for RecvError {
 /// its deadline leaves the bytes it already read in place: a timeout costs the
 /// caller the wait, never a message.
 pub struct Connection {
-    reader: OwnedReadHalf,
-    writer: OwnedWriteHalf,
+    reader: ReadHalf<BoxedStream>,
+    writer: WriteHalf<BoxedStream>,
     buffer: Vec<u8>,
 }
 
@@ -720,8 +723,8 @@ impl Connection {
     /// negotiates in its own order.  A caller that builds one by hand owns the
     /// handshake.
     #[must_use]
-    pub fn new(stream: UnixStream) -> Self {
-        let (reader, writer) = stream.into_split();
+    pub fn new(stream: BoxedStream) -> Self {
+        let (reader, writer) = tokio::io::split(stream);
         Self {
             reader,
             writer,
@@ -834,10 +837,12 @@ impl fmt::Debug for Connection {
 /// caller in this workspace is: a test, a diagnostic or the launcher's helper.
 /// A caller with its own identity uses [`connect_as`].
 pub async fn connect(
+    platform: &dyn Platform,
     endpoint: &Endpoint,
     handshake_timeout: Duration,
 ) -> Result<Connection, HandshakeError> {
     connect_as(
+        platform,
         endpoint,
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
@@ -853,12 +858,14 @@ pub async fn connect(
 /// that.  The token is the endpoint's, sent verbatim: a mismatch is the host's
 /// decision to make, and this side only learns of it by the socket closing.
 pub async fn connect_as(
+    platform: &dyn Platform,
     endpoint: &Endpoint,
     name: &str,
     version: &str,
     handshake_timeout: Duration,
 ) -> Result<Connection, HandshakeError> {
-    let stream = UnixStream::connect(endpoint.path())
+    let stream = platform
+        .connect_local_stream(endpoint.path())
         .await
         .map_err(HandshakeError::Io)?;
     let mut connection = Connection::new(stream);

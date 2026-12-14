@@ -309,7 +309,7 @@ async fn ipc_round_trip() -> Option<Histogram> {
             .map(|_served| ())
     });
 
-    let mut client = Client::connect(&endpoint, Duration::from_secs(5))
+    let mut client = Client::connect(&platform(), &endpoint, Duration::from_secs(5))
         .await
         .map_err(|error| eprintln!("bench: the client cannot connect: {error}"))
         .ok()?;

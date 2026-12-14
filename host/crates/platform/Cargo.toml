@@ -21,8 +21,15 @@ path = "src/lib.rs"
 # serde is here because the service name is a JSON field in the doctor report:
 # `Service` writes itself as its kebab-case name, one spelling shared with
 # `Service::name` rather than a derive that could drift (M0-09, M8-02).
+#
+# tokio is here for two traits and no runtime: `AsyncRead` and `AsyncWrite`, which
+# the local transport's `LocalStream` is made of (M8-02).  The contract does not
+# run a runtime, spawn a task or own a clock -- the host does, and hands the
+# platform the context it already has.  tokio is portable and a workspace
+# dependency, so this crate picks no version and no feature of its own.
 [dependencies]
 serde.workspace = true
+tokio.workspace = true
 
 # serde_json is a dev-dependency and nothing more: the doctor report's own test
 # serialises a report and reads the JSON back, to prove the shape the CLI prints

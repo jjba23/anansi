@@ -20,3 +20,9 @@ path = "src/lib.rs"
 
 [dependencies]
 anansi-platform = { path = "../platform" }
+
+# A dev-dependency only, and for one line of one test: the local transport's
+# connect answers with a future, and awaiting it in a test needs a runtime.  The
+# crate itself has none -- a stub does not run anything (M8-02).
+[dev-dependencies]
+tokio.workspace = true

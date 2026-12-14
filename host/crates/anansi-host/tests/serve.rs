@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use anansi_host::platform::platform;
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE, connect_as};
 use anansi_ipc::{
     Client, ClientError, Connection, Deadline, Endpoint, ErrorKind, Message, Method, RecvError,
@@ -177,7 +178,7 @@ async fn the_host_announces_the_socket_and_the_core_and_answers_quit() {
 
     // The handshake, from a client that says who it is, so that the second line
     // can be compared with what was sent rather than with a guess.
-    let connection = connect_as(&endpoint, "anansi-core", "0.2.1", HANDSHAKE)
+    let connection = connect_as(&platform(), &endpoint, "anansi-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -227,7 +228,7 @@ async fn the_host_answers_prompt_rank_over_the_socket() {
     let mut host = Host::start(&endpoint);
     host.expect_line("listening on").await;
 
-    let connection = connect_as(&endpoint, "anansi-core", "0.2.1", HANDSHAKE)
+    let connection = connect_as(&platform(), &endpoint, "anansi-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -281,7 +282,7 @@ async fn the_host_ranks_the_inline_cap_over_the_socket() {
     let mut host = Host::start(&endpoint);
     host.expect_line("listening on").await;
 
-    let connection = connect_as(&endpoint, "anansi-core", "0.2.1", HANDSHAKE)
+    let connection = connect_as(&platform(), &endpoint, "anansi-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -347,7 +348,7 @@ async fn the_three_view_methods_name_the_capability_they_are_missing() {
     let mut host = Host::start(&endpoint);
     host.expect_line("listening on").await;
 
-    let connection = connect_as(&endpoint, "anansi-core", "0.2.1", HANDSHAKE)
+    let connection = connect_as(&platform(), &endpoint, "anansi-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -438,7 +439,7 @@ async fn an_unknown_method_is_answered_unknown_method_over_the_real_socket() {
     // named by the client's own enum -- which is the point: the closed method
     // list is what makes the refusal necessary, and only a line written by hand
     // can be on the other side of it.
-    let mut raw: Connection = connect_as(&endpoint, "anansi-core", "0.2.1", HANDSHAKE)
+    let mut raw: Connection = connect_as(&platform(), &endpoint, "anansi-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     host.expect_line("core connected").await;
@@ -508,7 +509,7 @@ async fn the_token_is_never_printed() {
     // A full session, because the streams a token could leak into are the ones a
     // session produces: the launch line, the handshake line, a refusal, and
     // whatever a failure writes to stderr.
-    let connection = connect_as(&endpoint, "anansi-core", "0.2.1", HANDSHAKE)
+    let connection = connect_as(&platform(), &endpoint, "anansi-core", "0.2.1", HANDSHAKE)
         .await
         .expect("the host must complete the handshake");
     let mut client = Client::new(connection);
@@ -593,11 +594,11 @@ async fn a_silent_peer_ends_in_a_named_handshake_failure() {
 
     // A peer that connects and never says hello: the case the handshake budget
     // exists for.
-    let mut silent = Connection::new(
+    let mut silent = Connection::new(Box::new(
         tokio::net::UnixStream::connect(&path)
             .await
             .expect("the socket must accept a connection"),
-    );
+    ));
 
     let (status, lines, errors) = host.finish().await;
     assert_eq!(
@@ -632,7 +633,7 @@ async fn a_wrong_token_is_refused_without_serving() {
     host.expect_line("listening on").await;
 
     let impostor = Endpoint::new(&path, "a".repeat(64)).expect("a 64 hex-character token is valid");
-    let refused = connect_as(&impostor, "anansi-core", "0.2.1", HANDSHAKE).await;
+    let refused = connect_as(&platform(), &impostor, "anansi-core", "0.2.1", HANDSHAKE).await;
     assert!(
         refused.is_err(),
         "the host must not complete a handshake with the wrong token"

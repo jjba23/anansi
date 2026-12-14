@@ -244,9 +244,15 @@ async fn the_handshake_tells_the_handler_who_connected() {
     wait_for_socket(&path).await;
 
     let mut client = Client::new(
-        transport::connect_as(&endpoint, PROBE_NAME, PROBE_VERSION, HANDSHAKE)
-            .await
-            .expect("the handshake must succeed"),
+        transport::connect_as(
+            &LinuxPlatform::new(),
+            &endpoint,
+            PROBE_NAME,
+            PROBE_VERSION,
+            HANDSHAKE,
+        )
+        .await
+        .expect("the handshake must succeed"),
     );
     let seen = client
         .request(
@@ -299,10 +305,17 @@ async fn an_accepted_connection_carries_the_peer_and_serves_itself() {
 
     let client_endpoint = endpoint.clone();
     let client = tokio::spawn(async move {
+        let platform = LinuxPlatform::new();
         let mut client = Client::new(
-            transport::connect_as(&client_endpoint, PROBE_NAME, PROBE_VERSION, HANDSHAKE)
-                .await
-                .expect("the handshake must succeed"),
+            transport::connect_as(
+                &platform,
+                &client_endpoint,
+                PROBE_NAME,
+                PROBE_VERSION,
+                HANDSHAKE,
+            )
+            .await
+            .expect("the handshake must succeed"),
         );
         client
             .request(Method::Quit, Value::Null, ANSWER)
@@ -360,7 +373,7 @@ async fn the_socket_is_private_and_a_client_round_trips() {
     // rather than trusted to the bind call.
     assert_eq!(mode(&path), 0o600, "the socket file must be mode 0600");
 
-    let mut client = Client::connect(&endpoint, HANDSHAKE)
+    let mut client = Client::connect(&LinuxPlatform::new(), &endpoint, HANDSHAKE)
         .await
         .expect("the handshake must succeed");
     assert_eq!(client.next_id(), 1, "request ids start at 1");
@@ -429,7 +442,7 @@ async fn the_handshake_refuses_a_wrong_token_without_serving() {
     let server = tokio::spawn(async move { listener.accept(HANDSHAKE).await });
 
     let impostor = Endpoint::new(&path, "a".repeat(64)).expect("a 64 hex-char token is valid");
-    let error = Client::connect(&impostor, HANDSHAKE)
+    let error = Client::connect(&LinuxPlatform::new(), &impostor, HANDSHAKE)
         .await
         .expect_err("a wrong token must not complete the handshake");
     assert!(
@@ -459,11 +472,11 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
     let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
     let server = tokio::spawn(async move { listener.accept(HANDSHAKE).await });
 
-    let mut raw = Connection::new(
+    let mut raw = Connection::new(Box::new(
         UnixStream::connect(&path)
             .await
             .expect("the socket must accept a connection"),
-    );
+    ));
     raw.send(&Message::Hello {
         protocol: 2,
         name: "anansi-core".to_owned(),
@@ -519,7 +532,7 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
             .expect("the ack must be writable");
     });
 
-    let error = Client::connect(&endpoint, HANDSHAKE)
+    let error = Client::connect(&LinuxPlatform::new(), &endpoint, HANDSHAKE)
         .await
         .expect_err("an ack for protocol 2 must be refused");
     assert!(
@@ -554,7 +567,7 @@ async fn a_request_without_an_answer_returns_a_timeout() {
         drop(accepted);
     });
 
-    let mut client = Client::connect(&endpoint, HANDSHAKE)
+    let mut client = Client::connect(&LinuxPlatform::new(), &endpoint, HANDSHAKE)
         .await
         .expect("the handshake must succeed");
     let started = std::time::Instant::now();
@@ -846,7 +859,7 @@ async fn an_unframed_flood_is_refused_at_the_bound() {
     use tokio::io::AsyncWriteExt as _;
 
     let (received, mut sent) = UnixStream::pair().expect("a socket pair must be creatable");
-    let mut connection = Connection::new(received);
+    let mut connection = Connection::new(Box::new(received));
     // The flood is written from its own task: a socket's buffer is far smaller
     // than the bound, so writing it before reading would block the writer and
     // deadlock the test rather than the code under test.
@@ -917,7 +930,7 @@ async fn a_reply_with_an_unknown_id_is_an_error_and_an_event_is_not_lost() {
     });
     wait_for_socket(&path).await;
 
-    let mut client = Client::connect(&endpoint, HANDSHAKE)
+    let mut client = Client::connect(&LinuxPlatform::new(), &endpoint, HANDSHAKE)
         .await
         .expect("the handshake must succeed");
     let error = client
@@ -998,11 +1011,11 @@ async fn a_serve_failure_names_the_handshake() {
 /// A connection to `endpoint` that has completed the handshake by hand, so that a
 /// test can put lines on a real socket that the client would never produce.
 async fn handshaken_client(endpoint: &Endpoint) -> Connection {
-    let mut connection = Connection::new(
+    let mut connection = Connection::new(Box::new(
         UnixStream::connect(endpoint.path())
             .await
             .expect("the socket must accept a connection"),
-    );
+    ));
     connection
         .send(&Message::Hello {
             protocol: anansi_ipc::PROTOCOL_VERSION,

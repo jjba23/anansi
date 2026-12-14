@@ -1,3 +1,56 @@
+* v0.41.0 -- M8-02: the ipc transport's socket becomes the platform's
+
+This is =v0.41.0=.  It closes the last OS seam between =anansi-host= and a
+cross-tier build: the socket the host and the core speak the protocol over is now
+the platform crate's, so =anansi-ipc= names no OS type either.
+
+** A portable local transport in the contract
+
+=anansi-platform= gains a =local= module: =LocalStream= (a connected stream, as
+the framing needs it -- asynchronous read and write, =Unpin=, =Send=, with a
+blanket implementation for every type that already is one), =BoxedStream=,
+=BoxedConnect= and =LocalListener= (a bound endpoint whose one question is
+"accept the next connection").  =Platform= gains =bind_local= (bind the endpoint
+the host serves on) and =connect_local_stream= (the asynchronous connect the
+protocol holds; the synchronous =connect_local= stays for the REPL client), both
+refusing with =io::ErrorKind::Unsupported= by default.  The trait now also
+requires =Send + Sync=, because a platform value is handed to code that runs
+concurrently.  tokio enters the contract for two traits and no runtime: the
+contract spawns nothing and owns no clock.
+
+** The protocol crate holds the shape and not the socket
+
+=anansi-ipc= drops =tokio::net::{UnixListener, UnixStream}= and
+=tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf}=.  =Listener= holds a
+=Box<dyn LocalListener>=, =Connection= a =ReadHalf<BoxedStream>= and a
+=WriteHalf<BoxedStream>=, and =connect=, =connect_as= and =Client::connect= take
+the =&dyn Platform= they now need -- the same argument =Listener::bind= has taken
+since v0.36.0.  No source file in =anansi-ipc= or =anansi-host= names a socket
+type any more, test modules included.
+
+** platform-linux binds and connects; the stubs refuse by name
+
+=platform-linux='s transport module lifts the listener and the asynchronous
+connect out of tokio, with tests that bind, accept and talk over one stream and
+that report =AddrInUse= for a taken path.  =platform-macos= and
+=platform-windows= refuse both with their own sentences, naming an =AF_UNIX
+bind= for macOS (M10) and =CreateNamedPipe= / =ConnectNamedPipe= for Windows
+(M11).
+
+** Checks
+
+The tree is =0.41.0=.  =maak ci= is green.  New tests: the contract asserts both
+defaults refuse by name (the connect's on the first await, where a caller of an
+async connect is looking); =platform-linux= proves the bound listener accepts a
+stream and the two halves talk; both stubs assert their own refusals.  =maak
+tiers= still compiles the host against the macOS and Windows platform crates; the
+portability lint is clean; =anansi-host --version= is 0.41.0.
+
+Not in this slice: =anansi-chrome= still links GTK 4 on every tier, so a real
+macOS or Windows *build* of the browser still fails there -- that is the macOS
+(M10) and Windows (M11) ports' own work, and it is the one thing left between
+=anansi-host= and a genuine cross-tier build.
+
 * v0.40.0 -- M8-02: the host's tier becomes a build choice
 
 This is =v0.40.0=.  It continues M8-02 by making the platform crate the host

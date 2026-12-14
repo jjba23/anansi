@@ -21,8 +21,8 @@
 use std::path::Path;
 
 use anansi_platform::{
-    Clipboard, LocalConnection, Notifications, Platform, SERVICE_NAMES, Service, ServiceError,
-    ServiceStatus, StopFuture,
+    BoxedConnect, Clipboard, LocalConnection, LocalListener, Notifications, Platform,
+    SERVICE_NAMES, Service, ServiceError, ServiceStatus, StopFuture,
 };
 
 /// The name this crate answers to, in a report and in a sentence.
@@ -115,6 +115,21 @@ impl Platform for WindowsPlatform {
             &format!("no local socket can be connected ({})", path.display()),
             "a named pipe's WaitNamedPipe and CreateFile",
         ))
+    }
+
+    fn bind_local(&self, path: &Path) -> std::io::Result<Box<dyn LocalListener>> {
+        Err(WindowsPlatform::stub(
+            &format!("no local endpoint can be bound ({})", path.display()),
+            "a named pipe's CreateNamedPipe and ConnectNamedPipe",
+        ))
+    }
+
+    fn connect_local_stream(&self, path: &Path) -> BoxedConnect {
+        let error = WindowsPlatform::stub(
+            &format!("no local stream can be opened ({})", path.display()),
+            "a named pipe's WaitNamedPipe and CreateFile",
+        );
+        Box::pin(async move { Err(error) })
     }
 }
 
@@ -221,6 +236,32 @@ mod tests {
         assert!(
             connected.to_string().contains("anansi-repl"),
             "the refusal names the pipe: {connected}"
+        );
+
+        let bound = match platform.bind_local(std::path::Path::new("\\\\.\\pipe\\anansi-ipc")) {
+            Err(error) => error,
+            Ok(_) => panic!("the Windows stub has no local endpoint"),
+        };
+        assert_eq!(bound.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            bound.to_string().contains("CreateNamedPipe"),
+            "the refusal names the Win32 call: {bound}"
+        );
+
+        let opened = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime for one future")
+            .block_on(
+                platform.connect_local_stream(std::path::Path::new("\\\\.\\pipe\\anansi-ipc")),
+            );
+        let opened = match opened {
+            Err(error) => error,
+            Ok(_) => panic!("the Windows stub has no local stream"),
+        };
+        assert_eq!(opened.kind(), std::io::ErrorKind::Unsupported);
+        assert!(
+            opened.to_string().contains("M11"),
+            "the refusal names the port that brings it: {opened}"
         );
     }
 

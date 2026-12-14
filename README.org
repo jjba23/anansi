@@ -32,12 +32,16 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.40.0=, which continues M8-02: the
-platform crate the host answers with is a build feature (=platform-linux= by
+🧪 *Experimental.*  The last tag is =v0.41.0=, which continues M8-02: the socket
+the protocol runs on is the platform crate's too, so =anansi-ipc= names no OS
+type -- =Platform= gains =bind_local= (the endpoint the host serves on) and
+=connect_local_stream= (the asynchronous connect the framing holds), with a
+portable =LocalStream= and =LocalListener= in =anansi-platform=.  =v0.40.0= made
+the platform crate the host answers with a build feature (=platform-linux= by
 default, =platform-macos=, =platform-windows=) behind one seam in
-=anansi_host::platform=, and the =--doctor= report moves to =anansi-platform=,
-derived from the =Platform= trait so it prints the same JSON on every tier;
-=maak tiers= compiles the host against each tier's crate.  =v0.39.0= put the
+=anansi_host::platform=, moved the =--doctor= report to =anansi-platform=
+(derived from the =Platform= trait, so it prints the same JSON on every tier),
+and made =maak tiers= compile the host against each tier's crate.  =v0.39.0= put the
 host's last unix imports behind the trait -- =exec= (a one-shot action
 becomes the core, so the supervisor's pid is the process doing the work),
 =stop_request= (the session asking the process to stop, SIGINT and SIGTERM on

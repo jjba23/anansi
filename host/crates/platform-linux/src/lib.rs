@@ -204,6 +204,14 @@ impl anansi_platform::Platform for LinuxPlatform {
     fn connect_local(&self, path: &Path) -> std::io::Result<anansi_platform::LocalConnection> {
         crate::transport::connect_local(path)
     }
+
+    fn bind_local(&self, path: &Path) -> std::io::Result<Box<dyn anansi_platform::LocalListener>> {
+        crate::transport::bind_local(path)
+    }
+
+    fn connect_local_stream(&self, path: &Path) -> anansi_platform::BoxedConnect {
+        crate::transport::connect_local_stream(path)
+    }
 }
 
 impl Clipboard for LinuxPlatform {

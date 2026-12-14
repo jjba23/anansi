@@ -22,8 +22,10 @@ path = "src/lib.rs"
 serde_json.workspace = true
 tokio.workspace = true
 getrandom.workspace = true
-# The portable platform contract (M8-02): the transport sets the socket's mode
-# through the Platform trait instead of naming a unix API of its own.
+# The portable platform contract (M8-02): the transport binds, accepts and
+# connects through the Platform trait (`bind_local`, `LocalListener::accept`,
+# `connect_local_stream`) and sets the socket's mode through it too, so this crate
+# names no OS type and carries no OS conditional.
 anansi-platform = { path = "../platform" }
 
 # A dev-dependency only: validating a schema is a test's job, and the host that
