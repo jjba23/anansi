@@ -286,8 +286,9 @@ capability rows and its conformance driver.  A native WebKit widget in the chrom
 window, WebKit's budgets and the macOS WKWebView are what the rest of the tier's
 row still asks for.  =v0.44.0= continues the same slice: devtools, permissions,
 document-start preloads, download cancellation and a WebKitGTK version report are
-in, and the accessibility tree, a headless PDF writer, request rules beyond
-block, the native widget and WebKit's budgets are still asked for.
+in.  =v0.45.0= adds a headless PDF writer (ADR-066), so the print row is =yes=;
+the accessibility tree, request rules beyond block, the native widget and
+WebKit's budgets are still asked for.
 
 ** 3.6 Engine capability matrix
 
@@ -304,7 +305,7 @@ block, the native widget and WebKit's budgets are still asked for.
 | downloads | handler | native | partial |
 | permissions | yes | yes: a queued request resolved by =apply_permission= | partial |
 | cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session | partial |
-| print / PDF / screenshot | yes | negotiated: snapshot BMP, no headless PDF | partial |
+| print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
 | devtools | CEF window | yes: =WebKitWebInspector=, developer extras on | no |
 | accessibility tree | yes | no: not exported yet | partial |
 
@@ -354,13 +355,15 @@ the probe opens it and requires that view.  Permissions is =yes= because a
 =permission-request= queues a =WebKitPermissionRequest= and =apply_permission=
 resolves it, which the probe proves on two local origins: denying the microphone
 makes a =getUserMedia({audio:true})= page reject with =NotAllowedError=, and
-allowing it lets the request past the permission step.  What stays a gap: block
-rules are applied through =WebKitUserContentManager=/=WebKitUserContentFilter=,
-so upgrade, redirect and header rewrite are refused by name and request rules are
-=negotiated=; a snapshot writes a 24-bit BMP while a PDF would need WebKit's
-print dialog, so print/PDF/screenshot is =negotiated=; and the accessibility tree
-is not exported yet, so that row is =no=.  Everything else in the column is =yes=
-on the adapter's own evidence.
+allowing it lets the request past the permission step.  Print is =yes= since
+=v0.45.0=: a snapshot writes a 24-bit BMP and =print_pdf= drives
+=WebKitPrintOperation::print()= to GTK's "Print to File" backend, with the settings
+naming a =file://= URI, so there is no dialog; the probe requires the file to begin
+with =%PDF-= (ADR-066).  What stays a gap: block rules are applied through
+=WebKitUserContentManager=/=WebKitUserContentFilter=, so upgrade, redirect and
+header rewrite are refused by name and request rules are =negotiated=; and the
+accessibility tree is not exported yet, so that row is =no=.  Everything else in
+the column is =yes= on the adapter's own evidence.
 
 The navigation row is =negotiated=, and the condition is the design; both
 adapters answer it the same way.  =back= and

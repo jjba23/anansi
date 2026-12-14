@@ -341,13 +341,13 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
             );
         }
         if row == anansi_view::Section36::PrintPdfScreenshot {
-            // WebKit writes a BMP screenshot but has no headless PDF writer.
-            assert_eq!(support, "negotiated");
+            // WebKit writes a BMP screenshot and prints a page to PDF headlessly.
+            assert_eq!(support, "yes");
             assert!(
                 entry["evidence"]
                     .as_str()
-                    .is_some_and(|evidence| evidence.contains("BMP")),
-                "the print row names the BMP screenshot: {entry}"
+                    .is_some_and(|evidence| evidence.contains("BMP") && evidence.contains("PDF")),
+                "the print row names the BMP screenshot and the PDF writer: {entry}"
             );
         }
         if row == anansi_view::Section36::RequestBlockingHeaderRewrite {

@@ -127,7 +127,7 @@ Hard constraints:
   PDF.  Every one of those either works or answers with the missing
   capability's name and a sentence.
 
-*What runs today (v0.44.0).*  The whole pipeline runs with a scripted engine
+*What runs today (v0.45.0).*  The whole pipeline runs with a scripted engine
 and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
 =maak window=, =maak browse=, =maak conformance-chromium=), and with real
 WebKitGTK 6.0 (=maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,
@@ -135,9 +135,9 @@ or =ANANSI_ENGINE=webkit= with =maak browse= / =maak window=).  The WebKit
 adapter lives in =host/crates/engine-webkit= behind =webkit-runtime=, is
 sandboxed, runs the same conformance suite the scripted double and Chromium
 pass (with the named skips a real engine cannot fill), and its probe checks
-load/type/scroll/find/zoom, frames and pixels, BMP screenshot, downloads and
-cancellation, per-origin storage clearing, per-view proxy, a real block
-filter, devtools, permissions and document-start preloads.  The core's mode
+load/type/scroll/find/zoom, frames and pixels, BMP screenshot, headless PDF,
+downloads and cancellation, per-origin storage clearing, per-view proxy, a real
+block filter, devtools, permissions and document-start preloads.  The core's mode
 line is drawn from the events the engine reported, whoever the engine is.
 Packaging installs the tree from Guix and Nix, and every release is
 reproducible with an SBOM, notes and one version number checked in four places.
@@ -217,7 +217,7 @@ and in the issues, not left implicit.
   and =anansi --doctor= from a package (Guix, Nix and a distribution
   repository package), with one version number checked across the tree.
 
-** 1.5 Where anansi stands at v0.44.0
+** 1.5 Where anansi stands at v0.45.0
 
 *The spine works.*  The launcher starts a Guile 3 core and a Rust host as
 siblings (ADR-043); the core owns buffers, windows, frames, tabs, workspaces,
@@ -238,9 +238,9 @@ own permission prompt has no handler yet, #30; devtools and accessibility
 export are named refusals).  WebKitGTK 6.0 is the supported second engine on
 Linux: an in-process GTK 4 view in a minimized surface (ADR-064), frames on
 the existing page surface, per-view sessions, and a Section 3.6 audit of its
-own — devtools, permissions and document-start preloads are =yes= as of
-v0.44.0; navigation, request rules beyond block and print (BMP yes, PDF no)
-are =negotiated=; the accessibility tree is =no=.  Both engines are driven by
+own — devtools, permissions, document-start preloads and print (BMP and
+headless PDF) are =yes= as of v0.45.0; navigation and request rules beyond
+block are =negotiated=; the accessibility tree is =no=.  Both engines are driven by
 the same conformance suite and the same host and core without a core branch.
 The contract gained a =preload= capability and =Engine::set_preload_scripts=
 for document-start content rules (ADR-065); Chromium still refuses a
@@ -248,12 +248,12 @@ document-start rule by name, the mock supports it for host tests, WebKit
 implements it with =WebKitUserScript= at document start.
 
 *What is still missing, named rather than implied.*
-- *M9 (WebKit on Linux), six follow-ups and two half-finished task lines:*
-  a headless PDF writer (#34), the page's engine accessibility tree (#35),
-  a native WebKitGTK widget in the chrome window (#36), request rules beyond
-  block (#37), WebKit budgets on Linux (#38), content-blocker store reuse and
-  ITP (#39), a decision on =webkit-webdriver= (#40), and checks for video,
-  IME, fractional scaling and memory (#41).
+- *M9 (WebKit on Linux), the remaining follow-ups and half-finished task lines:*
+  the page's engine accessibility tree (#35), a native WebKitGTK widget in the
+  chrome window (#36), request rules beyond block (#37), WebKit budgets on
+  Linux (#38), content-blocker store reuse and ITP (#39), a decision on
+  =webkit-webdriver= (#40), and checks for video, IME, fractional scaling and
+  memory (#41).  The headless PDF writer (#34) landed in v0.45.0.
 - *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
   decision path (#30), the headless =view-frame= real-page screenshot check
   (#4), and making the Chromium conformance suite a required CI gate (#2,
@@ -281,9 +281,10 @@ conformance suite.
    - #35 M9-06 (WebKit page accessibility tree) and #10's screen-reader run —
      the view seam already has the command; the work is the engine's own tree
      and what the host exports.
-   - #34 M9-05 (headless PDF), #37 M9-08 (request rules beyond block) and #39
-     M9-03 (content-blocker store reuse, real blocked-request check, ITP) —
-     each settles a Section 3.6 row with a test or a named refusal and an ADR.
+   - #37 M9-08 (request rules beyond block) and #39 M9-03 (content-blocker store
+     reuse, real blocked-request check, ITP) — each settles a Section 3.6 row
+     with a test or a named refusal and an ADR.  (The headless PDF writer, #34,
+     landed in v0.45.0.)
    - #38 M9-09 (WebKit budgets) and #41 M9-10 (video, IME, fractional scaling,
      memory soak) — turn the exit criteria's claims into measurements and
      checks.

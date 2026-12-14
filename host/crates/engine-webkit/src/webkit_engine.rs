@@ -520,25 +520,79 @@ impl WebKitEngine {
         write_bmp(path, &bitmap).map_err(|reason| EngineError::Refused { reason })
     }
 
-    /// Write the view's page as a PDF.
+    /// Write the view's page as a PDF, headlessly.
     ///
-    /// WebKitGTK's print operation is a dialog-driven `GtkPrintOperation`; it has no
-    /// headless "write this page to a PDF file" entry point in the API this adapter
-    /// binds, so the call refuses by name rather than driving a dialog nobody sees.
+    /// WebKitGTK prints through `WebKitPrintOperation`, which wraps a
+    /// `GtkPrintOperation`.  `print()` runs that operation without a dialog, so this
+    /// adapter drives it to GTK's "Print to File" backend: the settings name the
+    /// printer, ask for the `pdf` output format and point a `file://` output URI at
+    /// `path`.  The operation's `finished` and `failed` signals say how it ended, and
+    /// the GLib context is pumped until one arrives.
     ///
     /// # Errors
     ///
-    /// Always: [`EngineError::Refused`] naming WebKit's print dialog.
-    pub fn print_pdf(&mut self, view: ViewId, _path: &Path) -> Result<(), EngineError> {
-        if !self.state.borrow().views.contains_key(&view) {
-            return Err(EngineError::NoView { view });
+    /// [`EngineError::NoView`] for a view this engine does not have, or
+    /// [`EngineError::Refused`] when WebKit's print operation fails, writes no file,
+    /// or the file it writes is not a PDF.
+    pub fn print_pdf(&mut self, view: ViewId, path: &Path) -> Result<(), EngineError> {
+        let web_view = {
+            let state = self.state.borrow();
+            let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+            known.web_view.clone()
+        };
+        pump_pending();
+
+        let operation = webkit6::PrintOperation::new(&web_view);
+        let settings = gtk::PrintSettings::new();
+        settings.set_printer("Print to File");
+        settings.set(gtk::PRINT_SETTINGS_OUTPUT_FILE_FORMAT.as_str(), Some("pdf"));
+        let uri = gio::File::for_path(path).uri();
+        settings.set(gtk::PRINT_SETTINGS_OUTPUT_URI.as_str(), Some(&uri));
+        operation.set_print_settings(&settings);
+
+        // The signals and the pump say how the headless operation ended.  `print()`
+        // may run the operation to completion inside its own loop, so the outcome can
+        // already be present when it returns; the pump also catches a later one.
+        let outcome: Answer<()> = Rc::new(RefCell::new(None));
+        let on_finished = outcome.clone();
+        operation.connect_finished(move |_| {
+            *on_finished.borrow_mut() = Some(Ok(()));
+        });
+        let on_failed = outcome.clone();
+        operation.connect_failed(move |_, error| {
+            *on_failed.borrow_mut() = Some(Err(error.to_string()));
+        });
+
+        operation.print();
+        pump_until(|| outcome.borrow().is_some(), DEADLINE);
+
+        let answer = outcome.borrow_mut().take();
+        let Some(answer) = answer else {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "WebKitGTK's print operation for {view} neither finished nor failed \
+                     within {DEADLINE:?}"
+                ),
+            });
+        };
+        answer.map_err(|reason| EngineError::Refused {
+            reason: format!("WebKitGTK's print operation failed: {reason}"),
+        })?;
+
+        // A finished print operation that wrote no PDF is a refusal, not a success:
+        // the check every caller of save-page relies on is that the file is a PDF.
+        let bytes = std::fs::read(path).map_err(|error| EngineError::Refused {
+            reason: format!("reading the printed PDF {} failed: {error}", path.display()),
+        })?;
+        if !bytes.starts_with(b"%PDF-") {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "WebKitGTK's print operation wrote {}, which is not a PDF",
+                    path.display()
+                ),
+            });
         }
-        Err(EngineError::Refused {
-            reason:
-                "WebKitGTK's print operation is dialog-driven and this adapter has no headless \
-                     PDF writer; save a screenshot instead"
-                    .to_owned(),
-        })
+        Ok(())
     }
 
     /// Take one snapshot of `view`'s current page now, for a save-page call.

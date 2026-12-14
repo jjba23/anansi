@@ -291,14 +291,15 @@ Since =v0.44.0= the adapter also opens an inspector (developer extras are on, an
 =M-x devtools= shows =WebKitWebInspector=), answers a page's permission request
 (a queued =WebKitPermissionRequest= is resolved by =apply_permission=) and runs
 document-start preloads (a =WebKitUserScript= at =Start= on the view's
-=WebKitUserContentManager=; ADR-065).  =maak webkit-probe= passes 23 checks
-against real WebKitGTK 6.0, and the new ones are the preload, a cancelled
-download, the inspector and the permission deny/allow pair.
+=WebKitUserContentManager=; ADR-065).  Since =v0.45.0= it prints a page to PDF
+headlessly (=WebKitPrintOperation= driven to GTK's "Print to File" backend;
+ADR-066).  =maak webkit-probe= passes 24 checks against real WebKitGTK 6.0, and
+the newest is the headless PDF.
 
 What the adapter still does not do is refused by name rather than ignored: no
-accessibility tree, no headless PDF, and no header rewrite — request rules are
-block only (see *Inspector and accessibility tree* and *Saving a page as a PDF or
-a screenshot* below).
+accessibility tree and no header rewrite — request rules are block only (see
+*Inspector and accessibility tree* and *Saving a page as a PDF or a screenshot*
+below).
 
 ** =maak conformance= — the engine contract, with and without a browser
 
@@ -1804,10 +1805,12 @@ the BMP has the view's size and more than one colour, so a blank frame is not
 reported as a screenshot.  The scripted double has no page to save and refuses
 by name.  A window with no page view refuses before it opens the path prompt.
 
-The WebKit adapter writes the BMP from its snapshot and has no headless PDF
-writer: a PDF would need WebKit's own print dialog, so =print/PDF/screenshot= is
-=negotiated= in Section 3.6's WebKit column and a =.pdf= destination is refused
-there with a reason rather than written empty.
+On WebKit both writers work since =v0.45.0=: the BMP comes from the snapshot and
+the PDF from =WebKitPrintOperation::print()= driven to GTK's "Print to File"
+backend, with the settings naming the printer, the =pdf= format and a =file://=
+output URI so no dialog opens (ADR-066).  The probe requires the printed file to
+begin with =%PDF-=, and =print/PDF/screenshot= is =yes= in Section 3.6's WebKit
+column.
 
 ** Inspector and accessibility tree
 

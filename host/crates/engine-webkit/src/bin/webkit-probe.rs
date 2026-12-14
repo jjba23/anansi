@@ -551,6 +551,28 @@ fn main() {
         })(),
     );
 
+    // --- PDF ---
+    check(
+        "a headless print writes a PDF",
+        (|| {
+            let path = std::env::temp_dir()
+                .join(format!("anansi-webkit-probe-{}.pdf", std::process::id()));
+            engine
+                .print_pdf(id, &path)
+                .map_err(|error| format!("print_pdf failed: {error}"))?;
+            let bytes =
+                std::fs::read(&path).map_err(|error| format!("reading the PDF failed: {error}"))?;
+            let _ = std::fs::remove_file(&path);
+            if !bytes.starts_with(b"%PDF-") {
+                return Err(format!(
+                    "the printed file is not a PDF (starts with {:?})",
+                    &bytes[..bytes.len().min(8)]
+                ));
+            }
+            Ok(())
+        })(),
+    );
+
     // --- typing ---
     check(
         "typing reaches a focused field",

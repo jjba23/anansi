@@ -104,10 +104,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::PrintPdfScreenshot => Answer {
             row,
-            support: Support::Negotiated {
-                reason: "a screenshot is the snapshotted page written as a 24-bit BMP; a PDF needs WebKit's print dialog and this adapter has no headless PDF writer",
-            },
-            evidence: "the probe writes a BMP screenshot of a real page and checks its header and size; save-page for kind pdf answers capability-missing with the reason naming WebKit's print dialog",
+            support: Support::Yes,
+            evidence: "the probe writes a 24-bit BMP screenshot and prints a real page to PDF headlessly: WebKitPrintOperation is driven to GTK's \"Print to File\" backend through GtkPrintSettings (printer, output URI, pdf format) and the probe requires the file to begin with %PDF-",
         },
         Section36::Devtools => Answer {
             row,
@@ -228,7 +226,7 @@ mod tests {
         downloads_is_implemented => Downloads, "yes";
         permissions_is_implemented => Permissions, "yes";
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
-        print_pdf_screenshot_is_negotiated => PrintPdfScreenshot, "negotiated";
+        print_pdf_screenshot_is_implemented => PrintPdfScreenshot, "yes";
         devtools_is_implemented => Devtools, "yes";
         accessibility_tree_is_named => AccessibilityTree, "no";
     }

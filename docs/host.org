@@ -574,10 +574,13 @@ the host's tests cover both halves.
 - *Sandbox*: bubblewrap and the Web/Network processes stay on;
   =WEBKIT_DISABLE_SANDBOX= is never set.  A distribution that cannot build
   the sandbox reports WebKit unavailable.
+- *Print and screenshots*: a 24-bit BMP from the snapshot and, since =v0.45.0=,
+  a headless PDF: =print_pdf= drives =WebKitPrintOperation::print()= to GTK's
+  "Print to File" backend (printer, =pdf= format, a =file://= output URI) and
+  requires the file to begin with =%PDF-= (ADR-066).  The row is =yes=.
 - *What this slice does not do*: no native widget embedded in the chrome
   window process (a widget would have to cross the window's process boundary,
-  ADR-043; follow-up), no accessibility tree export (=no=), no headless PDF and a
-  24-bit BMP snapshot (=print/PDF/screenshot= is =negotiated=) and no upgrade,
+  ADR-043; follow-up), no accessibility tree export (=no=), and no upgrade,
   redirect or header rewrite (request rules are =negotiated=, block only).  The
   preload only reaches a document the view loads after it is set; a rule's file
   is read at policy-set time.

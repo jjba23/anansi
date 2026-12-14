@@ -52,13 +52,16 @@ so =anansi --doctor= has a =webkit= object and =--engines= prints the WebKit
 version when there is one.  =ANANSI_ENGINE= now chooses the engine =maak browse=
 and =maak window= drive: =ANANSI_ENGINE=webkit maak window= puts WebKitGTK 6.0
 behind the same window and page surface (=maak webkit=, =maak webkit-probe= and
-=maak conformance-webkit= are unchanged).  What is still not here is named
-rather than implied: the accessibility tree is =no= on both engines, a headless
-PDF writer is absent (the snapshot writes a BMP; a PDF needs WebKit's print
-dialog), request rules on WebKit are block only (upgrade, redirect and header
-rewrite are refused by name), the native WebKit widget is still not in the
-chrome window, Chromium has no preloads, and WebKit's budgets on Linux and the
-macOS WKWebView are M9's and M10's own work.  =maak webkit-probe= passes 23
+=maak conformance-webkit= are unchanged).  =v0.45.0= adds a headless PDF writer
+on WebKit: =print_pdf= drives =WebKitPrintOperation::print()= to GTK's "Print to
+File" backend (printer, =pdf= format and a =file://= output URI, so no dialog
+opens; ADR-066), =Browser::save_page= forwards the =pdf= kind to it, and the
+probe requires the file to begin with =%PDF-=.  What is still not here is named
+rather than implied: the accessibility tree is =no= on both engines, request
+rules on WebKit are block only (upgrade, redirect and header rewrite are refused
+by name), the native WebKit widget is still not in the chrome window, Chromium
+has no preloads, and WebKit's budgets on Linux and the macOS WKWebView are M9's
+and M10's own work.  =maak webkit-probe= passes 24
 checks against real WebKitGTK 6.0, =maak conformance-webkit= 13 checks with one
 named skip, and the Rust workspace 668 tests across 91 test binaries.  =v0.43.0=
 started M9 with a WebKit adapter: =host/crates/engine-webkit= (package
@@ -83,7 +86,7 @@ webkit=, =maak webkit-probe= and =maak conformance-webkit= drive it.  In
 =v0.43.0= WebKit's gaps were named rather than implied -- no devtools, no
 accessibility tree, no headless PDF, no document-start preload, no header
 rewrite, and no native widget in the chrome window yet -- and =v0.44.0= closed
-the first of them.  =v0.42.0= finished M8 with packaging:
+devtools, permissions and preloads while =v0.45.0= closed the headless PDF.  =v0.42.0= finished M8 with packaging:
 =guix.scm= and =default.nix= (exposed by the flake as =packages.<system>.anansi=)
 install the three binaries, the core and the configuration vocabulary, wrap the
 launcher so =anansi= runs from the store, and =maak guix-package= / =maak

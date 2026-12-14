@@ -135,15 +135,15 @@ record:
 | downloads | yes | the session's download-started signal and `WebKitDownload`'s decide-destination, received-data, finished and failed; the probe downloads a real attachment and reads the bytes back |
 | permissions | yes | a `permission-request` queues a `WebKitPermissionRequest` and `apply_permission` resolves it; the probe loads a `getUserMedia({audio:true})` page on two local origins, denies it with `NotAllowedError` and then lets it past the permission step |
 | cookies / clear storage / proxy | yes | `WebKitCookieManager`, `WebKitWebsiteDataManager`'s per-origin removal, and the per-view session's proxy |
-| print / PDF / screenshot | negotiated | the snapshot writes a 24-bit BMP; PDF needs WebKit's print dialog and this adapter has no headless PDF writer |
+| print / PDF / screenshot | yes | the snapshot writes a 24-bit BMP and `print_pdf` drives `WebKitPrintOperation::print()` to GTK's "Print to File" backend for a headless PDF (ADR-066) |
 | devtools | yes | developer extras are enabled and `open_devtools` calls `WebKitWebInspector::show()`, which needs WebKit to create an inspector view; the probe opens it and requires that view |
 | accessibility tree | no | not exported yet |
 
 `EngineCapabilities` answers `Video` as negotiated (GStreamer's codecs are the
 system's, not ours) and *yes* to every other view-seam capability except the
 accessibility tree, which is `no`.  Print/PDF/screenshot and request blocking are
-Section 3.6 rows and not `EngineCapabilities`; both stay negotiated, for the
-reasons their rows give.
+Section 3.6 rows and not `EngineCapabilities`; print is `yes` since v0.45.0
+(ADR-066) and request blocking stays `negotiated`, for the reason its row gives.
 
 ## Spike findings
 
@@ -202,8 +202,8 @@ looked like something else first.
   document-start shim, no header rewrite, no headless PDF, no devtools, no
   accessibility tree and no native widget in the chrome window were refusals
   with a reason and a sentence in the report -- not silent no-ops, and not rows
-  that say yes.  Devtools and document-start preloads are no longer gaps: the
-  update below is where they closed.
+  that say yes.  Devtools, document-start preloads and the headless PDF are no
+  longer gaps: the updates below are where they closed.
 - **The minimized window is a host-side detail, and it is visible to a window
   manager.**  A user who lists windows may see one undecorated entry per view.
   That is the cost of a mapped GTK surface, and the alternative (option 3) is
@@ -221,10 +221,10 @@ looked like something else first.
 
 Embedding a native WebKitGTK widget in the chrome window process (option 3),
 the macOS WKWebView adapter (M10), any WebKit helper protocol (option 1, should a
-crash boundary ever be worth a wire), a headless PDF writer, a document-start
-preload path, and WebKit's budgets on Linux (Section 7, M9's own gate).  Those
-are tasks and later decisions.  The document-start preload path asked about here
-is ADR-065's decision, and it landed in v0.44.0.
+crash boundary ever be worth a wire), and WebKit's budgets on Linux (Section 7,
+M9's own gate).  Those are tasks and later decisions.  The document-start preload
+path asked about here is ADR-065's decision (v0.44.0), and the headless PDF
+writer is ADR-066's (v0.45.0).
 
 ## Update 2026-12-15: v0.44.0 closes the first gaps
 
@@ -301,9 +301,20 @@ are feature-aware: a build with `webkit-runtime` reports WebKit available, and o
 without reports it absent naming the feature.
 
 What the update does *not* change: the accessibility tree is still `no` on both
-engines, a headless PDF writer is still absent (the snapshot writes a BMP; a PDF
-needs WebKit's print dialog, so `print/PDF/screenshot` stays `negotiated`),
+engines, a headless PDF writer is still absent at that point (the snapshot writes
+a BMP; a PDF needs WebKit's print dialog, so `print/PDF/screenshot` stays
+`negotiated` -- closed by ADR-066 in v0.45.0),
 request rules stay block-only (`WebKitUserContentFilter`; upgrade, redirect and
 header rewrite are refused by name), the native widget is still not in the chrome
 window, Chromium still has no preload path, and WebKit's budgets on Linux and the
 macOS WKWebView are still M9's and M10's own work.
+
+## Update 2026-12-15: v0.45.0 adds the headless PDF
+
+`print_pdf` drives `WebKitPrintOperation::print()` -- no dialog -- to GTK's
+"Print to File" backend, with `GtkPrintSettings` naming the printer, the `pdf`
+format and a `file://` output URI, and requires the written file to begin with
+`%PDF-` (ADR-066).  Section 3.6's `print / PDF / screenshot` row is `yes`, the
+probe's "a headless print writes a PDF" check proves it, and the accessibility
+tree, request rules beyond block, the native widget and WebKit's budgets remain
+the gaps above.

@@ -378,3 +378,11 @@ check each.  The WebKitGTK version report has feature-aware CLI tests: a build
 with =webkit-runtime= reports WebKit available, one without reports it absent
 naming the feature.  =maak webkit-probe= passed 23 checks and =maak
 conformance-webkit= 13 with its one named skip in the release that added them.
+
+=v0.45.0='s additions are the headless PDF path for WebKit (ADR-066).  The
+adapter's =print_pdf= drives =WebKitPrintOperation= to GTK's "Print to File"
+backend and the probe's new check, "a headless print writes a PDF", requires the
+file to begin with =%PDF-=; =maak webkit-probe= now passes 24 checks.  The host's
+=save_page= WebKit arm forwards the =pdf= kind to the adapter, and the CLI test
+pins the WebKit print row at =yes= with evidence naming both the BMP screenshot
+and the PDF writer.

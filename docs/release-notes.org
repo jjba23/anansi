@@ -1,3 +1,77 @@
+* v0.45.0 -- M9-05: WebKit prints a page to PDF without a dialog
+
+This is =v0.45.0=.  It closes another of the gaps the WebKit adapter named in
+=v0.43.0=: =print / PDF / screenshot= stops being =negotiated=, because the
+adapter now writes a real PDF headlessly through the library it already binds.
+The change is one adapter method, one host arm and one probe check, and it
+settles Section 3.6's print row for WebKit.
+
+** A headless PDF writer on WebKit (ADR-066)
+
+=WebKitPrintOperation= wraps a =GtkPrintOperation=, and =v0.43.0= stopped at its
+dialog: =run_dialog= opens a print window and a runner in CI has no one to click
+it.  The same operation has a second entry point, =print()=, that opens no dialog.
+It runs the underlying =GtkPrintOperation= to completion, and GTK's "Print to
+File" backend writes a PDF to a URI named in the print settings.
+
+=WebKitEngine::print_pdf(view, path)= now builds one for the view's
+=WebKitWebView=, sets a =GtkPrintSettings= with printer =Print to File=,
+=GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT= =pdf= and =GTK_PRINT_SETTINGS_OUTPUT_URI=
+=file://<path>=, and calls =print()=.  The operation's =finished= and =failed=
+signals fill one shared slot and the default GLib main context is pumped until it
+does or the deadline passes; a finished operation that wrote nothing, or wrote
+something that does not start with =%PDF-=, is a named refusal rather than a
+success (ADR-066).
+
+** The host and the capabilities
+
+=Browser::save_page='s WebKit arm routes =kind: pdf= to =print_pdf= and =kind:
+screenshot= to =save_screenshot=, the same two calls Chromium's arm makes, so the
+core still chooses the kind from the path's suffix and there is one writer per
+format.  Section 3.6's =print / PDF / screenshot= row for WebKit is =yes=, with
+evidence naming both the BMP snapshot and the headless PDF; =EngineCapabilities=
+is unchanged, because print is a control-plane row and not a view-seam
+capability.  The CLI test that pins the WebKit print row now requires =yes= and
+evidence that names both formats.
+
+** The probe is the proof
+
+=webkit-probe= adds one check, "a headless print writes a PDF": it prints the
+real scenario page through =print_pdf=, reads the file back and requires it to
+begin with =%PDF-=.  =maak webkit-probe= passed its *24 checks* against real
+WebKitGTK 6.0 -- the 23 that =v0.44.0= had plus the headless PDF.
+
+** What is not here
+
+- *No accessibility tree.*  The row stays =no= on both engines: neither adapter
+  exports the page's tree yet (#35).
+- *Request rules are still block only.*  Block rules go through
+  =WebKitUserContentFilter= and upgrade, redirect and header rewrite are refused
+  by name, so the row stays =negotiated= (#37).
+- *No native WebKit widget in the chrome window* (#36), *no WebKit budgets on
+  Linux* (#38), *no content-blocker store reuse or ITP* (#39), and the
+  video/IME/fractional-scale/memory checks are still #41 and the =webkit-webdriver=
+  decision is #40.
+- *No page-setup UI.*  There is no print dialog, so there is no page size, margin
+  or scale choice in this slice; GTK's defaults are what a saved PDF has.
+- *Nothing about Chromium or the gate changed.*  CEF's print row was already =yes=,
+  =cef-runtime= and =webkit-runtime= are still off by default, and =maak ci= still
+  needs neither engine.
+
+** Checks
+
+The tree is =0.45.0=.  =maak ci= is green: =maak fmt-check=, =maak lint=,
+=maak docs=, =maak build=, =maak tiers=, =maak unit= and =maak siblings= all
+passed.  The core is unchanged: 45 files, 56 suites, 712 tests and 3,245
+assertions.  The Rust workspace is 668 tests across 91 test binaries, 0 failed.
+
+=maak webkit-probe= passed its *24 checks* against real WebKitGTK 6.0, the newest
+being the headless PDF, and =maak conformance-webkit= passed *13 conformance checks
+with 1 named skip* (unchanged).  The version is still one number in four places
+(=Cargo.toml=, =core/anansi/api.scm=, =guix.scm=, the release-notes heading) with
+=default.nix= carrying the same, and =maak release-check= refuses any copy that
+disagrees.
+
 * v0.44.0 -- M9 continues: WebKit's first gaps closed
 
 This is =v0.44.0=.  It keeps M9 going and closes the first of the gaps the WebKit

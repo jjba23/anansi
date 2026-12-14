@@ -469,11 +469,7 @@ impl Engines {
             },
             #[cfg(feature = "webkit-runtime")]
             Self::WebKit(engine) => match kind {
-                "pdf" => Err(SavePageError::Unavailable(
-                    "the WebKit adapter has no headless PDF writer: WebKitGTK's print operation is \
-                     dialog-driven; save-page's screenshot writes a BMP instead"
-                        .to_owned(),
-                )),
+                "pdf" => engine.print_pdf(view, path).map_err(SavePageError::Engine),
                 "screenshot" => engine.save_screenshot(view, path).map_err(SavePageError::Engine),
                 other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
                     reason: format!(
