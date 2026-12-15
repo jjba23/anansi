@@ -79,7 +79,27 @@ same rules as Chromium's:
   makes the per-view proxy (=WebKitNetworkProxySettings=) and per-view cookies and
   storage the engine's own facilities, not a shared jar with a filter in front.
   =ANANSI_CACHE_DIR= is the data directory when the session is not ephemeral, the
-  same rule Chromium's profile follows.
+  same rule Chromium's profile follows.  A cookie one view's page sets is that
+  view's alone, which the probe asserts by reading it back from a second view.
+- *Intelligent Tracking Prevention is on, and it is deliberate (ADR-069).*  Since
+  =v0.48.0= every view's session is created with
+  =webkit_network_session_set_itp_enabled(TRUE)=: WebKit collects resource load
+  statistics and uses them to refuse third-party cookies from trackers across
+  sites.  WebKitGTK's default is off, so this is a decision and not an inherited
+  one.  The reason is the posture: the core's blocklist is the user's *explicit*
+  policy and ITP is the engine's own cross-site tracking prevention, which needs
+  no policy bundle to work and which Safari ships on by default; asking a person
+  to opt in to not being tracked would be the wrong default.  The trade-off the
+  WebKit documents is named here rather than discovered later: while ITP is on,
+  a =NO_THIRD_PARTY= cookie accept policy is ignored and ITP's own statistics
+  decide instead.  This tree sets no accept policy of its own, and the statistics
+  live in the view's own data store — in memory for an ephemeral session, under
+  =ANANSI_CACHE_DIR= otherwise.
+- *A blocklist is compiled once and stored by content.*  Since =v0.48.0= the
+  saved content filter is named by a hash of its own rules and is *loaded* when a
+  rule set is installed again, rather than compiled again; a rule set that is
+  cleared, or replaced by another, takes its saved filter with it (ADR-069).  The
+  store holds the rules in force and not a history of what was once blocked.
 - *The adapter is behind a feature and off by default.*  =webkit-runtime= gates
   the real adapter the way =cef-runtime= gates Chromium's, so a build that has no
   WebKitGTK links no WebKit library at all.  Availability is the feature plus the

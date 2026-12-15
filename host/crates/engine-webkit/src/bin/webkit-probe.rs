@@ -262,6 +262,59 @@ fn blocking_pair() -> Result<BlockingPair, String> {
     Ok((format!("http://localhost:{page_port}/"), seen))
 }
 
+/// The saved filters in `directory`: each file's name, length and modification time.
+///
+/// A filter the store left alone keeps all three, so comparing this before and after an
+/// install says whether WebKit rewrote (recompiled) the filter or loaded it (ADR-069).
+fn saved_filters(
+    directory: &std::path::Path,
+) -> Result<Vec<(String, u64, std::time::SystemTime)>, String> {
+    let entries = std::fs::read_dir(directory)
+        .map_err(|error| format!("reading {}: {error}", directory.display()))?;
+    let mut filters = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("reading {}: {error}", directory.display()))?;
+        let metadata = entry
+            .metadata()
+            .map_err(|error| format!("stat {}: {error}", entry.path().display()))?;
+        if !metadata.is_file() {
+            continue;
+        }
+        filters.push((
+            entry.file_name().to_string_lossy().to_string(),
+            metadata.len(),
+            metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
+        ));
+    }
+    filters.sort();
+    Ok(filters)
+}
+
+/// A local origin for the cookie-isolation check: any page will do, because the cookie
+/// is set by one script and read back by another.
+fn cookie_page() -> Result<String, String> {
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("cookie page: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("cookie page: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let body = "<title>cookies</title>ok";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
 /// Every node of an accessibility export, depth first.
 fn flatten(tree: &serde_json::Value) -> Vec<&serde_json::Value> {
     let mut nodes = vec![tree];
@@ -1096,9 +1149,9 @@ fn main() {
         })(),
     );
 
-    // --- intercept rules (M9-08) ---
+    // --- intercept rules (M9-08), the filter store and ITP (M9-03) ---
     check(
-        "a block rule keeps a request to its host from reaching its listener",
+        "a block rule keeps a request to its host from reaching its listener, and clearing it lets the request through again",
         (|| {
             let (page, seen) = blocking_pair()?;
             let settle = |engine: &mut WebKitEngine| {
@@ -1139,16 +1192,156 @@ fn main() {
             engine
                 .set_intercept_rules(&[])
                 .map_err(|error| format!("clearing rules failed: {error}"))?;
-            if reached.is_empty() {
-                Ok(())
-            } else {
-                Err(format!(
+            if !reached.is_empty() {
+                return Err(format!(
                     "a blocked request reached its listener: {:?}",
                     reached
                         .iter()
                         .map(|entry| entry.lines().next().unwrap_or("").to_owned())
                         .collect::<Vec<_>>()
+                ));
+            }
+            // Clearing the rules has to take the filter off the view, not only out of the
+            // store: the same request must reach its listener again.
+            seen.lock().unwrap().clear();
+            engine
+                .navigate(id, &page)
+                .map_err(|error| format!("cleared navigate failed: {error}"))?;
+            settle(&mut engine);
+            if seen.lock().unwrap().is_empty() {
+                return Err(
+                    "after clearing the rules the blocked request still did not arrive".to_owned(),
+                );
+            }
+            Ok(())
+        })(),
+    );
+
+    check(
+        "an unchanged rule set reuses its saved filter and a changed one replaces it",
+        (|| {
+            // The store is content-addressed, so a filter saved under an identifier *is*
+            // that rule set: installing the same rules again must not rewrite the file,
+            // and handing the same rules to a fresh engine must load it rather than
+            // compile it (ADR-069).
+            let directory = anansi_engine_webkit::filter_store_directory();
+            let _ = std::fs::remove_dir_all(&directory);
+            let block = RequestRule::new(RequestAction::Block, "ads.example", None);
+            engine
+                .set_intercept_rules(std::slice::from_ref(&block))
+                .map_err(|error| format!("first install failed: {error}"))?;
+            let first = saved_filters(&directory)?;
+            if first.len() != 1 {
+                return Err(format!(
+                    "one rule set saved {} filters, expected one: {first:?}",
+                    first.len()
+                ));
+            }
+            // A moment passes so a rewritten file would carry a later modification time.
+            std::thread::sleep(Duration::from_millis(50));
+            engine
+                .set_intercept_rules(std::slice::from_ref(&block))
+                .map_err(|error| format!("second install failed: {error}"))?;
+            let again = saved_filters(&directory)?;
+            if again != first {
+                return Err(format!(
+                    "installing the same rules again rewrote the store: {first:?} then {again:?}"
+                ));
+            }
+            // A fresh engine has no identifier in memory, so it has to find the saved
+            // filter by name instead of compiling it again.
+            let mut other = WebKitEngine::new().map_err(|reason| reason.to_owned())?;
+            other
+                .set_intercept_rules(std::slice::from_ref(&block))
+                .map_err(|error| format!("install on a fresh engine failed: {error}"))?;
+            let loaded = saved_filters(&directory)?;
+            if loaded != first {
+                return Err(format!(
+                    "a fresh engine rewrote a filter the store already held: {first:?} then {loaded:?}"
+                ));
+            }
+            // A different rule set is a different identifier, and the one it replaced is
+            // gone: the store holds the rules in force and nothing else.
+            let wider = RequestRule::new(RequestAction::Block, "ads.example", None);
+            let other_rule = RequestRule::new(RequestAction::Block, "tracker.example", None);
+            engine
+                .set_intercept_rules(&[wider, other_rule])
+                .map_err(|error| format!("changed install failed: {error}"))?;
+            let changed = saved_filters(&directory)?;
+            if changed.len() != 1 || changed == first {
+                return Err(format!(
+                    "a changed rule set did not replace the saved filter: {first:?} then {changed:?}"
+                ));
+            }
+            engine
+                .set_intercept_rules(&[])
+                .map_err(|error| format!("clearing rules failed: {error}"))?;
+            let cleared = saved_filters(&directory)?;
+            if !cleared.is_empty() {
+                return Err(format!(
+                    "clearing the rules left the saved filter behind: {cleared:?}"
+                ));
+            }
+            Ok(())
+        })(),
+    );
+
+    check(
+        "the view's network session has tracking prevention on",
+        match engine.tracking_prevention_enabled(id) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("the view's session reports tracking prevention off".to_owned()),
+            Err(error) => Err(format!("no answer about tracking prevention: {error}")),
+        },
+    );
+
+    check(
+        "a cookie set in one view is not visible in another",
+        (|| {
+            // Each view has its own network session (ephemeral in this probe), so a
+            // cookie one view's page sets is that session's alone.
+            let second = ViewId::new(2);
+            engine
+                .attach(second, Rect::from_size(Size::new(400, 300)), Scale::ONE)
+                .map_err(|error| format!("attaching {second} failed: {error}"))?;
+            let page = cookie_page()?;
+            for view in [id, second] {
+                engine
+                    .navigate(view, &page)
+                    .map_err(|error| format!("navigate {view} failed: {error}"))?;
+                wait_events(&mut engine, |events| {
+                    events.iter().any(|event| {
+                        matches!(
+                            event,
+                            ViewEvent::LoadChanged {
+                                view: seen,
+                                state: LoadState::Finished,
+                                ..
+                            } if *seen == view
+                        )
+                    })
+                });
+            }
+            let written = engine
+                .evaluate(id, "document.cookie = 'probe=1; path=/'; document.cookie")
+                .map_err(|error| format!("setting the cookie failed: {error}"))?;
+            if !written.contains("probe=1") {
+                return Err(format!(
+                    "the first view could not set its cookie: {written:?}"
+                ));
+            }
+            let seen = engine
+                .evaluate(second, "document.cookie")
+                .map_err(|error| format!("reading the second view's cookie failed: {error}"))?;
+            engine
+                .destroy(second)
+                .map_err(|error| format!("destroying {second} failed: {error}"))?;
+            if seen.contains("probe=1") {
+                Err(format!(
+                    "the second view saw the first view's cookie: {seen:?}"
                 ))
+            } else {
+                Ok(())
             }
         })(),
     );

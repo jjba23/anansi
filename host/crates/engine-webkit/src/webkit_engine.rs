@@ -356,7 +356,9 @@ struct OpenView {
     web_view: webkit6::WebView,
     window: gtk::Window,
     _fixed: gtk::Fixed,
-    _session: webkit6::NetworkSession,
+    /// The view's own network session: ephemeral unless a profile is set, and the
+    /// owner of this view's cookies, storage, proxy and tracking prevention (ADR-069).
+    session: webkit6::NetworkSession,
     user_content: webkit6::UserContentManager,
     find_controller: webkit6::FindController,
     rect: Rect,
@@ -393,6 +395,10 @@ struct State {
     /// `block`, `upgrade` and `headers` rules all reach the engine through it
     /// (ADR-068).
     rule_filter: Option<webkit6::UserContentFilter>,
+    /// The identifier the filter above was loaded or saved under.  It is a hash of the
+    /// filter's own source, so it names both the saved file and the rule set in force
+    /// (ADR-069).
+    rule_filter_identifier: Option<String>,
     /// The store the filter above was saved into, kept so the saved file's handle is
     /// not dropped while a view still holds the filter.
     filter_store: Option<webkit6::UserContentFilterStore>,
@@ -460,6 +466,21 @@ impl WebKitEngine {
     #[must_use]
     pub const fn available() -> bool {
         true
+    }
+
+    /// Whether `view`'s network session has Intelligent Tracking Prevention on.
+    ///
+    /// The policy is the adapter's and not the core's, so it is not in the `Engine`
+    /// contract's vocabulary -- but a policy nobody can check is a claim, so this asks
+    /// the session itself rather than restating what `attach` set (ADR-069).
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoView`] when this engine has no view with that id.
+    pub fn tracking_prevention_enabled(&self, view: ViewId) -> Result<bool, EngineError> {
+        let state = self.state.borrow();
+        let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+        Ok(known.session.is_itp_enabled())
     }
 
     /// The pixels of frame `serial`, when this adapter still holds them.
@@ -757,6 +778,11 @@ impl Engine for WebKitEngine {
             }
             _ => webkit6::NetworkSession::new_ephemeral(),
         };
+        // Intelligent Tracking Prevention is on for every view, ephemeral or not: it is
+        // WebKit's own cross-site tracking prevention, it needs no policy bundle to work,
+        // and this tree's posture is that a person should not have to ask for it
+        // (ADR-069).  WebKitGTK's default is off, so it is set here rather than assumed.
+        session.set_itp_enabled(true);
         let user_content = webkit6::UserContentManager::new();
         let settings = webkit6::Settings::new();
         // The Web Inspector is behind this setting; without it `inspector.show()` is a
@@ -1303,7 +1329,7 @@ impl Engine for WebKitEngine {
                 web_view: web_view.clone(),
                 window: window.clone(),
                 _fixed: fixed,
-                _session: session,
+                session,
                 user_content,
                 find_controller,
                 rect,
@@ -1602,7 +1628,7 @@ impl Engine for WebKitEngine {
             .borrow()
             .views
             .get(&view)
-            .map(|known| known._session.clone())
+            .map(|known| known.session.clone())
             .ok_or(EngineError::NoView { view })?;
         match proxy {
             ProxyConfig::Direct => {
@@ -1629,7 +1655,7 @@ impl Engine for WebKitEngine {
         let (session, view_url) = {
             let state = self.state.borrow();
             let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
-            (known._session.clone(), known.url.clone())
+            (known.session.clone(), known.url.clone())
         };
         pump_pending();
 
@@ -1822,6 +1848,14 @@ impl Engine for WebKitEngine {
     fn set_intercept_rules(&mut self, rules: &[RequestRule]) -> Result<(), EngineError> {
         if rules.is_empty() {
             let mut state = self.state.borrow_mut();
+            // Clearing is not only "no filter in this view": the saved filter goes too, so
+            // a cleared bundle leaves nothing behind in the profile (ADR-069).
+            if let Some(identifier) = state.rule_filter_identifier.take() {
+                let store = webkit6::UserContentFilterStore::new(
+                    &filter_store_directory().to_string_lossy(),
+                );
+                remove_saved_filter(&store, &identifier);
+            }
             state.rule_filter = None;
             for known in state.views.values() {
                 known.user_content.remove_all_filters();
@@ -1867,47 +1901,33 @@ impl Engine for WebKitEngine {
             return self.set_intercept_rules(&[]);
         }
 
-        let directory = match std::env::var("ANANSI_CACHE_DIR") {
-            Ok(value) if !value.is_empty() => Path::new(&value).join("webkit").join("filters"),
-            _ => std::env::temp_dir().join("anansi-webkit-filters"),
-        };
+        let directory = filter_store_directory();
         let _ = std::fs::create_dir_all(&directory);
-        let store = webkit6::UserContentFilterStore::new(&directory.to_string_lossy());
+        // The identifier is a hash of the filter's own source, so a filter saved under it
+        // *is* these rules: the same rules again are already in force, and rules a
+        // previous run saved can be loaded instead of compiled (ADR-069).
         let identifier = format!("anansi-rules-{}", fnv1a(&source));
+        if self.state.borrow().rule_filter_identifier.as_deref() == Some(identifier.as_str()) {
+            return Ok(());
+        }
+        let store = webkit6::UserContentFilterStore::new(&directory.to_string_lossy());
 
-        let slot: Rc<RefCell<Option<Result<webkit6::UserContentFilter, String>>>> =
-            Rc::new(RefCell::new(None));
-        let target = slot.clone();
-        let bytes = glib::Bytes::from_owned(source.clone());
-        store.save(
-            &identifier,
-            &bytes,
-            None::<&gio::Cancellable>,
-            move |result| {
-                *target.borrow_mut() = Some(match result {
-                    Ok(filter) => Ok(filter),
-                    Err(error) => Err(error.message().to_string()),
-                });
-            },
-        );
-        pump_until(|| slot.borrow().is_some(), DEADLINE);
-        let filter = match slot.borrow_mut().take() {
-            Some(Ok(filter)) => filter,
-            Some(Err(reason)) => {
-                return Err(EngineError::Refused {
-                    reason: format!("WebKit refused the request-rule filter ({source}): {reason}"),
-                });
-            }
-            None => {
-                return Err(EngineError::Refused {
-                    reason: format!(
-                        "WebKit did not save the request-rule filter within {DEADLINE:?}"
-                    ),
-                });
-            }
+        let filter = match load_content_filter(&store, &identifier) {
+            Some(filter) => filter,
+            None => save_content_filter(&store, &identifier, &source)?,
         };
+        // A rule set that replaced another takes the saved filter it replaced with it, so
+        // the store holds the rules in force and not a history of every bundle the core
+        // has ever sent.
+        let replaced = self.state.borrow_mut().rule_filter_identifier.take();
+        if let Some(replaced) = replaced
+            && replaced != identifier
+        {
+            remove_saved_filter(&store, &replaced);
+        }
         let mut state = self.state.borrow_mut();
         state.rule_filter = Some(filter.clone());
+        state.rule_filter_identifier = Some(identifier);
         state.filter_store = Some(store);
         for known in state.views.values() {
             known.user_content.remove_all_filters();
@@ -2299,6 +2319,81 @@ const fn refusal_of(action: RequestAction) -> &'static str {
              redirect decision, and the request a navigation action hands out is \
              documented as a copy whose modifications the network layer ignores"
         }
+    }
+}
+
+/// Where the adapter keeps its saved content filters.
+///
+/// Under the profile's cache (`ANANSI_CACHE_DIR/webkit/filters`) so a filter one run
+/// saved is there for the next, and in the temporary directory when no profile is set.
+/// The probe reads this directory to check that an unchanged rule set does not rewrite
+/// its filter (ADR-069).
+#[must_use]
+pub fn filter_store_directory() -> PathBuf {
+    match std::env::var("ANANSI_CACHE_DIR") {
+        Ok(value) if !value.is_empty() => Path::new(&value).join("webkit").join("filters"),
+        _ => std::env::temp_dir().join("anansi-webkit-filters"),
+    }
+}
+
+/// The saved filter `identifier` names, when the store already holds one.
+///
+/// A `None` here is the ordinary first-install case and not an error: the caller saves
+/// the filter it compiled.
+fn load_content_filter(
+    store: &webkit6::UserContentFilterStore,
+    identifier: &str,
+) -> Option<webkit6::UserContentFilter> {
+    let slot: Rc<RefCell<Option<Result<webkit6::UserContentFilter, String>>>> =
+        Rc::new(RefCell::new(None));
+    let target = slot.clone();
+    store.load(identifier, None::<&gio::Cancellable>, move |result| {
+        *target.borrow_mut() = Some(result.map_err(|error| error.message().to_string()));
+    });
+    pump_until(|| slot.borrow().is_some(), DEADLINE);
+    slot.borrow_mut().take().and_then(Result::ok)
+}
+
+/// Delete the saved filter `identifier` names, when the store has one.
+///
+/// A remove that finds nothing is not an error: the store is a cache, and a filter that
+/// is not there is already what the caller asked for.
+fn remove_saved_filter(store: &webkit6::UserContentFilterStore, identifier: &str) {
+    let done: Rc<RefCell<bool>> = Rc::new(RefCell::new(false));
+    let target = done.clone();
+    store.remove(identifier, None::<&gio::Cancellable>, move |_| {
+        *target.borrow_mut() = true;
+    });
+    pump_until(|| *done.borrow(), DEADLINE);
+}
+
+/// Compile `source` and save it under `identifier`.
+fn save_content_filter(
+    store: &webkit6::UserContentFilterStore,
+    identifier: &str,
+    source: &str,
+) -> Result<webkit6::UserContentFilter, EngineError> {
+    let slot: Rc<RefCell<Option<Result<webkit6::UserContentFilter, String>>>> =
+        Rc::new(RefCell::new(None));
+    let target = slot.clone();
+    let bytes = glib::Bytes::from_owned(source.to_owned());
+    store.save(
+        identifier,
+        &bytes,
+        None::<&gio::Cancellable>,
+        move |result| {
+            *target.borrow_mut() = Some(result.map_err(|error| error.message().to_string()));
+        },
+    );
+    pump_until(|| slot.borrow().is_some(), DEADLINE);
+    match slot.borrow_mut().take() {
+        Some(Ok(filter)) => Ok(filter),
+        Some(Err(reason)) => Err(EngineError::Refused {
+            reason: format!("WebKit refused the request-rule filter ({source}): {reason}"),
+        }),
+        None => Err(EngineError::Refused {
+            reason: format!("WebKit did not save the request-rule filter within {DEADLINE:?}"),
+        }),
     }
 }
 

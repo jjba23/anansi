@@ -406,3 +406,16 @@ engine, and the two hosts are two origins on one machine, so the check uses no
 network.  A second check requires an `upgrade`, `redirect` and `headers` rule to
 be refused with its action's name in the sentence.  =maak webkit-probe= passes 26
 checks.
+
+=v0.48.0= closes M9-03's remaining slice (ADR-069) with four more probe checks.
+"an unchanged rule set reuses its saved filter and a changed one replaces it"
+reads the filter store directory before and after each install -- one file, the
+same length and modification time after installing the same rules again and after
+handing them to a *fresh* engine (which is the load path), one different file
+after a changed rule set, and an empty directory after clearing.  "a block rule
+keeps a request to its host from reaching its listener, and clearing it lets the
+request through again" adds the clearing half to the block check.  "the view's
+network session has tracking prevention on" asks the session itself, and "a
+cookie set in one view is not visible in another" sets a cookie through one
+view's page and reads `document.cookie` back from a second view on the same
+origin.  =maak webkit-probe= passes 29 checks.

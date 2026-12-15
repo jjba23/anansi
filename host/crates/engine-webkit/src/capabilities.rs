@@ -85,7 +85,7 @@ pub fn answer(row: Section36) -> Answer {
             support: Support::Negotiated {
                 reason: "block rules go through WebKitUserContentManager's WebKitUserContentFilter and match the host a rule names, subresources included; WebKitGTK 2.50.3 parses the content blocker's make-https and modify-headers actions and applies neither, and the format has no redirect action, so upgrade, redirect and headers are refused by name before anything is half-applied",
             },
-            evidence: "the probe proves a blocked subresource never reaches its local listener and does reach it without the rule, and that upgrade, redirect and headers rules are each refused with the action named (ADR-068)",
+            evidence: "the probe proves a blocked subresource never reaches its local listener and does reach it without the rule and again once the rules are cleared, that an unchanged rule set reuses its saved filter and a changed one replaces it, and that upgrade, redirect and headers rules are each refused with the action named (ADRs 068, 069)",
         },
         Section36::Downloads => Answer {
             row,
@@ -100,7 +100,7 @@ pub fn answer(row: Section36) -> Answer {
         Section36::CookiesStorageProxy => Answer {
             row,
             support: Support::Yes,
-            evidence: "each view has its own WebKitNetworkSession (ephemeral, or under ANANSI_CACHE_DIR) so proxy settings are per view; clear-storage fetches the origin's data through WebKitWebsiteDataManager, removes it and answers the counts",
+            evidence: "each view has its own WebKitNetworkSession (ephemeral, or under ANANSI_CACHE_DIR) with Intelligent Tracking Prevention switched on; the probe sets a cookie in one view and reads it back from a second, which does not see it, sets and clears a per-view proxy, and clears one origin's data through WebKitWebsiteDataManager and requires the counts (ADR-069)",
         },
         Section36::PrintPdfScreenshot => Answer {
             row,

@@ -525,7 +525,9 @@ the host's tests cover both halves.
   =NetworkSession=, so a per-view proxy (=WebKitNetworkProxySettings=) and
   per-view cookies and storage are the engine's own facilities rather than a
   shared jar with a filter in front.  =ANANSI_CACHE_DIR= is honoured as the data
-  directory when the session is not ephemeral.
+  directory when the session is not ephemeral.  Since =v0.48.0= every session is
+  created with WebKit's Intelligent Tracking Prevention on (ADR-069), and the
+  probe asserts it beside the cross-view cookie isolation.
 - *Control*: in-process adapter calls (WebKitGTK APIs) for load, script, user
   styles, find, zoom, print, screenshot, downloads, permissions, cookies,
   storage, proxy and the Web Inspector.  A =webkit-webdriver= adapter stays
@@ -588,6 +590,11 @@ the host's tests cover both halves.
   nodes are served by a different connection than the window's.  The walk runs on
   its own thread while the host's thread pumps the GLib context, because the
   window's own objects are answered by that context.  The row is =yes=.
+- *The filter store*: the saved filter's identifier is a hash of its own JSON, so
+  the same rules are a no-op and rules a previous run saved are loaded
+  (=webkit_user_content_filter_store_load=) instead of compiled; a rule set that
+  is replaced or cleared takes its saved filter with it, and clearing also takes
+  the filter off every view (ADR-069).
 - *Request rules*: since =v0.47.0= the content filter's trigger names the
   request's host in =url-filter= -- =if-domain= answers about the top-level
   document, not the request, and a rule built with it blocked nothing to another

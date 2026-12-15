@@ -32,15 +32,22 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.47.0=, which measures WebKit's request
+🧪 *Experimental.*  The last tag is =v0.48.0=, which finishes WebKit's
+content-blocker, session and tracking-prevention slice: every view's network
+session carries WebKit's Intelligent Tracking Prevention (WebKitGTK's default is
+off, so it is set rather than assumed, and the probe asserts it), a saved content
+filter is content-addressed and *loaded* rather than compiled when the same rules
+come back, and clearing the rules takes the filter off every view and out of the
+store (ADR-069); the probe also sets a cookie in one view and requires a second
+view not to see it.  =maak webkit-probe= passes 29 checks.  =v0.47.0= measured
+WebKit's request
 rules instead of guessing at them.  A block rule now names the request's host in
 the content filter's =url-filter= -- WebKit's =if-domain= answers about the
 *top-level* document, so the rule this adapter shipped blocked nothing on
 another page's subresource and everything while the blocked page was open -- and
 =make-https= and =modify-headers=, which WebKitGTK 2.50.3 parses and does not
 apply, join =redirect= as refusals by action name (ADR-068); the probe proves a
-block against a local listener with a control, and
-=maak webkit-probe= passes 26 checks.  =v0.46.0= settled WebKit's
+block against a local listener with a control.  =v0.46.0= settled WebKit's
 accessibility row.  WebKitGTK 6.0's public API has no accessibility call at all,
 and WebKit publishes the page on the session's AT-SPI bus for assistive
 technology, so the adapter reads the tree the way a screen reader does -- the
@@ -79,7 +86,7 @@ rules on WebKit are block only (upgrade, redirect and header rewrite are refused
 by name, and a block rule names the request's host), the native WebKit widget is
 still not in the chrome window, Chromium
 has no preloads, and WebKit's budgets on Linux and the macOS WKWebView are M9's
-and M10's own work.  =maak webkit-probe= passes 26
+and M10's own work.  =maak webkit-probe= passes 29
 checks against real WebKitGTK 6.0, =maak conformance-webkit= 13 checks with one
 named skip, and the Rust workspace 668 tests across 91 test binaries.  =v0.43.0=
 started M9 with a WebKit adapter: =host/crates/engine-webkit= (package
@@ -194,9 +201,11 @@ it is never a build requirement: no engine other than Chromium is required to
 build.  =v0.44.0= closed the first of that adapter's gaps -- devtools,
 permissions, document-start preloads, download cancellation and a WebKitGTK
 version report --; =v0.45.0= added a headless PDF writer, =v0.46.0= the page's
-accessibility tree, read from the session's AT-SPI bus (ADR-067), and =v0.47.0=
+accessibility tree, read from the session's AT-SPI bus (ADR-067), =v0.47.0=
 made the block rule match the host it names and refused the three actions
-WebKitGTK cannot apply (ADR-068).  The rest are named rather than implied.
+WebKitGTK cannot apply (ADR-068), and =v0.48.0= turned tracking prevention on for
+every view's session, made the saved filter content-addressed and loaded before
+it is compiled (ADR-069).  The rest are named rather than implied.
 
 * Install
 :PROPERTIES:

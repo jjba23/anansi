@@ -300,8 +300,11 @@ node the web content process serves, and the probe requires a heading, a link an
 a button by role and name in a real page (ADR-067).  A block rule now blocks the
 host it names -- subresources included, which is what a blocklist is mostly for
 -- and a rule whose action this engine cannot apply is refused by name
-(ADR-068).  =maak webkit-probe= passes 26 checks against real WebKitGTK 6.0, the
-newest being a blocked request that never reaches its listener.
+(ADR-068).  Each view's network session carries WebKit's Intelligent Tracking
+Prevention, on by default, and a saved blocklist is stored by content so the same
+rules are loaded rather than compiled (ADR-069).  =maak webkit-probe= passes 29
+checks against real WebKitGTK 6.0, the newest being tracking prevention on a
+view's session and a cookie one view sets that a second view does not see.
 
 What the adapter still does not do is refused by name rather than ignored: no
 upgrade, redirect or header rewrite — request rules are block only (see

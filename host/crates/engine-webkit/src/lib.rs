@@ -71,7 +71,7 @@ pub mod capabilities;
 mod webkit_engine;
 
 #[cfg(feature = "webkit-runtime")]
-pub use webkit_engine::{NAME, WebKitEngine, bootstrap};
+pub use webkit_engine::{NAME, WebKitEngine, bootstrap, filter_store_directory};
 
 /// WebKit, as a build without the `webkit-runtime` feature knows it.
 ///

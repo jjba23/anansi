@@ -1,3 +1,103 @@
+* v0.48.0 -- M9-03: a filter compiled once, and tracking prevented by default
+
+This is =v0.48.0=.  It closes M9-03: WebKit's content blocker now keeps what it
+compiles, every view's session carries WebKit's Intelligent Tracking Prevention,
+and the ephemeral path has the checks that make it worth having.
+
+** A filter is content-addressed, and loaded before it is compiled (ADR-069)
+
+The adapter's saved filter was already named by a hash of its own JSON
+(=anansi-rules-<hash>=), and every install compiled the rule list again and
+rewrote the same file.  =webkit_user_content_filter_store_load= exists beside
+=save=, so the install is now: the identifier in force is the same one -- nothing
+to do; a different one -- load it, and compile only when the store has nothing
+under that name; a rule set that replaces another removes the saved filter it
+replaced; clearing the rules removes the saved filter *and* takes the filter off
+every view, so a cleared bundle leaves nothing behind in the profile and no view
+keeps blocking.  A fresh engine handed the same rules loads the file rather than
+writing it, which is the restart path.
+
+** Intelligent Tracking Prevention is on, deliberately
+
+=webkit_network_session_set_itp_enabled(TRUE)= is now called for every view's
+session -- ephemeral or not.  WebKitGTK's default is off, so this is a decision:
+the core's blocklist is the user's explicit policy and ITP is the engine's own
+cross-site tracking prevention, which needs no policy bundle to work and which
+Safari ships on by default.  The trade-off WebKit documents is named in
+=docs/security.org= rather than discovered later: while ITP is on, a
+=NO_THIRD_PARTY= accept policy is ignored and ITP's statistics decide; this tree
+sets no accept policy of its own.  There is no switch for it in this release, and
+ADR-069 says why rather than hiding it: turning it off would be an =Engine=
+contract addition and a design question (policy or per-site exception?), and M9's
+"no core change" criterion is worth more than a hypothetical toggle.
+
+** The probe, and what it asserts
+
+Three new checks and one extended, all against local listeners and with no
+network:
+
+- "an unchanged rule set reuses its saved filter and a changed one replaces it"
+  reads the store directory before and after each install: one file after the
+  first, the same file with the same length and modification time after the same
+  rules again and after a fresh engine is handed them, one *different* file after
+  a changed rule set, and an empty directory after clearing.
+- "a block rule keeps a request to its host from reaching its listener, and
+  clearing it lets the request through again" adds the clearing half: after
+  =set_intercept_rules(&[])= the request must arrive at the listener, which is the
+  filter off the view and not only out of the store.
+- "the view's network session has tracking prevention on" asks the session itself
+  (=is_itp_enabled=) through one inherent accessor on =WebKitEngine=; the =Engine=
+  trait is untouched.
+- "a cookie set in one view is not visible in another" sets a cookie through one
+  view's page and reads =document.cookie= back from a second view on the same
+  origin -- the cross-view isolation that makes per-view sessions worth having.
+
+=maak webkit-probe= is 29 checks.
+
+** The capability evidence
+
+Section 3.6's =cookies / clear storage / proxy= row now names ITP and the
+cross-view cookie check; =request blocking / header rewrite= names the store
+reuse and the clearing check beside the block one.  =anansi --capabilities= prints
+both.  The core, the host and the protocol are untouched.
+
+** What is not here
+
+- *A switch or per-site exception for ITP* (ADR-069's "what this does not
+  decide"), and ITP's summary report in the core's UI.
+- *Content-blocker store sharing across profiles* and an =ANANSI_CACHE_DIR=
+  retention policy.
+- *WebKit's budgets on Linux* (#38), the *native widget in the chrome window*
+  (#36), *the =webkit-webdriver= decision* (#40) and the
+  video/IME/fractional-scale/memory checks (#41).
+- *Nothing about the request actions WebKitGTK does not apply changed*: upgrade,
+  redirect and header rewrite are still refused by name (ADR-068).
+
+** Checks
+
+The tree is =0.48.0=.  What ran, and what it said:
+
+- =maak lint= (clippy over every target, sift and the portability lint), =maak
+  build=, =maak tiers= and =maak siblings= passed, and clippy with
+  =webkit-runtime= on is clean.
+- The Rust workspace is 668 tests across 91 test binaries: 664 passed, 4 failed --
+  the crawl tests in =host/crates/anansi-host/tests/m6_06.rs=, which need the
+  pinned =araneola='s own Guile dependencies on the load path; this shell does not
+  carry them.  The core's Veritas suite is 680 tests and 3,153 assertions over 45
+  files with the same 7 files failing as on trunk before this change.
+- =maak fmt-check='s =sift format --check= half and =maak docs='s API-reference
+  half are red on trunk in this shell for the reasons the last two releases named
+  (formatting drift in untouched core files; =docs/api.org= stale under a =C=
+  locale); neither names a line this change wrote.
+- =maak webkit-probe= passed 28 of its 29 checks against real WebKitGTK 6.0 with
+  an accessibility bus running: all four new checks are green, and the one
+  failure is the permission check, which needs an audio capture device this
+  machine has none of.  (In a shell with no accessibility bus the accessibility
+  check fails too, with a sentence naming the bus -- the checks no longer run in
+  that shell.)
+- =maak conformance-webkit= passed 13 conformance checks with one named skip,
+  unchanged.
+
 * v0.47.0 -- M9-08: WebKit's request rules, measured
 
 This is =v0.47.0=.  It settles Section 3.6's =request blocking / header rewrite=
