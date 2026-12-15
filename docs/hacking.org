@@ -70,7 +70,14 @@ are the real-engine tasks; none of them is part of =ci=, so the gate runs on a
 machine with no browser, no display and no network.  The GitHub workflow runs a
 third job, *Frame and input budgets*, whose =maak-budget= task writes
 =reports/bench/walking-skeleton.json= and whose job's =artifacts= field has
-byggsteg pack it after the job whether it passed or failed.
+byggsteg pack it after the job whether it passed or failed.  M9-09 adds a second
+budget job on the other engine: =maak bench-webkit= measures the real WebKitGTK
+adapter into =reports/bench/webkit.json= and compares every =webkit.<path>= row
+against =config/budgets.scm='s =webkit-scenarios=; a runner without
+=webkitgtk-6.0.pc=, or with no display and no =xvfb-run=, prints a named skip
+and compares no budget (ADR-072).  =maak budget-seed= seeds both suites at
+1.11x, and =host/crates/anansi-host/tests/budget.rs= proves the seeded and
+=UNMEASURED= behaviour of both on every =maak ci=, with no WebKit on the machine.
 
 The engine conformance suite has two halves and two tasks: =maak conformance=
 drives the scripted double (engine-free, and already part of =maak unit=), and

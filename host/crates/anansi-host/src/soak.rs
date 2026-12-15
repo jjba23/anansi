@@ -162,6 +162,65 @@ impl fmt::Display for Verdict {
     }
 }
 
+/// Resident set size of one process, in KiB, from `/proc/<pid>/status`.
+///
+/// `None` when the process is gone or this platform has no `/proc`; a sample
+/// built from that is a process that was not counted, not a zero-sized one.
+#[must_use]
+pub fn resident_kib(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status.lines().find_map(|line| {
+        let rest = line.strip_prefix("VmRSS:")?;
+        rest.split_whitespace().next()?.parse().ok()
+    })
+}
+
+/// The direct children of one process, from `/proc/<pid>/task/<pid>/children`.
+///
+/// An empty list when the process is gone or the kernel does not publish that
+/// file; a parent with no readable children is a tree that stops here.
+#[must_use]
+pub fn children_of(pid: u32) -> Vec<u32> {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .ok()
+        .map(|text| {
+            text.split_whitespace()
+                .filter_map(|child| child.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Add `pid` and every descendant's resident set and process count to `sample`.
+fn accumulate_tree(pid: u32, sample: &mut Sample) {
+    if let Some(kib) = resident_kib(pid) {
+        sample.rss_mib += kib as f64 / 1024.0;
+        sample.processes += 1;
+    }
+    for child in children_of(pid) {
+        accumulate_tree(child, sample);
+    }
+}
+
+/// A fresh sample of `pid`'s whole process tree, taken after `at` navigations.
+///
+/// This is the one place a memory soak reads `/proc`: the Chromium soak
+/// (`examples/soak.rs`) and the WebKit budget harness (`examples/webkit_bench.rs`)
+/// both sample the tree of the process that owns the engine, so the two artifacts
+/// count the same thing and are compared with the same [`evaluate`].  An engine
+/// that renders in child processes -- both do -- has its memory in the tree and
+/// not only in its own resident set.
+#[must_use]
+pub fn sample_tree(pid: u32, at: usize) -> Sample {
+    let mut sample = Sample {
+        at,
+        rss_mib: 0.0,
+        processes: 0,
+    };
+    accumulate_tree(pid, &mut sample);
+    sample
+}
+
 /// Measure the growth from the first sample to the last and compare it with
 /// `threshold_percent`.
 ///
@@ -209,7 +268,9 @@ pub fn evaluate(samples: &[Sample], threshold_percent: f64) -> Result<Verdict, S
 
 #[cfg(test)]
 mod tests {
-    use super::{SUSPEND_RELEASE_MIB, Sample, SuspendResume, THRESHOLD_PERCENT, evaluate};
+    use super::{
+        SUSPEND_RELEASE_MIB, Sample, SuspendResume, THRESHOLD_PERCENT, evaluate, sample_tree,
+    };
 
     fn at(navigation: usize, rss_mib: f64, processes: usize) -> Sample {
         Sample {
@@ -299,6 +360,27 @@ mod tests {
         assert!(evaluate(&negative, THRESHOLD_PERCENT).is_err());
         let good = [at(0, 100.0, 1)];
         assert!(evaluate(&good, -1.0).is_err());
+    }
+
+    #[test]
+    fn a_process_tree_sample_counts_the_process_it_starts_from() {
+        let at = 50;
+        let sample = sample_tree(std::process::id(), at);
+        if sample.processes == 0 {
+            // No `/proc`: the sample is empty by platform, not by arithmetic.
+            eprintln!("soak: skip -- no readable /proc on this platform");
+            return;
+        }
+        assert_eq!(sample.at, at);
+        assert!(sample.processes >= 1, "the process itself is counted");
+        assert!(
+            sample.rss_mib > 0.0,
+            "a running process has a resident set: {sample:?}"
+        );
+        assert!(
+            sample_tree(u32::MAX, at).processes == 0,
+            "a process that does not exist is not counted"
+        );
     }
 
     #[test]

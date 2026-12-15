@@ -65,6 +65,10 @@
 //! - [`downloads`] is the download table (M4-09): the rows the engine's reports
 //!   become, the two events they send, and the opener `download.open` and
 //!   `download.reveal` run.
+//! - [`soak`] is M7-02's memory rule -- the samples, the growth, the 15% threshold
+//!   and the sentence that fails a run -- and the process-tree sampler both memory
+//!   harnesses read `/proc` through; [`bench`] is the nearest-rank histogram the
+//!   walking-skeleton artifact and the WebKit budget artifact (M9-09) both write.
 //!
 //! The job supervisor is the last seam still absent: it arrives with its own
 //! milestone task (README.org, Section 11) and brings the interface the design
@@ -76,6 +80,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bakeoff;
+pub mod bench;
 pub mod browser;
 pub mod cef;
 pub mod cli;

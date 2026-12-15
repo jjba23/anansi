@@ -36,6 +36,14 @@
 # asks byggsteg to pack it after the job, passed or failed.  The tarball is
 # offered on the job's log page, which is where this deployment's runs keep
 # their artifacts (byggsteg's README, "Artifacts").
+#
+# The WebKit budgets job is M9-09's: `maak bench-webkit' measures the real
+# WebKitGTK adapter into reports/bench/webkit.json and compares every row against
+# config/budgets.scm's webkit-scenarios.  It is a `tasks' job rather than a
+# job-code one because a runner without WebKitGTK (or a display) names its skip
+# and writes no artifact -- the skip is in the log, and the comparer then says
+# so -- and because WebKitGTK is the distribution's library here, not a cache to
+# fill (ADR-064, ADR-072).
 
 name: ci
 
@@ -91,6 +99,29 @@ jobs:
             (clone-url . "%%BYGGSTEG_CLONE_URL%%")
             (task . "maak-budget")
             (artifacts . ("reports/bench/walking-skeleton.json"))))
+      poll-limit: "900"
+      timeout-minutes: 120
+    secrets: inherit
+
+  bench-webkit:
+    name: 🕸 WebKit budgets
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      project: anansi
+      branch-name: trunk
+      clone-url: https://github.com/jjba23/anansi.git
+      # M9-09's WebKit budget task: `maak bench-webkit` builds the WebKit budget
+      # harness with `webkit-runtime`, measures the real adapter's first frame,
+      # snapshot, input-to-frame on the host frame clock, attach/destroy and a
+      # memory soak into `reports/bench/webkit.json`, and compares every row
+      # against `config/budgets.scm`'s `webkit-scenarios`.  A runner whose
+      # pkg-config finds no `webkitgtk-6.0.pc`, or that has neither a display nor
+      # `xvfb-run`, prints a named skip and passes; the harness itself prints a
+      # named skip and writes no artifact when GTK cannot open a display, and the
+      # task then compares no budget.  A green run *without* a skip line means
+      # WebKit ran; a skip is never a measured number.
+      tasks: maak-bench-webkit
       poll-limit: "900"
       timeout-minutes: 120
     secrets: inherit

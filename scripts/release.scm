@@ -8,8 +8,9 @@
 ;; until now that ritual was done by hand, so a patch release could forget a copy
 ;; or a note.  This script is the ritual, in four named steps:
 ;;
-;;   check    the version in Cargo.toml, the core and guix.scm agree, and a tag
-;;            for it either does not exist yet or points where it should;
+;;   check    the version in Cargo.toml, the core, guix.scm and default.nix
+;;            agree, and a tag for it either does not exist yet or points where
+;;            it should;
 ;;   dry-run  write the artifacts twice and require them to be byte-identical,
 ;;            so a release that cannot be reproduced fails before a tag exists;
 ;;   cut      check, dry-run, and create the annotated tag and the Markdown
@@ -117,6 +118,10 @@ is in front of the reader and not swallowed into a string."
 (define %toml-version (make-regexp "^version[ \t]*=[ \t]*\"([^\"]*)\""))
 ;; The package's version in guix.scm.
 (define %guix-version (make-regexp "\\(version \"([^\"]*)\"\\)"))
+;; The package's version in default.nix: `version = "1.2.3";' -- the one
+;; `maak nix-package' compares the built launcher's `--version' with, so a
+;; bump that forgot it is a Nix package that refuses its own program.
+(define %nix-version (make-regexp "version[ \t]*=[ \t]*\"([^\"]*)\";"))
 
 (define (cargo-version)
   "Return the version `[workspace.package]' in Cargo.toml names, or #f."
@@ -145,6 +150,16 @@ is in front of the reader and not swallowed into a string."
   "Return the version the Guix package names, or #f."
   (let* ((text (read-text (repo-path "guix.scm")))
          (match (and text (regexp-exec %guix-version text))))
+    (and match (match:substring match 1))))
+
+(define (nix-version)
+  "Return the version the Nix package names, or #f.
+
+`default.nix' carries the same number as `Cargo.toml' and `guix.scm' because
+`maak nix-package' compares the built launcher's `--version' with it: a bump that
+forgot this copy is a Nix package that refuses its own program."
+  (let* ((text (read-text (repo-path "default.nix")))
+         (match (and text (regexp-exec %nix-version text))))
     (and match (match:substring match 1))))
 
 (define (git-head)
@@ -195,7 +210,8 @@ the tag exists, and a release task should not print an error it expects."
   "Return the sentences for every copy of the version that disagrees, or '()."
   (let ((cargo (cargo-version))
         (core (core-version))
-        (guix (guix-version)))
+        (guix (guix-version))
+        (nix (nix-version)))
     (cond
       [(not cargo)
        (list "Cargo.toml names no version in [workspace.package]")]
@@ -209,6 +225,10 @@ the tag exists, and a release task should not print an error it expects."
            '()
            (list (format #f "guix.scm names ~a and Cargo.toml names ~a"
                          (or guix "no version") cargo)))
+         (if (equal? nix cargo)
+           '()
+           (list (format #f "default.nix names ~a and Cargo.toml names ~a"
+                         (or nix "no version") cargo)))
          (if (release-notes-heading cargo)
            '()
            (list (format #f "docs/release-notes.org has no entry for v~a" cargo)))
@@ -233,8 +253,10 @@ the tag exists, and a release task should not print an error it expects."
                 findings)
       (refuse "the version copies disagree (~a finding~a)"
               (length findings) (if (= 1 (length findings)) "" "s")))
-    (format #t "release: version ~a agrees in Cargo.toml, core/anansi/api.scm, ~a and ~a~%"
-            version "guix.scm" "docs/release-notes.org")
+    (format #t (string-append "release: version ~a agrees in Cargo.toml, "
+                              "core/anansi/api.scm, guix.scm, default.nix and "
+                              "docs/release-notes.org~%")
+            version)
     version))
 
 (define (require-clean-tree! action)

@@ -28,6 +28,7 @@
 ;;   maak webkit    the real engine through WebKitGTK, with no CEF and no window
 ;;   maak webkit-probe the WebKit adapter's own probe, or a refusal naming what is missing
 ;;   maak conformance-webkit  the same suite against real WebKitGTK, or a named skip
+;;   maak bench-webkit  the WebKit adapter's paths measured and gated, or a named skip
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -59,9 +60,9 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (api-docs bakeoff bench bench-memory browse budget budget-seed build cef cef-fetch
-           cef-stop ci conformance conformance-chromium conformance-webkit demo docs fmt
-           fmt-check gif guix-package lint nix-package release release-check
+  #:export (api-docs bakeoff bench bench-memory bench-webkit browse budget budget-seed build cef
+           cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
+           fmt fmt-check gif guix-package lint nix-package release release-check
            release-dry-run release-publish soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
            webkit-probe window)
@@ -135,24 +136,52 @@
   '("guile" "/usr/bin/guile"))
 
 (define (interpreter-can-load-json? program)
-  "Return #t when PROGRAM can load the @code{(json)} library the core needs."
-  (catch #t
-         (lambda ()
-           (let ((null (%make-void-port "w")))
-             (parameterize ((current-output-port null)
-                            (current-error-port null))
-               (zero? (status:exit-val
-                       (system* program "-c" "(use-modules (json))"))))))
-         (lambda arguments #f)))
+  "Return #t when PROGRAM can load the @code{(json)} library the core needs.
+
+The question is asked with the load path the tasks hand an interpreter
+(@code{GUILE_LOAD_PATH=./core:.}), not only with whatever the caller's
+environment carries.  An interpreter that can find @code{(json)} only through a
+profile's load path would fail the moment a task replaced it -- which is what
+happens inside the pinned Guix shell, whose profile Guile finds @code{(json)}
+through @env{GUILE_LOAD_PATH} and would then lose it when a task set the
+checkout's own path.  Testing under the same path the tasks use picks the
+interpreter that works in both places.
+
+The interpreter's output goes to @code{/dev/null} through a real file port and
+not a void port: with Guile 3.0.9 (the pinned Guix shell's interpreter) a
+@code{system*} whose current output port is a void port exits 127 once the
+process has forked before, so after the first task step every candidate would
+look broken.  A file port to @code{/dev/null} has a descriptor of its own and is
+the same silence without that failure."
+  (let ((previous (getenv "GUILE_LOAD_PATH"))
+        (null (open-file "/dev/null" "w")))
+    (dynamic-wind
+      (lambda () (setenv "GUILE_LOAD_PATH" "./core:."))
+      (lambda ()
+        (catch #t
+               (lambda ()
+                 (let* ((status
+                         (parameterize ((current-output-port null)
+                                        (current-error-port null))
+                           (system* program "-c" "(use-modules (json))")))
+                        (code (status:exit-val status)))
+                   (and code (zero? code))))
+               (lambda arguments #f)))
+      (lambda ()
+        (close-port null)
+        (if previous
+          (setenv "GUILE_LOAD_PATH" previous)
+          (unsetenv "GUILE_LOAD_PATH"))))))
 
 (define (core-interpreter)
   "Return the interpreter the core and its tests are run with.
 
 @code{ANANSI_GUILE} wins when it is set, so a machine can name its own
 interpreter; otherwise the candidates are tried in order and the first one that
-can load guile-json is the answer.  A checkout where none of them can is a
-checkout whose core cannot speak the protocol, and saying so here is better than
-letting every suite fail with the same missing-module backtrace."
+can load guile-json with the load path the tasks give it
+(@code{GUILE_LOAD_PATH=./core:.}) is the answer.  A checkout where none of them
+can is a checkout whose core cannot speak the protocol, and saying so here is
+better than letting every suite fail with the same missing-module backtrace."
   (let loop ((candidates
               (if (getenv "ANANSI_GUILE")
                 (cons (getenv "ANANSI_GUILE") %interpreter-candidates)
@@ -877,6 +906,21 @@ the engine started and failed rather than that the runner never had one."
     (task-error (string-append task " drives the WebKitGTK engine, and WebKitGTK 6.0's development files are not on this machine")
                 #:hint "Install the WebKitGTK 6.0 development files (`webkitgtk6.0-devel' on Void and Fedora, `libwebkitgtk-6.0-dev' on Debian, `webkitgtk-6.0' on Arch), or run the task in the pinned Guix shell (`guix time-machine --channels=channels.scm -- shell -m manifest.scm`), which carries webkitgtk and libsoup.  pkg-config has to find webkitgtk-6.0.pc and a runtime library alone is not enough; no display is needed to build it.  `maak ci' needs none of it.")))
 
+(define (webkit-view-display)
+  "The display wrapper a WebKitGTK view needs, or @code{#f} when this machine has neither a display nor @code{xvfb-run}.
+
+WebKitGTK is GTK 4, and a GTK widget needs a display even when the window holding it
+is undecorated, minimized and out of the way: the snapshot the adapter reads needs a
+mapped surface (ADR-064), and GTK refuses to map one without a display.  A machine
+with @env{DISPLAY} or @env{WAYLAND_DISPLAY} needs no wrapper (@code{'()}), one with
+@code{xvfb-run} gets @code{xvfb-run -a}, and one with neither gets @code{#f}: the
+WebKit budget task is what turns that into a named skip instead of a session that
+cannot render a page."
+  (cond
+    [(or (getenv "DISPLAY") (getenv "WAYLAND_DISPLAY")) '()]
+    [(program-on-path? "xvfb-run") (list "xvfb-run" "-a")]
+    [else #f]))
+
 (define (webkit-display)
   "The wrapper that gives a windowless WebKitGTK view a display, when this machine has none.
 
@@ -884,8 +928,10 @@ WebKitGTK is GTK 4, and a GTK widget needs a display even when the window holdin
 is undecorated, minimized and out of the way: the snapshot the adapter reads needs a
 mapped surface (ADR-064), and GTK refuses to map one without a display.  So this is
 @code{conformance-display} -- the same @code{xvfb-run -a} -- under a name that says
-which engine is asking; a machine with a display gets no wrapper."
-  (conformance-display))
+which engine is asking; a machine with a display gets no wrapper, and a machine with
+no answer at all gets none either here: @code{webkit-view-display} is the question
+that tells the two apart."
+  (or (webkit-view-display) '()))
 
 (define (conformance-webkit)
   "Run the same conformance suite against real WebKitGTK.
@@ -1232,16 +1278,82 @@ M6-02/#28's work.  This task is the half that runs where a person is measuring."
        #:verbose? #t))
 
 (define (budget-seed)
-  "Prove the budget gate refuses a seeded regression.
+  "Prove the budget gate refuses a seeded regression in both suites.
 
 The gate is run over a synthetic artifact whose every scenario is 1.11x its
 baseline -- the first value over the 10% tolerance (1.10 is the boundary and
 passes).  The task succeeds only when the gate fails every scenario: a gate that
 accepted the seeded artifact would be a gate that accepts a real regression, and
-this task is written to fail in exactly that case.  It needs no benchmark."
+this task is written to fail in exactly that case.  It needs no benchmark.
+
+Two suites are seeded: the walking-skeleton rows and, with @code{--webkit}, the
+WebKit budget rows of M9-09.  A seeded WebKit regression that the gate accepted
+would be a WebKit ceiling nobody was checking."
   (run (list (core-interpreter) %budget-gate "--seed" "1.11" "--expect-failure")
        #:env (list "GUILE_LOAD_PATH=./core:.")
+       #:verbose? #t)
+  (run (list (core-interpreter) %budget-gate "--webkit" "--seed" "1.11" "--expect-failure")
+       #:env (list "GUILE_LOAD_PATH=./core:.")
        #:verbose? #t))
+
+;; Where `maak bench-webkit' writes its artifact: beside the walking skeleton's,
+;; so the gate's `--webkit' mode reads it with no path argument.
+(define %webkit-bench-artifact
+  "reports/bench/webkit.json")
+
+(define (bench-webkit)
+  "Measure the WebKit adapter's paths and fail when a scenario is over its budget.
+
+This is M9-09's gate.  @code{maak bench} measures the host seams with the
+scripted double; this task measures the real WebKitGTK adapter (ADR-064,
+ADR-072) and writes its own artifact, @code{reports/bench/webkit.json}.  The
+example @code{host/crates/anansi-host/examples/webkit_bench.rs} is built in
+release with the @code{webkit-runtime} feature and measures, at 1280x720 and
+scale 1.0: a fresh view's first frame (attach, navigate, load and the first
+resampled snapshot); a dirty frame to its delivered snapshot on a loaded view;
+typed text and a click delivered on the host's 16 ms frame clock to the next
+frame (@code{anansi_host::serve::FRAME_INTERVAL}); one view's attach and destroy;
+and a memory soak over two views navigated @code{ANANSI_SOAK_NAVIGATIONS} times
+(200 by default), sampled and judged by the M7-02 rule.
+
+Then @code{scripts/budget-gate.scm --webkit} compares every WebKit row of the
+artifact against @code{config/budgets.scm}'s @code{webkit-scenarios} separately,
+with the same 10% tolerance the walking-skeleton gate uses: a regression names
+the @code{webkit.<path>} row, and a scenario the artifact skipped fails as
+@code{UNMEASURED}.
+
+It is not part of @code{ci}: @code{webkit-runtime} is off by default and the gate
+may need no WebKit.  Two things make this task skip with a named sentence instead
+of failing: a machine without @code{webkitgtk-6.0.pc} on pkg-config's path, and a
+machine with no display (@env{DISPLAY}/@env{WAYLAND_DISPLAY}) and no
+@code{xvfb-run}.  When the harness itself prints @code{skipped:} because GTK
+cannot open the display it was given, it writes no artifact, and this task
+compares no budget and says so: a skip is named, never a measured number.  The CI
+workflow runs this task as its own job."
+  (cond
+    [(not (webkit-dev-available?))
+     (log-info "skipped: no WebKitGTK 6.0 development files are on pkg-config's path (webkitgtk-6.0.pc is missing), so the WebKit budgets cannot be measured (M9-09; install the webkitgtk-6.0 development files or use the pinned Guix shell)~%")]
+    [(not (webkit-view-display))
+     (log-info "skipped: no display (DISPLAY or WAYLAND_DISPLAY) and no xvfb-run, so a WebKitGTK view cannot be mapped or snapshotted and the WebKit budgets cannot be measured (ADR-064)~%")]
+    [else
+     (let ((artifact (string-append (getcwd) "/" %webkit-bench-artifact)))
+       ;; A stale artifact from an earlier run must not be read as this run's
+       ;; measurement: the harness writes the file only when it measured, so
+       ;; deleting it first is what tells a skip from a number.
+       (when (file-exists? artifact)
+         (delete-file artifact))
+       (run (list "cargo" "build" "--release" "--locked"
+                  "--features" "anansi-host/webkit-runtime"
+                  "--example" "webkit_bench" "-p" "anansi-host")
+            #:verbose? #t)
+       (run (append (webkit-view-display)
+                    (list "target/release/examples/webkit_bench"))
+            #:verbose? #t)
+       (if (file-exists? artifact)
+           (run (list (core-interpreter) %budget-gate "--webkit")
+                #:env (list "GUILE_LOAD_PATH=./core:.")
+                #:verbose? #t)
+           (log-info "the WebKit bench printed a named skip and wrote no artifact; no WebKit budget was compared~%")))]))
 
 (define (bench-memory)
   "Measure what twenty real Chromium tabs cost and what suspending nineteen releases.
@@ -1485,7 +1597,8 @@ unit tests."
 ;; a maintainer runs the step they mean and nothing pushes by accident.
 ;;
 ;;   maak release-check     the version copies agree (Cargo.toml, the core,
-;;                           guix.scm, the notes) and a tag points where it should
+;;                           guix.scm, default.nix, the notes) and a tag points
+;;                           where it should
 ;;   maak release-dry-run   write the artifacts twice and require identical bytes
 ;;   maak release           check, dry-run, and create the annotated tag and notes
 ;;   maak release-publish   push the trunk and the tag and create the GitHub release
@@ -1506,9 +1619,9 @@ unit tests."
   "Fail when the version copies or the release notes disagree.
 
 The copies are @code{Cargo.toml}'s @code{[workspace.package]} version, the core's
-@code{anansi-version}, @code{guix.scm}'s package version and the release-notes
-entry; a tag for the version, when it exists, must point at @code{HEAD}.  A
-mismatch names the file and both values."
+@code{anansi-version}, @code{guix.scm}'s and @code{default.nix}'s package
+versions and the release-notes entry; a tag for the version, when it exists, must
+point at @code{HEAD}.  A mismatch names the file and both values."
   (release-step "check"))
 
 (define (release-dry-run)

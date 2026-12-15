@@ -50,6 +50,7 @@ use anansi_chrome::{
     ChromeBackend as _, ChromeState, HeadlessChrome, Prompt, PromptRow, TabRow, TabStrip,
 };
 use anansi_engine_mock::{MockEngine, Page, Script};
+use anansi_host::bench::{Histogram, elapsed_ms};
 use anansi_host::platform::platform;
 use anansi_ipc::{Client, Endpoint, Listener, Method, Server};
 use anansi_prompt_rank::{Candidate, rank as rank_prompt_rows};
@@ -92,39 +93,6 @@ const PROMPT_SUBJECTS: [&str; 6] = [
 
 /// How long the launcher gets to reach its second observation line.
 const STARTUP_DEADLINE: Duration = Duration::from_secs(20);
-
-/// A histogram: the values, and the three numbers a budget is written against.
-#[derive(Clone, Debug, Serialize)]
-struct Histogram {
-    count: usize,
-    p50_ms: f64,
-    p95_ms: f64,
-    p99_ms: f64,
-    max_ms: f64,
-}
-
-impl Histogram {
-    /// Build the histogram from raw samples, in milliseconds.
-    ///
-    /// The percentile is the nearest-rank one: with 300 samples, p95 is the 285th,
-    /// which is the value a budget is about.  Interpolating between two samples
-    /// would produce a number nobody measured.
-    fn of(mut samples: Vec<f64>) -> Self {
-        assert!(!samples.is_empty(), "a histogram needs at least one sample");
-        samples.sort_by(|left, right| left.partial_cmp(right).expect("finite samples"));
-        let at = |percentile: f64| {
-            let rank = ((percentile / 100.0) * samples.len() as f64).ceil() as usize;
-            samples[rank.clamp(1, samples.len()) - 1]
-        };
-        Self {
-            count: samples.len(),
-            p50_ms: at(50.0),
-            p95_ms: at(95.0),
-            p99_ms: at(99.0),
-            max_ms: *samples.last().expect("not empty"),
-        }
-    }
-}
 
 /// Startup, as the two moments the launcher announces.
 #[derive(Clone, Debug, Serialize)]
@@ -278,11 +246,6 @@ fn startup() -> Option<Startup> {
             None
         }
     }
-}
-
-/// Milliseconds, as a float, from a `Duration`.
-fn elapsed_ms(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
 }
 
 /// Measure a real client asking a real server `ROUND_TRIPS` questions.

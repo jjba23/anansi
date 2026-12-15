@@ -361,6 +361,23 @@ no such key."
            (match (regexp-exec %guix-version-regexp text)))
       (and match (match:substring match 1)))))
 
+;; The package's @code{version = "..."} in default.nix.  `maak nix-package'
+;; compares the built launcher's @code{--version} with it, and
+;; `scripts/release.scm check' reads the same line, so a bump that forgot the
+;; Nix copy is a red gate here before it is a release task refusal.
+(define %nix-file
+  "default.nix")
+
+(define %nix-version-regexp
+  (make-regexp "version[ \t]*=[ \t]*\"([^\"]*)\";"))
+
+(define (nix-package-version)
+  "Return the version @code{default.nix}'s package names, or @code{#f}."
+  (and (file-exists? %nix-file)
+    (let* ((text (call-with-input-file %nix-file get-string-all))
+           (match (regexp-exec %nix-version-regexp text)))
+      (and match (match:substring match 1)))))
+
 (define api-suite
   (suite "the core's public surface"
     (test "the module publishes the version as a procedure"
@@ -396,6 +413,16 @@ no such key."
         (assert-equal #:expect workspace-version
           #:got package-version
           #:name "the Guix package names what the workspace names")))
+    (test "the version is the one the Nix package names"
+      ;; `scripts/release.scm check' reads this copy too: a bump that forgot
+      ;; default.nix would be a Nix package that refuses its own launcher.
+      (let ((workspace-version (cargo-workspace-version))
+            (package-version (nix-package-version)))
+        (assert-true (and package-version #t)
+          #:name "default.nix names a package version")
+        (assert-equal #:expect workspace-version
+          #:got package-version
+          #:name "the Nix package names what the workspace names")))
     (test "the module exports exactly what the tasks promise"
       (let ((names (published-names)))
         (assert-length #:expect (length %expected-exports)

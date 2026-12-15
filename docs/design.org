@@ -127,11 +127,12 @@ Hard constraints:
   PDF.  Every one of those either works or answers with the missing
   capability's name and a sentence.
 
-*What runs today (v0.45.0).*  The whole pipeline runs with a scripted engine
+*What runs today (v0.51.0).*  The whole pipeline runs with a scripted engine
 and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
 =maak window=, =maak browse=, =maak conformance-chromium=), and with real
 WebKitGTK 6.0 (=maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,
-or =ANANSI_ENGINE=webkit= with =maak browse= / =maak window=).  The WebKit
+=maak bench-webkit=, or =ANANSI_ENGINE=webkit= with =maak browse= / =maak
+window=).  The WebKit
 adapter lives in =host/crates/engine-webkit= behind =webkit-runtime=, is
 sandboxed, runs the same conformance suite the scripted double and Chromium
 pass (with the named skips a real engine cannot fill), and its probe checks

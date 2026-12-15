@@ -143,7 +143,16 @@ record (the `view-frame` crate, M6-04's first slice), not a screencast, and it
 measures the seam the way the other two do.  A scenario the artifact skipped
 fails as `UNMEASURED`: a skip is not a pass.  `maak budget-seed` runs the gate
 over a synthetic artifact at 1.11x the baseline and succeeds only when the gate
-refuses every scenario.
+refuses every scenario -- for the walking skeleton's `scenarios` list and, with
+`--webkit`, for M9-09's `webkit-scenarios` list in the same file.
+
+M9-09's gate is the same rule on the other engine: `maak bench-webkit` builds
+`host/crates/anansi-host/examples/webkit_bench.rs` in release with
+`webkit-runtime`, measures the real WebKitGTK adapter into
+`reports/bench/webkit.json`, and runs `scripts/budget-gate.scm --webkit`, which
+compares every `webkit.<path>.p95_ms` row against `webkit-scenarios`.  The
+harness's paths, its memory soak and this machine's numbers are recorded under
+*The WebKit budgets (M9-09)* below and in ADR-072.
 
 The artifact is attached to a run by the *Frame and input budgets* job in
 `.github/workflows/ci.yml`: it runs `maak-budget` and names
@@ -202,6 +211,65 @@ navigation reloads it) and climbed back to its before-sample on that navigation.
 The artifact's samples are every 50 navigations, so two runs can be compared
 point by point and not only on the verdict.
 
+** The WebKit budgets (M9-09)
+
+`maak bench-webkit` is M9-09's gate: the walking-skeleton artifact measures the
+host seams with the scripted double, and this one measures the real WebKitGTK
+adapter (ADR-064, ADR-072) and writes `reports/bench/webkit.json`.  The harness
+is `host/crates/anansi-host/examples/webkit_bench.rs` (an `[[example]]` with
+`required-features = ["webkit-runtime"]`), built in release.  Every timing is
+taken at 1280×720, scale 1.0, with the adapter's minimized off-screen GTK window
+and the snapshot resampled to the contract's size:
+
+| Scenario | One sample | Samples |
+|----------+------------+---------|
+| `webkit.first-frame` | a fresh view attached, navigated to a `data:` page, its load finished and its first snapshot frame delivered | 20 |
+| `webkit.snapshot` | a loaded view marked dirty with the frame path's `set_view_rect` to the snapshot `take_frame` delivers | 30 |
+| `webkit.input-to-frame` | typed text or a press/release click delivered on the host's 16 ms frame clock to the next `take_frame` | 20 |
+| `webkit.attach` | attaching one fresh view: a GTK window, a WebView and a network session | 30 |
+| `webkit.destroy` | destroying one attached view | 30 |
+
+The input-to-frame samples emulate `serve::pump` on
+`anansi_host::serve::FRAME_INTERVAL` (16 ms): the input is delivered after a tick,
+the ticks that follow drain events and call `take_frame`, and the field's value is
+checked at the end, so the number is the frame clock plus the engine's snapshot
+and not a tighter loop the browser never runs.
+
+The artifact also carries `memory`: two views navigated `ANANSI_SOAK_NAVIGATIONS`
+times (200 by default) in alternation with a frame after each load, the whole
+process tree sampled with `anansi_host::soak::sample_tree` every 50 navigations,
+and the growth judged by `soak::evaluate` against M7-02's 15% threshold.
+
+`scripts/budget-gate.scm --webkit` compares the five rows against
+`config/budgets.scm`'s `webkit-scenarios` with the 10% tolerance, the same
+`UNMEASURED` rule and the same seeded proof as the walking skeleton;
+`maak budget-seed` seeds both suites and `host/crates/anansi-host/tests/budget.rs`
+proves the WebKit comparisons on every `maak ci`.
+
+The 2026-12-15 run on this machine (Void Linux, x86_64, WebKitGTK 2.50.3, rustc
+1.98.1 (the pinned Guix shell), Guile 3.0.11) against those ceilings:
+
+| Scenario | p50 ms | p95 ms | p99 ms | ceiling ms |
+|----------+--------+--------+--------+------------|
+| `webkit.first-frame` | 220.8 | 228.6 | 357.8 | 1000 |
+| `webkit.snapshot` | 46.4 | 49.0 | 52.3 | 160 |
+| `webkit.input-to-frame` | 63.8 | 66.1 | 85.4 | 220 |
+| `webkit.attach` | 12.3 | 15.5 | 16.6 | 80 |
+| `webkit.destroy` | 4.0 | 7.2 | 17.1 | 40 |
+
+The memory soak in the same run: 200 navigations over two views, 658.4 MiB
+after the warm-up to 659.4 MiB at the last sample, 14 processes, growth 0.95
+MiB (0.14%) from the first sample -- inside the 15% threshold.  The ceilings are
+ceilings for the path with three to five times the headroom a slower mid-range
+machine needs, not a claim that a WebKit snapshot costs what this machine
+measured.
+
+`maak bench-webkit` skips by name when `webkitgtk-6.0.pc` is not on pkg-config's
+path or when there is neither a display nor `xvfb-run`; the harness prints
+`skipped:` and writes no artifact when GTK cannot open its display, and the task
+then compares no budget.  The CI job (`maak-bench-webkit`) runs with the same
+skip rule, so a green run without a skip line means WebKit ran.
+
 ** The M7-04 matrix (IME, bidi, scaling, monitors)
 
 M7-04 asks for verification, and its own rule is that a failing case is a
@@ -232,7 +300,7 @@ reader/IME run and the high-DPI work are open.
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
 | M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links |
 | M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, and the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written |
-| M9 | WebKit budgets on Linux |
+| M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |
 | M13 | the client socket delays nothing: a state publication to ten attached clients inside the chrome budget, and a client that stops reading provably free (no keypress, command or load waits on it) |
@@ -419,3 +487,14 @@ network session has tracking prevention on" asks the session itself, and "a
 cookie set in one view is not visible in another" sets a cookie through one
 view's page and reads `document.cookie` back from a second view on the same
 origin.  =maak webkit-probe= passes 29 checks.
+
+=v0.51.0= adds M9-09's WebKit budgets (ADR-072).  `maak bench-webkit` measures
+the real WebKitGTK adapter into `reports/bench/webkit.json` and
+`scripts/budget-gate.scm --webkit` compares its five rows against
+`config/budgets.scm`'s `webkit-scenarios`; the method, this machine's numbers and
+the ceilings are recorded under *The WebKit budgets (M9-09)* above.
+`host/crates/anansi-host/tests/budget.rs` proves the WebKit half of the gate --
+the baseline pass, an 11% artifact failing with the row named, `UNMEASURED`, and
+the 1.11×/1.05× seeded pair -- on every `maak ci`, and `anansi_host::bench`'s
+`Histogram` and `soak::sample_tree` are now shared with the walking-skeleton and
+Chromium-soak harnesses.

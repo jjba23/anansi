@@ -1,3 +1,124 @@
+* v0.51.0 -- M9-09: the WebKit adapter is measured
+
+This is =v0.51.0=.  M9's remaining measurement task lands: the real WebKitGTK
+adapter has budgets of its own on Linux, measured by a second bench harness and
+compared by the same gate, so a change that slows the engine's first frame, its
+snapshots, its input-to-frame path or its view lifecycle has a ceiling to trip
+(ADR-072).
+
+** A second benchmark artifact, for the real engine
+
+=maak bench= measures the host seams with the scripted double.  =maak
+bench-webkit= measures the other engine: it builds
+=host/crates/anansi-host/examples/webkit_bench.rs= in release with
+=webkit-runtime= and writes =reports/bench/webkit.json= with five path
+histograms at 1280x720, scale 1.0:
+
+- =webkit.first-frame= -- a fresh view attached, navigated to a =data:= page,
+  waited for its load to finish and for the first resampled snapshot;
+- =webkit.snapshot= -- a loaded view marked dirty with the frame path's own
+  =set_view_rect= and the time until =take_frame= delivers the new frame;
+- =webkit.input-to-frame= -- typed text and a press/release click delivered on
+  the host's 16 ms frame clock (=anansi_host::serve::FRAME_INTERVAL=, drained the
+  way =serve::pump= drains the window's input) to the next =take_frame=, with the
+  field's value checked afterwards so a frame for an ignored input cannot count;
+- =webkit.attach= and =webkit.destroy= -- one fresh view's setup and teardown.
+
+The same artifact carries a memory soak in M7-02's shape: two views navigated
+=ANANSI_SOAK_NAVIGATIONS= times (200 by default) in alternation, a frame taken
+after every load, the process tree sampled every 50 navigations and judged by
+=anansi_host::soak::evaluate= against the same 15% threshold.
+
+** The gate learns a second suite
+
+=config/budgets.scm= gains =webkit-scenarios=, one millisecond ceiling per path,
+and =scripts/budget-gate.scm= gains =--webkit=: the same 10% tolerance, the same
+=UNMEASURED= refusal for a row the artifact does not carry, and the same seeded
+proof.  =maak budget-seed= now seeds both suites (1.11x refuses every row; 1.05x
+refuses to invent one), and =host/crates/anansi-host/tests/budget.rs= proves the
+WebKit half of the gate on every =maak ci= -- with no WebKitGTK on the machine.
+
+** Two pieces the two harnesses now share
+
+The nearest-rank =Histogram= and =elapsed_ms= move from the walking-skeleton
+example into =anansi_host::bench=, and the =/proc= process-tree sampler moves
+from the Chromium soak example into =anansi_host::soak= (=sample_tree=), so the
+two artifacts are read with one percentile rule and the two memory soaks count
+the same thing.
+
+** A skip is named, never a number
+
+=maak bench-webkit= skips by name when =webkitgtk-6.0.pc= is not on pkg-config's
+path, or when there is no =DISPLAY=/=WAYLAND_DISPLAY= and no =xvfb-run=; a harness
+that prints =skipped:= because GTK cannot open its display writes no artifact, and
+the task then compares no budget.  The CI workflow runs =maak-bench-webkit= as a
+job of its own beside the gate, the two conformance jobs, the Chromium budget job
+and the packaging job.
+
+** The pinned Guix shell's interpreter check
+
+Running a task that starts the core *after* another step inside the pinned Guix
+shell failed with "no Guile on this machine can load (json)": the shell's
+profile Guile found `(json)` through the shell's load path, but the tasks hand
+their interpreter `GUILE_LOAD_PATH=./core:.`, which dropped it; and with Guile
+3.0.9 a `system*` whose output port is a void port exits 127 once the process
+has forked, so every candidate looked broken after the first step.  The
+interpreter check now asks the candidate with the same load path the tasks give
+it and silences it through a real `/dev/null` file port, so `maak bench-webkit`
+(and any task that starts the core after another) picks the interpreter that
+works in the shell and out of it.
+
+** This machine's numbers
+
+The recorded run on 2026-12-15 (Void Linux, x86_64, WebKitGTK 2.50.3, the
+pinned Guix shell's rustc 1.98.1, Guile 3.0.11) at 1280x720, scale 1.0: a fresh
+view's first frame p50 220.8 / p95 228.6 / p99 357.8 ms (ceiling 1000); a steady
+snapshot p50 46.4 / p95 49.0 / p99 52.3 ms (ceiling 160); input-to-frame on the
+16 ms clock p50 63.8 / p95 66.1 / p99 85.4 ms (ceiling 220); attach p50 12.3 /
+p95 15.5 / p99 16.6 ms (ceiling 80); destroy p50 4.0 / p95 7.2 / p99 17.1 ms
+(ceiling 40).  The memory soak in the same artifact: 200 navigations over two
+views, 658.4 MiB after the warm-up to 659.4 MiB at the last sample across 14
+processes -- growth 0.95 MiB (0.14%), inside the 15% threshold.  Every ceiling
+sits at three to five times the measured p95, the same kind of headroom the
+startup rows carry; `maak budget-seed` refuses all five WebKit rows at 1.11x and
+refuses to invent one at 1.05x.
+
+** =default.nix= joins the version copies
+
+=maak release-check= now reads =default.nix='s =version= beside =Cargo.toml=, the
+core and =guix.scm= -- and the Veritas suite asserts the same copy -- because
+=v0.50.0= and =v0.50.1= shipped with =default.nix= still saying =0.49.0=: a Nix
+package whose own =maak nix-package= smoke check would have refused the launcher
+it built.  It says =0.51.0= now.
+
+** Checks
+
+The tree is =0.51.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy, sift and the
+  portability lint: 336 source files read and nothing outside the allowed
+  crates), =maak docs= (78 commands and 343 public exports, =docs/api.org= equal
+  to the live module), =maak build=, =maak tiers=, =maak unit= and
+  =maak siblings= (=106 passed, 0 failed=);
+- the Rust suite is 678 tests passed and 0 failed, and the Veritas suite is 719
+  tests and 3,298 assertions across 45 files and 56 suites, both green -- one
+  more Veritas test than =v0.50.1=, the new =default.nix= version copy;
+- =maak budget-seed= refuses all 9 walking-skeleton rows and all 5 WebKit rows
+  at 1.11x; =scripts/budget-gate.scm --webkit --seed 1.05 --expect-failure=
+  exits 1, as it must;
+- =maak bench-webkit= ran end to end inside the pinned Guix shell (with a
+  display and =webkitgtk-6.0.pc=): the harness measured the real adapter, wrote
+  =reports/bench/webkit.json=, and the gate reported every WebKit row inside its
+  ceiling (=first-frame= 234.3 ms, =snapshot= 52.0 ms, =input-to-frame= 68.2 ms,
+  =attach= 18.2 ms, =destroy= 8.3 ms on that second run);
+- on this machine outside the Guix shell =maak bench-webkit= printed its named
+  skip (no =webkitgtk-6.0.pc=) and exited 0 without comparing a budget;
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading);
+- =maak conformance-webkit= and =maak webkit-probe= were not re-run for this
+  release: no adapter code changed.
+
 * v0.50.1 -- the film shows the new chrome
 
 This is =v0.50.1=.  =v0.50.0= made the chrome's appearance and interface Scheme

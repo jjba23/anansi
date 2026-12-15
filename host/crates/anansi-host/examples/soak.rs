@@ -135,47 +135,12 @@ impl Drop for Guard {
     }
 }
 
-/// Resident set size of one process, in KiB, from `/proc/<pid>/status`.
-fn rss_kib(pid: u32) -> Option<u64> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status.lines().find_map(|line| {
-        let rest = line.strip_prefix("VmRSS:")?;
-        rest.split_whitespace().next()?.parse().ok()
-    })
-}
-
-/// The direct children of one process, from `/proc/<pid>/task/<pid>/children`.
-fn children(pid: u32) -> Vec<u32> {
-    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
-        .ok()
-        .map(|text| {
-            text.split_whitespace()
-                .filter_map(|child| child.parse().ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The RSS and process count of `pid` and every descendant.
-fn tree(pid: u32, sample: &mut Sample) {
-    if let Some(kib) = rss_kib(pid) {
-        sample.rss_mib += kib as f64 / 1024.0;
-        sample.processes += 1;
-    }
-    for child in children(pid) {
-        tree(child, sample);
-    }
-}
-
 /// A fresh sample of `pid`'s process tree, taken after `at` navigations.
+///
+/// The walk itself lives in [`anansi_host::soak::sample_tree`] so the WebKit
+/// budget harness counts the same thing this soak does (M9-09).
 fn sample(pid: u32, at: usize) -> Sample {
-    let mut sample = Sample {
-        at,
-        rss_mib: 0.0,
-        processes: 0,
-    };
-    tree(pid, &mut sample);
-    sample
+    soak::sample_tree(pid, at)
 }
 
 /// Send one request and return its value, ignoring events that arrive first.

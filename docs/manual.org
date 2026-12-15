@@ -205,6 +205,7 @@ which is a packaging fact and not a report.
 | =maak unit= | both test suites | no | no |
 | =maak bench= | the walking-skeleton benchmark artifact | no | no |
 | =maak bench-memory= | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |
+| =maak bench-webkit= | the WebKit budget artifact and its gate (M9-09) | WebKitGTK (skips) | yes (or =xvfb-run=) |
 | =maak bakeoff= | both display backends measured; writes ADR-034's artifact | no | no |
 
 ** =maak demo= — the pipeline, no browser
@@ -310,6 +311,31 @@ What the adapter still does not do is refused by name rather than ignored: no
 upgrade, redirect or header rewrite — request rules are block only (see
 *Inspector and accessibility tree* and *Saving a page as a PDF or a screenshot*
 below).
+
+** =maak bench-webkit= — the WebKit budgets
+
+#+begin_src shell
+maak bench-webkit
+#+end_src
+
+M9-09's gate: while =maak bench= measures the host seams with the scripted
+double, =maak bench-webkit= builds =host/crates/anansi-host/examples/webkit_bench.rs=
+in release with =webkit-runtime= and measures the real WebKitGTK adapter at
+1280×720 — a fresh view's first frame (attach, navigate, load and the first
+resampled snapshot), a dirty frame to its delivered snapshot, typed text and a
+click delivered on the host's 16 ms frame clock to the next =take_frame=, one
+view's attach and destroy, and a memory soak over two views
+(=ANANSI_SOAK_NAVIGATIONS= navigations, 200 by default) judged by M7-02's 15%
+rule.  It writes =reports/bench/webkit.json= and then runs
+=scripts/budget-gate.scm --webkit=, which compares every =webkit.<path>= row
+against =config/budgets.scm='s =webkit-scenarios= separately (10% tolerance, a
+missing row fails as =UNMEASURED=, ADR-072).
+
+A machine without =webkitgtk-6.0.pc= on pkg-config's path, or with no display and
+no =xvfb-run=, gets a named skip and no artifact; a harness that prints
+=skipped:= because GTK could not open its display writes no artifact and the task
+compares no budget.  A skip is named, never a measured number.  The CI workflow
+runs the task as its own job.
 
 ** =maak conformance= — the engine contract, with and without a browser
 
@@ -1974,9 +2000,9 @@ so that the gate never needs a browser.
 
 Two different facts, and the report names which one.  If this binary was built
 without the =webkit-runtime= feature, WebKit is absent with a sentence naming that
-feature: run =maak webkit=, =maak webkit-probe= or =maak conformance-webkit=, which
-build with it (a plain =cargo build= does not, on purpose, so that the gate never
-needs WebKitGTK).  If the feature is on and the library could not be used, the
+feature: run =maak webkit=, =maak webkit-probe=, =maak conformance-webkit= or
+=maak bench-webkit=, which build with it (a plain =cargo build= does not, on
+purpose, so that the gate never needs WebKitGTK).  If the feature is on and the library could not be used, the
 sentence is the library's own — check the development files:
 
 #+begin_src shell

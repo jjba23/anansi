@@ -21,6 +21,12 @@
 //! one (the gate refused to pretend a pass).  That is the "seeded 10% slowdown
 //! fails the gate" bullet proved without waiting for a release benchmark.
 //!
+//! M9-09's WebKit suite is put through the same door with `--webkit`: its own
+//! baseline (`webkit-scenarios`) and its own artifact
+//! (`reports/bench/webkit.json`), so the WebKit ceilings are proved to catch a
+//! seeded regression, name the row that moved and refuse a missing row, on every
+//! `maak ci` and without WebKitGTK on the machine.
+//!
 //! A machine whose interpreter cannot load `(json)` prints a named skip and
 //! passes, the same rule as every other test that needs Guile (README.org,
 //! Section 9).  The skip says what is missing, so a green run that says
@@ -121,6 +127,41 @@ fn baseline() -> String {
     text
 }
 
+/// The WebKit suite's scenarios (M9-09), one per row of `config/budgets.scm`'s
+/// `webkit-scenarios`.
+const WEBKIT_SCENARIOS: [(&str, f64); 5] = [
+    ("webkit.first-frame.p95_ms", 100.0),
+    ("webkit.snapshot.p95_ms", 100.0),
+    ("webkit.input-to-frame.p95_ms", 100.0),
+    ("webkit.attach.p95_ms", 100.0),
+    ("webkit.destroy.p95_ms", 100.0),
+];
+
+/// The WebKit baseline the gate reads with `--webkit`.
+fn webkit_baseline() -> String {
+    let mut text =
+        String::from(";; the test's WebKit baseline\n((tolerance . 0.10)\n (webkit-scenarios\n");
+    for (name, budget) in WEBKIT_SCENARIOS {
+        text.push_str(&format!("   (\"{name}\" . {budget})\n"));
+    }
+    text.push_str("  ))\n");
+    text
+}
+
+/// A synthetic WebKit artifact at `scale` times the baseline's 100 ms, shaped
+/// like `reports/bench/webkit.json`'s path histograms.
+fn webkit_artifact(scale: f64) -> String {
+    let value = 100.0 * scale;
+    format!(
+        "{{\"first_frame\":{{\"p95_ms\":{value}}},\
+          \"snapshot\":{{\"p95_ms\":{value}}},\
+          \"input_to_frame\":{{\"p95_ms\":{value}}},\
+          \"attach\":{{\"p95_ms\":{value}}},\
+          \"destroy\":{{\"p95_ms\":{value}}},\
+          \"gaps\":{{\"unmeasured\":[]}}}}"
+    )
+}
+
 /// A synthetic artifact at `scale` times the baseline's 100 ms.
 fn artifact(scale: f64) -> String {
     let value = 100.0 * scale;
@@ -137,10 +178,15 @@ fn artifact(scale: f64) -> String {
 
 /// Run the gate over an artifact and the baseline, with extra arguments.
 fn gate(directory: &Path, artifact: &str, extra: &[&str]) -> Output {
+    gate_with(directory, artifact, &baseline(), extra)
+}
+
+/// Run the gate over an artifact and a named baseline, with extra arguments.
+fn gate_with(directory: &Path, artifact: &str, baseline: &str, extra: &[&str]) -> Output {
     let artifact_path = directory.join("artifact.json");
     let baseline_path = directory.join("budgets.scm");
     fs::write(&artifact_path, artifact).expect("the artifact is writable");
-    fs::write(&baseline_path, baseline()).expect("the baseline is writable");
+    fs::write(&baseline_path, baseline).expect("the baseline is writable");
     Command::new(interpreter())
         .arg(repository_root().join("scripts/budget-gate.scm"))
         .args(["--artifact", artifact_path.to_str().expect("a UTF-8 path")])
@@ -251,6 +297,121 @@ fn the_seeded_mode_catches_a_regression_and_refuses_to_invent_one() {
     assert!(
         !invented.status.success(),
         "the gate does not pretend a 5% artifact is a regression: {}",
+        describe(&invented)
+    );
+}
+
+#[test]
+fn a_webkit_artifact_at_its_baseline_passes_and_a_regression_names_the_scenario() {
+    if let Err(reason) = can_gate() {
+        eprintln!("m9-09 webkit budget gate: skip -- {reason}");
+        return;
+    }
+    let directory = TemporaryDirectory::new("webkit-gate");
+
+    let at_baseline = gate_with(
+        directory.path(),
+        &webkit_artifact(1.0),
+        &webkit_baseline(),
+        &["--webkit", "--quiet"],
+    );
+    assert!(
+        at_baseline.status.success(),
+        "a WebKit artifact at its baseline passes: {}",
+        describe(&at_baseline)
+    );
+
+    let five_percent = gate_with(
+        directory.path(),
+        &webkit_artifact(1.05),
+        &webkit_baseline(),
+        &["--webkit", "--quiet"],
+    );
+    assert!(
+        five_percent.status.success(),
+        "a 5% slower WebKit artifact is inside the 10% tolerance: {}",
+        describe(&five_percent)
+    );
+
+    let eleven_percent = gate_with(
+        directory.path(),
+        &webkit_artifact(1.11),
+        &webkit_baseline(),
+        &["--webkit"],
+    );
+    assert!(
+        !eleven_percent.status.success(),
+        "an 11% slower WebKit artifact fails: {}",
+        describe(&eleven_percent)
+    );
+    let stderr = String::from_utf8_lossy(&eleven_percent.stderr);
+    assert!(
+        stderr.contains("OVER webkit.first-frame.p95_ms"),
+        "the gate names the WebKit row that moved: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("OVER webkit.input-to-frame.p95_ms"),
+        "the hyphenated row is read from its underscored field: {stderr:?}"
+    );
+}
+
+#[test]
+fn a_webkit_scenario_the_artifact_skipped_is_a_failure_named_unmeasured() {
+    if let Err(reason) = can_gate() {
+        eprintln!("m9-09 webkit budget gate: skip -- {reason}");
+        return;
+    }
+    let directory = TemporaryDirectory::new("webkit-unmeasured");
+    // A run whose snapshot measurement did not happen carries null there.
+    let skipped =
+        webkit_artifact(1.0).replace("\"snapshot\":{\"p95_ms\":100},", "\"snapshot\":null,");
+    let output = gate_with(
+        directory.path(),
+        &skipped,
+        &webkit_baseline(),
+        &["--webkit"],
+    );
+    assert!(
+        !output.status.success(),
+        "a WebKit row the artifact skipped fails the gate: {}",
+        describe(&output)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("UNMEASURED webkit.snapshot.p95_ms"),
+        "the WebKit skip is named, not mistaken for a pass: {stderr:?}"
+    );
+}
+
+#[test]
+fn the_seeded_mode_covers_the_webkit_suite() {
+    if let Err(reason) = can_gate() {
+        eprintln!("m9-09 webkit budget gate: skip -- {reason}");
+        return;
+    }
+    let directory = TemporaryDirectory::new("webkit-seed");
+
+    let caught = gate_with(
+        directory.path(),
+        "",
+        &webkit_baseline(),
+        &["--webkit", "--seed", "1.11", "--expect-failure"],
+    );
+    assert!(
+        caught.status.success(),
+        "the gate catches a seeded 11% WebKit regression: {}",
+        describe(&caught)
+    );
+
+    let invented = gate_with(
+        directory.path(),
+        "",
+        &webkit_baseline(),
+        &["--webkit", "--seed", "1.05", "--expect-failure"],
+    );
+    assert!(
+        !invented.status.success(),
+        "the gate does not pretend a 5% WebKit artifact is a regression: {}",
         describe(&invented)
     );
 }

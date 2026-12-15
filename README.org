@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v0.50.1=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v0.51.0=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -213,6 +213,7 @@ maak webkit                # the WebKit pipeline: launcher, host and core
 maak conformance           # the engine contract, with the scripted double
 maak conformance-chromium  # the same contract, with real Chromium
 maak conformance-webkit    # the same contract, with real WebKitGTK 6.0
+maak bench-webkit          # the WebKit budgets: measured, then gated (M9-09)
 #+end_src
 
 =ANANSI_ENGINE= chooses the engine =maak browse= and =maak window= drive: it
@@ -224,13 +225,14 @@ to run any other task against WebKit.
 
 Every command that builds the tree, =maak demo= and =maak ci= included, needs
 GTK 4.18's development files; =maak window= also needs a fetched CEF
-distribution, and =maak webkit=, =maak webkit-probe= and =maak conformance-webkit=
-need WebKitGTK 6.0's development files, as does =ANANSI_ENGINE=webkit= on =maak
-browse= or =maak window=.  A display is not needed to build.
+distribution, and =maak webkit=, =maak webkit-probe=, =maak conformance-webkit=
+and =maak bench-webkit= need WebKitGTK 6.0's development files, as does
+=ANANSI_ENGINE=webkit= on =maak browse= or =maak window=.  A display is not
+needed to build.
 =maak conformance-chromium= prints a named skip when the machine has no
-distribution, =maak conformance-webkit= prints one when =webkitgtk-6.0.pc= is
-absent, and =maak tor-exit= prints one when no Tor daemon listens at
-=127.0.0.1:9050=.  None of those skips is silent, and none is a pass.
+distribution, =maak conformance-webkit= and =maak bench-webkit= print one when
+=webkitgtk-6.0.pc= is absent, and =maak tor-exit= prints one when no Tor daemon
+listens at =127.0.0.1:9050=.  None of those skips is silent, and none is a pass.
 
 The full command list, the key schemes and the modes are in the
 [[file:docs/manual.org][manual]].

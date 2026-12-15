@@ -38,6 +38,17 @@ name = "anansi"
 path = "src/bin/anansi.rs"
 doc = false
 
+[[example]]
+# M9-09's WebKit budgets: the real WebKitGTK adapter's first frame, steady
+# snapshot, input-to-frame on the host frame clock, attach/destroy and a memory
+# soak, written to `reports/bench/webkit.json` for `scripts/budget-gate.scm
+# --webkit`.  `required-features` keeps `maak ci` (and `cargo build --examples`
+# without the feature) free of WebKitGTK, exactly as it keeps `maak bench`
+# browserless; `maak bench-webkit` builds it with the feature on.
+name = "webkit_bench"
+path = "examples/webkit_bench.rs"
+required-features = ["webkit-runtime"]
+
 [[test]]
 # M6-01's host half: the `view.command save-page` path reaches Chromium's PDF and
 # screenshot writers through `Browser`, with no mock in the way.  The feature is

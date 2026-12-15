@@ -6,6 +6,9 @@
 ;; `scripts/budget-gate.scm' reads this file and the artifact `maak bench'
 ;; writes (`reports/bench/walking-skeleton.json'), compares every scenario
 ;; *separately*, and fails when one is more than 10% over its number here.
+;; `maak bench-webkit' (M9-09) writes the second artifact,
+;; `reports/bench/webkit.json', and the gate compares its rows against
+;; `webkit-scenarios' when it is run with `--webkit'.
 ;;
 ;; *What a number is.*  A ceiling in milliseconds for one scenario's p95, not
 ;; the machine's current measurement: a budget is what a change may not exceed,
@@ -21,6 +24,16 @@
 ;; because that backend presents and is measured now, and it measures the seam's
 ;; presentation record, not a CDP screencast (M6-04's remaining body).
 ;;
+;; *The WebKit rows are the real adapter's, not the scripted double's.*  They are
+;; written by `maak bench-webkit' against WebKitGTK 6.0 with the off-screen GTK
+;; view (ADR-064, ADR-072) and named after the path they measure:
+;; `webkit.first-frame' (attach + navigate + load + first snapshot),
+;; `webkit.snapshot' (a dirty frame to its delivered snapshot), `webkit.input-to-frame'
+;; (typed text or a click delivered on the host frame clock to the next
+;; `take_frame'), `webkit.attach' and `webkit.destroy' (one view's setup and
+;; teardown).  The memory soak in the same artifact is judged by the M7-02 15%
+;; threshold rather than a millisecond ceiling, so it has no row here.
+;;
 ;; *A floor where the measurement is noise.*  The present seam measures tens of
 ;; nanoseconds on the scripted engine; a budget of 1 ms there is a ceiling for
 ;; the seam, not a claim that a frame costs a millisecond.  The renderer's frame
@@ -30,8 +43,8 @@
 ;; README.org Section 7.5's ">10% regression fails".
 
 ((tolerance . 0.10)
- (recorded-on . "2026-12-14, Void Linux, x86_64, rustc 1.99, Guile 3.0.11")
- (method . "maak bench; nearest-rank p95; numbers in docs/quality.org Section 7.5")
+ (recorded-on . "2026-12-15, Void Linux, x86_64, rustc 1.99, Guile 3.0.11, WebKitGTK 2.50.3")
+ (method . "maak bench or bench-webkit; nearest-rank p95; docs/quality.org 7.5")
  (scenarios
   ;; Startup: the launcher's two observation lines, in milliseconds.
   ("startup.host_listening_ms" . 120.0)
@@ -47,4 +60,16 @@
   ;; The three frame seams, each separately.  A ceiling for the seam, not a frame.
   ("present.native.p95_ms" . 1.0)
   ("present.texture.p95_ms" . 1.0)
-  ("present.frame.p95_ms" . 1.0)))
+  ("present.frame.p95_ms" . 1.0))
+ ;; The WebKit budget artifact (M9-09): the real WebKitGTK adapter at 1280x720,
+ ;; scale 1.0, measured on the host frame clock.  See docs/quality.org Section 7.5.
+ (webkit-scenarios
+  ;; A fresh view: attach + navigate + load + the first resampled snapshot.
+  ("webkit.first-frame.p95_ms" . 1000.0)
+  ;; One dirty frame to the snapshot that answers it, on a loaded view.
+  ("webkit.snapshot.p95_ms" . 160.0)
+  ;; Typed text or a click delivered on the 16 ms frame clock to the next frame.
+  ("webkit.input-to-frame.p95_ms" . 220.0)
+  ;; One view's setup and teardown: a GTK window, a WebView and a network session.
+  ("webkit.attach.p95_ms" . 80.0)
+  ("webkit.destroy.p95_ms" . 40.0)))
