@@ -588,10 +588,16 @@ the host's tests cover both halves.
   nodes are served by a different connection than the window's.  The walk runs on
   its own thread while the host's thread pumps the GLib context, because the
   window's own objects are answered by that context.  The row is =yes=.
+- *Request rules*: since =v0.47.0= the content filter's trigger names the
+  request's host in =url-filter= -- =if-domain= answers about the top-level
+  document, not the request, and a rule built with it blocked nothing to another
+  page's subresource (ADR-068).  =block= is applied; =upgrade= and =headers= use
+  the content blocker's =make-https= and =modify-headers= actions, which
+  WebKitGTK 2.50.3 parses and does not apply, and there is no redirect action,
+  so the three are refused by name and a set holding one is refused whole.
 - *What this slice does not do*: no native widget embedded in the chrome
   window process (a widget would have to cross the window's process boundary,
-  ADR-043; follow-up), and no upgrade,
-  redirect or header rewrite (request rules are =negotiated=, block only).  The
+  ADR-043; follow-up).  The
   preload only reaches a document the view loads after it is set; a rule's file
   is read at policy-set time.
 - *Fallback*: if WebKit cannot be built or packaged, =--engines= says so and

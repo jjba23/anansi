@@ -16,10 +16,13 @@
 //! screenshot writes a BMP; a `target=_blank` click asks for a new tab; a stopped
 //! load still ends in a terminal state; clearing one origin's site data answers
 //! counts and a second clear answers zero; a proxy context is set and cleared; a
-//! block rule is installed and a rule with another action is refused by name.
+//! block rule keeps a request to its host from reaching a local listener, and the
+//! actions WebKitGTK cannot apply are refused by name.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anansi_engine_webkit::{
@@ -196,6 +199,67 @@ fn wait_title(engine: &mut WebKitEngine, id: ViewId, prefix: &str) -> Result<Str
     Err(format!(
         "no title starting with {prefix:?} appeared; the last title was {last:?}"
     ))
+}
+
+/// A page on `localhost` that embeds one image from `127.0.0.1`, and what that image's
+/// listener saw.
+///
+/// Two origins on one machine, so no network is used: `localhost` is the page's own
+/// host and `127.0.0.1` is the host a rule names.  Each page load embeds a fresh image
+/// URL, so a request the engine already made for the control cannot be answered from
+/// the page cache when the rule is in force.
+/// What a block rule's check needs: the page's URL and the requests its image's
+/// listener saw.
+type BlockingPair = (String, Arc<Mutex<Vec<String>>>);
+
+fn blocking_pair() -> Result<BlockingPair, String> {
+    let images =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("image listener: {error}"))?;
+    let image_port = images
+        .local_addr()
+        .map_err(|error| format!("image listener: {error}"))?
+        .port();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorder = seen.clone();
+    std::thread::spawn(move || {
+        for stream in images.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let count = stream.read(&mut request).unwrap_or(0);
+            recorder
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&request[..count]).to_string());
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx",
+            );
+        }
+    });
+
+    let pages =
+        TcpListener::bind("127.0.0.1:0").map_err(|error| format!("page listener: {error}"))?;
+    let page_port = pages
+        .local_addr()
+        .map_err(|error| format!("page listener: {error}"))?
+        .port();
+    let loads = Arc::new(AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        for stream in pages.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let load = loads.fetch_add(1, Ordering::SeqCst);
+            let body = format!(
+                "<title>rules</title><img src='http://127.0.0.1:{image_port}/pixel-{load}.gif'>"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok((format!("http://localhost:{page_port}/"), seen))
 }
 
 /// Every node of an accessibility export, depth first.
@@ -1032,32 +1096,102 @@ fn main() {
         })(),
     );
 
-    // --- intercept rules ---
+    // --- intercept rules (M9-08) ---
     check(
-        "a block rule is installed and another action is refused by name",
+        "a block rule keeps a request to its host from reaching its listener",
         (|| {
-            let block = RequestRule::new(RequestAction::Block, "ads.example", None);
-            engine
-                .set_intercept_rules(&[block])
-                .map_err(|error| format!("block rule failed: {error}"))?;
-            let headers = RequestRule::rewriting_headers(
-                "example.com",
-                [("X-Probe".to_owned(), "1".to_owned())],
-            );
-            match engine.set_intercept_rules(&[headers]) {
-                Err(error) => {
-                    let sentence = error.to_string();
-                    if sentence.contains("headers") {
-                        engine
-                            .set_intercept_rules(&[])
-                            .map_err(|error| format!("clearing rules failed: {error}"))?;
-                        Ok(())
-                    } else {
-                        Err(format!("the refusal did not name headers: {sentence}"))
-                    }
+            let (page, seen) = blocking_pair()?;
+            let settle = |engine: &mut WebKitEngine| {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                let mut discard = Vec::new();
+                while Instant::now() < deadline {
+                    engine.drain_events(&mut discard);
+                    std::thread::sleep(Duration::from_millis(20));
                 }
-                Ok(()) => Err("a headers rule was accepted".to_owned()),
+            };
+            // The control: with no rule in force the image's host is reached, so an
+            // empty listener after the block means the rule stopped it and not a page
+            // that never asked.
+            engine
+                .set_intercept_rules(&[])
+                .map_err(|error| format!("clearing rules failed: {error}"))?;
+            engine
+                .navigate(id, &page)
+                .map_err(|error| format!("control navigate failed: {error}"))?;
+            settle(&mut engine);
+            if seen.lock().unwrap().is_empty() {
+                return Err(
+                    "the control reached no listener, so a blocked request would prove nothing"
+                        .to_owned(),
+                );
             }
+            // The rule: a block rule for the image's own host, and the page's host is
+            // `localhost`, which the rule does not name.
+            seen.lock().unwrap().clear();
+            engine
+                .set_intercept_rules(&[RequestRule::new(RequestAction::Block, "127.0.0.1", None)])
+                .map_err(|error| format!("block rule failed: {error}"))?;
+            engine
+                .navigate(id, &page)
+                .map_err(|error| format!("blocked navigate failed: {error}"))?;
+            settle(&mut engine);
+            let reached = seen.lock().unwrap().clone();
+            engine
+                .set_intercept_rules(&[])
+                .map_err(|error| format!("clearing rules failed: {error}"))?;
+            if reached.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "a blocked request reached its listener: {:?}",
+                    reached
+                        .iter()
+                        .map(|entry| entry.lines().next().unwrap_or("").to_owned())
+                        .collect::<Vec<_>>()
+                ))
+            }
+        })(),
+    );
+
+    check(
+        "an upgrade, redirect or headers rule is refused by its action's name",
+        (|| {
+            let cases = [
+                (
+                    RequestRule::new(RequestAction::Upgrade, "example.com", None),
+                    "upgrade",
+                ),
+                (
+                    RequestRule::new(
+                        RequestAction::Redirect,
+                        "example.com",
+                        Some("https://example.net/".to_owned()),
+                    ),
+                    "redirect",
+                ),
+                (
+                    RequestRule::rewriting_headers(
+                        "example.com",
+                        [("X-Probe".to_owned(), "1".to_owned())],
+                    ),
+                    "headers",
+                ),
+            ];
+            for (rule, name) in cases {
+                match engine.set_intercept_rules(&[rule]) {
+                    Err(error) => {
+                        let sentence = error.to_string();
+                        if !sentence.contains(name) {
+                            return Err(format!("the refusal did not name {name}: {sentence}"));
+                        }
+                    }
+                    Ok(()) => return Err(format!("a {name} rule was accepted")),
+                }
+            }
+            engine
+                .set_intercept_rules(&[])
+                .map_err(|error| format!("clearing rules failed: {error}"))?;
+            Ok(())
         })(),
     );
 

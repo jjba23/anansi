@@ -297,11 +297,14 @@ ADR-066).  The page's accessibility tree is exported from the session's AT-SPI
 bus, where WebKit publishes it for assistive technology: the adapter walks it the
 way a screen reader does, from the registry to this process's window and on to the
 node the web content process serves, and the probe requires a heading, a link and
-a button by role and name in a real page (ADR-067).  =maak webkit-probe= passes 25
-checks against real WebKitGTK 6.0, and the newest is the accessibility tree.
+a button by role and name in a real page (ADR-067).  A block rule now blocks the
+host it names -- subresources included, which is what a blocklist is mostly for
+-- and a rule whose action this engine cannot apply is refused by name
+(ADR-068).  =maak webkit-probe= passes 26 checks against real WebKitGTK 6.0, the
+newest being a blocked request that never reaches its listener.
 
 What the adapter still does not do is refused by name rather than ignored: no
-header rewrite — request rules are block only (see
+upgrade, redirect or header rewrite — request rules are block only (see
 *Inspector and accessibility tree* and *Saving a page as a PDF or a screenshot*
 below).
 

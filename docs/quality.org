@@ -395,3 +395,14 @@ with the export naming its source and not truncated; =maak webkit-probe= now
 passes 25 checks.  The check asks until the page appears (WebKit publishes a
 moment after a load finishes) and the walk is capped at 1200 nodes and depth 40,
 so a large page answers with =truncated= rather than blocking a frame's thread.
+
+=v0.47.0= turns WebKit's request-rule row from a claim into a measurement
+(ADR-068).  The probe's block check now carries a control: with no rule in force
+it loads a page on `localhost` that embeds one image from `127.0.0.1` and
+requires the image's listener to be reached, then installs a block rule for the
+image's host and requires the listener to stay empty while the page still loads.
+Each load embeds a fresh image URL, so the page cache cannot answer for the
+engine, and the two hosts are two origins on one machine, so the check uses no
+network.  A second check requires an `upgrade`, `redirect` and `headers` rule to
+be refused with its action's name in the sentence.  =maak webkit-probe= passes 26
+checks.

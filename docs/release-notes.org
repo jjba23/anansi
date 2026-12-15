@@ -1,3 +1,108 @@
+* v0.47.0 -- M9-08: WebKit's request rules, measured
+
+This is =v0.47.0=.  It settles Section 3.6's =request blocking / header rewrite=
+row for WebKit by measuring what the engine does instead of reading the format's
+prose — and the measurement found a bug in the block rule this adapter has been
+shipping since =v0.43.0=.
+
+** A block rule that blocked the wrong thing (ADR-068)
+
+WebKit's content-blocker trigger has =if-domain= and =url-filter=, and they
+answer different questions.  =if-domain= is about the **top-level document's**
+domain; =url-filter= is matched against the request's URL.  The adapter built its
+block rules with =if-domain=, so a rule for =ads.example= meant "block
+everything while you are on ads.example":
+
+- a page on another host that embedded a subresource from the blocked host was
+  left alone — which is what a blocklist is mostly for;
+- and the navigation to the blocked host itself was blocked only because that
+  page's own domain was the host.
+
+The trigger is now
+=^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*\.)?<host>[:/?#]= in =url-filter=, which is
+the contract's "the host is the pattern or a subdomain of it" said where the
+engine reads it.  Measured against local listeners: a subresource to the named
+host never arrives, and the page from another host still loads.  (The filter's
+own grammar refused alternation — *"Disjunctions are not supported yet"* — so the
+authority ends with one character class.)
+
+** make-https and modify-headers are parsed and not applied
+
+WebKit's content blocker *has* the actions this row was refused for:
+=libwebkitgtk-6.0.so= carries the parser for =make-https= and =modify-headers=
+(with =request-headers= / =response-headers=, =set= / =append= / =remove=, and a
+required =priority=), and the rule list saves without complaint.  WebKitGTK
+2.50.3 then applies neither of them: an =http://= navigation and a subresource
+whose host matched a =make-https= rule both went out as plain HTTP, and a request
+matching a =modify-headers= rule arrived at the listener with no rewritten
+header.  There is no =redirect= action in the format at all, and the other
+routes are closed: =WebKitPolicyDecision= has =use=, =use_with_policies=,
+=ignore= and =download=; =webkit_navigation_action_get_request()='s own
+documentation says modifications to the request it returns are not taken into
+account; =webkit_uri_request_get_http_headers= is a read-only view of a copy.
+
+So =upgrade=, =redirect= and =headers= are refused by action name, each with its
+own measured reason in the sentence, and a rule set that holds one is refused
+whole — the block rules beside it are not installed either, because a policy
+half-applied is one nobody wrote.  The one API that can rewrite a request in
+flight is =WebKitWebPage::send-request=, which lives in the **web process
+extension** interface: a shared library inside the sandboxed web content process,
+with a rule channel from the UI process.  ADR-068 names that route as the
+follow-up it is, rather than implying the row is finished.
+
+** The probe proves the block, with a control
+
+=webkit-probe= now loads a page on =localhost= that embeds one image from
+=127.0.0.1=: with no rule in force the image's listener must be reached, and with
+a block rule for the image's host it must stay empty while the page still loads.
+Each load embeds a fresh image URL so the page cache cannot answer for the
+engine, and the two hosts are two origins on one machine, so nothing leaves it.
+A second check requires an =upgrade=, =redirect= and =headers= rule each to be
+refused with its action's name.  The probe is 26 checks.
+
+** The capability row
+
+Section 3.6's =request blocking / header rewrite= stays =negotiated= for WebKit,
+and its reason now says what works: block rules match the host a rule names,
+subresources included; =make-https= and =modify-headers= are parsed and not
+applied; there is no redirect action.  =anansi --capabilities= prints that, and
+the probe's two checks are the evidence.
+
+** What is not here
+
+- *Content-blocker store reuse, a blocked-request counter and ITP* (#39).
+- *A web process extension* — the route that would apply all four actions.
+- *WebKit's budgets on Linux* (#38), *the native widget in the chrome window*
+  (#36), *the =webkit-webdriver= decision* (#40) and the
+  video/IME/fractional-scale/memory checks (#41).
+- *Nothing on Chromium's side changed*: its resource handler applies all four
+  actions already, and the core and the protocol are untouched.
+
+** Checks
+
+The tree is =0.47.0=.  What ran, and what it said:
+
+- =maak lint= (clippy over every target, sift and the portability lint),
+  =maak build=, =maak tiers= and =maak siblings= passed, and clippy with
+  =webkit-runtime= on is clean.
+- The Rust workspace is 668 tests across 91 test binaries: 664 passed, 4 failed,
+  and the four are the crawl tests in =host/crates/anansi-host/tests/m6_06.rs=,
+  which need the pinned =araneola='s own Guile dependencies (=(scriba auto)=,
+  =(htmlprag)=) on the load path; the shell this was built in does not carry
+  them.
+- The core's Veritas suite ran 680 tests and 3,153 assertions over 45 files, and
+  7 files failed — the same seven, with the same totals, on trunk before this
+  change.  The core itself is untouched.
+- =maak fmt-check='s =sift format --check= half reports a formatting difference in
+  core files this change does not touch, and =maak docs='s API-reference half
+  reports =docs/api.org= stale in a =C= locale; both are true of trunk as it
+  stands in this shell.
+- =maak webkit-probe= passed 25 of its 26 checks against real WebKitGTK 6.0: the
+  two request-rule checks are green, and the one failure is the permission check,
+  which needs an audio capture device this machine has none of.
+- =maak conformance-webkit= passed 13 conformance checks with one named skip,
+  unchanged.
+
 * v0.46.0 -- M9-06: WebKit's page tree, read from the AT-SPI bus
 
 This is =v0.46.0=.  It closes the last of the WebKit adapter's =no= rows: the

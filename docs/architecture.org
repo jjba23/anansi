@@ -303,7 +303,7 @@ WebKit's budgets are still asked for.
 | inject CSS | yes | yes | yes |
 | find with match count | yes | native (=WebKitFindController=) | partial |
 | zoom / viewport / device scale | yes | yes | partial |
-| request blocking / header rewrite | request interception | content filters, block only | network hooks |
+| request blocking / header rewrite | request interception | content filters: block the host a rule names, subresources included; upgrade, redirect and header rewrite refused by name | network hooks |
 | downloads | handler | native | partial |
 | permissions | yes | yes: a queued request resolved by =apply_permission= | partial |
 | cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session | partial |
@@ -366,11 +366,16 @@ not a WebKit call: the library has no accessibility API at all, and WebKit
 publishes the page on the session's AT-SPI bus for assistive technology, so the
 adapter reads it from there the way a screen reader does -- the window's nodes
 from this process, the page's from the web content process, with the probe
-requiring a heading, a link and a button by role and name (ADR-067).  What stays a
-gap: block rules are applied through
-=WebKitUserContentManager=/=WebKitUserContentFilter=, so upgrade, redirect and
-header rewrite are refused by name and request rules are =negotiated=.  Everything
-else in the column is =yes= on the adapter's own evidence.
+requiring a heading, a link and a button by role and name (ADR-067).  Request
+rules stay =negotiated= since =v0.47.0=, and for a measured reason (ADR-068): the
+adapter applies block rules through =WebKitUserContentManager=/=WebKitUserContentFilter=
+with the request's host in the =url-filter= -- a rule blocks the host it names,
+subresources included, and leaves another page's requests alone, which the probe
+proves with a listener and a control -- while the content blocker's =make-https=
+and =modify-headers= actions are parsed by WebKitGTK 2.50.3 and *not applied*, and
+the format has no redirect action, so upgrade, redirect and header rewrite are
+refused by name.  Everything else in the column is =yes= on the adapter's own
+evidence.
 
 The navigation row is =negotiated=, and the condition is the design; both
 adapters answer it the same way.  =back= and

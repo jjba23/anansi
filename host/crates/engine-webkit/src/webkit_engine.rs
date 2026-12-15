@@ -388,7 +388,13 @@ struct State {
     downloads: HashMap<String, DownloadState>,
     download_reports: Vec<DownloadUpdate>,
     next_download: u64,
-    block_filter: Option<webkit6::UserContentFilter>,
+    /// The content filter built from the request rules in force: WebKit's content
+    /// blocker is the one interface that sees every request before it leaves, so
+    /// `block`, `upgrade` and `headers` rules all reach the engine through it
+    /// (ADR-068).
+    rule_filter: Option<webkit6::UserContentFilter>,
+    /// The store the filter above was saved into, kept so the saved file's handle is
+    /// not dropped while a view still holds the filter.
     filter_store: Option<webkit6::UserContentFilterStore>,
 }
 
@@ -1285,8 +1291,9 @@ impl Engine for WebKitEngine {
             });
         }
 
-        // A block filter that was installed before this view existed applies to it too.
-        if let Some(filter) = self.state.borrow().block_filter.clone() {
+        // A request-rule filter that was installed before this view existed applies to it
+        // too.
+        if let Some(filter) = self.state.borrow().rule_filter.clone() {
             user_content.add_filter(&filter);
         }
 
@@ -1815,22 +1822,30 @@ impl Engine for WebKitEngine {
     fn set_intercept_rules(&mut self, rules: &[RequestRule]) -> Result<(), EngineError> {
         if rules.is_empty() {
             let mut state = self.state.borrow_mut();
-            state.block_filter = None;
+            state.rule_filter = None;
             for known in state.views.values() {
                 known.user_content.remove_all_filters();
             }
             return Ok(());
         }
-        for rule in rules {
-            if rule.action() != RequestAction::Block {
-                return Err(EngineError::Refused {
-                    reason: format!(
-                        "the WebKit adapter applies block rules through WebKitUserContentFilter \
-                         and cannot apply a {} rule",
-                        rule.action().name()
-                    ),
-                });
-            }
+        // WebKit's content blocker is the one interface this adapter has that sees every
+        // request a view makes before it leaves, and of the four actions this contract
+        // names it applies exactly one: `block` (ADR-068).  The other three are refused
+        // here, each for its own measured reason, and a set that holds one is refused
+        // whole rather than half-applied -- a person who upgraded or redirected a host
+        // has no way to learn that some of the requests went the way they did not ask.
+        if let Some(refused) = rules
+            .iter()
+            .find(|rule| rule.action() != RequestAction::Block)
+        {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "the WebKit adapter applies block rules through WebKitUserContentFilter \
+                     and cannot apply a {} rule: {}",
+                    refused.action().name(),
+                    refusal_of(refused.action())
+                ),
+            });
         }
         let mut source = String::from("[");
         for rule in rules {
@@ -1841,11 +1856,10 @@ impl Engine for WebKitEngine {
             if source.len() > 1 {
                 source.push(',');
             }
-            // The trigger is a regular expression inside a JSON string: a literal dot
-            // is `\.` in the regex and `\\.` in the JSON that carries it.
-            let json_regex = regex_json_escape(pattern);
+            let trigger = host_url_filter(pattern);
             source.push_str(&format!(
-                "{{\"trigger\":{{\"url-filter\":\".*\",\"if-domain\":[\"{json_regex}\",\"*.{json_regex}\"]}},\"action\":{{\"type\":\"block\"}}}}"
+                "{{\"trigger\":{{\"url-filter\":\"{}\"}},\"action\":{{\"type\":\"block\"}}}}",
+                regex_json_escape(&trigger)
             ));
         }
         source.push(']');
@@ -1859,7 +1873,7 @@ impl Engine for WebKitEngine {
         };
         let _ = std::fs::create_dir_all(&directory);
         let store = webkit6::UserContentFilterStore::new(&directory.to_string_lossy());
-        let identifier = format!("anansi-block-{}", fnv1a(&source));
+        let identifier = format!("anansi-rules-{}", fnv1a(&source));
 
         let slot: Rc<RefCell<Option<Result<webkit6::UserContentFilter, String>>>> =
             Rc::new(RefCell::new(None));
@@ -1881,17 +1895,19 @@ impl Engine for WebKitEngine {
             Some(Ok(filter)) => filter,
             Some(Err(reason)) => {
                 return Err(EngineError::Refused {
-                    reason: format!("WebKit refused the block filter ({source}): {reason}"),
+                    reason: format!("WebKit refused the request-rule filter ({source}): {reason}"),
                 });
             }
             None => {
                 return Err(EngineError::Refused {
-                    reason: format!("WebKit did not save the block filter within {DEADLINE:?}"),
+                    reason: format!(
+                        "WebKit did not save the request-rule filter within {DEADLINE:?}"
+                    ),
                 });
             }
         };
         let mut state = self.state.borrow_mut();
-        state.block_filter = Some(filter.clone());
+        state.rule_filter = Some(filter.clone());
         state.filter_store = Some(store);
         for known in state.views.values() {
             known.user_content.remove_all_filters();
@@ -2208,7 +2224,10 @@ enum FindAction {
     Previous,
 }
 
-/// Escape a host pattern as a JSON string body.
+/// Escape a host pattern -- or a header's name or value -- as a JSON string body.
+///
+/// A pattern is a regular expression and a header is text, but inside a JSON string
+/// they need the same three escapes, so one function serves both.
 fn regex_json_escape(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
     for character in pattern.chars() {
@@ -2220,6 +2239,67 @@ fn regex_json_escape(pattern: &str) -> String {
         }
     }
     out
+}
+
+/// The `url-filter` a rule about one host needs.
+///
+/// A rule's `pattern` is a host, so the trigger has to say "this request's authority is
+/// that host or a subdomain of it".  The content-blocker format's `if-domain` is *not*
+/// that: it is about the top-level document's domain, so `if-domain: "ads.example"`
+/// means "while you are on ads.example", not "requests to ads.example".  Measured on
+/// WebKitGTK 2.50.3: a block rule built with `if-domain` left a subresource to that host
+/// untouched and blocked the navigation to it only because that page's own domain was
+/// the host (ADR-068).
+fn host_url_filter(pattern: &str) -> String {
+    let host = regex_escape(pattern.trim().trim_start_matches("*."));
+    // No alternation: WebKit's URL-filter parser answers "Disjunctions are not supported
+    // yet" to a `|`, so the end of the authority is one character class and the URL is
+    // the normalised one the network layer sees, where an authority always ends in `/`,
+    // `?` or `#`.
+    format!("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*\\.)?{host}[:/?#]")
+}
+
+/// Escape a host pattern so it is a literal inside a regular expression.
+fn regex_escape(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    for character in pattern.chars() {
+        if matches!(
+            character,
+            '.' | '+' | '*' | '?' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '^' | '$' | '\\'
+        ) {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
+}
+
+/// Why WebKitGTK 6.0 cannot apply one of the actions this adapter refuses.
+///
+/// Each sentence is a measurement, not a guess (ADR-068).  `upgrade` and `headers` are
+/// the interesting ones: WebKit's content blocker *parses* `make-https` and
+/// `modify-headers` — the rule list saves without complaint — and WebKitGTK 2.50.3 then
+/// does not apply either of them: an `http://` load matching an upgrade rule still went
+/// out as `http://`, and a request matching a `modify-headers` rule arrived with no
+/// rewritten header, for a navigation and for a subresource alike.
+const fn refusal_of(action: RequestAction) -> &'static str {
+    match action {
+        RequestAction::Block => "a block rule is what this adapter applies",
+        RequestAction::Upgrade => {
+            "WebKit's content blocker has a make-https action and WebKitGTK 2.50.3 parses \
+             it and does not apply it: a load matching an upgrade rule went out as http"
+        }
+        RequestAction::Headers => {
+            "WebKit's content blocker has a modify-headers action and WebKitGTK 2.50.3 \
+             parses it and does not apply it: a request matching the rule arrived with no \
+             rewritten header"
+        }
+        RequestAction::Redirect => {
+            "the content blocker has no redirect action, WebKitPolicyDecision has no \
+             redirect decision, and the request a navigation action hands out is \
+             documented as a copy whose modifications the network layer ignores"
+        }
+    }
 }
 
 /// A small FNV-1a hash, for naming a saved filter after its rules.

@@ -83,9 +83,9 @@ pub fn answer(row: Section36) -> Answer {
         Section36::RequestBlockingHeaderRewrite => Answer {
             row,
             support: Support::Negotiated {
-                reason: "block rules are applied through WebKitUserContentManager's WebKitUserContentFilter; upgrade, redirect and header rewrite have no content-filter action and are refused by name before anything is half-applied",
+                reason: "block rules go through WebKitUserContentManager's WebKitUserContentFilter and match the host a rule names, subresources included; WebKitGTK 2.50.3 parses the content blocker's make-https and modify-headers actions and applies neither, and the format has no redirect action, so upgrade, redirect and headers are refused by name before anything is half-applied",
             },
-            evidence: "the adapter saves a block filter and adds it to every view; a rule with action upgrade, redirect or headers is refused with the action named, tested in the crate's own suite",
+            evidence: "the probe proves a blocked subresource never reaches its local listener and does reach it without the rule, and that upgrade, redirect and headers rules are each refused with the action named (ADR-068)",
         },
         Section36::Downloads => Answer {
             row,

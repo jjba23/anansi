@@ -21,7 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 0.46.0 closes WebKit's accessibility row (M9-06): WebKitGTK's public API has no
+# 0.47.0 measures WebKit's request rules instead of guessing at them (M9-08): a
+# block rule now names the request's host in the content filter's `url-filter`,
+# because WebKit's `if-domain` answers about the top-level document and the rule
+# this adapter shipped blocked nothing on another page's subresource, and
+# `make-https` and `modify-headers` -- parsed by WebKitGTK 2.50.3 and applied by
+# neither -- join `redirect` as refusals by action name (ADR-068).
+# 0.46.0 closed WebKit's accessibility row (M9-06): WebKitGTK's public API has no
 # accessibility call at all, and WebKit publishes the page on the session's AT-SPI
 # bus for assistive technology, so the adapter reads the tree from there -- the
 # registry's applications, this process's own root, the view's window, and the node
@@ -152,7 +158,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.46.0"
+version = "0.47.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

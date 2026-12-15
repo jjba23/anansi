@@ -131,7 +131,7 @@ record:
 | inject CSS | yes | the host's content rule is applied by an `evaluate` script that appends a style element; the probe reads the changed computed colour back |
 | find with match count | yes | `WebKitFindController`'s search and `found-text`, which counts |
 | zoom / viewport / device scale | yes | `set_zoom_level` |
-| request blocking / header rewrite | negotiated | block rules are applied through `WebKitUserContentManager`/`WebKitUserContentFilter`; upgrade, redirect and header rewrite are refused by name |
+| request blocking / header rewrite | negotiated | block rules go through `WebKitUserContentManager`/`WebKitUserContentFilter` and match the host a rule names, subresources included; the content blocker's `make-https` and `modify-headers` are parsed by WebKitGTK 2.50.3 and not applied, so upgrade, redirect and header rewrite are refused by name (ADR-068) |
 | downloads | yes | the session's download-started signal and `WebKitDownload`'s decide-destination, received-data, finished and failed; the probe downloads a real attachment and reads the bytes back |
 | permissions | yes | a `permission-request` queues a `WebKitPermissionRequest` and `apply_permission` resolves it; the probe loads a `getUserMedia({audio:true})` page on two local origins, denies it with `NotAllowedError` and then lets it past the permission step |
 | cookies / clear storage / proxy | yes | `WebKitCookieManager`, `WebKitWebsiteDataManager`'s per-origin removal, and the per-view session's proxy |
