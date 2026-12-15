@@ -21,7 +21,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 [[./resources/badges/rust-edition-2024.svg]] [[./resources/badges/gtk4.svg]] [[./resources/badges/scheme-guile.svg]] [[./resources/badges/gnu-guix.svg]] [[./resources/badges/nix-flake.svg]]
 [[./resources/badges/maak.svg]] [[./resources/badges/i18n-gnu-gettext.svg]] [[./resources/badges/license-mit.svg]] [[./resources/badges/jointhefreeworld-org.svg]]
 
-#+caption: anansi's window: the start page, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, the settings it resolves to in a child tab, a split, a zoom, the visit tree, find in page, and the config edited and reloaded under the running browser -- the chrome flips from dark to light.
+#+caption: anansi's window: the start page, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, the settings it resolves to in a child tab, a split, a zoom, the visit tree, find in page, and the config edited and reloaded under the running browser -- the chrome flips from dark to light and the tab strip moves from above the page to the left.
 #+name: fig:demo
 #+attr_html: :width 720
 #+attr_org: :width 720
@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v0.49.0=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v0.50.1=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 

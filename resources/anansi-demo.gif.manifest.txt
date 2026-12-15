@@ -1,25 +1,25 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: 2a42a3d14085b1dd07207dcdf0b8c4fd9ad57ebd55b698ad024392409daec8e1
-bytes: 902951
+sha256: f766a873f26e8ac604925fb166a6f850cdef6dec6e61b68006e61c1f50587f1a
+bytes: 1042740
 scenes: 12
 duration-seconds: 19.4
-engine: webkit
+engine: chromium
 frame-rate: 12
 gif-width: 960
 window: 1280x1080+0,0
 display: :160
 script: scripts/demo-gif.scm
-script-sha256: 294f084463e4fe00ed6f8c5ffea81f42517da14d4712d527808f3654f4423048
+script-sha256: aade2386cd7518e2bcc5d773b3374b0acfeae1189403cdf4a5f83afa329421d7
 config: reports/demo-gif/config.scm
-config-sha256: 83c67883a97b6b53111b62ad9ee46121a9c173f6b1cd68f29a1ad7fce781f6a5
-git-commit: eab13568842a4361d189e7b75078e12a9724ca45
+config-sha256: a199d0add2095457a34942c43956c561ceb1461cf60580bffd8a8f8773493394
+git-commit: 9cc044443b1e180e723608939abdc237e7b33a46
 
 git-status: dirty
 tools:
-  guile (core): guile (GNU Guile) 3.0.9
-  maak: maak 1.6.3
+  guile (core): guile (GNU Guile) 3.0.11
+  maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
   xvfb: /gnu/store/k6lh1kvgv7l5fb1ff4yzxmpz8vfd1z05-profile/bin/Xvfb

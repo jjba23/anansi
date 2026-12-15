@@ -392,7 +392,8 @@ that matched the first one twice would film the wrong state."
            (string-trim-right text)))
 
 (define (render-settings-page config page guile)
-  (let ((settings (settings-text config guile)))
+  (let* ((settings (settings-text config guile))
+         (count (length (string-split settings #\newline))))
     (write-file
      page
      (html-page
@@ -406,7 +407,7 @@ that matched the first one twice would film the wrong state."
       (string-append "<pre><span class=\"code\">"
                      (html-escape settings)
                      "</span></pre>")
-      "anansi --print-config · six settings · no findings"))))
+      (format #f "anansi --print-config · ~a settings · no findings" count)))))
 
 ;; ====== The machine the film needs ======
 
@@ -754,21 +755,29 @@ failed scene still cleans up."
     (set! %scenes (append %scenes (list (cons file duration))))
     (log-info "scene ~a: ~a (~as)" index name duration)))
 
+;; Rewrite one value in TEXT, refusing in a sentence when the row is not there.
+(define (rewrite-value text needle replacement)
+  (let ((at (string-contains text needle)))
+    (unless at
+      (die "the demo config has no ~a row to rewrite" needle))
+    (string-append (substring text 0 at)
+                   replacement
+                   (substring text (+ at (string-length needle))))))
+
 (define (rewrite-theme config)
-  "Flip CONFIG's theme row from dark to light, and return the new text.
+  "Flip CONFIG's theme to light and move its tab strip to the left.
 
 The film edits the file the browser is running from -- that is the point of the
-scene -- so the row is rewritten in place rather than a second file swapped in."
+scene -- so both rows are rewritten in place rather than a second file swapped
+in.  The theme flip shows the face system restyling the chrome and the strip
+move shows the new layout event placing the same tabs beside the page."
   (let* ((text (slurp config))
-         (needle "'theme 'dark")
-         (at (string-contains text needle)))
-    (unless at
-      (die "the demo config has no (anansi! 'theme 'dark) row to flip"))
-    (let ((flipped (string-append (substring text 0 at)
-                                  "'theme 'light"
-                                  (substring text (+ at (string-length needle))))))
-      (write-file config flipped)
-      flipped)))
+         (flipped (rewrite-value text "'theme 'dark" "'theme 'light"))
+         (moved (rewrite-value flipped
+                               "(anansi! 'strip-position 'horizontal)"
+                               "(anansi! 'strip-position 'left)")))
+    (write-file config moved)
+    moved))
 
 (define (film session)
   (set! %chrome-window (car session))
@@ -874,8 +883,9 @@ scene -- so the row is rewritten in place rather than a second file swapped in."
     (settle)
 
     ;; The file is edited under the running browser and reloaded: the chrome's
-    ;; theme goes from dark to light, and the page -- reloaded after it -- shows
-    ;; the row that did it.  The window does not disappear.
+    ;; theme goes from dark to light, the tab strip moves to the left of the
+    ;; page, and the page -- reloaded after it -- shows the rows that did it.
+    ;; The window does not disappear.
     (rewrite-theme config)
     (render-config-page config config-page)
     (send-keys "alt+x")
@@ -887,12 +897,12 @@ scene -- so the row is rewritten in place rather than a second file swapped in."
     ;; chosen from M-x.
     (require-marker %app-log "chrome reloaded" "the config reload")
     (settle)
-    (capture-scene "the config reloaded: dark to light" 2.0)
+    (capture-scene "the config reloaded: light theme, strip left" 2.0)
     (send-keys "g")
     (require-marker %app-log "view.command" "the reload request")
     (require-marker %app-log "\"anansi config.scm\"" "the reloaded config page")
     (settle)
-    (capture-scene "the parent tab, reloaded in the new theme" 1.7)))
+    (capture-scene "the parent tab, reloaded in the new layout" 1.7)))
 
 (define (run-ffmpeg . arguments)
   (let ((status (apply system* "ffmpeg"

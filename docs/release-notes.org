@@ -1,3 +1,57 @@
+* v0.50.1 -- the film shows the new chrome
+
+This is =v0.50.1=.  =v0.50.0= made the chrome's appearance and interface Scheme
+values but left the demo film as it was: the GIF still showed the old palette and
+only ever a strip above the page.  The film is re-shot with the new UI and the
+settings page no longer claims a stale count.
+
+** The demo config wears the new appearance
+
+=resources/demo/config.scm= turns the frosted glass on with a 12-pixel blur and
+85% surface opacity, and sets an accent colour (=#d63384=) so the URL, the mode,
+the prompt title, the pinned tab and links all show the accent in both themes.
+The config page in the film is generated from that same file, so the new rows
+are visible in the source and in =anansi --print-config='s resolved list.
+
+** The final reload also shows the vertical strip
+
+The film's last scene edits the config file under the running browser and runs
+=M-x reload-config=.  It now flips the theme from dark to light *and* rewrites
+=strip-position= from =horizontal= to =left=, so the same tabs move from the row
+above the page to a column beside it at the configured 24-column width.  That is
+the =chrome.layout= event v0.50.0 added, drawn by the window without a restart
+and without losing the page, the prompt or the split.
+
+** The settings caption counts its rows
+
+The rendered settings page used to say "six settings" in its footer no matter
+how many rows the table held.  It now counts the resolved rows it printed, which
+is 19 in this build.
+
+** The artifacts
+
+=resources/anansi-demo.gif=, its manifest and its SHA-256 are re-shot and
+committed; the manifest records the engine, the Git commit and the config hash
+the film ran against.
+
+** Checks
+
+The tree is =0.50.1=.  What ran, and what it said:
+
+- =maak fmt=, =maak lint= (sift and the portability lint; clippy and the Rust
+  build were already green at =v0.50.0= and the host code is unchanged),
+  =maak docs= (78 commands, 343 public exports) and =maak release-check= passed;
+- the Rust suite is 671 tests passed and 0 failed, and the Veritas suite is 718
+  tests and 3,296 assertions across 45 files, both green;
+- the film ran end to end with =ANANSI_ENGINE=chromium= under a private Xvfb on
+  display =:160= at 1400x1200 and 96 dpi: twelve scenes, 19.4 s, 12 fps, 960
+  wide, 1,042,740 bytes, sha256 =f766a873f26e8ac604925fb166a6f850cdef6dec6e61b68006e61c1f50587f1a=,
+  and the manifest records the Chromium engine and the config's hash.  The
+  final two scenes were inspected: the light theme is applied and the tab strip
+  is drawn as a vertical column on the left of the page;
+- the WebKit conformance suite and the CEF adapter conformance checks were not
+  run for this release: no engine code changed;
+
 * v0.50.0 -- the chrome is Scheme all the way down
 
 This is =v0.50.0=.  The appearance and the arrangement of the chrome are now
