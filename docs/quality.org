@@ -424,7 +424,11 @@ Chromium where a distribution is pinned (=maak conformance-chromium=; it names
 its skip otherwise) and real WebKitGTK 6.0 where the development files are there
 (=maak conformance-webkit=; it prints a named skip when =webkitgtk-6.0.pc= is
 absent, the same shape as the Chromium task), including the real popup request
-through the host and core, on Linux (macOS from M10, Windows from M11);
+through the host and core, on Linux (macOS from M10, Windows from M11).  That
+task, =maak webkit-probe= and =maak bench-webkit= are the whole WebKit CI and
+headless story: M9-04 retired a =webkit-webdriver= fallback after a spike
+measured one (ADR-076), because it needs a display anyway and has no endpoint
+for any of the rows M9 was measured on;
 e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
 platform conformance per tier; chrome backends against the same state; policy

@@ -530,12 +530,18 @@ the host's tests cover both halves.
   probe asserts it beside the cross-view cookie isolation.
 - *Control*: in-process adapter calls (WebKitGTK APIs) for load, script, user
   styles, find, zoom, print, screenshot, downloads, permissions, cookies,
-  storage, proxy and the Web Inspector.  A =webkit-webdriver= adapter stays
-  available for CI and headless runs, behind the same capability table; it is
-  not what the host drives.
-- *Not WebDriver alone*: =WebKitWebDriver= exposes a subset (no content
-  blockers, no native permission or download policy, no inspector control)
-  and a second browser stack.
+  storage, proxy and the Web Inspector.  There is no =webkit-webdriver=
+  adapter: M9-04 retired it (ADR-076).  The CI and headless path is the real
+  adapter and its named skip — =maak conformance-webkit=, =maak webkit-probe=
+  and =maak bench-webkit= skip with a sentence when =webkitgtk-6.0.pc= is
+  absent or no display exists, and the build without WebKitGTK still compiles.
+- *Not WebDriver*: the spike behind ADR-076 measured =WebKitWebDriver= 2.50.3
+  and found it can navigate, evaluate, find, type, click and screenshot, and
+  cannot do anything M9 was measured on — no content blockers, no permission
+  or download policy, no inspector, no accessibility tree, no print-to-PDF and
+  no request interception, each of them an =unknown command= — and that it
+  needs a display like any other GTK program, so it does not reach a headless
+  runner either.
 - *Native strengths*: =WebKitUserContentManager=/=WebKitUserContentFilter=
   block rules, =WebKitUserScript= at =Start= for a document-start preload,
   =WebKitWebsiteDataManager= ephemeral sessions and per-origin removal,
