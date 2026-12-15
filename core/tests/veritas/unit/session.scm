@@ -5622,6 +5622,12 @@
 (define (sent-events sent)
   (reverse (vector-ref sent 0)))
 
+;; A send procedure that records every message a session publishes, newest
+;; first, in the vector the caller handed it.
+(define (recording-send sent)
+  (lambda (message)
+    (vector-set! sent 0 (cons message (vector-ref sent 0)))))
+
 ;; The `faces.changed' events SENT recorded, oldest first.
 (define (sent-faces sent)
   (filter (lambda (message)
@@ -5694,6 +5700,101 @@
            (assert-length #:expect 1
              #:got (sent-faces sent)
              #:name "a reload that changed nothing sends nothing")))))
+
+    (test "the chrome's layout follows the interface row"
+      (let* ((session (quiet-session))
+             (message (session-layout-message session)))
+        (assert-equal #:expect "chrome.layout"
+          #:got (assoc-ref message "event")
+          #:name "the event is the one the host applies")
+        (assert-equal #:expect "browser"
+          #:got (assoc-ref message "interface")
+          #:name "the browser interface is the default")
+        (assert-equal #:expect "horizontal"
+          #:got (assoc-ref message "strip-position")
+          #:name "with the strip above the page")
+        (assert-equal #:expect 20
+          #:got (assoc-ref message "strip-width")
+          #:name "and the table's strip width")
+        (call-with-config-file "(anansi! 'interface 'emacs)\n"
+                               (lambda (path)
+                                 (let* ((emacs (reloading-session path))
+                                        (layout (session-layout-message emacs)))
+                                   (assert-equal #:expect "emacs"
+                                     #:got (assoc-ref layout "interface")
+                                     #:name "the Emacs interface is published as itself")
+                                   (assert-equal #:expect "off"
+                                     #:got (assoc-ref layout "strip-position")
+                                     #:name "and hides the strip unless the file names one"))))
+        (call-with-config-file
+         "(anansi! 'interface 'emacs 'strip-position 'left 'strip-width 28)\n"
+         (lambda (path)
+           (let* ((emacs (reloading-session path))
+                  (layout (session-layout-message emacs)))
+             (assert-equal #:expect "left"
+               #:got (assoc-ref layout "strip-position")
+               #:name "a strip row named in the file wins over the preset")
+             (assert-equal #:expect 28
+               #:got (assoc-ref layout "strip-width")
+               #:name "and the width travels with it"))))))
+
+    (test "a reload that changes the appearance rebuilds the faces and the layout"
+      (call-with-config-file "(anansi! 'interface 'browser)\n"
+                             (lambda (path)
+                               (let* ((sent (vector '()))
+                                      (s (reloading-session
+                                          path
+                                          #:send (recording-send sent)))
+                                      (default (session-faces-message s))
+                                      (first-sheet (assoc-ref default "light")))
+                                 (assert-false (string-contains first-sheet "backdrop-filter")
+                                   #:name "the default sheet has no glass blur")
+                                 (write-text
+                                  path
+                                  (string-append
+                                   "(anansi! 'interface 'emacs 'frosted-glass #t\n"
+                                   "         'blur 8 'chrome-opacity 70\n"
+                                   "         'accent-color \"#ff6600\" 'theme 'dark)\n"))
+                                 (session-dispatch s 'reload-config '())
+                                 (let* ((layout (session-layout-message s))
+                                        (faces (session-faces-message s))
+                                        (light (assoc-ref faces "light"))
+                                        (layouts (lambda ()
+                                                   (filter (lambda (message)
+                                                             (equal? (assoc-ref message "event")
+                                                                     "chrome.layout"))
+                                                           (sent-events sent)))))
+                                   (assert-equal #:expect "emacs"
+                                     #:got (assoc-ref layout "interface")
+                                     #:name "the layout is recomputed from the reloaded rows")
+                                   (assert-equal #:expect "off"
+                                     #:got (assoc-ref layout "strip-position")
+                                     #:name "and the Emacs preset still hides the strip")
+                                   (assert-matches #:pattern
+                                     (make-regexp "backdrop-filter: blur\\(8px\\)")
+                                     #:got light
+                                     #:name "the frosted glass blur reaches the stylesheet")
+                                   (assert-matches #:pattern
+                                     (make-regexp "rgba\\(255, 255, 255, 0\\.7\\)")
+                                     #:got light
+                                     #:name "the opacity row becomes the surfaces' alpha")
+                                   (assert-matches #:pattern
+                                     (make-regexp "\\.anansi-url \\{ color: #ff6600; \\}")
+                                     #:got light
+                                     #:name "and the accent colour replaces the URL's")
+                                   (assert-length #:expect 1
+                                     #:got (layouts)
+                                     #:name "one layout message is sent for the reload")
+                                   (assert-length #:expect 1
+                                     #:got (sent-faces sent)
+                                     #:name "and one stylesheet, not one per row")
+                                   (session-dispatch s 'reload-config '())
+                                   (assert-length #:expect 1
+                                     #:got (layouts)
+                                     #:name "an unchanged reload sends no second layout")
+                                   (assert-length #:expect 1
+                                     #:got (sent-faces sent)
+                                     #:name "and no second stylesheet"))))))
 
     (test "M3-06 describe-face asks for a name and leaves the description in the echo"
       (let* ((session (quiet-session))

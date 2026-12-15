@@ -16,7 +16,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use anansi_chrome::{
-    ChromeState, Echo, EchoKind, ModeLine, Prompt, PromptRow, Span, SpanRole, WhichKey, WhichKeyRow,
+    ChromeLayout, ChromeState, Echo, EchoKind, Interface, ModeLine, Prompt, PromptRow, Span,
+    SpanRole, StripPosition, WhichKey, WhichKeyRow,
 };
 use anansi_view::LoadState;
 
@@ -34,6 +35,37 @@ fn hash_of<T: Hash>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
+}
+
+#[test]
+fn a_chrome_layout_is_part_of_the_state_and_crosses_the_wire() {
+    let browser = finished();
+    assert_eq!(browser.layout(), ChromeLayout::default());
+    assert_eq!(browser.layout().interface(), Interface::Browser);
+    assert_eq!(browser.layout().strip_position(), StripPosition::Horizontal);
+    assert_eq!(browser.layout().strip_width(), 20);
+
+    let emacs = ChromeLayout::new(Interface::Emacs, StripPosition::Left, 28);
+    let styled = browser.clone().with_layout(emacs);
+    assert_eq!(styled.layout(), emacs);
+    assert_ne!(
+        styled, browser,
+        "a different arrangement is a visible change"
+    );
+
+    let wire = serde_json::to_string(&styled).expect("chrome state is JSON");
+    assert!(wire.contains(
+        "\"layout\":{\"interface\":\"emacs\",\"strip-position\":\"left\",\"strip-width\":28}"
+    ));
+    let back: ChromeState = serde_json::from_str(&wire).expect("the state reads back whole");
+    assert_eq!(back, styled);
+
+    // A state from before `chrome.layout` has no layout field, and draws the
+    // browser arrangement instead of failing.
+    let older: ChromeState =
+        serde_json::from_str(r#"{"mode_line":{"spans":[]},"echo":{"kind":"none","spans":[]}}"#)
+            .expect("a state without a layout is readable");
+    assert_eq!(older.layout(), ChromeLayout::default());
 }
 
 #[test]

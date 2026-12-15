@@ -81,8 +81,8 @@ use anansi_view::Support;
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::{
-    ChromeState, Echo, EchoKind, Faces, Prompt, PromptRow, Span, SpanRole, TabLifecycle, TabRow,
-    TabStrip, Theme, WhichKey,
+    ChromeLayout, ChromeState, Echo, EchoKind, Faces, Prompt, PromptRow, Span, SpanRole,
+    StripPosition, TabLifecycle, TabRow, TabStrip, Theme, WhichKey,
 };
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
@@ -533,6 +533,17 @@ pub struct NativeChrome {
     /// The CSS text and dark choice the installed provider was built from, so a
     /// restyled face with the same theme still reinstalls the sheet.
     installed: Option<(String, bool)>,
+    /// The chrome's layout: the interface and where the strip is drawn.
+    layout: ChromeLayout,
+    /// Whether `apply_layout` has already assembled the widgets for `layout`.
+    layout_applied: bool,
+    /// The browser window's outer box (the strip beside the page for a vertical
+    /// strip), or `None` for a standalone bar.
+    window_root: Option<gtk::Box>,
+    /// The browser window's main column, or `None` for a standalone bar.
+    main_column: Option<gtk::Box>,
+    /// The page area's overlay in a browser window, or `None` for a standalone bar.
+    page_layer: Option<gtk::Overlay>,
 }
 
 impl NativeChrome {
@@ -707,6 +718,11 @@ impl NativeChrome {
             presented: false,
             provider: None,
             installed: None,
+            layout: ChromeLayout::default(),
+            layout_applied: false,
+            window_root: None,
+            main_column: None,
+            page_layer: None,
         })
     }
 
@@ -741,11 +757,12 @@ impl NativeChrome {
     ///
     /// [`ChromeError::ToolkitUnavailable`] when GTK cannot initialise on this thread.
     pub fn page_window(page: &impl IsA<gtk::Widget>) -> Result<(Self, gtk::Window), ChromeError> {
-        let bar = Self::bar()?;
+        let mut bar = Self::bar()?;
         let window = gtk::Window::new();
         window.set_title(Some(WINDOW_TITLE));
         window.add_css_class(WINDOW);
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let page_layer = gtk::Overlay::new();
         page_layer.set_child(Some(page));
         // The panel was built inside the bottom bar; the browser window puts the
@@ -762,11 +779,91 @@ impl NativeChrome {
         bar.which_key.set_margin_bottom(WHICH_KEY_INSET);
         bar.which_key.set_can_target(false);
         page_layer.add_overlay(&bar.which_key);
-        column.append(&bar.tabs);
-        column.append(&page_layer);
-        column.append(&bar.column);
-        window.set_child(Some(&column));
+        // The layout decides whether the strip is above the page, beside it or
+        // absent, so the pieces are kept apart and `apply_layout` places them.
+        root.append(&main);
+        main.append(&page_layer);
+        main.append(&bar.column);
+        window.set_child(Some(&root));
+        bar.window_root = Some(root);
+        bar.main_column = Some(main);
+        bar.page_layer = Some(page_layer);
+        bar.apply_layout(bar.layout);
         Ok((bar, window))
+    }
+
+    /// Put the strip, the page and the bottom bar where `layout` says.
+    ///
+    /// A horizontal strip is a row above the page; a vertical one is a column
+    /// beside the page with the configured width; `off` leaves the strip out of
+    /// the window altogether.  The widgets are reparented rather than rebuilt, so
+    /// every tab label, prompt row and mode-line label is the same one across a
+    /// layout change.
+    fn apply_layout(&mut self, layout: ChromeLayout) {
+        if self.layout_applied && self.layout == layout {
+            return;
+        }
+        self.layout = layout;
+        let vertical = matches!(
+            layout.strip_position(),
+            StripPosition::Left | StripPosition::Right
+        );
+        self.tabs.set_orientation(if vertical {
+            gtk::Orientation::Vertical
+        } else {
+            gtk::Orientation::Horizontal
+        });
+        if vertical {
+            // Columns to points: a monospace column is about eight points wide,
+            // clamped to the config table's range so a malformed peer cannot ask
+            // for a strip wider than the window.
+            let width = i32::try_from(layout.strip_width().saturating_mul(8))
+                .unwrap_or(160)
+                .clamp(80, 480);
+            self.tabs.set_size_request(width, -1);
+            self.tabs.set_valign(gtk::Align::Start);
+            self.tabs.set_hexpand(false);
+        } else {
+            self.tabs.set_size_request(-1, -1);
+            self.tabs.set_valign(gtk::Align::Fill);
+            self.tabs.set_hexpand(false);
+        }
+        if let (Some(root), Some(main), Some(page_layer)) =
+            (&self.window_root, &self.main_column, &self.page_layer)
+        {
+            // Detach the pieces from wherever the previous layout put them, then
+            // append them in this layout's order.
+            main.unparent();
+            self.tabs.unparent();
+            page_layer.unparent();
+            self.column.unparent();
+            match layout.strip_position() {
+                StripPosition::Horizontal => {
+                    main.append(&self.tabs);
+                    main.append(page_layer);
+                    main.append(&self.column);
+                    root.append(main);
+                }
+                StripPosition::Off => {
+                    main.append(page_layer);
+                    main.append(&self.column);
+                    root.append(main);
+                }
+                StripPosition::Left => {
+                    main.append(page_layer);
+                    main.append(&self.column);
+                    root.append(&self.tabs);
+                    root.append(main);
+                }
+                StripPosition::Right => {
+                    main.append(page_layer);
+                    main.append(&self.column);
+                    root.append(main);
+                    root.append(&self.tabs);
+                }
+            }
+        }
+        self.layout_applied = true;
     }
 
     /// The window this backend draws into, for a host that embeds or positions it.
@@ -796,7 +893,8 @@ impl NativeChrome {
     /// CSS class plus a leading `*` so it is visible without a stylesheet.  A strip
     /// with no row hides the whole row rather than leaving an empty bar line.
     fn show_tabs(&mut self, strip: &TabStrip) {
-        self.tabs.set_visible(!strip.is_empty());
+        let drawn = self.layout.strip_position() != StripPosition::Off;
+        self.tabs.set_visible(!strip.is_empty() && drawn);
         for (index, row) in strip.rows().iter().enumerate() {
             let existing = self.tab_labels.get(index).cloned();
             let widget = match existing {
@@ -804,6 +902,9 @@ impl NativeChrome {
                 None => {
                     let label = gtk::Label::new(None);
                     label.set_xalign(0.0);
+                    // A vertical strip's rows fill its width; a horizontal
+                    // strip's label keeps its natural width.
+                    label.set_hexpand(true);
                     label.add_css_class(TAB);
                     // A long page title is cut with an ellipsis rather than
                     // widening the strip (and with it the window): the tab's
@@ -1168,6 +1269,7 @@ impl ChromeBackend for NativeChrome {
         // published (M3-06), then the strip, the mode line's spans and the echo
         // area.  There is no page content in reach (README.org, Section 5.1).
         self.install_faces(state.faces());
+        self.apply_layout(state.layout());
         self.show_tabs(state.tabs());
         self.show_prompt(state.prompt());
         self.show_which_key(state.which_key());

@@ -82,8 +82,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use anansi_chrome::{
-    ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame, PageInput, PageSurface,
-    Pane, Prompt, TabAction, TabStrip, WhichKey, WhichKeyRow, WindowState,
+    ChromeLayout, ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame,
+    PageInput, PageSurface, Pane, Prompt, TabAction, TabStrip, WhichKey, WhichKeyRow, WindowState,
 };
 use anansi_engine_mock::{MockEngine, Script};
 use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
@@ -801,6 +801,9 @@ pub struct Browser {
     /// the palette; this host just hands the sheet to the window, which installs
     /// it for the theme the sheet names.
     faces: Faces,
+    /// The core's chrome layout: the interface and the tab strip's placement
+    /// (`chrome.layout`).  The window draws the arrangement the core names.
+    layout: ChromeLayout,
     /// The rows the core's echo area holds, oldest first (M3-06).  Empty is the
     /// state before `chrome.rows` arrives and after a core that has said nothing;
     /// the window draws them below the page, and this host never writes a row of
@@ -899,6 +902,7 @@ impl Browser {
             which_key: None,
             which_key_due: None,
             faces: Faces::default(),
+            layout: ChromeLayout::default(),
             echo_rows: Vec::new(),
             mode_line: None,
             downloads: Downloads::new(),
@@ -987,6 +991,7 @@ impl Browser {
                 .with_tabs(self.strip.clone())
                 .with_prompt(self.prompt.clone())
                 .with_faces(self.faces.clone())
+                .with_layout(self.layout)
                 .with_which_key(self.which_key.clone()),
             panes,
         )
@@ -2255,6 +2260,7 @@ impl Browser {
             EventName::ViewResume => self.resume(payload),
             EventName::TabStrip => self.set_strip(payload),
             EventName::FacesChanged => self.set_faces(payload),
+            EventName::ChromeLayout => self.set_layout(payload),
             EventName::ChromeModeLine => self.set_mode_line(payload),
             EventName::ChromeRows => self.set_echo_rows(payload),
             EventName::Prompt => self.set_prompt(payload),
@@ -2515,6 +2521,12 @@ impl Browser {
         &self.faces
     }
 
+    /// The chrome layout the core last stated (`chrome.layout`).
+    #[must_use]
+    pub fn layout(&self) -> ChromeLayout {
+        self.layout
+    }
+
     /// Apply the core's faces sheet: the theme and both stylesheets (M3-06).
     ///
     /// The core owns the palette and sends both sheets, so nothing is chosen here;
@@ -2548,6 +2560,35 @@ impl Browser {
             )
         })?;
         self.faces = faces;
+        self.refresh_window();
+        Ok(())
+    }
+
+    /// Apply the chrome's layout: the interface and the tab strip's placement.
+    ///
+    /// The core owns the choice from its `interface` and strip rows; this host
+    /// stores the value and hands it to the window, which draws the arrangement.
+    /// The three required fields are checked by name so a payload that omitted
+    /// one is a refusal naming it rather than a layout defaulted silently.
+    fn set_layout(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ChromeLayout;
+        for field in ["interface", "strip-position", "strip-width"] {
+            if payload.get(field).is_none() {
+                return Err(refusal(
+                    event,
+                    field,
+                    format!("needs a {field}, and this layout has none"),
+                ));
+            }
+        }
+        let layout: ChromeLayout = serde_json::from_value(payload.clone()).map_err(|error| {
+            refusal(
+                event,
+                "layout",
+                format!("could not be read as a chrome layout: {error}"),
+            )
+        })?;
+        self.layout = layout;
         self.refresh_window();
         Ok(())
     }

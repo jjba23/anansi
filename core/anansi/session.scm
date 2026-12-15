@@ -157,6 +157,7 @@
   #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
   #:use-module ((anansi config)
                 #:select (load-config-file
+                          config-explicit
                           config-fatal?
                           config-value
                           config-diagnostics-text))
@@ -298,6 +299,8 @@
             session-theme
             session-faces-message
             session-publish-faces!
+            session-layout-message
+            session-publish-layout!
             describe-face
             list-faces
             session-policy
@@ -552,6 +555,11 @@
                  ;; the host was last sent, so a publication happens only when the
                  ;; stylesheet really changed.
                  faces theme faces-sent
+                 ;; The chrome's layout (M3-06's appearance work): the interface
+                 ;; the config row chose (browser or emacs) and where the tab strip
+                 ;; goes, plus the last layout message the host was sent, so a
+                 ;; reload that changed none of it sends nothing.
+                 layout layout-sent
                  ;; The echo rows the host was last sent, so a command that says
                  ;; the same thing twice does not redraw the window, and an empty
                  ;; echo area is never sent as a clear.
@@ -685,9 +693,11 @@
   ;; The faces and the theme (M3-06).  The registry is the session's for the
   ;; reason the mode and hook registries are: a value a test builds, and no
   ;; global list outlives the session that owns it.
-  (faces %session-faces)
+  (faces %session-faces %set-session-faces!)
   (theme %session-theme %set-session-theme!)
   (faces-sent %session-faces-sent %set-session-faces-sent!)
+  (layout %session-layout %set-session-layout!)
+  (layout-sent %session-layout-sent %set-session-layout-sent!)
   (echo-sent %session-echo-sent %set-session-echo-sent!)
   (policy-sent %session-policy-sent %set-session-policy-sent!)
   ;; The mode line the host was last sent (ADR-051), so an event that changed
@@ -733,6 +743,63 @@ The answer is the key table's `tab-unload-idle' default, a whole number so that
 than a second constant so that the command line and the session cannot drift
 apart: both ask this one place."
   (key-spec-default (key-spec-ref 'tab-unload-idle)))
+
+;; ====== The chrome's layout and appearance ======
+
+;; The interface row picks the shape of the chrome and, when the file did not
+;; name `strip-position' itself, where the strip goes: the Emacs interface has no
+;; tab strip unless a file asks for one, and the browser interface keeps the
+;; horizontal strip above the page.  A named `strip-position' always wins, so a
+;; person can run the Emacs interface with a vertical strip if they want one.
+(define (session-strip-position config)
+  (let* ((interface (config-value config 'interface))
+         (named (and config (assq 'strip-position (config-explicit config)))))
+    (if (and (eq? interface 'emacs) (not named))
+      'off
+      (config-value config 'strip-position))))
+
+(define (layout-message-for config)
+  "Return the `chrome.layout' message CONFIG describes.
+
+It carries the interface and where the tab strip goes: the host draws the
+arrangement it names and decides none of it."
+  (list (cons "event" "chrome.layout")
+        (cons "interface" (symbol->string (config-value config 'interface)))
+        (cons "strip-position" (symbol->string (session-strip-position config)))
+        (cons "strip-width" (config-value config 'strip-width))))
+
+;; The faces a session starts with for CONFIG: the chrome's default faces with
+;; the configured frosted glass, opacity, blur, accent and interface applied.
+(define (session-faces-for config)
+  (apply-appearance! (define-default-faces! (make-face-registry))
+                     #:glass? (config-value config 'frosted-glass)
+                     #:blur (config-value config 'blur)
+                     #:opacity (config-value config 'chrome-opacity)
+                     #:accent (config-value config 'accent-color)
+                     #:interface (config-value config 'interface)))
+
+;; Copy the faces a mode added into a freshly built registry: a reload that
+;; changes the appearance rebuilds the default faces, and a mode's own faces are
+;; not defaults and must not vanish with the old sheet.  A redefinition of a
+;; default face is deliberately not copied -- the rebuild is what makes turning
+;; the glass back off restore the table's colours.
+(define (copy-extra-faces! from to)
+  (let ((known (map face-name (face-registry-faces to))))
+    (for-each
+     (lambda (face)
+       (unless (memq (face-name face) known)
+         (face-registry-add! to face)))
+     (face-registry-faces from))
+    to))
+
+;; Rebuild the session's faces and layout from CONFIG, keeping the faces a mode
+;; added.  Returns the new face registry and stores the new layout message.
+(define (apply-session-appearance! session config)
+  (let ((faces (session-faces-for config)))
+    (copy-extra-faces! (%session-faces session) faces)
+    (%set-session-faces! session faces)
+    (%set-session-layout! session (layout-message-for config))
+    session))
 
 (define* (make-session #:key (request #f) (close #f) (prompt #f) (send #f)
                        (engine %engine)
@@ -880,7 +947,8 @@ is reachable through `session-workspace' and the policy through
       (refuse-session 'make-session
                       "the session's password backend is a password backend or #f, not ~s"
                       password-backend)))
-  (let* ((faces (define-default-faces! (make-face-registry)))
+  (let* ((faces (session-faces-for config))
+         (layout (layout-message-for config))
          (buffer (make-buffer #:id (mint-buffer-id 1)
                               #:url (start-page-address)
                               #:engine engine))
@@ -903,7 +971,7 @@ is reachable through `session-workspace' and the policy through
                                  (make-hook-registry) (make-job-registry)
                                  (make-download-registry)
                                  config config-file '() 'unseen #f
-                                 faces theme #f '() #f
+                                 faces theme #f layout layout '() #f
                                  privacy privacy-file #f
                                  password-backend (list '() '())
                                  ;; M6-07: no sitemap reading is in flight yet.
@@ -935,6 +1003,9 @@ is reachable through `session-workspace' and the policy through
     ;; start with an unchanged file send nothing, instead of a second copy of the
     ;; sheet the handshake already carried.
     (%set-session-faces-sent! session (session-faces-message session))
+    ;; The layout travels with the sheet: the window needs to know which
+    ;; arrangement the faces style before it draws them.
+    (%set-session-layout-sent! session (session-layout-message session))
     ;; The mode line is the third write after the handshake, for the same reason:
     ;; the window draws a row from the first moment it is on screen, and recording
     ;; it here is what keeps the first event after the handshake from repeating it.
@@ -3894,24 +3965,42 @@ nothing would be a report about nothing."
               ;; before they are overwritten.  Diffing two compiled bundles would
               ;; say the same and cost two compiles inside the reload's 100 ms
               ;; budget.
-              (let* ((previous-scheme (%session-key-scheme session))
+              (let* ((previous-config (%session-config session))
+                     (previous-scheme (%session-key-scheme session))
                      (previous-which-key
-                      (config-value (%session-config session) 'which-key))
+                      (config-value previous-config 'which-key))
                      (previous-which-key-delay
-                      (config-value (%session-config session) 'which-key-delay))
+                      (config-value previous-config 'which-key-delay))
                      (previous-theme (%session-theme session))
+                     (previous-interface
+                      (config-value previous-config 'interface))
+                     (previous-appearance
+                      (map (lambda (name) (config-value previous-config name))
+                           '(frosted-glass blur chrome-opacity accent-color)))
                      (scheme (config-value config 'key-scheme))
                      (which-key (config-value config 'which-key))
                      (which-key-delay (config-value config 'which-key-delay))
                      (idle (config-value config 'tab-unload-idle))
                      (policy (config-value config 'open-new-tab-policy))
-                     (theme (config-value config 'theme)))
+                     (theme (config-value config 'theme))
+                     (interface (config-value config 'interface))
+                     (appearance
+                      (map (lambda (name) (config-value config name))
+                           '(frosted-glass blur chrome-opacity accent-color))))
                 (%set-session-key-scheme! session scheme)
                 (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
                 (%set-session-open-new-tab-policy! session policy)
                 (%set-session-theme! session theme)
                 (%set-session-config! session config)
                 (%set-session-config-file! session file)
+                ;; The faces and the layout follow the rows that describe them:
+                ;; a changed appearance rebuilds the sheet from the default faces
+                ;; with the new glass, blur, opacity, accent and interface; a
+                ;; changed strip row alone is a new layout message.
+                (if (or (not (eq? previous-interface interface))
+                      (not (equal? previous-appearance appearance)))
+                  (apply-session-appearance! session config)
+                  (%set-session-layout! session (layout-message-for config)))
                 (session-publish-keymap! session)
                 ;; The bundle's intercept rules are the blocklist's, and a reload
                 ;; can change the config they compile from (M6-01).  A session
@@ -3922,6 +4011,7 @@ nothing would be a report about nothing."
                 ;; one that did not sends nothing, because the message is
                 ;; compared before it is sent.
                 (session-publish-faces! session)
+                (session-publish-layout! session)
                 (let* ((changed
                         (append
                          (if (and (eq? previous-scheme scheme)
@@ -3929,7 +4019,13 @@ nothing would be a report about nothing."
                                (= previous-which-key-delay which-key-delay))
                            '()
                            '(keys))
-                         (if (eq? previous-theme theme) '() '(chrome))))
+                         (if (and (eq? previous-theme theme)
+                               (eq? previous-interface interface)
+                               (equal? previous-appearance appearance)
+                               (equal? (layout-message-for previous-config)
+                                       (layout-message-for config)))
+                           '()
+                           '(chrome))))
                        (report (if (null? changed)
                                  '()
                                  (list
@@ -4039,6 +4135,32 @@ changes only the theme is one message and not two."
         (cons "theme" (symbol->string (%session-theme session)))
         (cons "light" (faces-css (%session-faces session) 'light))
         (cons "dark" (faces-css (%session-faces session) 'dark))))
+
+(define %chrome-layout
+  "chrome.layout")
+
+(define (session-layout-message session)
+  "Return the `chrome.layout' message @var{session}'s window is drawn from.
+
+The message carries the interface the config row chose (`browser' or `emacs')
+and where the tab strip goes (`horizontal', `left', `right' or `off') with its
+width in columns.  The core owns the arrangement; the window draws it and
+decides none of it."
+  (%session-layout session))
+
+(define (session-publish-layout! session)
+  "Publish @var{session}'s layout when it differs from the last one sent.
+
+A reload that changes the interface or a strip row reaches the window through
+this message, and a reload that changed nothing sends nothing because the message
+is a value and is compared before it is sent."
+  (let ((message (session-layout-message session)))
+    (unless (equal? message (%session-layout-sent session))
+      (when (%session-send session)
+        (send-event! session 'command-error 'session-publish-layout!
+                     %chrome-layout message))
+      (%set-session-layout-sent! session message)))
+  session)
 
 (define (session-publish-faces! session)
   "Publish @var{session}'s stylesheet when it differs from the last one sent.

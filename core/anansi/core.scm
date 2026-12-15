@@ -151,6 +151,7 @@
                                        ;; after the handshake, so the name is
                                        ;; selected here for the same reason.
                                        session-faces-message
+                                       session-layout-message
                                        session-prompt-input!
                                        ;; The loop polls the prompt's asynchronous
                                        ;; deliveries on its own clock (M2-01), so the
@@ -1133,6 +1134,17 @@
            (unless (eq? (ipc-error-kind error) 'closed)
              (throw key error)))))
 
+;; Give the host the chrome's layout: the interface (browser or emacs) and where
+;; the tab strip goes.  It follows the faces because the window needs both before
+;; it can draw anything: the sheet styles the classes and the layout places the
+;; areas those classes belong to.
+(define (send-layout! connection session)
+  (catch 'ipc-error
+         (lambda () (ipc-send connection (session-layout-message session)))
+         (lambda (key error)
+           (unless (eq? (ipc-error-kind error) 'closed)
+             (throw key error)))))
+
 ;; Give the host the mode line the window draws, as spans (ADR-051).  It follows
 ;; the faces because the window needs both before it is worth looking at: the
 ;; stylesheet says what the text looks like and the row says what it says.  The
@@ -2072,6 +2084,7 @@ it returned; the launcher is what turns the number into a process status."
                                                open-new-tab-policy)))
                                          (send-keymap! connection session)
                                          (send-faces! connection session)
+                                         (send-layout! connection session)
                                          (send-mode-line! connection session)
                                          ;; The blocklist is the bundle's intercept
                                          ;; section; the host needs it before the

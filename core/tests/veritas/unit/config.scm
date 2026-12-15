@@ -97,6 +97,8 @@ thread, and the process id keeps two processes apart."
       (assert-equal #:expect '(key-scheme which-key which-key-delay
                                           tab-unload-idle open-new-tab-policy
                                           strip-position strip-width theme
+                                          interface frosted-glass blur
+                                          chrome-opacity accent-color
                                           modes blocklist user-css repl
                                           keepassxc-database keepassxc-key-file
                                           keepassxc-password-command)

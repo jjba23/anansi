@@ -170,6 +170,105 @@
           #:got (length (string-split (faces-css registry 'light) #\newline))
           #:name "so the stylesheet is the one rule the other face makes")))
 
+    (test "opacity, shadow and backdrop blur are the glass vocabulary"
+      (let ((registry (make-face-registry)))
+        (defface registry 'glass "A frosted surface."
+                 #:class "anansi-glass"
+                 #:light '((:opacity . 1/2)
+                           (:shadow . "0 2px 8px rgba(0, 0, 0, 0.35)")
+                           (:backdrop-blur . "12px"))
+                 #:dark '((:opacity . 0.8) (:backdrop-blur . 16)))
+        (assert-equal
+          #:expect
+          (string-append
+           ".anansi-glass { opacity: 0.5; "
+           "box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); "
+           "backdrop-filter: blur(12px); }")
+          #:got (faces-css registry 'light)
+          #:name "a rational opacity is written as the decimal CSS reads")
+        (assert-equal
+          #:expect
+          ".anansi-glass { opacity: 0.8; backdrop-filter: blur(16px); }"
+          #:got (faces-css registry 'dark)
+          #:name "a blur given as pixels is written with px")
+        (assert-matches #:pattern (make-regexp "not this vocabulary")
+          #:got (refusal-message
+                 (lambda () (defface registry 'bad "Bad opacity."
+                                     #:light '((:opacity . 1.5)) #:dark '())))
+          #:name "an opacity outside zero through one is refused")
+        (assert-matches #:pattern (make-regexp "not this vocabulary")
+          #:got (refusal-message
+                 (lambda () (defface registry 'bad "Bad blur."
+                                     #:light '((:backdrop-blur . 0)) #:dark '())))
+          #:name "a zero blur is refused rather than drawn as a no-op rule")))
+
+    (test "apply-appearance rewrites surfaces, blur and the accent"
+      (let* ((registry (define-default-faces! (make-face-registry)))
+             (applied (apply-appearance! registry
+                                         #:glass? #t
+                                         #:blur 12
+                                         #:opacity 80
+                                         #:accent "#ff6600"))
+             (light (faces-css applied 'light))
+             (dark (faces-css applied 'dark)))
+        (assert-equal #:expect registry #:got applied
+          #:name "the transformation answers the same registry")
+        (assert-matches #:pattern (make-regexp "rgba\\(255, 255, 255, 0\\.8\\)")
+          #:got light
+          #:name "the light window background becomes translucent")
+        (assert-matches #:pattern (make-regexp "rgba\\(30, 30, 30, 0\\.8\\)")
+          #:got dark
+          #:name "and the dark one keeps its own channels under the same alpha")
+        (assert-matches #:pattern (make-regexp "backdrop-filter: blur\\(12px\\)")
+          #:got light
+          #:name "the tab strip carries the configured blur")
+        (assert-matches #:pattern (make-regexp "\\.anansi-url \\{ color: #ff6600; \\}")
+          #:got light
+          #:name "the accent replaces the URL's foreground")
+        (assert-matches #:pattern (make-regexp "\\.anansi-tab-pinned \\{ color: #ff6600; \\}")
+          #:got dark
+          #:name "and the pinned tab's, in both themes")
+        (assert-true (> (string-length light) 0)
+          #:name "the sheet is still a sheet")))
+
+    (test "the Emacs interface draws an inverse mode line"
+      (let* ((registry (define-default-faces! (make-face-registry))))
+        (apply-appearance! registry #:interface 'emacs)
+        (assert-matches #:pattern
+          (make-regexp
+           (string-append "\\.anansi-mode-line \\{ background-color: #1b3a5c; "
+                          "padding: 2px 8px; color: #ffffff; \\}"))
+          #:got (faces-css registry 'light)
+          #:name "the light mode line is light text on the accent bar")
+        (assert-matches #:pattern
+          (make-regexp
+           (string-append "\\.anansi-mode-line \\{ background-color: #cfe3ff; "
+                          "padding: 2px 8px; color: #101820; \\}"))
+          #:got (faces-css registry 'dark)
+          #:name "and the dark one is the dark inverse")
+        (assert-equal #:expect "anansi-window"
+          #:got (face-class (face-registry-ref registry 'default))
+          #:name "the interface only restyles faces, it keeps their classes")))
+
+    (test "an appearance this module cannot draw is refused by name"
+      (let ((registry (one-face)))
+        (assert-matches #:pattern (make-regexp "opacity is a percentage")
+          #:got (refusal-message
+                 (lambda () (apply-appearance! registry #:opacity 200)))
+          #:name "an opacity outside 0 through 100 is refused")
+        (assert-matches #:pattern (make-regexp "blur radius is a non-negative")
+          #:got (refusal-message
+                 (lambda () (apply-appearance! registry #:blur -1)))
+          #:name "a negative blur radius is refused")
+        (assert-matches #:pattern (make-regexp "interface is browser or emacs")
+          #:got (refusal-message
+                 (lambda () (apply-appearance! registry #:interface 'terminal)))
+          #:name "an interface outside the two is refused")
+        (assert-matches #:pattern (make-regexp "accent colour is a CSS colour")
+          #:got (refusal-message
+                 (lambda () (apply-appearance! registry #:accent 12)))
+          #:name "a non-text accent is refused")))
+
     (test "a stylesheet is for light or dark, and a registry is checked"
       (let ((registry (one-face)))
         (assert-matches #:pattern (make-regexp "light or dark")

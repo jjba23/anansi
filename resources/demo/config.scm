@@ -11,7 +11,12 @@
 
 (anansi! 'key-scheme 'emacs)          ; C-x prefixes, M-x, C-s
 (anansi! 'theme 'dark)                ; the chrome's stylesheet
+(anansi! 'interface 'browser)         ; tabs on top; try 'emacs for the other shape
+(anansi! 'frosted-glass #f)           ; translucent surfaces with a backdrop blur
+(anansi! 'blur 12)                    ; blur radius in pixels when glass is on
+(anansi! 'chrome-opacity 85)          ; surface opacity percentage when glass is on
+(anansi! 'accent-color "")            ; empty keeps the built-in accent
 (anansi! 'tab-unload-idle 900)        ; unload hidden tabs after 15 minutes
 (anansi! 'open-new-tab-policy 'child) ; a page's new tab becomes a child
-(anansi! 'strip-position 'horizontal) ; the strip above the page
-(anansi! 'strip-width 24)             ; carried until M2-09 draws it
+(anansi! 'strip-position 'horizontal) ; horizontal, left, right or off
+(anansi! 'strip-width 24)             ; the vertical strip's width in columns

@@ -21,6 +21,11 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.50.0 makes the chrome's appearance and interface Scheme values: the face
+# vocabulary gains opacity, shadow and backdrop blur, apply-appearance! turns the
+# frosted-glass, blur, chrome-opacity and accent-color rows into one stylesheet,
+# and a chrome.layout event lets the interface row choose the browser or Emacs
+# arrangement with a vertical left, right or off tab strip (ADR-071).
 # 0.49.0 changes no browser behaviour: the README's status section says what
 # anansi is now instead of replaying every release, and the demo film takes
 # `ANANSI_ENGINE` like `maak window` does, is driven by chords rather than a
@@ -169,7 +174,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.49.0"
+version = "0.50.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

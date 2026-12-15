@@ -16,7 +16,7 @@
 //! That path needs a display and is proved only on a host that has GTK; what this
 //! file can prove without one is the value and the theme that path reads.
 
-use anansi_chrome::Theme;
+use anansi_chrome::{Interface, StripPosition, Theme};
 use anansi_host::browser::Browser;
 use anansi_ipc::{ErrorKind, EventName};
 use serde_json::{Value, json};
@@ -28,6 +28,61 @@ fn sheet(theme: &str, light: &str, dark: &str) -> Value {
         "light": light,
         "dark": dark
     })
+}
+
+fn layout(interface: &str, strip_position: &str, strip_width: u32) -> Value {
+    json!({
+        "event": "chrome.layout",
+        "interface": interface,
+        "strip-position": strip_position,
+        "strip-width": strip_width
+    })
+}
+
+#[test]
+fn a_core_layout_becomes_the_arrangement_the_window_draws() {
+    let mut browser = Browser::new();
+    let default = browser.layout();
+    assert_eq!(default.interface(), Interface::Browser);
+    assert_eq!(default.strip_position(), StripPosition::Horizontal);
+    assert_eq!(default.strip_width(), 20);
+
+    browser
+        .apply_event(EventName::ChromeLayout, &layout("emacs", "left", 28))
+        .expect("a well-formed chrome.layout is applied");
+    let emacs = browser.layout();
+    assert_eq!(emacs.interface(), Interface::Emacs);
+    assert_eq!(emacs.strip_position(), StripPosition::Left);
+    assert_eq!(emacs.strip_width(), 28);
+}
+
+#[test]
+fn a_malformed_layout_is_refused_by_the_field_it_lost() {
+    let mut browser = Browser::new();
+    let missing = json!({
+        "event": "chrome.layout",
+        "interface": "emacs",
+        "strip-position": "left"
+    });
+    let refusal = browser
+        .apply_event(EventName::ChromeLayout, &missing)
+        .expect_err("a layout without a width is refused");
+    assert_eq!(refusal.kind, ErrorKind::Malformed);
+    assert!(
+        refusal.message.contains("strip-width"),
+        "the refusal names the missing field: {}",
+        refusal.message
+    );
+    let unknown = layout("emacs", "sideways", 20);
+    let refusal = browser
+        .apply_event(EventName::ChromeLayout, &unknown)
+        .expect_err("a strip position outside the vocabulary is refused");
+    assert_eq!(refusal.kind, ErrorKind::Malformed);
+    assert_eq!(
+        browser.layout(),
+        anansi_chrome::ChromeLayout::default(),
+        "a refused layout leaves the one in force alone"
+    );
 }
 
 #[test]

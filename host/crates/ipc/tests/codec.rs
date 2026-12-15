@@ -241,6 +241,7 @@ fn the_codec_names_are_the_crates_constants() {
             EventName::ViewFocus,
             EventName::KeymapChanged,
             EventName::FacesChanged,
+            EventName::ChromeLayout,
             EventName::ChromeModeLine,
             EventName::ChromeRows,
             EventName::ViewHide,

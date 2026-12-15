@@ -162,6 +162,48 @@ config module is what interprets these values; a row only states them."
     #:choices '(light dark system)
     #:documentation
     "The chrome theme: light, dark or system.")
+   ;; The interface and appearance rows.  `interface` picks the chrome's shape
+   ;; (browser tabs above the page, or an Emacs-like minibuffer and inverse mode
+   ;; line), and the four appearance rows rewrite the faces' stylesheet: the
+   ;; frosted glass switch, its blur radius, the translucent surfaces' opacity
+   ;; and the accent colour.  Nothing here is a second palette: `(anansi face)'
+   ;; owns the faces and `apply-appearance!' is the one transformation the core
+   ;; applies to the registry before publishing it.
+   (make-key-spec
+    #:name 'interface
+    #:type 'closed-set
+    #:default 'browser
+    #:choices '(browser emacs)
+    #:documentation
+    "The chrome's arrangement: browser or emacs.")
+   (make-key-spec
+    #:name 'frosted-glass
+    #:type 'boolean
+    #:default #f
+    #:documentation
+    "Draw the chrome's surfaces translucent with a blur behind them: #t or #f.")
+   (make-key-spec
+    #:name 'blur
+    #:type 'integer
+    #:default 12
+    #:minimum 0
+    #:maximum 64
+    #:documentation
+    "The backdrop blur radius in pixels when frosted-glass is on, from 0 through 64.")
+   (make-key-spec
+    #:name 'chrome-opacity
+    #:type 'integer
+    #:default 85
+    #:minimum 20
+    #:maximum 100
+    #:documentation
+    "The chrome's translucent surfaces' opacity as a percentage, from 20 through 100.")
+   (make-key-spec
+    #:name 'accent-color
+    #:type 'string
+    #:default ""
+    #:documentation
+    "The accent colour the faces use as CSS text; empty keeps the built-in accent.")
    ;; M3-08's rows.  They are settings a mode reads, not settings the core acts on
    ;; by itself: the blocklist mode compiles `blocklist' into the policy bundle's
    ;; intercept rules, the user CSS mode compiles `user-css' into its content

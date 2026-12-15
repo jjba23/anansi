@@ -32,9 +32,19 @@
 ;; *What an attribute is.*  The vocabulary is small on purpose, and every entry
 ;; is something GTK's CSS can say: `:foreground', `:background', `:weight'
 ;; (`normal' or `bold'), `:slant' (`normal' or `italic'), `:underline' (a
-;; boolean), `:padding', `:box' (a CSS border) and `:border-radius'.  A face is
-;; not a stylesheet: a mode that needs a rule this vocabulary cannot say is a
-;; mode that needs a new attribute, added here once.
+;; boolean), `:padding', `:box' (a CSS border), `:border-radius', `:opacity' (a
+;; number from 0 through 1), `:shadow' (a CSS `box-shadow') and
+;; `:backdrop-blur' (a CSS blur length, or a number of pixels, for the frosted
+;; glass a compositor draws behind a translucent surface).  A face is not a
+;; stylesheet: a mode that needs a rule this vocabulary cannot say is a mode
+;; that needs a new attribute, added here once.
+;;
+;; *Why appearance is a transformation of the registry.*  The frosted glass
+;; switch, the opacity of a surface, the blur radius and the accent colour are
+;; configuration, not a second palette: `apply-appearance!' rewrites the faces
+;; the registry already holds, so a stylesheet is still one function of one
+;; registry, a mode's redefinition still wins when it runs after, and a reload
+;; can recompute the sheet from the table's default faces without a rebuild.
 ;;
 ;; Nothing here names an OS, a path, an environment variable or a toolkit, and
 ;; nothing here opens a socket (invariant 12).
@@ -48,6 +58,7 @@
             face-registry?
             face-registry-faces
             face-registry-ref
+            face-registry-add!
             face?
             face-name
             face-documentation
@@ -60,6 +71,7 @@
             face-attributes?
             defface
             define-default-faces!
+            apply-appearance!
             faces-css
             describe-face-text
             list-faces-text))
@@ -73,7 +85,7 @@
 ;; The order is the CSS order a person reads: colour, then weight, then spacing.
 (define %attribute-names
   '(:foreground :background :weight :slant :underline :padding :box
-                :border-radius))
+                :border-radius :opacity :shadow :backdrop-blur))
 
 ;; The two words `:weight' accepts, and the two `:slant' does.
 (define %weights '(normal bold))
@@ -201,6 +213,12 @@ that redefines a face replaces the row rather than adding a second one."
 ;; Replacing in place is what makes a mode's redefinition keep the order the
 ;; list was read in, so `list-faces' does not reshuffle when a face is restyled.
 (define (face-registry-add! registry face)
+  "Put @var{face} into @var{registry} under its name and return @var{face}.
+
+A face already registered under that name is replaced in place, so a redefinition
+keeps the order @code{list-faces} prints and a mode's own face survives a
+rebuild.  This is the writer @code{defface} and @code{apply-appearance!} both
+use: there is one place a face enters a registry."
   (let* ((entries (%face-registry-entries registry))
          (name (face-name face))
          (entry (assq name entries)))
@@ -242,6 +260,13 @@ vocabulary `defface' knows, each value of the right shape, and no name twice."
     [(:weight) (memq value %weights)]
     [(:slant) (memq value %slants)]
     [(:underline) (boolean? value)]
+    [(:opacity) (and (real? value) (<= 0 value 1))]
+    [(:shadow) (text? value)]
+    ;; A blur is a CSS length (`"12px"`) or a whole number of pixels; the number
+    ;; is written with `px' by `blur-length', so a mode may say 12 or "12px" and
+    ;; mean the same glass.
+    [(:backdrop-blur) (or (text? value)
+                        (and (real? value) (> value 0)))]
     [else (text? value)]))
 
 (define* (defface registry name documentation #:key class light dark)
@@ -282,6 +307,24 @@ face is a colour nobody sees and a sentence nobody reads."
 ;; them.  An attribute this vocabulary does not know is skipped rather than
 ;; guessed at: `defface' already refused it, and a renderer that invented a
 ;; declaration would be a second vocabulary.
+;; A CSS number for an opacity or a blur radius: an exact rational is written as
+;; the decimal CSS can read (`1/2` becomes `0.5`), and an integer stays an
+;; integer so `"1"` and `"0.85"` are both what a person would write by hand.
+(define (css-number value)
+  (if (integer? value)
+    (number->string value)
+    (let ((written (number->string (exact->inexact value))))
+      (if (and (string? written) (not (string-null? written)))
+        written
+        (format #f "~,3f" (exact->inexact value))))))
+
+;; A `:backdrop-blur' value as the length `blur(...)' takes: a number is pixels
+;; and a string is already a CSS length.
+(define (blur-length value)
+  (if (number? value)
+    (string-append (css-number value) "px")
+    value))
+
 (define (css-declarations attributes)
   (filter-map
    (lambda (pair)
@@ -294,6 +337,10 @@ face is a colour nobody sees and a sentence nobody reads."
        [(:padding) (format #f "padding: ~a;" (cdr pair))]
        [(:box) (format #f "border: ~a;" (cdr pair))]
        [(:border-radius) (format #f "border-radius: ~a;" (cdr pair))]
+       [(:opacity) (format #f "opacity: ~a;" (css-number (cdr pair)))]
+       [(:shadow) (format #f "box-shadow: ~a;" (cdr pair))]
+       [(:backdrop-blur) (format #f "backdrop-filter: blur(~a);"
+                                 (blur-length (cdr pair)))]
        [else #f]))
    attributes))
 
@@ -367,6 +414,156 @@ sentence."
 (define (first-sentence text)
   (let ((end (string-index text #\.)))
     (if end (substring text 0 (+ end 1)) text)))
+
+;; ====== Appearance: glass, opacity, blur and the accent ======
+
+;; The faces whose surface is drawn over the page (or over another surface),
+;; and so the ones `:backdrop-blur' and a translucent background belong to.
+(define %glass-surfaces
+  '(default tab-strip mode-line echo-area which-key tab-active prompt-selected))
+
+;; The faces that carry the theme's accent: a link, the current tab, the URL in
+;; the mode line and the prompt's title.
+(define %accent-faces
+  '(mode-line-url mode-line-mode tab-pinned link prompt-title))
+
+;; Put an attribute in an alist, replacing the value in place when the name is
+;; already there so a face's declaration order stays the order it was written in.
+(define (attribute-set attributes name value)
+  (let ((entry (assq name attributes)))
+    (if entry
+      (map (lambda (pair)
+             (if (eq? (car pair) name) (cons name value) pair))
+           attributes)
+      (append attributes (list (cons name value))))))
+
+;; The alpha `css-number' reads from a percentage.
+(define (percentage-alpha opacity)
+  (exact->inexact (/ opacity 100)))
+
+;; Expand one hex digit to two so `#abc' and `#aabbcc' share one path.
+(define (expand-hex-digit character)
+  (string character character))
+
+;; The `rgba(r, g, b, a)' a `#rgb' or `#rrggbb' colour becomes with ALPHA, or
+;; `#f' when COLOUR is not a hex colour.  A named colour or an `rgba(...)' the
+;; user wrote is left alone: this module can compute an alpha only for a colour
+;; whose channels it can read.
+(define (hex-colour->rgba colour alpha)
+  (and (string? colour)
+    (let* ((text (string-trim-both colour))
+           (digits (and (string-prefix? "#" text)
+                     (substring text 1 (string-length text))))
+           (expanded
+            (cond
+              [(not digits) #f]
+              [(= (string-length digits) 3)
+               (string-join (map (lambda (character)
+                                   (expand-hex-digit character))
+                                 (string->list digits))
+                            "")]
+              [(= (string-length digits) 6) digits]
+              [else #f])))
+      (and expanded
+        (let ((red (string->number (substring expanded 0 2) 16))
+              (green (string->number (substring expanded 2 4) 16))
+              (blue (string->number (substring expanded 4 6) 16)))
+          (and red green blue
+            (format #f "rgba(~a, ~a, ~a, ~a)"
+                    red green blue (css-number alpha))))))))
+
+;; ATTRIBUTES with `:background' made translucent when it is a hex colour, and
+;; the frosted glass blur added to the chrome's surfaces.  A face that already
+;; names its own blur keeps it: a mode's own glass is a decision this
+;; transformation should not overwrite.
+(define (glass-attributes face-name attributes blur opacity)
+  (let* ((background (assq ':background attributes))
+         (translucent
+          (if background
+            (let ((rgba (hex-colour->rgba (cdr background)
+                                          (percentage-alpha opacity))))
+              (if rgba
+                (attribute-set attributes ':background rgba)
+                attributes))
+            attributes)))
+    (if (and (memq face-name %glass-surfaces)
+          (> blur 0)
+          (not (assq ':backdrop-blur translucent)))
+      (attribute-set translucent ':backdrop-blur blur)
+      translucent)))
+
+;; ATTRIBUTES with the accent colour on the faces that carry one.
+(define (accent-attributes face-name attributes accent)
+  (if (and accent (memq face-name %accent-faces))
+    (attribute-set attributes ':foreground accent)
+    attributes))
+
+;; ATTRIBUTES with the Emacs interface's inverse mode line, or unchanged for the
+;; browser interface.  The mode line is the one face an Emacs user reads all day,
+;; so the two interfaces differ there as well as in the strip's placement: the
+;; browser's is a quiet bar, and Emacs's is the highlighted row a status line is.
+(define (interface-attributes face-name attributes interface theme)
+  (if (and (eq? interface 'emacs) (eq? face-name 'mode-line))
+    (attribute-set (attribute-set attributes ':foreground
+                                  (if (eq? theme 'light) "#ffffff" "#101820"))
+                   ':background
+                   (if (eq? theme 'light) "#1b3a5c" "#cfe3ff"))
+    attributes))
+
+(define* (apply-appearance! registry #:key (glass? #f) (blur 12) (opacity 85)
+                            (accent #f) (interface 'browser))
+  "Rewrite @var{registry}'s faces for the configured appearance and return it.
+
+@var{glass?} turns on the frosted glass: every surface face's hex background
+becomes an @code{rgba(...)} colour whose alpha is @var{opacity} percent, and the
+surface faces gain @code{:backdrop-blur} with @var{blur} pixels unless they
+already name one.  @var{accent} is a CSS colour that replaces the accent
+faces' foreground, or @code{#f} (or the empty string) to keep the defaults.  @var{interface} is
+@code{browser} or @code{emacs}; the Emacs interface draws its mode line inverse
+so the status row reads the way an Emacs user expects.
+
+This is a transformation of the faces the registry already holds, not a second
+palette: @code{defface} stays the only place a face is defined, and a mode that
+redefines a face after this runs still wins.  Every argument is checked by name,
+so a bad blur radius or opacity is a sentence rather than a stylesheet GTK drops
+half of."
+  (check-registry 'apply-appearance! registry)
+  (unless (and (real? blur) (>= blur 0))
+    (refuse 'apply-appearance!
+            "a blur radius is a non-negative number of pixels, not ~s" blur))
+  (unless (and (real? opacity) (<= 0 opacity 100))
+    (refuse 'apply-appearance!
+            "the chrome's opacity is a percentage from 0 through 100, not ~s"
+            opacity))
+  (unless (memq interface '(browser emacs))
+    (refuse 'apply-appearance! "an interface is browser or emacs, not ~s" interface))
+  (when (and accent (not (string? accent)))
+    (refuse 'apply-appearance!
+            "an accent colour is a CSS colour string or #f, not ~s" accent))
+  (let* ((accent (and (text? accent) accent)))
+    (for-each
+     (lambda (face)
+       (let* ((name (face-name face))
+              (restyle
+               (lambda (attributes theme)
+                 (interface-attributes
+                  name
+                  (accent-attributes
+                   name
+                   (if glass?
+                     (glass-attributes name attributes blur opacity)
+                     attributes)
+                   accent)
+                  interface
+                  theme))))
+         (face-registry-add! registry
+                             (%make-face name
+                                         (face-documentation face)
+                                         (face-class face)
+                                         (restyle (face-light face) 'light)
+                                         (restyle (face-dark face) 'dark)))))
+     (face-registry-faces registry))
+    registry))
 
 ;; ====== The faces a session starts with ======
 

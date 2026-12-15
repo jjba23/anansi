@@ -78,7 +78,7 @@ backend draws it and decides none of it (the same rule as =ChromeBackend= in
 byte to the writer's output.
 
 #+begin_src json
-{"version":1,"chrome":{"mode_line":{"spans":[{"role":"load","text":"finished"},{"role":"title","text":"Example"},{"role":"url","text":"https://example.org/"}]},"echo":{"kind":"error","spans":[{"role":"echo","text":"the page failed to load"}]},"tabs":{"revision":0,"rows":[]},"prompt":null,"faces":{"theme":"system","light":"","dark":""},"which_key":null},"panes":[{"view":640,"x":0,"y":0,"width":640,"height":800,"focused":true,"frame":{"serial":9,"width":640,"height":800}},{"view":640,"x":640,"y":0,"width":640,"height":800,"focused":false,"frame":null}]}
+{"version":1,"chrome":{"mode_line":{"spans":[{"role":"load","text":"finished"},{"role":"title","text":"Example"},{"role":"url","text":"https://example.org/"}]},"echo":{"kind":"error","spans":[{"role":"echo","text":"the page failed to load"}]},"tabs":{"revision":0,"rows":[]},"prompt":null,"faces":{"theme":"system","light":"","dark":""},"layout":{"interface":"browser","strip-position":"horizontal","strip-width":20},"which_key":null},"panes":[{"view":640,"x":0,"y":0,"width":640,"height":800,"focused":true,"frame":{"serial":9,"width":640,"height":800}},{"view":640,"x":640,"y":0,"width":640,"height":800,"focused":false,"frame":null}]}
 #+end_src
 
 ** Top level
@@ -98,6 +98,7 @@ byte to the writer's output.
 | =tabs= | object | ={"revision":0,"rows":[]}= | the tab strip: ={revision, rows: [TabRow]}= |
 | =prompt= | object or =null= | =null= | the open prompt, or =null= |
 | =faces= | object | ={"theme":"system","light":"","dark":""}= | the core's stylesheets and the theme that chose them |
+| =layout= | object | ={"interface":"browser","strip-position":"horizontal","strip-width":20}= | the chrome's arrangement: the interface and the tab strip's placement |
 | =which_key= | object or =null= | =null= | the pending-prefix panel, or =null= |
 
 A *span* is ={"role": <SpanRole>, "text": <string>}=.  The text is stored exactly
@@ -141,6 +142,14 @@ the two sheets are CSS text the core rendered from its faces.  =theme: system=
 means "follow the platform's preference"; a backend that has no preference uses
 =light=.
 
+=layout= is ={interface, strip-position, strip-width}=: =interface= is =browser=
+or =emacs=, =strip-position= is =horizontal=, =left=, =right= or =off=, and
+=strip-width= is the vertical strip's width in columns (10 through 60).  The
+window draws the arrangement the core states: a horizontal strip above the page,
+a vertical one beside it, or none at all; the Emacs interface hides the strip
+unless the core's layout names one, and the core's face stylesheet draws its
+inverse mode line.
+
 ** The panes
 
 Each pane is one engine view placed in the frame's logical points:
@@ -164,6 +173,8 @@ carries pixels.
 | EchoKind | =none=, =message=, =error= |
 | TabLifecycle | =live=, =unloaded=, =crashed= |
 | Theme | =system=, =light=, =dark= |
+| Interface | =browser=, =emacs= |
+| StripPosition | =horizontal=, =left=, =right=, =off= |
 
 * The window's own lines
 

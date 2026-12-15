@@ -867,6 +867,95 @@ impl Faces {
     }
 }
 
+/// The chrome's arrangement: the browser interface or the Emacs one.
+///
+/// The core owns the choice from its `interface` config row; a backend draws the
+/// arrangement it names and never picks one.  The browser interface keeps the
+/// horizontal strip above the page, and the Emacs interface hides the strip
+/// unless the core's layout names a strip row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Interface {
+    /// The browser arrangement: a strip above the page and a bottom bar.
+    #[default]
+    Browser,
+    /// The Emacs arrangement: no strip by default and an inverse mode line.
+    Emacs,
+}
+
+/// Where the tab strip is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StripPosition {
+    /// A horizontal row above the page.
+    #[default]
+    Horizontal,
+    /// A vertical column on the page's left.
+    Left,
+    /// A vertical column on the page's right.
+    Right,
+    /// No strip is drawn.
+    Off,
+}
+
+/// The chrome's layout: the interface and the strip's placement (M3-06's
+/// appearance work).
+///
+/// The core publishes it as `chrome.layout`; the window draws it and decides
+/// none of it.  The default is the browser interface with the horizontal strip
+/// above the page, which is what a state from before `chrome.layout` draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ChromeLayout {
+    interface: Interface,
+    strip_position: StripPosition,
+    strip_width: u32,
+}
+
+impl Default for ChromeLayout {
+    fn default() -> Self {
+        Self {
+            interface: Interface::default(),
+            strip_position: StripPosition::default(),
+            strip_width: 20,
+        }
+    }
+}
+
+impl ChromeLayout {
+    /// The layout the core's rows name.
+    #[must_use]
+    pub const fn new(
+        interface: Interface,
+        strip_position: StripPosition,
+        strip_width: u32,
+    ) -> Self {
+        Self {
+            interface,
+            strip_position,
+            strip_width,
+        }
+    }
+
+    /// The interface the core chose.
+    #[must_use]
+    pub const fn interface(&self) -> Interface {
+        self.interface
+    }
+
+    /// Where the tab strip goes.
+    #[must_use]
+    pub const fn strip_position(&self) -> StripPosition {
+        self.strip_position
+    }
+
+    /// The vertical strip's width in columns.
+    #[must_use]
+    pub const fn strip_width(&self) -> u32 {
+        self.strip_width
+    }
+}
+
 /// Everything the chrome draws, as one comparable value.
 ///
 /// Compare two of these and you have the answer to M0-08's question.  The type is
@@ -890,6 +979,11 @@ pub struct ChromeState {
     /// a peer before faces has no sheet to install.
     #[serde(default)]
     faces: Faces,
+    /// The chrome's layout: the interface and the tab strip's placement.
+    /// Optional on the wire so a state from before `chrome.layout` draws the
+    /// browser arrangement.
+    #[serde(default)]
+    layout: ChromeLayout,
     /// The which-key panel, or `None` when no prefix is waiting.  Optional on the
     /// wire so a state from a peer before which-key still draws.
     #[serde(default)]
@@ -913,6 +1007,7 @@ impl ChromeState {
             tabs: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
+            layout: ChromeLayout::default(),
             which_key: None,
         }
     }
@@ -926,6 +1021,7 @@ impl ChromeState {
             tabs: TabStrip::empty(),
             prompt: None,
             faces: Faces::default(),
+            layout: ChromeLayout::default(),
             which_key: None,
         }
     }
@@ -961,6 +1057,19 @@ impl ChromeState {
     #[must_use]
     pub fn faces(&self) -> &Faces {
         &self.faces
+    }
+
+    /// The state with `layout` as the chrome's arrangement.
+    #[must_use]
+    pub fn with_layout(mut self, layout: ChromeLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    /// The chrome's layout: the interface and the tab strip's placement.
+    #[must_use]
+    pub fn layout(&self) -> ChromeLayout {
+        self.layout
     }
 
     /// The open prompt, or `None` when no prompt is showing.

@@ -213,6 +213,8 @@ pub enum EventName {
     KeymapChanged,
     /// `faces.changed`: the core published the stylesheet its faces render to.
     FacesChanged,
+    /// `chrome.layout`: the core published the chrome's interface and strip placement.
+    ChromeLayout,
     /// `chrome.mode-line`: the core's mode line, as the spans a window draws.
     ChromeModeLine,
     /// `chrome.rows`: the core's echo area holds rows for the window to draw.
@@ -291,7 +293,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -303,6 +305,7 @@ impl EventName {
         Self::ViewFocus,
         Self::KeymapChanged,
         Self::FacesChanged,
+        Self::ChromeLayout,
         Self::ChromeModeLine,
         Self::ChromeRows,
         Self::ViewNewTabRequest,
@@ -336,6 +339,7 @@ impl EventName {
             Self::ViewFocus => "view.focus",
             Self::KeymapChanged => "keymap.changed",
             Self::FacesChanged => "faces.changed",
+            Self::ChromeLayout => "chrome.layout",
             Self::ChromeModeLine => "chrome.mode-line",
             Self::ChromeRows => "chrome.rows",
             Self::ViewNewTabRequest => "view.new-tab-request",
@@ -377,6 +381,7 @@ impl EventName {
             | Self::ViewFocus
             | Self::KeymapChanged
             | Self::FacesChanged
+            | Self::ChromeLayout
             | Self::ChromeModeLine
             | Self::ChromeRows
             | Self::ViewHide

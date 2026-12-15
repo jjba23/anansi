@@ -155,6 +155,7 @@ pub const EVENTS: &[&str] = &[
     "view.focus",
     "keymap.changed",
     "faces.changed",
+    "chrome.layout",
     "chrome.mode-line",
     "chrome.rows",
     "view.new-tab-request",

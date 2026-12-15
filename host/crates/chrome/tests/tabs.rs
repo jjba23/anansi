@@ -348,17 +348,34 @@ fn has_active_marker(text: &str) -> bool {
     after_pin.starts_with("* ")
 }
 
-/// The window's page column and its first child, the tab strip.
+/// The window's outer box and its tab strip, found by the strip's own CSS
+/// class so the check still finds the strip when the layout places it beside the
+/// page rather than above it.
 fn window_parts(window: &gtk::Window) -> Result<(gtk::Box, gtk::Box), String> {
     let body = window
         .child()
         .and_then(|child| child.downcast::<gtk::Box>().ok())
         .ok_or_else(|| "the browser window has no page column".to_owned())?;
-    let strip = body
-        .first_child()
-        .and_then(|child| child.downcast::<gtk::Box>().ok())
-        .ok_or_else(|| "the page column does not start with the tab strip".to_owned())?;
+    let strip = find_strip(body.upcast_ref())
+        .ok_or_else(|| "the window holds no box carrying the tab strip's class".to_owned())?;
     Ok((body, strip))
+}
+
+/// The first descendant of `widget` that is a box carrying `anansi-tab-strip`.
+fn find_strip(widget: &gtk::Widget) -> Option<gtk::Box> {
+    if widget.has_css_class("anansi-tab-strip")
+        && let Ok(strip) = widget.clone().downcast::<gtk::Box>()
+    {
+        return Some(strip);
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        child = current.next_sibling();
+        if let Some(strip) = find_strip(&current) {
+            return Some(strip);
+        }
+    }
+    None
 }
 
 /// The bounds of `widget` in `parent`'s coordinate space.

@@ -1,3 +1,92 @@
+* v0.50.0 -- the chrome is Scheme all the way down
+
+This is =v0.50.0=.  The appearance and the arrangement of the chrome are now
+values the core owns: a frosted glass switch, a blur radius, a surface opacity,
+an accent colour and two interfaces (a browser one and an Emacs one), all
+config rows in =config.scm= and all applied by =M-x reload-config= without a
+rebuild (ADR-071).
+
+** The face vocabulary can say glass, blur and transparency
+
+=defface= gains three attributes that GTK 4.22's CSS renders: =:opacity= (a
+number from 0 through 1), =:shadow= (a CSS =box-shadow=) and =:backdrop-blur= (a
+CSS length such as ="12px"= or a number of pixels, emitted as
+=backdrop-filter: blur(...)=).  They sit beside the existing colours, weights,
+slants, padding and radii, so a mode still describes any surface it draws.
+
+** Appearance is one transformation of the faces the core already has
+
+=apply-appearance!= rewrites the session's face registry rather than adding a
+second palette:
+
+- =frosted-glass= converts every surface face's hex background into an
+  =rgba(...)= colour, with the alpha =chrome-opacity= selects, and adds the
+  =blur= pixels' =backdrop-filter= to the surface faces that do not name their
+  own;
+- =accent-color= replaces the accent faces' foreground (the URL, the pinned tab,
+  the mode, a link and the prompt title);
+- =interface= =emacs= draws the mode line inverse, the way an Emacs status bar
+  reads.
+
+A mode's own redefinition still wins, and a reload that changes the appearance
+rebuilds the sheet from the default faces with the mode's own faces copied over,
+so turning the glass off restores the table's colours.
+
+** The interface row chooses the chrome's arrangement
+
+The new =interface= row (browser or emacs) and the existing =strip-position= and
+=strip-width= rows are drawn by the window now.  A new =chrome.layout= event
+carries the interface, the strip position and the strip width; the window keeps
+the tab strip, the page and the bottom bar as separate widgets and reparents
+them for a horizontal strip above the page, a vertical strip on the left or the
+right at the configured width, or no strip at all.  =browser= keeps the strip
+above the page; =emacs= hides the strip unless the file names a =strip-position=
+row itself and draws the inverse mode line.  The prompt, echo area, mode line's
+facts and which-key panel are unchanged, so switching interfaces loses no state.
+
+** The rows, and what a reload does with them
+
+| Row | Type | Default | Meaning |
+|-----+------+---------+---------|
+| =interface= | =browser=, =emacs= | =browser= | the chrome's arrangement |
+| =frosted-glass= | =#t= or =#f= | =#f= | translucent surfaces with a backdrop blur |
+| =blur= | integer 0-64 | =12= | the blur radius in pixels |
+| =chrome-opacity= | integer 20-100 | =85= | the surfaces' opacity percentage |
+| =accent-color= | CSS text | =""= | the accent; empty keeps the built-in one |
+
+=M-x reload-config= reads the file again and recomputes the faces and the layout
+from the rows now named, sending a new =faces.changed= and =chrome.layout= only
+when the values differ: a reload that changed nothing sends nothing.
+
+** What it costs the wire
+
+The window state line grows one optional =layout= field (interface, strip
+position, strip width), defaulting to the browser arrangement, so an older
+window reads a newer line and an older host's line is still drawable.  The
+fixture =protocol/fixtures/window-state.jsonl= and =docs/port-contract.org= move
+with it, and the socket gains one coalescible core-to-host event,
+=chrome.layout=.  No protocol version changes.
+
+** Checks
+
+The tree is =0.50.0=.  What ran, and what it said:
+
+- =maak fmt=, =maak lint= (clippy over every target with warnings denied, sift
+  lint and the portability lint), =maak tiers= (the host checked against the
+  macOS and Windows platform crates), =maak build= and =maak release-check=
+  passed;
+- the Rust suite is 671 tests passed and 0 failed, including the new
+  =chrome.layout= state, host and protocol tests and the updated window-state
+  fixture;
+- the Veritas suite is 718 tests and 3,296 assertions across 45 files, all
+  green, including the new face-vocabulary, appearance-reload and layout tests;
+- =maak docs= read 78 commands and 343 public exports and found nothing to
+  report;
+- the WebKit conformance suite, the CEF checks and the demo film were not run
+  for this release: the changes are in the chrome's core value, its face
+  stylesheet and the GTK layout, and the tree's checks above need no engine and
+  no display.
+
 * v0.49.0 -- a README you can read, and a film that shows the browser
 
 This is =v0.49.0=.  No browser behaviour changed: the README's status section
