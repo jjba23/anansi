@@ -63,6 +63,8 @@ pub const EXAMPLE_FIND_QUERY: &str = "anansi";
 /// How many matches [`EXAMPLE_FIND_QUERY`] has in [`EXAMPLE_URL`].
 pub const EXAMPLE_FIND_MATCHES: u32 = 1;
 
+#[cfg(feature = "webkit-runtime")]
+pub mod a11y;
 pub mod capabilities;
 
 #[cfg(feature = "webkit-runtime")]

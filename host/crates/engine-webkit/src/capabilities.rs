@@ -114,10 +114,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::AccessibilityTree => Answer {
             row,
-            support: Support::No {
-                reason: "this adapter does not export the page's accessibility tree yet",
-            },
-            evidence: "declared no in EngineCapabilities and accessibility_tree keeps the contract's refusal; `M-x accessibility-tree` answers capability-missing with accessibility-tree as the reason",
+            support: Support::Yes,
+            evidence: "WebKitGTK publishes the page on the session's AT-SPI bus (its public API has no accessibility call at all), so the adapter reads it the way a screen reader does: org.a11y.atspi.Accessible objects from org.a11y.Bus's address, through our application root to the node the web content process serves for the view; the probe requires a real page's heading, link and button by role and name (ADR-067)",
         },
     }
 }
@@ -145,9 +143,7 @@ pub fn engine_capabilities() -> EngineCapabilities {
             reason: "WebKitGTK plays video through the system's GStreamer pipelines when the system has \
                      the codecs, and the host snapshots frames on its own clock",
         },
-        EngineCapability::AccessibilityTree => Support::No {
-            reason: "this adapter does not export the page's accessibility tree yet",
-        },
+        EngineCapability::AccessibilityTree => Support::Yes,
         EngineCapability::Devtools => Support::Yes,
     })
 }
@@ -228,7 +224,7 @@ mod tests {
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
         print_pdf_screenshot_is_implemented => PrintPdfScreenshot, "yes";
         devtools_is_implemented => Devtools, "yes";
-        accessibility_tree_is_named => AccessibilityTree, "no";
+        accessibility_tree_is_implemented => AccessibilityTree, "yes";
     }
 
     #[test]

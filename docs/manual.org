@@ -293,11 +293,15 @@ Since =v0.44.0= the adapter also opens an inspector (developer extras are on, an
 document-start preloads (a =WebKitUserScript= at =Start= on the view's
 =WebKitUserContentManager=; ADR-065).  Since =v0.45.0= it prints a page to PDF
 headlessly (=WebKitPrintOperation= driven to GTK's "Print to File" backend;
-ADR-066).  =maak webkit-probe= passes 24 checks against real WebKitGTK 6.0, and
-the newest is the headless PDF.
+ADR-066).  The page's accessibility tree is exported from the session's AT-SPI
+bus, where WebKit publishes it for assistive technology: the adapter walks it the
+way a screen reader does, from the registry to this process's window and on to the
+node the web content process serves, and the probe requires a heading, a link and
+a button by role and name in a real page (ADR-067).  =maak webkit-probe= passes 25
+checks against real WebKitGTK 6.0, and the newest is the accessibility tree.
 
 What the adapter still does not do is refused by name rather than ignored: no
-accessibility tree and no header rewrite — request rules are block only (see
+header rewrite — request rules are block only (see
 *Inspector and accessibility tree* and *Saving a page as a PDF or a screenshot*
 below).
 
@@ -1278,11 +1282,13 @@ Switch tabs from the keyboard with =C-x t o= (=tab-next=) and =C-x t O=
 releases its engine surface and keeps its row; =C-x t p= pins it.  No mouse is
 needed for any of them.
 
-The *page's* own accessibility tree is the engine's, not the core's: neither this
-build's Chromium adapter nor the WebKit one exports a tree yet -- the row is =no=
-in both columns of Section 3.6 -- so =M-x accessibility-tree= refuses by name, and
-a screen reader reaches the chrome's tree but not the page through it until that
-row is implemented.
+The *page's* own accessibility tree is the engine's, not the core's.  On WebKit
+the adapter exports it since =v0.46.0=, read from the session's accessibility
+(AT-SPI) bus, where WebKit publishes the page for assistive technology, so
+=M-x accessibility-tree= reports the engine's own tree (ADR-067).  This build's
+Chromium adapter exports none yet -- its column of Section 3.6 answers =no=--
+so =M-x accessibility-tree= refuses by name there, and a screen reader reaches
+the chrome's tree but not the page through it until that row is implemented.
 
 The browser's *page tree* -- which pages exist, where they are and what they
 show -- is the core's, and =M-x page-tree= writes it out: every tab in the strip
@@ -1822,11 +1828,17 @@ On WebKit the inspector works since =v0.44.0=: the adapter enables WebKit's
 developer extras and =open_devtools= calls =WebKitWebInspector::show()=, which
 needs WebKit to create an inspector view — the probe's check "the Web Inspector
 opens and creates an inspector view" is the evidence behind the row's =yes=.
-The accessibility tree is still =no= on both engines: WebKit's adapter exports
-none yet, and Chromium's rows in Section 3.6 answer =no= for both commands.  An
-engine that does not answer the capability gets =capability-missing= with
-=devtools= or =accessibility-tree= as the reason, and the command refuses with
-that sentence in the echo area.
+The page's accessibility tree works on WebKit since =v0.46.0=: WebKitGTK's public
+API has no accessibility call, so the adapter reads the tree from the session's
+AT-SPI bus, where WebKit publishes the page for screen readers, and the probe's
+check "a page's accessibility tree carries the heading, the link and the button"
+is the evidence behind that row's =yes= (ADR-067).  A session with no
+accessibility bus gets a sentence saying so rather than an empty tree.
+
+Chromium's rows in Section 3.6 answer =no= for both commands.  An engine that does
+not answer the capability gets =capability-missing= with =devtools= or
+=accessibility-tree= as the reason, and the command refuses with that sentence in
+the echo area.
 
 That refusal is the documented behavior and not a missing command.  Section 3.6
 asks a row to be implemented or to fail with a reason and a test, and both

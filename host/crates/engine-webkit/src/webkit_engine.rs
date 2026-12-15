@@ -773,7 +773,10 @@ impl Engine for WebKitEngine {
         let window = gtk::Window::new();
         window.set_decorated(false);
         window.set_resizable(false);
-        window.set_title(Some("anansi webkit view"));
+        // The title is the view's name in the accessibility tree: a screen reader
+        // announces it, and `accessibility_tree` matches on it to find this view's
+        // window on the AT-SPI bus (ADR-067).
+        window.set_title(Some(&crate::a11y::window_title(view.get())));
         window.set_child(Some(&fixed));
         window.set_default_size(width as i32, height as i32);
 
@@ -1954,6 +1957,42 @@ impl Engine for WebKitEngine {
             Err(EngineError::Refused {
                 reason: "WebKit did not create an inspector view when asked to show it".to_owned(),
             })
+        }
+    }
+
+    fn accessibility_tree(&mut self, view: ViewId) -> Result<String, EngineError> {
+        if !self.state.borrow().views.contains_key(&view) {
+            return Err(EngineError::NoView { view });
+        }
+        pump_pending();
+        let title = crate::a11y::window_title(view.get());
+        // The walk cannot run on this thread.  The window's own accessible objects are
+        // served by this process's GLib main context, so a synchronous D-Bus call made
+        // here would wait for a reply only this thread could send -- the call times out
+        // with nothing answered.  The reader therefore runs on a thread of its own and
+        // this thread pumps until it answers, which is the shape every other wait in
+        // this adapter has.
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::a11y::accessibility_tree(&title));
+        });
+        let mut answer = None;
+        pump_until(
+            || {
+                if answer.is_none() {
+                    answer = receiver.try_recv().ok();
+                }
+                answer.is_some()
+            },
+            DEADLINE,
+        );
+        match answer {
+            Some(Ok(tree)) => Ok(tree),
+            Some(Err(reason)) => Err(EngineError::Refused { reason }),
+            None => Err(EngineError::Refused {
+                reason: "the accessibility bus did not answer the walk before the deadline"
+                    .to_owned(),
+            }),
         }
     }
 

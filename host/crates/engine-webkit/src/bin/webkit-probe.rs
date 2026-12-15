@@ -40,6 +40,9 @@ const FRAMED: &str = "data:text/html,<title>anansi framed</title><h1>page</h1><i
 /// A page with a field to type into and a link that asks for a new tab.
 const TYPING_URL: &str = "data:text/html,<title>typing</title><input id=field><a id=blank target=_blank href='data:text/html,child'>child</a>";
 
+/// A page whose accessibility tree has a heading, a link and a button to find in it.
+const A11Y_URL: &str = "data:text/html,<title>a11y</title><h1>Hello heading</h1><a href='https://example.com/'>A link</a><button>Press me</button>";
+
 /// The page the storage check loads, on a real origin.
 const STORAGE_BODY: &str = "<title>storage</title><script>localStorage.setItem('one','1');caches.open('probe').then(cache => cache.put('/entry', new Response('entry')));</script>";
 
@@ -193,6 +196,31 @@ fn wait_title(engine: &mut WebKitEngine, id: ViewId, prefix: &str) -> Result<Str
     Err(format!(
         "no title starting with {prefix:?} appeared; the last title was {last:?}"
     ))
+}
+
+/// Every node of an accessibility export, depth first.
+fn flatten(tree: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let mut nodes = vec![tree];
+    if let Some(children) = tree
+        .get("children")
+        .and_then(|children| children.as_array())
+    {
+        for child in children {
+            nodes.extend(flatten(child));
+        }
+    }
+    nodes
+}
+
+/// Whether an accessibility export has a node with this role and this name.
+fn tree_has(tree: &serde_json::Value, role: &str, name: &str) -> bool {
+    flatten(tree).into_iter().any(|node| {
+        node.get("name").and_then(|value| value.as_str()) == Some(name)
+            && node
+                .get("role")
+                .and_then(|value| value.as_str())
+                .is_some_and(|node_role| node_role.contains(role))
+    })
 }
 
 fn main() {
@@ -568,6 +596,67 @@ fn main() {
                     "the printed file is not a PDF (starts with {:?})",
                     &bytes[..bytes.len().min(8)]
                 ));
+            }
+            Ok(())
+        })(),
+    );
+
+    // --- accessibility tree (M9-06) ---
+    check(
+        "a page's accessibility tree carries the heading, the link and the button",
+        (|| {
+            engine
+                .navigate(id, A11Y_URL)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == A11Y_URL
+                    )
+                })
+            });
+            // WebKit publishes the page for assistive technology a moment after the
+            // load finishes, so the check asks until the tree has the page in it.
+            let deadline = Instant::now() + DEADLINE;
+            let (mut tree, mut last) = (None, String::from("no export was asked for"));
+            while Instant::now() < deadline {
+                match engine.accessibility_tree(id) {
+                    Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                        Ok(parsed) => {
+                            let complete = tree_has(&parsed, "heading", "Hello heading")
+                                && tree_has(&parsed, "link", "A link")
+                                && tree_has(&parsed, "button", "Press me");
+                            if complete {
+                                tree = Some(parsed);
+                                break;
+                            }
+                            last =
+                                format!("the export has no heading, link and button yet: {text}");
+                        }
+                        Err(error) => last = format!("the export is not JSON: {error}"),
+                    },
+                    Err(error) => last = format!("accessibility_tree failed: {error}"),
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let tree = tree.ok_or(last)?;
+            if tree.get("source").and_then(|value| value.as_str()) != Some("at-spi") {
+                return Err(format!(
+                    "the export does not say where it came from: {tree}"
+                ));
+            }
+            if tree.get("truncated").and_then(|value| value.as_bool()) != Some(false) {
+                return Err(format!(
+                    "a three-element page should not be truncated: {tree}"
+                ));
+            }
+            if flatten(&tree).len() < 4 {
+                return Err(format!("the tree describes too few nodes: {tree}"));
             }
             Ok(())
         })(),

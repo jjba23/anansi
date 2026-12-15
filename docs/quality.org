@@ -382,7 +382,16 @@ conformance-webkit= 13 with its one named skip in the release that added them.
 =v0.45.0='s additions are the headless PDF path for WebKit (ADR-066).  The
 adapter's =print_pdf= drives =WebKitPrintOperation= to GTK's "Print to File"
 backend and the probe's new check, "a headless print writes a PDF", requires the
-file to begin with =%PDF-=; =maak webkit-probe= now passes 24 checks.  The host's
-=save_page= WebKit arm forwards the =pdf= kind to the adapter, and the CLI test
-pins the WebKit print row at =yes= with evidence naming both the BMP screenshot
-and the PDF writer.
+file to begin with =%PDF-=; the host's =save_page= WebKit arm forwards the =pdf=
+kind to the adapter, and the CLI test pins the WebKit print row at =yes= with
+evidence naming both the BMP screenshot and the PDF writer.
+
+=v0.46.0= adds WebKit's accessibility export (ADR-067).  The tree is read from
+the session's AT-SPI bus, where WebKit publishes the page for assistive
+technology, and the probe's check "a page's accessibility tree carries the
+heading, the link and the button" requires a =heading= named =Hello heading=, a
+=link= named =A link= and a =button= named =Press me= in a real page's export,
+with the export naming its source and not truncated; =maak webkit-probe= now
+passes 25 checks.  The check asks until the page appears (WebKit publishes a
+moment after a load finishes) and the walk is capped at 1200 nodes and depth 40,
+so a large page answers with =truncated= rather than blocking a frame's thread.

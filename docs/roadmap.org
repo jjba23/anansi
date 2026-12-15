@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-15, v0.45.0)
+* The active plan (2026-12-15, v0.46.0)
 
 M9 is the active milestone; the Linux 1.0 blockers in M6/M7/M8 close beside it.
 The order below is what the tree expects next, not a promise of dates; each
@@ -33,17 +33,18 @@ issue is the authority on its own scope and "done when".
 
 | Order | Issue | Task | What settling it means |
 |-------+-------+------+------------------------|
-| 1 | [[https://github.com/jjba23/anansi/issues/35][#35]] | M9-06: export a WebKit page's accessibility tree | The engine's own tree reaches =view.command accessibility-tree=, or an ADR records why not; it also feeds #10's screen-reader work |
-| 2 | [[https://github.com/jjba23/anansi/issues/37][#37]] | M9-08: apply WebKit request rules beyond block | =upgrade=, =redirect= and =headers= each work or are refused by action name with an ADR; the =request blocking= row settles |
+| -- | [[https://github.com/jjba23/anansi/issues/35][#35]] | M9-06: export a WebKit page's accessibility tree | Settled in =v0.46.0= (ADR-067): the engine's own tree is read from the session's AT-SPI bus and reaches =view.command accessibility-tree=, and the probe requires a heading, a link and a button by role and name |
+| 1 | [[https://github.com/jjba23/anansi/issues/37][#37]] | M9-08: apply WebKit request rules beyond block | =upgrade=, =redirect= and =headers= each work or are refused by action name with an ADR; the =request blocking= row settles |
 | 3 | [[https://github.com/jjba23/anansi/issues/39][#39]] | M9-03: finish content blockers, ephemeral sessions and ITP | A blocked request never reaches a local listener, the filter store is reused, and ITP has a deliberate, tested policy |
 | 4 | [[https://github.com/jjba23/anansi/issues/38][#38]] | M9-09: add WebKit budgets on Linux | WebKit scenarios have ceilings in =config/budgets.scm=, an artifact, a seeded-regression proof and numbers in =docs/quality.org= |
 | 5 | [[https://github.com/jjba23/anansi/issues/41][#41]] | M9-10: verify WebKit video, IME, fractional scaling and memory | Video, IME, fractional scale and a bounded soak are checks or named limitations; fills the M7-04 matrix's WebKit rows |
 | 6 | [[https://github.com/jjba23/anansi/issues/36][#36]] | M9-07: embed a native WebKitGTK widget in the chrome window | An ADR after the measurements above decides native widget versus off-screen plus page surface; native input/IME/focus if native |
 | 7 | [[https://github.com/jjba23/anansi/issues/40][#40]] | M9-04: decide =webkit-webdriver= for CI/headless | An ADR with spike evidence either adds a contract-compatible fallback or retires the task in favour of the real adapter plus its named skip |
 
-#34 (M9-05, the headless PDF writer) closed in =v0.45.0= (ADR-066).  #35 and
-#37/#39 are independent of each other and each settles a capability row; #36
-and #40 are decisions that should follow the measurements in #38 and #41 rather
+#34 (M9-05, the headless PDF writer) closed in =v0.45.0= (ADR-066) and #35
+(M9-06, the page's accessibility tree) in =v0.46.0= (ADR-067).  #37 and #39 are
+independent of each other and each settles a capability row; #36 and #40 are
+decisions that should follow the measurements in #38 and #41 rather
 than precede them.  When these close, #18's exit criteria are the checklist to
 verify before 1.1.0.
 
@@ -68,6 +69,7 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.46.0= | M9-06: a WebKit page's accessibility tree -- WebKitGTK's public API has no accessibility call, so the adapter reads the tree from the session's AT-SPI bus, where WebKit publishes it for screen readers: the registry's applications, this process's own root, the view's window, and the node the web content process serves, walked the way an assistive technology walks it (ADR-067); =EngineCapability::AccessibilityTree= and Section 3.6's accessibility row for WebKit become =yes=, and =maak webkit-probe= passes 25 checks | yes |
 | =0.45.0= | M9-05: a headless PDF writer on WebKit -- =print_pdf= drives =WebKitPrintOperation::print()= to GTK's "Print to File" backend so =save-page kind=pdf= writes a real =%PDF-= file with no dialog (ADR-066); Section 3.6's print row for WebKit becomes =yes=, and =maak webkit-probe= passes 24 checks | yes |
 | =0.44.0= | M9 continues: devtools on WebKit (developer extras and =WebKitWebInspector=), permissions (a queued request resolved by =apply_permission=), document-start preloads as a new engine capability and trait call (ADR-065), download cancellation tested, a WebKitGTK version report in =--doctor= and =--engines=, and =ANANSI_ENGINE= choosing the engine for =maak browse= and =maak window= | yes |
 | =0.43.0= | M9 starts: the WebKit adapter -- =anansi-engine-webkit= over WebKitGTK 6.0 on GTK 4, behind a =webkit-runtime= feature that is off by default, each view an off-screen WebView in a minimized window whose snapshot frames travel on the page surface; =Bitmap= moves to =anansi-view=; =ANANSI_ENGINE=webkit=, WebKit's Section 3.6 rows in =--capabilities=, and =maak webkit=, =maak webkit-probe= and =maak conformance-webkit= (ADR-064) | yes |
@@ -118,7 +120,7 @@ M0–M5 are done and their issues are closed or never opened.  M6 has two open
 tasks (#2 and #4, plus #30 for Chromium's permission handler), M7 has #10 and
 #11 open with #42 as its security follow-up, M8 has #13 open with its
 remaining work split into #43 and #44, and M9 is the active milestone (#18,
-tasks #35–#41; #34 closed in =v0.45.0=).  The full release history is in the
+tasks #36–#41; #34 closed in =v0.45.0= and #35 in =v0.46.0=).  The full release history is in the
 [[https://github.com/jjba23/anansi/releases][GitHub releases]].
 
 * Taking a task

@@ -578,9 +578,19 @@ the host's tests cover both halves.
   a headless PDF: =print_pdf= drives =WebKitPrintOperation::print()= to GTK's
   "Print to File" backend (printer, =pdf= format, a =file://= output URI) and
   requires the file to begin with =%PDF-= (ADR-066).  The row is =yes=.
+- *The page's accessibility tree*: WebKitGTK 6.0's public API has no
+  accessibility call, so since =v0.46.0= the adapter reads the tree from the
+  session's AT-SPI bus, where WebKit publishes it for assistive technology
+  (ADR-067): =org.a11y.Bus.GetAddress=, the registry's application list, this
+  process's own application root, the view's window by title, and the node the
+  web content process serves under =/org/a11y/webkit/=; each node's children are
+  followed with the bus name and path the reference carries, because the page's
+  nodes are served by a different connection than the window's.  The walk runs on
+  its own thread while the host's thread pumps the GLib context, because the
+  window's own objects are answered by that context.  The row is =yes=.
 - *What this slice does not do*: no native widget embedded in the chrome
   window process (a widget would have to cross the window's process boundary,
-  ADR-043; follow-up), no accessibility tree export (=no=), and no upgrade,
+  ADR-043; follow-up), and no upgrade,
   redirect or header rewrite (request rules are =negotiated=, block only).  The
   preload only reaches a document the view loads after it is set; a rule's file
   is read at policy-set time.

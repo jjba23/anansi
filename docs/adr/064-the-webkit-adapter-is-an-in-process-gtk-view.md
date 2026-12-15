@@ -137,11 +137,12 @@ record:
 | cookies / clear storage / proxy | yes | `WebKitCookieManager`, `WebKitWebsiteDataManager`'s per-origin removal, and the per-view session's proxy |
 | print / PDF / screenshot | yes | the snapshot writes a 24-bit BMP and `print_pdf` drives `WebKitPrintOperation::print()` to GTK's "Print to File" backend for a headless PDF (ADR-066) |
 | devtools | yes | developer extras are enabled and `open_devtools` calls `WebKitWebInspector::show()`, which needs WebKit to create an inspector view; the probe opens it and requires that view |
-| accessibility tree | no | not exported yet |
+| accessibility tree | yes | read from the session's AT-SPI bus, where WebKit publishes the page: the window's nodes are served by this process and the page's by the web content process, and the probe requires a heading, a link and a button by role and name (ADR-067) |
 
 `EngineCapabilities` answers `Video` as negotiated (GStreamer's codecs are the
-system's, not ours) and *yes* to every other view-seam capability except the
-accessibility tree, which is `no`.  Print/PDF/screenshot and request blocking are
+system's, not ours) and *yes* to every other view-seam capability, the
+accessibility tree included since v0.46.0 (ADR-067).  Print/PDF/screenshot and
+request blocking are
 Section 3.6 rows and not `EngineCapabilities`; print is `yes` since v0.45.0
 (ADR-066) and request blocking stays `negotiated`, for the reason its row gives.
 
@@ -202,7 +203,8 @@ looked like something else first.
   document-start shim, no header rewrite, no headless PDF, no devtools, no
   accessibility tree and no native widget in the chrome window were refusals
   with a reason and a sentence in the report -- not silent no-ops, and not rows
-  that say yes.  Devtools, document-start preloads and the headless PDF are no
+  that say yes.  Devtools, document-start preloads, the headless PDF and the
+  accessibility tree are no
   longer gaps: the updates below are where they closed.
 - **The minimized window is a host-side detail, and it is visible to a window
   manager.**  A user who lists windows may see one undecorated entry per view.
@@ -300,10 +302,11 @@ for CEF.  `anansi --doctor` gains a `"webkit"` object -- `adapter`, `version` an
 are feature-aware: a build with `webkit-runtime` reports WebKit available, and one
 without reports it absent naming the feature.
 
-What the update does *not* change: the accessibility tree is still `no` on both
-engines, a headless PDF writer is still absent at that point (the snapshot writes
+What the update does *not* change: a headless PDF writer is still absent at that
+point (the snapshot writes
 a BMP; a PDF needs WebKit's print dialog, so `print/PDF/screenshot` stays
-`negotiated` -- closed by ADR-066 in v0.45.0),
+`negotiated` -- closed by ADR-066 in v0.45.0), the accessibility tree is still
+`no` at that point (closed by ADR-067 in v0.46.0, from the AT-SPI bus),
 request rules stay block-only (`WebKitUserContentFilter`; upgrade, redirect and
 header rewrite are refused by name), the native widget is still not in the chrome
 window, Chromium still has no preload path, and WebKit's budgets on Linux and the

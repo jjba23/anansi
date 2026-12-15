@@ -238,9 +238,10 @@ own permission prompt has no handler yet, #30; devtools and accessibility
 export are named refusals).  WebKitGTK 6.0 is the supported second engine on
 Linux: an in-process GTK 4 view in a minimized surface (ADR-064), frames on
 the existing page surface, per-view sessions, and a Section 3.6 audit of its
-own — devtools, permissions, document-start preloads and print (BMP and
-headless PDF) are =yes= as of v0.45.0; navigation and request rules beyond
-block are =negotiated=; the accessibility tree is =no=.  Both engines are driven by
+own — devtools, permissions, document-start preloads, print (BMP and
+headless PDF) and the page's accessibility tree (read from the session's AT-SPI
+bus, ADR-067) are =yes= as of v0.46.0; navigation and request rules beyond
+block are =negotiated=.  Both engines are driven by
 the same conformance suite and the same host and core without a core branch.
 The contract gained a =preload= capability and =Engine::set_preload_scripts=
 for document-start content rules (ADR-065); Chromium still refuses a
@@ -249,11 +250,12 @@ implements it with =WebKitUserScript= at document start.
 
 *What is still missing, named rather than implied.*
 - *M9 (WebKit on Linux), the remaining follow-ups and half-finished task lines:*
-  the page's engine accessibility tree (#35), a native WebKitGTK widget in the
+  a native WebKitGTK widget in the
   chrome window (#36), request rules beyond block (#37), WebKit budgets on
   Linux (#38), content-blocker store reuse and ITP (#39), a decision on
   =webkit-webdriver= (#40), and checks for video, IME, fractional scaling and
-  memory (#41).  The headless PDF writer (#34) landed in v0.45.0.
+  memory (#41).  The headless PDF writer (#34) landed in v0.45.0 and the page's
+  accessibility tree (#35) in v0.46.0.
 - *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
   decision path (#30), the headless =view-frame= real-page screenshot check
   (#4), and making the Chromium conformance suite a required CI gate (#2,
@@ -278,9 +280,9 @@ conformance suite.
 
 1. *Finish M9's engine gaps first*, because they are the active milestone and
    each one is a contract question the other engines inherit:
-   - #35 M9-06 (WebKit page accessibility tree) and #10's screen-reader run —
-     the view seam already has the command; the work is the engine's own tree
-     and what the host exports.
+   - #10's screen-reader run, whose page-tree half WebKit now answers (the
+     engine's own accessibility tree landed in v0.46.0, ADR-067; Chromium's
+     column is still =no=).
    - #37 M9-08 (request rules beyond block) and #39 M9-03 (content-blocker store
      reuse, real blocked-request check, ITP) — each settles a Section 3.6 row
      with a test or a named refusal and an ADR.  (The headless PDF writer, #34,

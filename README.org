@@ -32,7 +32,17 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.44.0=, which continues M9 and closes the
+🧪 *Experimental.*  The last tag is =v0.46.0=, which settles WebKit's
+accessibility row.  WebKitGTK 6.0's public API has no accessibility call at all,
+and WebKit publishes the page on the session's AT-SPI bus for assistive
+technology, so the adapter reads the tree the way a screen reader does -- the
+registry's applications, this process's own application root, the view's window
+and the node the web content process serves -- and =Engine::accessibility_tree=
+answers it as JSON (ADR-067); =EngineCapability::AccessibilityTree= and Section
+3.6's =accessibility tree= row for WebKit are =yes=, =M-x accessibility-tree=
+reports the engine's own tree, the core is unchanged, and =maak webkit-probe=
+passes 25 checks with a heading, a link and a button asserted in a real page's
+tree.  =v0.44.0= continued M9 and closed the
 first gaps of the WebKit adapter =v0.43.0= shipped.  Devtools on WebKit is =yes=
 (the adapter enables WebKit's developer extras, =open_devtools= shows
 =WebKitWebInspector=, and the probe requires WebKit to create an inspector view);
@@ -57,11 +67,11 @@ on WebKit: =print_pdf= drives =WebKitPrintOperation::print()= to GTK's "Print to
 File" backend (printer, =pdf= format and a =file://= output URI, so no dialog
 opens; ADR-066), =Browser::save_page= forwards the =pdf= kind to it, and the
 probe requires the file to begin with =%PDF-=.  What is still not here is named
-rather than implied: the accessibility tree is =no= on both engines, request
+rather than implied: Chromium exports no accessibility tree, request
 rules on WebKit are block only (upgrade, redirect and header rewrite are refused
 by name), the native WebKit widget is still not in the chrome window, Chromium
 has no preloads, and WebKit's budgets on Linux and the macOS WKWebView are M9's
-and M10's own work.  =maak webkit-probe= passes 24
+and M10's own work.  =maak webkit-probe= passes 25
 checks against real WebKitGTK 6.0, =maak conformance-webkit= 13 checks with one
 named skip, and the Rust workspace 668 tests across 91 test binaries.  =v0.43.0=
 started M9 with a WebKit adapter: =host/crates/engine-webkit= (package
@@ -175,7 +185,9 @@ WebKit has an adapter on Linux (M9, =v0.43.0=) and no adapter elsewhere yet, and
 it is never a build requirement: no engine other than Chromium is required to
 build.  =v0.44.0= closed the first of that adapter's gaps -- devtools,
 permissions, document-start preloads, download cancellation and a WebKitGTK
-version report -- and named the rest.
+version report --; =v0.45.0= added a headless PDF writer and =v0.46.0= the page's
+accessibility tree, read from the session's AT-SPI bus (ADR-067).  The rest are
+named rather than implied.
 
 * Install
 :PROPERTIES:

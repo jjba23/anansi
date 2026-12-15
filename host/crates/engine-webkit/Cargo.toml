@@ -25,6 +25,11 @@ webkit-runtime = ["dep:webkit6", "dep:gtk4"]
 
 [dependencies]
 anansi-view = { path = "../view" }
+# The accessibility export is JSON: the engine's tree leaves this crate as the text
+# `view.command accessibility-tree` carries (ADR-067).  It is the workspace's own
+# `serde_json`, already in `Cargo.lock`, and it is not behind `webkit-runtime` so
+# that the crate has one JSON writer whichever features are on.
+serde_json = { workspace = true }
 # `webkit6` is the gtk-rs binding for WebKitGTK 6.0 (the GTK 4 API), on the same
 # gtk4 0.11 / glib 0.22 train as `anansi-chrome`.  The `gtk4` dependency repeats
 # the `v4_18` feature the rest of the tree uses, so no crate picks a different

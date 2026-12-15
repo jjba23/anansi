@@ -287,7 +287,9 @@ window, WebKit's budgets and the macOS WKWebView are what the rest of the tier's
 row still asks for.  =v0.44.0= continues the same slice: devtools, permissions,
 document-start preloads, download cancellation and a WebKitGTK version report are
 in.  =v0.45.0= adds a headless PDF writer (ADR-066), so the print row is =yes=;
-the accessibility tree, request rules beyond block, the native widget and
+=v0.46.0= reads the page's accessibility tree from the session's AT-SPI bus
+(ADR-067), so that row is =yes= too.  Request rules beyond block, the native
+widget and
 WebKit's budgets are still asked for.
 
 ** 3.6 Engine capability matrix
@@ -307,7 +309,7 @@ WebKit's budgets are still asked for.
 | cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session | partial |
 | print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
 | devtools | CEF window | yes: =WebKitWebInspector=, developer extras on | no |
-| accessibility tree | yes | no: not exported yet | partial |
+| accessibility tree | yes | yes: read from the session's AT-SPI bus, where WebKit publishes the page | partial |
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per
@@ -359,11 +361,16 @@ allowing it lets the request past the permission step.  Print is =yes= since
 =v0.45.0=: a snapshot writes a 24-bit BMP and =print_pdf= drives
 =WebKitPrintOperation::print()= to GTK's "Print to File" backend, with the settings
 naming a =file://= URI, so there is no dialog; the probe requires the file to begin
-with =%PDF-= (ADR-066).  What stays a gap: block rules are applied through
+with =%PDF-= (ADR-066).  The accessibility tree is =yes= since =v0.46.0=, and it is
+not a WebKit call: the library has no accessibility API at all, and WebKit
+publishes the page on the session's AT-SPI bus for assistive technology, so the
+adapter reads it from there the way a screen reader does -- the window's nodes
+from this process, the page's from the web content process, with the probe
+requiring a heading, a link and a button by role and name (ADR-067).  What stays a
+gap: block rules are applied through
 =WebKitUserContentManager=/=WebKitUserContentFilter=, so upgrade, redirect and
-header rewrite are refused by name and request rules are =negotiated=; and the
-accessibility tree is not exported yet, so that row is =no=.  Everything else in
-the column is =yes= on the adapter's own evidence.
+header rewrite are refused by name and request rules are =negotiated=.  Everything
+else in the column is =yes= on the adapter's own evidence.
 
 The navigation row is =negotiated=, and the condition is the design; both
 adapters answer it the same way.  =back= and

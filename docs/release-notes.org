@@ -1,3 +1,119 @@
+* v0.46.0 -- M9-06: WebKit's page tree, read from the AT-SPI bus
+
+This is =v0.46.0=.  It closes the last of the WebKit adapter's =no= rows: the
+page's accessibility tree.  WebKitGTK has no accessibility API to call, so the
+adapter reads the tree WebKit already publishes for assistive technology, and
+=M-x accessibility-tree= answers with the engine's own tree on WebKit.  The core
+and the protocol are unchanged.
+
+** The tree is not a WebKit call, it is on the session bus (ADR-067)
+
+=webkitgtk-6.0='s public headers contain no accessibility declaration at all, and
+=libwebkitgtk-6.0.so= exports no accessibility symbol: WebKit's page tree is
+internal (=WebCore::AccessibilityAtspi=).  The inspector protocol has no
+accessibility domain and W3C WebDriver — which =WebKitWebDriver= implements — has
+no accessibility endpoint, so neither of the other two routes exists either.
+
+What does exist is the AT-SPI bus.  WebKit publishes the page's
+=org.a11y.atspi.Accessible= objects there for screen readers, and the adapter now
+walks them the way a screen reader does: =org.a11y.Bus.GetAddress= on the session
+bus, the registry's application list, =GetConnectionUnixProcessID= to pick this
+process's application, that application's windows, and the node WebKit publishes
+for the view in its own object namespace, whose subtree is the page.  Nothing is
+queried through the page's DOM, no script runs in the page and no HTML is parsed
+(invariant 1): the export is the engine's own answer, read from the bus.
+
+Three measurements made the walk what it is, and all three are in the ADR:
+
+- *the page's nodes are served by the web content process*.  The window's
+  accessible objects are on this process's connection and the page's are on the
+  web content process's, so every =GetChildren= reference has to be followed with
+  its own bus name and path; a walk that assumes one connection fails with
+  "Object does not exist".
+- *=GetRoleName= is empty on most of WebKit's own objects*, and
+  =GetLocalizedRoleName= answers instead, so both are asked; the numeric role is
+  exported beside the name as =role_id=, because a role's name belongs to a
+  version of the accessibility specification and the number is what the engine
+  said.
+- *the window's objects are answered by this process's GLib main context*, so a
+  synchronous D-Bus call made on that thread waits for a reply only that thread
+  could send: =Properties.Get(Name)= on our own application root times out at
+  five seconds when the context is not pumped.  The walk therefore runs on a
+  thread of its own while the adapter's thread pumps, the same shape every other
+  wait in the adapter has.
+
+** The export, the capability row and the probe
+
+=Engine::accessibility_tree= answers JSON: ={"source": "at-spi", "engine":
+"webkit", "role", "name", "children": [...], "truncated"}=, with each node
+=role=, =role_id=, =name=, an optional =description= and its =children=.  The walk
+is capped at 1200 nodes and depth 40 and says =truncated= when it stops, so a
+large page cannot block a frame's thread.  A session with no accessibility bus
+gets a sentence — no session bus, no accessibility bus, no application for this
+process, no window with this view's title, no node in WebKit's namespace — and
+never an empty tree that looks like an empty page.
+
+Each view's window is now titled =anansi webkit view <handle>=, which is how a
+view is found on the bus when the engine has several and what a screen reader
+announces.  =EngineCapability::AccessibilityTree= joins the supported set, and
+Section 3.6's =accessibility tree= row for WebKit is =yes= with the walk and the
+probe check as its evidence; =anansi --capabilities= prints both.
+
+=webkit-probe= adds "a page's accessibility tree carries the heading, the link
+and the button": it loads a real page, asks the engine for the tree, parses it and
+requires a =heading= named =Hello heading=, a =link= named =A link= and a
+=button= named =Press me= in it, with the export naming its source and not
+truncated.  The probe is 25 checks.
+
+** What is not here
+
+- *Chromium's accessibility row is still =no=.*  CEF's accessibility needs a
+  runtime flag and an export path this tree has not taken (#31 named it, #10 owns
+  the screen-reader work).
+- *Request rules are still block only.*  Block rules go through
+  =WebKitUserContentFilter= and upgrade, redirect and header rewrite are refused
+  by name, so the row stays =negotiated= (#37).
+- *No native WebKit widget in the chrome window* (#36), *no WebKit budgets on
+  Linux* (#38), *no content-blocker store reuse or ITP* (#39); the
+  video/IME/fractional-scale/memory checks are #41 and the =webkit-webdriver=
+  decision is #40.
+- *The export is data, not action.*  No events, no geometry, no states and no
+  actions: a screen reader acting on the page uses its own channel to the bus.
+  The tree is also not cached between calls, because a stale tree is a wrong
+  answer to "what is on the page now".
+
+** Checks
+
+The tree is =0.46.0=.  What ran, and what it said:
+
+- =maak lint= (clippy over every target, sift, and the portability lint),
+  =maak build=, =maak tiers= and =maak siblings= passed.
+- The Rust workspace is 668 tests across 91 test binaries: 664 passed, 4 failed,
+  and the four are the crawl tests in =host/crates/anansi-host/tests/m6_06.rs=,
+  which need the pinned =araneola='s own Guile dependencies (=(scriba auto)=,
+  =(htmlprag)=) on the load path; the shell this was built in does not carry
+  them, and the failure names them.
+- The core's Veritas suite ran 680 tests and 3,153 assertions over 45 files, and
+  7 files failed (=history-file=, =checks=, =page-tree=, =session=, =crawl=,
+  =privacy=, =session-file=) — the same seven, with the same totals, on trunk
+  before this change, in the same shell.
+- =maak fmt-check='s =sift format --check= half reports a formatting difference in
+  core files this change does not touch, and =maak docs='s API-reference half
+  reports =docs/api.org= stale in a =C= locale, where the generator writes =?=
+  for the middle dot the file holds.  Both are true of trunk as it stands in this
+  shell; neither names a line this change wrote.
+- =maak webkit-probe= passed 24 of its 25 checks against real WebKitGTK 6.0: the
+  new accessibility check is green, and the one failure is the permission check,
+  which needs an audio capture device this machine has none of (GStreamer reports
+  no =appsink= and no capture device, and the page ends on
+  =OverconstrainedError=).  It failed the same way before this change.
+- =maak conformance-webkit= passed 13 conformance checks with one named skip,
+  unchanged.
+
+The version is one number in four places (=Cargo.toml=, =core/anansi/api.scm=,
+=guix.scm= and the release-notes heading) with =default.nix= carrying the same,
+and =maak release-check= refuses any copy that disagrees.
+
 * v0.45.0 -- M9-05: WebKit prints a page to PDF without a dialog
 
 This is =v0.45.0=.  It closes another of the gaps the WebKit adapter named in

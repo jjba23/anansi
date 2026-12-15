@@ -85,8 +85,13 @@ same rules as Chromium's:
   WebKitGTK links no WebKit library at all.  Availability is the feature plus the
   library, and a build without either says so with a sentence.
 - *The gaps are refusals, not silent passes.*  No upgrade, redirect or header
-  rewrite and no accessibility tree export are named in the adapter's capability
-  rows and refused with a reason.
+  rewrite is named in the adapter's capability rows and refused with a reason.
+- *The accessibility tree is read, not queried.*  Since =v0.46.0= the WebKit
+  adapter exports the page's accessibility tree by reading the session's AT-SPI
+  bus, where WebKit publishes it for assistive technology (ADR-067).  It sends
+  nothing to the page, runs no script in it and parses no HTML: the adapter asks
+  the bus for the objects the engine already published, and the export is data
+  (roles and names) rather than an action on the page.
 - *A preload is the host's compiled policy, not page script.*  Since =v0.44.0= the
   WebKit adapter runs document-start preloads (ADR-065): the scripts are the
   host's compiled =document-start= content rules, read from disk when the policy
