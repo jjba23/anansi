@@ -29,9 +29,9 @@ use anansi_engine_webkit::{
     EXAMPLE_ANSWER, EXAMPLE_FIND_QUERY, EXAMPLE_SCRIPT, EXAMPLE_URL, WebKitEngine,
 };
 use anansi_view::{
-    DownloadStatus, Engine, EngineCapabilities, EngineCapability, FindRequest, LoadState,
-    PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale, ScrollEvent, Size,
-    ViewEvent, ViewId,
+    DownloadStatus, Engine, EngineCapabilities, EngineCapability, FindRequest, ImeEvent, LoadState,
+    Point, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale,
+    ScrollEvent, Size, ViewEvent, ViewId, device_size,
 };
 
 /// How long a check waits for the engine.
@@ -43,11 +43,19 @@ const FRAMED: &str = "data:text/html,<title>anansi framed</title><h1>page</h1><i
 /// A page with a field to type into and a link that asks for a new tab.
 const TYPING_URL: &str = "data:text/html,<title>typing</title><input id=field><a id=blank target=_blank href='data:text/html,child'>child</a>";
 
+/// A page whose button at (40..160, 40..88) retitles the document when clicked:
+/// the hit test of the fractional-scale check (M9-10).
+const SCALE_URL: &str = "data:text/html,<title>scale</title><button id=b style='position:absolute;left:40px;top:40px;width:120px;height:48px'>hit</button><script>document.getElementById('b').addEventListener('click', function(){ document.title = 'clicked'; });</script>";
+
 /// A page whose accessibility tree has a heading, a link and a button to find in it.
 const A11Y_URL: &str = "data:text/html,<title>a11y</title><h1>Hello heading</h1><a href='https://example.com/'>A link</a><button>Press me</button>";
 
 /// The page the storage check loads, on a real origin.
-const STORAGE_BODY: &str = "<title>storage</title><script>localStorage.setItem('one','1');caches.open('probe').then(cache => cache.put('/entry', new Response('entry')));</script>";
+///
+/// The `ready` marker is set after the Cache API put resolves, so the check clears
+/// only once the entry it expects is actually there: a clear that raced the page's
+/// own write would see the entry arrive afterwards and call it a failed second clear.
+const STORAGE_BODY: &str = "<title>storage</title><script>localStorage.setItem('one','1');caches.open('probe').then(cache => cache.put('/entry', new Response('entry'))).then(function(){ localStorage.setItem('ready','1'); });</script>";
 
 /// A slow page, so a stop has something to cancel.
 fn slow_page() -> Result<String, String> {
@@ -313,6 +321,86 @@ fn cookie_page() -> Result<String, String> {
         }
     });
     Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// Wait for the next frame of `view` and require it (and its bitmap) to be
+/// exactly `want` pixels: the contract's [`device_size`] for the view's
+/// rectangle and scale.
+fn expect_scaled_frame(engine: &mut WebKitEngine, view: ViewId, want: Size) -> Result<(), String> {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        if let Some(frame) = engine
+            .take_frame(view)
+            .map_err(|error| format!("take_frame of {view} failed: {error}"))?
+        {
+            if frame.size() != want {
+                return Err(format!(
+                    "the frame of {view} is {}, expected the device size {want}",
+                    frame.size()
+                ));
+            }
+            let bitmap = engine.take_bitmap(view, frame.serial()).ok_or_else(|| {
+                format!("the frame {} of {view} has no pixels", frame.serial().get())
+            })?;
+            if bitmap.size() != want {
+                return Err(format!(
+                    "the bitmap of {view}'s frame is {}, expected {want}",
+                    bitmap.size()
+                ));
+            }
+            if bitmap.bytes().iter().all(|byte| *byte == 0) {
+                return Err(format!("the resampled frame of {view} is entirely zero"));
+            }
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("{view} produced no frame within {DEADLINE:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A page whose only content is a video, from the fixture `ANANSI_VIDEO` names.
+///
+/// The bytes are inlined as a `data:` URL so the check needs no server and no
+/// network, and the fixture is generated (`maak webkit-probe` uses `ffmpeg`)
+/// rather than committed: a binary in the tree is a binary nobody can read in a
+/// diff.
+fn video_page() -> Option<String> {
+    let path = std::env::var_os("ANANSI_VIDEO")?;
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    // Single quotes only: a double quote in a data URL is not a legal URL
+    // character for WebKit's parser, and such a page fails to load (named in
+    // the check, not mistaken for a page with no video element).
+    Some(format!(
+        "data:text/html,<title>anansi-video</title><video id=v width=160 height=120 autoplay muted src='data:video/webm;base64,{}'></video>",
+        base64(&bytes)
+    ))
+}
+
+/// Standard base64, which is all a `data:` URL needs and one page of code.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * index)) & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Every node of an accessibility export, depth first.
@@ -823,6 +911,73 @@ fn main() {
         })(),
     );
 
+    // --- IME (M9-10) ---
+    check(
+        "an IME commit inserts text into the focused field, and a pre-edit is accepted without changing it",
+        (|| {
+            engine
+                .navigate(id, TYPING_URL)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == TYPING_URL
+                    )
+                })
+            });
+            engine
+                .evaluate(id, "document.getElementById('field').focus()")
+                .map_err(|error| format!("focus failed: {error}"))?;
+            engine
+                .ime(id, &ImeEvent::commit("にほん"))
+                .map_err(|error| format!("ime commit failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut value = String::new();
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                value = engine
+                    .evaluate(id, "document.getElementById('field').value")
+                    .unwrap_or_default();
+                if value == "にほん" {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if value != "にほん" {
+                return Err(format!(
+                    "the field holds {value:?} after an IME commit, expected \"にほん\""
+                ));
+            }
+            // The adapter accepts a composition's pre-edit and cancellation, and
+            // draws neither: an uncommitted pre-edit cannot be shown in a page the
+            // adapter is not the widget of (a named limitation, ADR-075).  Both
+            // must leave the committed text alone rather than corrupt the field.
+            engine
+                .ime(id, &ImeEvent::preedit_at("ご", 1))
+                .map_err(|error| format!("ime preedit failed: {error}"))?;
+            engine
+                .ime(id, &ImeEvent::Cancelled)
+                .map_err(|error| format!("ime cancel failed: {error}"))?;
+            let mut discard = Vec::new();
+            engine.drain_events(&mut discard);
+            let after = engine
+                .evaluate(id, "document.getElementById('field').value")
+                .map_err(|error| format!("reading the field failed: {error}"))?;
+            if after != "にほん" {
+                return Err(format!(
+                    "a pre-edit and its cancellation changed the field to {after:?}"
+                ));
+            }
+            Ok(())
+        })(),
+    );
+
     // --- new tab request ---
     check(
         "a target=_blank click asks for a new tab",
@@ -1102,6 +1257,26 @@ fn main() {
                     )
                 })
             });
+            // Wait for the page's Cache API write to resolve before clearing: the
+            // put is asynchronous, and a clear that raced it would leave the entry
+            // arriving afterwards for the second clear to find.
+            let deadline = Instant::now() + DEADLINE;
+            loop {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                let ready = engine
+                    .evaluate(id, "localStorage.getItem('ready')")
+                    .unwrap_or_default();
+                if ready == "1" {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "the storage page's cache write never finished (ready is {ready:?})"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let origin = url.trim_end_matches('/').to_owned();
             let report = engine
                 .clear_storage(id, &origin)
@@ -1388,6 +1563,79 @@ fn main() {
         })(),
     );
 
+    // --- fractional scaling (M9-10) ---
+    check(
+        "a fractional scale gives a frame of the device size and a click still lands on the page",
+        (|| {
+            let scaled = ViewId::new(60);
+            let mut rect = Rect::from_size(Size::new(800, 600));
+            let mut scale =
+                Scale::new(1.25).map_err(|error| format!("1.25 is a scale: {error}"))?;
+            engine
+                .attach(scaled, rect, scale)
+                .map_err(|error| format!("attaching {scaled} failed: {error}"))?;
+            engine
+                .navigate(scaled, SCALE_URL)
+                .map_err(|error| format!("navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == SCALE_URL
+                    )
+                })
+            });
+            expect_scaled_frame(&mut engine, scaled, device_size(rect, scale))?;
+            // The click is at a logical point inside the button (40..160, 40..88):
+            // the page lays out in points and the input contract is in points, so
+            // the hit test must not depend on the device scale.
+            engine
+                .pointer(
+                    scaled,
+                    &PointerEvent::pressed(Point::new(60, 60), PointerButton::Primary),
+                )
+                .map_err(|error| format!("scaled click down failed: {error}"))?;
+            engine
+                .pointer(
+                    scaled,
+                    &PointerEvent::released(Point::new(60, 60), PointerButton::Primary),
+                )
+                .map_err(|error| format!("scaled click up failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            loop {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                let title = engine
+                    .evaluate(scaled, "document.title")
+                    .unwrap_or_default();
+                if title == "clicked" {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "a click at (60, 60) at scale {scale} did not reach the page's button; its title is {title:?}"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // Resize *and* change the scale: the next frame is the new device size.
+            rect = Rect::from_size(Size::new(640, 480));
+            scale = Scale::new(1.5).map_err(|error| format!("1.5 is a scale: {error}"))?;
+            engine
+                .set_view_rect(scaled, rect, scale)
+                .map_err(|error| format!("set_view_rect failed: {error}"))?;
+            expect_scaled_frame(&mut engine, scaled, device_size(rect, scale))?;
+            engine
+                .destroy(scaled)
+                .map_err(|error| format!("destroying {scaled} failed: {error}"))?;
+            Ok(())
+        })(),
+    );
+
     // --- pointer events are accepted ---
     check(
         "forwarded input reaches the engine without inventing events",
@@ -1396,6 +1644,127 @@ fn main() {
                 .pointer(id, &PointerEvent::moved(anansi_view::Point::new(10, 10)))
                 .map_err(|error| format!("pointer failed: {error}"))?;
             Ok(())
+        })(),
+    );
+
+    // --- video (M9-10) ---
+    check(
+        "a generated VP8 WebM plays, or the engine names the codec it lacks",
+        (|| {
+            // Ask the engine's own media layer on a page with no video source: a
+            // WebKitGTK whose GStreamer plugins are missing reports no support
+            // here, while a page that actually names a WebM source takes the
+            // web process down in that environment (measured, ADR-075).
+            let support_url = "data:text/html,<title>anansi-video-support</title>";
+            engine
+                .navigate(id, support_url)
+                .map_err(|error| format!("support page navigate failed: {error}"))?;
+            wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished,
+                            url,
+                            ..
+                        } if url == support_url
+                    )
+                })
+            });
+            let support = engine
+                .evaluate(
+                    id,
+                    "document.createElement('video').canPlayType('video/webm; codecs=\"vp8\"')",
+                )
+                .map_err(|error| format!("canPlayType failed: {error}"))?;
+            if support.trim().is_empty() {
+                println!(
+                    "skipped: this WebKitGTK has no WebM/VP8 decoder (canPlayType returned an empty string: GStreamer's matroska and vpx plugins are missing from the plugin path), so playback cannot be checked here and EngineCapability::Video stays negotiated"
+                );
+                return Ok(());
+            }
+            let Some(page) = video_page() else {
+                println!(
+                    "skipped: ANANSI_VIDEO names no readable WebM, so video playback is not on this run's menu"
+                );
+                return Ok(());
+            };
+            engine
+                .navigate(id, &page)
+                .map_err(|error| format!("video navigate failed: {error}"))?;
+            let events = wait_events(&mut engine, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        ViewEvent::LoadChanged {
+                            state: LoadState::Finished | LoadState::Failed,
+                            url,
+                            ..
+                        } if url == &page
+                    ) || matches!(event, ViewEvent::Crashed { view, .. } if *view == id)
+                })
+            });
+            if events
+                .iter()
+                .any(|event| matches!(event, ViewEvent::Crashed { view, .. } if *view == id))
+            {
+                return Err(
+                    "the WebKit web process crashed while loading the video page".to_owned(),
+                );
+            }
+            if !events.iter().any(|event| {
+                matches!(
+                    event,
+                    ViewEvent::LoadChanged {
+                        state: LoadState::Finished,
+                        url,
+                        ..
+                    } if url == &page
+                )
+            }) {
+                return Err("the video page did not finish loading".to_owned());
+            }
+            // Muted on purpose: the browser's autoplay policy blocks a video with
+            // sound until the person asks for it, and the check is about the
+            // engine's playback, not the policy.
+            engine
+                .evaluate(
+                    id,
+                    "(function(){var v=document.getElementById('v');v.muted=true;v.play();return v.readyState})()",
+                )
+                .map_err(|error| format!("play failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut last = String::from("no state was read");
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                let state = engine
+                    .evaluate(
+                        id,
+                        "JSON.stringify({ready: document.getElementById('v').readyState, time: document.getElementById('v').currentTime, error: document.getElementById('v').error ? document.getElementById('v').error.code + ':' + document.getElementById('v').error.message : null})",
+                    )
+                    .map_err(|error| format!("reading the video state failed: {error}"))?;
+                last = state.clone();
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&state) {
+                    if let Some(error) = parsed.get("error").and_then(|value| value.as_str())
+                        && !error.is_empty()
+                    {
+                        return Err(format!("the page reported a video error: {error}"));
+                    }
+                    let ready = parsed.get("ready").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let seconds = parsed.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if ready >= 4 && seconds > 0.2 {
+                        println!(
+                            "pass: the video reached readyState {ready} and played {seconds:.2} s"
+                        );
+                        return Ok(());
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(format!(
+                "the video never reached readyState 4 with advancing time within {DEADLINE:?}; the last state was {last}"
+            ))
         })(),
     );
 

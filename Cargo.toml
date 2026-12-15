@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.52.0 probes WebKit's video, IME and fractional scale (M9-10, ADR-075): the
+# probe asks canPlayType before playing and names the missing GStreamer plugins
+# rather than crashing the web process, checks an IME commit and the accepted
+# pre-edit, and checks frames of device_size and a click at scale 1.25/1.5; the
+# window's GTK IMContext producer, pre-edit rendering, the churn soak and the two
+# decisions (#36, #40) are parked in #41.
 # 0.51.0 measures the WebKit adapter's own paths on Linux (M9-09, ADR-072): a
 # `maak bench-webkit` harness writes `reports/bench/webkit.json` with the first
 # frame, steady snapshot, input-to-frame on the host frame clock, attach/destroy
@@ -181,7 +187,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.51.0"
+version = "0.52.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

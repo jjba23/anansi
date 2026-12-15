@@ -1,3 +1,94 @@
+* v0.52.0 -- M9-10 starts: WebKit's video, IME and fractional scale are probed
+
+This is =v0.52.0=.  M9-10's verification begins and its first half lands: three
+new probe checks and the generated video fixture, each either proving the claim
+or naming the limit by name (ADR-075).  The window's GTK IMContext producer, a
+pre-edit drawn in a page, the churn soak and the two open decisions (#36, #40)
+are parked in #41 and named in the roadmap.
+
+** Video: the probe asks before it plays
+
+=webkit-probe= gains a video check and =maak webkit-probe= generates a
+one-second VP8 WebM fixture with =ffmpeg= (the same fixture =maak cef= makes),
+passing it as =ANANSI_VIDEO=.  The check navigates to a page with no video
+source, asks the engine's own media layer
+=document.createElement('video').canPlayType('video/webm; codecs="vp8"')= and:
+when the answer is the empty string it prints a named skip naming GStreamer's
+matroska and vpx plugins and keeps =EngineCapability::Video= =negotiated=; when
+the answer is non-empty it loads the fixture page and requires =readyState= 4
+and an advancing =currentTime=.  Asking first is the decision: on this machine's
+pinned Guix shell WebKitGTK has GStreamer 1.28.9's base and bad plugins but not
+the good plugins' =libgstmatroska.so=/=libgstvpx.so=, and a page that names a
+WebM source takes the Web Process down there rather than answering the check
+(measured through WebKitWebDriver and MiniBrowser, ADR-075).
+
+** IME: a commit is proved, a pre-edit is named
+
+The probe focuses a field, calls =ime(Commit)= with committed text and requires
+the field to hold it; a following =Preedit= and =Cancelled= must leave that text
+unchanged.  That is the named limitation: the adapter accepts a pre-edit and
+does not draw an uncommitted composition in the page -- it is not the GTK widget
+whose input method context owns one -- while a commit lands through WebKit's
+=InsertText= editing command.
+
+** Fractional scaling: frame size and hit test proved, sharpness named
+
+A second view attaches at 800×600, scale 1.25, loads a page with a button at a
+logical point and requires a frame and bitmap of exactly =device_size(rect,
+scale)= (1000×750); a click at that logical point must still reach the button.
+A resize to 640×480 at scale 1.5 must deliver a 960×720 frame.  The sharpness is
+the named limitation (a bug, ADR-075): the page is rendered at the widget's
+logical size and =texture_to_bitmap= resamples it up to the device size, so a
+fractional scale upscales the snapshot and blurs it, the same class of named bug
+the Chromium arm of the M7-04 matrix carries.
+
+** A deterministic storage check
+
+The storage check's page now sets a =ready= marker after its Cache API
+=cache.put= resolves and the probe waits for it before clearing.  A reused
+=ANANSI_CACHE_DIR= profile from an earlier run could otherwise leave a site-data
+entry for the host that made the second clear look non-empty; the check now
+fails only for the engine's own reason.
+
+** Parked, and named
+
+The chrome window's =GtkIMContext= producer (the wire and the Chromium adapter
+already carry all three phases; the window still connects no input method), a
+pre-edit drawn in a WebKit page, the bounded attach/destroy churn soak (the
+navigation soak and its 15% threshold are already in =reports/bench/webkit.json=
+from v0.51.0), and the two decisions that follow the measurements: the
+off-screen view (#36) and =webkit-webdriver= (#40).  They are recorded in #41
+and the roadmap rather than half-built.
+
+** Checks
+
+The tree is =0.52.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy, sift and the
+  portability lint over 336 source files: nothing outside the allowed crates),
+  =maak docs= (78 commands and 343 public exports, =docs/api.org= equal to the
+  live module), =maak build=, =maak tiers=, =maak unit= and =maak siblings=
+  (=106 passed, 0 failed=); the Rust suite is 678 tests passed and 0 failed and
+  the Veritas suite is 719 tests and 3,298 assertions across 45 files and 56
+  suites;
+- =cargo clippy --locked --features webkit-runtime --bin webkit-probe -p
+  anansi-engine-webkit -- -D warnings= is clean (the probe's checks only compile
+  with the feature on, and =maak lint= is the build without WebKit);
+- =maak webkit-probe= ran against real WebKitGTK 2.50.3 in the pinned Guix shell
+  with the generated VP8 fixture and a fresh cache profile: 30 of its 32 checks
+  passed and the video check printed its named skip (this WebKitGTK's GStreamer
+  has no matroska/vpx plugins).  The two failures are this machine's: no AT-SPI
+  accessibility bus, and no audio capture device (the permission check's
+  =getUserMedia= answers =OverconstrainedError= before the permission step),
+  both recorded for the previous release;
+- =maak conformance-webkit= passed its 13 conformance checks with 1 named skip
+  (the capability the driver cannot lack, which only the scripted double builds);
+- =maak budget-seed= refuses all 9 walking-skeleton rows and all 5 WebKit rows
+  at 1.11x (unchanged from =v0.51.0=);
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading).
+
 * v0.51.0 -- M9-09: the WebKit adapter is measured
 
 This is =v0.51.0=.  M9's remaining measurement task lands: the real WebKitGTK

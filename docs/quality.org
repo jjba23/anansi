@@ -286,6 +286,12 @@ stands at `v0.31.0`; each row says what proves it and where.
 | Fractional scaling does not misplace input | **verified** for the hit test: points throughout | `window::Placement` and `input.rs`'s `pane_at` work in logical points; the placement tests cover a centred frame |
 | A second monitor | **named skip**: no monitor is modelled | nothing in the host enumerates `GdkMonitor`s or reacts to a monitor change; there is no code path to verify |
 | Bidi | **named skip**: no fixture and no direction-aware rendering | `ChromeCapability::TextShaping` claims what Pango gives; `capabilities.rs` names bidi as the platform's text stack and nothing asserts a direction |
+| WebKit IME commit | **verified** at the adapter | `host/crates/engine-webkit/src/bin/webkit-probe.rs` focuses a field, calls `ime(Commit("にほん"))` and requires the field to hold the committed text; the adapter inserts through WebKit's `InsertText` editing command (ADR-075) |
+| WebKit IME pre-edit | **named limitation**: a pre-edit is accepted and not drawn | the probe's `Preedit` and `Cancelled` calls must leave the committed text unchanged; the adapter is not the GTK widget whose input method context owns an uncommitted composition, so `InsertText` on commit is the whole IME path (ADR-075) |
+| The chrome window's `GtkIMContext` | **named skip** (parked in #41/#11): the window still connects no input method | `page_input.rs` carries all three `ImeEvent` phases on the wire and `Browser::input` forwards them to `Engine::ime`; the window's producer is the parked half (ADR-075) |
+| WebKit fractional scaling: frame size and hit test | **verified** | the probe attaches a view at 800×600 at scale 1.25 and requires a 1000×750 frame and bitmap from `device_size`, clicks a logical point and requires the button to receive it, then resizes to 640×480 at scale 1.5 and requires a 960×720 frame (ADR-075) |
+| WebKit fractional scaling is blur-free | **bug (named)**: the snapshot is rendered at the widget's logical size and resampled up to the device size | `texture_to_bitmap` resamples the `GdkTexture` to `device_size(rect, scale)`; at scale ≠ 1 that upscales the page (the same class of named bug as Chromium's row above), so a fractional scale is soft (ADR-075) |
+| WebKit video | **named skip** on this machine's WebKitGTK: `canPlayType('video/webm; codecs="vp8"')` answers empty | the pinned Guix shell has GStreamer 1.28.9's base and bad plugins but not the good plugins' `libgstmatroska.so`/`libgstvpx.so`; a page with a WebM source crashes the Web Process there, so the probe asks `canPlayType` first and names the missing codec instead, keeping `EngineCapability::Video` =negotiated= (ADR-075) |
 
 Where a row says verified, the test names the layer it proves.  Where it says
 skip or bug, this is the record the issue asks for; the full screen
@@ -498,3 +504,17 @@ the baseline pass, an 11% artifact failing with the row named, `UNMEASURED`, and
 the 1.11×/1.05× seeded pair -- on every `maak ci`, and `anansi_host::bench`'s
 `Histogram` and `soak::sample_tree` are now shared with the walking-skeleton and
 Chromium-soak harnesses.
+
+=v0.52.0= lands the first half of M9-10 (ADR-075).  `maak webkit-probe` gains three
+checks and generates a one-second VP8 WebM fixture for the video one: an IME
+commit is inserted into a focused field (a pre-edit and its cancellation are
+accepted and leave the text unchanged, a named limitation); a view at scale 1.25
+and 1.5 delivers frames and bitmaps of exactly `device_size(rect, scale)` and a
+click at a logical point still reaches the page (the upscaled-snapshot blur is a
+named limitation); and video playback is probed only after the engine's own
+`canPlayType` answers — on this machine's WebKitGTK it answers empty (GStreamer's
+matroska and vpx plugins are missing from the pinned shell), so the check names
+the missing codec and `Video` stays `negotiated`.  The storage check now waits
+for its page's Cache API write before clearing, so a reused profile cannot leave
+a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
+rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.

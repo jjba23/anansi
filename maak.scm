@@ -977,17 +977,36 @@ leaves nothing behind in the checkout, and @env{ANANSI_GUILE} names the interpre
 that can load @code{(json)}: the probe reads the core's content rules, which is
 harmless when it does not.
 
+A one-second VP8 WebM is generated into that tree for the video check, the way
+@code{maak cef} generates one for Chromium's.  The fixture is generated rather than
+committed, and when @code{ffmpeg} is not on PATH the check skips by name; a WebKitGTK
+whose GStreamer plugins lack the matroska and vpx elements also says so by name
+instead of crashing, and @code{EngineCapability::Video} stays negotiated (ADR-075).
+
 No named skip lives here: a probe that skipped would be a probe nobody had to run, so
 this task refuses by name when the development files are absent
 (@code{require-webkit!}) and @code{maak conformance-webkit} is the task that skips."
   (require-webkit! "maak webkit-probe")
-  (run (append (webkit-display)
-               (list "cargo" "run" "--locked" "--features"
-                     "anansi-engine-webkit/webkit-runtime"
-                     "--bin" "webkit-probe" "-p" "anansi-engine-webkit" "--"))
-       #:env (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/webkit-probe")
-                   (string-append "ANANSI_GUILE=" (core-interpreter)))
-       #:verbose? #t))
+  (let* ((directory (string-append (getcwd) "/reports/webkit-probe"))
+         (video (string-append directory "/video.webm")))
+    (mkdir-p directory)
+    ;; The fixture the video check plays: generated, one second, VP8 in WebM.
+    (if (not (program-on-path? "ffmpeg"))
+        (log-info "no video fixture (ffmpeg is not on PATH), so the probe's video check skips by name")
+        (if (zero? (status:exit-val
+                    (system* "ffmpeg" "-hide_banner" "-loglevel" "error"
+                             "-f" "lavfi" "-i" "testsrc=size=160x120:rate=10"
+                             "-t" "1" "-c:v" "libvpx" "-b:v" "60k" "-an" "-y" video)))
+            (log-info "video fixture: ~a" video)
+            (log-info "no video fixture (ffmpeg failed), so the probe's video check skips by name")))
+    (run (append (webkit-display)
+                 (list "cargo" "run" "--locked" "--features"
+                       "anansi-engine-webkit/webkit-runtime"
+                       "--bin" "webkit-probe" "-p" "anansi-engine-webkit" "--"))
+         #:env (list (string-append "ANANSI_CACHE_DIR=" directory)
+                     (string-append "ANANSI_GUILE=" (core-interpreter))
+                     (string-append "ANANSI_VIDEO=" video))
+         #:verbose? #t)))
 
 (define (webkit)
   "Drive the real WebKitGTK engine through the whole pipeline.
