@@ -1169,17 +1169,25 @@ the host starts it as a sibling and refuses the session when it is missing."
 This is `scripts/demo-gif.scm` as a task.  The script starts a private Xvfb at a
 fixed size and DPI, runs the real `maak window' on the core's own start page
 with `resources/demo/config.scm', drives the window with the chords a person
-would press -- `M-x', a split, the config page, a child tab, the visit tree,
-find in page and a reload -- captures each settled state, and assembles the
-shots into `reports/demo-gif/anansi-demo.gif'.
+would press -- the which-key panel under a held `C-x', `M-x' and its narrowing,
+the config page, the settings it resolves to in a child tab, a split, a zoom,
+the visit tree, find in page, and the config edited and reloaded under the
+running browser so the chrome flips from dark to light -- captures each settled
+state, and assembles the shots into `reports/demo-gif/anansi-demo.gif'.
 
-The default is not part of `ci': a film needs a display, the pinned CEF
-distribution and `ffmpeg' with `x11grab', and a gate that needed a browser would
-not run on a machine without one (ADR-041).  The script itself is the authority
-on what is missing: it names `ffmpeg', `xdotool', `Xvfb', a Guile that can load
-`(json)', and CEF, and it refuses with one sentence instead of a half-started
-session.  `--out' and `--work' are the script's own options, so a maintainer who
-wants to publish a GIF runs it directly rather than through this task."
+@env{ANANSI_ENGINE} picks the engine the film drives, the same variable `maak
+window' reads: `chromium' (the default) needs the pinned CEF distribution,
+`webkit' needs WebKitGTK 6.0 and no CEF.  The manifest beside the GIF records
+which engine made it.
+
+The default is not part of `ci': a film needs a display, an engine, `ffmpeg' with
+`x11grab' and `xdotool', and a gate that needed a browser would not run on a
+machine without one (ADR-041).  The script itself is the authority on what is
+missing (ADR-070): it names `ffmpeg', `xdotool', `Xvfb', a Guile that can load
+`(json)' and the engine's own requirement, and it refuses with one sentence
+instead of a half-started session.  `--out' and `--work' are the script's own
+options, so a maintainer who wants to publish a GIF runs it directly rather than
+through this task."
   (run (list (core-interpreter) "scripts/demo-gif.scm") #:verbose? #t))
 
 (define (bench)

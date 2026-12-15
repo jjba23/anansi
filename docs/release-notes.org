@@ -1,3 +1,83 @@
+* v0.49.0 -- a README you can read, and a film that shows the browser
+
+This is =v0.49.0=.  No browser behaviour changed: the README's status section
+was a wall of one paragraph that recounted every release, and the demo film
+could only be made on a machine that could link Chromium.  Both are fixed, and
+the GIF in =resources/= is re-shot.
+
+** The README says what anansi is now, in one screen
+
+The status section had grown into a single paragraph of every release from
+=v0.17.0= to =v0.48.0=.  It is now: one sentence about what anansi is today and
+where the history lives (the [[file:release-notes.org][release notes]] and the
+[[file:roadmap.org][roadmap]]), a bullet list of what works -- browse, the
+keyboard, live reload, pages, two engines, the window, install and check -- and a
+short list of what is not here yet, named rather than implied.  124 lines to 51,
+and no version by version replay: that is what the release notes are for.
+
+** The film drives either engine, and its steps are chords (ADR-070)
+
+=scripts/demo-gif.scm= demanded a CEF distribution, built the host for
+=cef-runtime= and clicked a fixed coordinate to follow a link.  It now takes
+=ANANSI_ENGINE= the way =maak window= does -- =chromium= (the default) needs the
+pinned CEF distribution, =webkit= needs WebKitGTK 6.0 and no CEF -- and the
+manifest beside the GIF records which engine made it.
+
+Two measurements came out of running it against WebKit, and both are in the ADR:
+
+- *a click is a coordinate.*  The page area is 1280x800 in a 1280x1080 surface:
+  Chromium fills the pane and WebKit centres the page in it, so the fixed click
+  at (1068, 100) landed 145 pixels above the button it was aimed at.  The film is
+  keyboard-driven now -- the child tab is opened with =M-x tab-new <url>=
+  instead, which is the command a person would type.
+- *a per-view window can take the focus.*  WebKitGTK's adapter gives each view a
+  GTK window (ADR-064), so a second view means a second window and a chord sent
+  with XTEST went to whichever window held the focus.  The film now raises and
+  focuses the chrome window before every chord.
+
+** The film is longer in scenes and shorter in seconds
+
+Twelve scenes in 19.4 s at 12 fps, where the old film was nine scenes in 23.0 s:
+shorter holds, a shorter settle before each capture, and three new scenes --
+
+- *which-key*: a held =C-x= shows the panel of what the prefix leads to
+  (=2 split-window-below=, =3 split-window-right=, =C-+ zoom=, =h visit-tree=,
+  =o other-window=, =t + more=);
+- *zoom*, =M-x zoom 1.6= and back to the page's own size;
+- *the config edited under the running browser*: the film flips
+  =(anansi! 'theme 'dark)= to ='light= in the file the browser is running from and
+  runs =M-x reload-config= -- the chrome turns light with the window still there,
+  and the reloaded page shows the row that did it.
+
+The released GIF was shot with =ANANSI_ENGINE=webkit= on a machine that cannot
+link CEF; the manifest says =engine: webkit=.  The script's default is still
+Chromium.
+
+** What is not here
+
+- *No browser change at all.*  The engine adapters, the host, the core, the
+  protocol and every capability row are as =v0.48.0= left them.
+- *No film of the WebKit-only features* (the accessibility export, devtools) and
+  no CI job that re-shoots the GIF: it stays a maintainer's tool (ADR-070).
+- *The demo film no longer shows a mouse click*: clicking is covered by the
+  host's tests and by the probe's scripted pointer press on a =target=_blank=
+  link.
+
+** Checks
+
+The tree is =0.49.0=.  What ran, and what it said:
+
+- =maak lint= (clippy over every target, sift and the portability lint), =maak
+  build=, =maak tiers= and =maak release-check= passed; the Rust suite is 664 of
+  668 with the four crawl tests that need the pinned =araneola='s Guile
+  dependencies on the load path, as in the last three releases.
+- =maak conformance-webkit= passed its 13 checks with one named skip and =maak
+  webkit-probe= its 29 (28 with an accessibility bus running, the one failure the
+  permission check that needs an audio capture device this machine has none of),
+  exactly as =v0.48.0= left them.
+- The film ran end to end with =ANANSI_ENGINE=webkit= under a private Xvfb:
+  twelve scenes, 19.4 s, 12 fps, 960 wide, 903 kB, manifest and SHA-256 beside it.
+
 * v0.48.0 -- M9-03: a filter compiled once, and tracking prevented by default
 
 This is =v0.48.0=.  It closes M9-03: WebKit's content blocker now keeps what it

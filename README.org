@@ -21,7 +21,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 [[./resources/badges/rust-edition-2024.svg]] [[./resources/badges/gtk4.svg]] [[./resources/badges/scheme-guile.svg]] [[./resources/badges/gnu-guix.svg]] [[./resources/badges/nix-flake.svg]]
 [[./resources/badges/maak.svg]] [[./resources/badges/i18n-gnu-gettext.svg]] [[./resources/badges/license-mit.svg]] [[./resources/badges/jointhefreeworld-org.svg]]
 
-#+caption: anansi's window: the start page, the M-x palette, the config file, a child tab, a split, the visit tree, find in page, and a reload.
+#+caption: anansi's window: the start page, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, the settings it resolves to in a child tab, a split, a zoom, the visit tree, find in page, and the config edited and reloaded under the running browser -- the chrome flips from dark to light.
 #+name: fig:demo
 #+attr_html: :width 720
 #+attr_org: :width 720
@@ -32,123 +32,50 @@ It puts a Lisp machine to the world wide web at your fingertips.
 :CUSTOM_ID: status
 :END:
 
-🧪 *Experimental.*  The last tag is =v0.48.0=, which finishes WebKit's
-content-blocker, session and tracking-prevention slice: every view's network
-session carries WebKit's Intelligent Tracking Prevention (WebKitGTK's default is
-off, so it is set rather than assumed, and the probe asserts it), a saved content
-filter is content-addressed and *loaded* rather than compiled when the same rules
-come back, and clearing the rules takes the filter off every view and out of the
-store (ADR-069); the probe also sets a cookie in one view and requires a second
-view not to see it.  =maak webkit-probe= passes 29 checks.  =v0.47.0= measured
-WebKit's request
-rules instead of guessing at them.  A block rule now names the request's host in
-the content filter's =url-filter= -- WebKit's =if-domain= answers about the
-*top-level* document, so the rule this adapter shipped blocked nothing on
-another page's subresource and everything while the blocked page was open -- and
-=make-https= and =modify-headers=, which WebKitGTK 2.50.3 parses and does not
-apply, join =redirect= as refusals by action name (ADR-068); the probe proves a
-block against a local listener with a control.  =v0.46.0= settled WebKit's
-accessibility row.  WebKitGTK 6.0's public API has no accessibility call at all,
-and WebKit publishes the page on the session's AT-SPI bus for assistive
-technology, so the adapter reads the tree the way a screen reader does -- the
-registry's applications, this process's own application root, the view's window
-and the node the web content process serves -- and =Engine::accessibility_tree=
-answers it as JSON (ADR-067); =EngineCapability::AccessibilityTree= and Section
-3.6's =accessibility tree= row for WebKit are =yes=, =M-x accessibility-tree=
-reports the engine's own tree, the core is unchanged, and the probe asserts a
-heading, a link and a button in a real page's tree.  =v0.44.0= continued M9 and closed the
-first gaps of the WebKit adapter =v0.43.0= shipped.  Devtools on WebKit is =yes=
-(the adapter enables WebKit's developer extras, =open_devtools= shows
-=WebKitWebInspector=, and the probe requires WebKit to create an inspector view);
-permissions is =yes= (the probe loads a =getUserMedia({audio:true})= page on two
-local origins, denies the microphone with =NotAllowedError=, and then lets the
-request past the permission step); and a fifteenth engine capability,
-=EngineCapability::Preload= (report name =preload=), means "the engine can run a
-script in a document before the document starts".  =Engine= gained a defaulted
-=set_preload_scripts(view, scripts)=, the host compiles =document-start= content
-rules into preload scripts and installs them on existing, new and resumed views
-(an empty list clears them when the bundle drops the rule), and WebKit runs them
-through a =WebKitUserScript= at =Start= on the view's =WebKitUserContentManager=
-(ADR-065); Chromium still answers =Preload= =no= and still refuses a
-=document-start= rule by name, so ADR-059 stands there.  Download cancellation is
-tested on WebKit, and =anansi_engine_webkit::version()= asks the linked library,
-so =anansi --doctor= has a =webkit= object and =--engines= prints the WebKit
-version when there is one.  =ANANSI_ENGINE= now chooses the engine =maak browse=
-and =maak window= drive: =ANANSI_ENGINE=webkit maak window= puts WebKitGTK 6.0
-behind the same window and page surface (=maak webkit=, =maak webkit-probe= and
-=maak conformance-webkit= are unchanged).  =v0.45.0= adds a headless PDF writer
-on WebKit: =print_pdf= drives =WebKitPrintOperation::print()= to GTK's "Print to
-File" backend (printer, =pdf= format and a =file://= output URI, so no dialog
-opens; ADR-066), =Browser::save_page= forwards the =pdf= kind to it, and the
-probe requires the file to begin with =%PDF-=.  What is still not here is named
-rather than implied: Chromium exports no accessibility tree, request
-rules on WebKit are block only (upgrade, redirect and header rewrite are refused
-by name, and a block rule names the request's host), the native WebKit widget is
-still not in the chrome window, Chromium
-has no preloads, and WebKit's budgets on Linux and the macOS WKWebView are M9's
-and M10's own work.  =maak webkit-probe= passes 29
-checks against real WebKitGTK 6.0, =maak conformance-webkit= 13 checks with one
-named skip, and the Rust workspace 668 tests across 91 test binaries.  =v0.43.0=
-started M9 with a WebKit adapter: =host/crates/engine-webkit= (package
-=anansi-engine-webkit=, crate
-=anansi_engine_webkit=) implements =anansi_view::Engine= over WebKitGTK 6.0
-through the =webkit6= bindings on GTK 4, behind a =webkit-runtime= feature that
-is off by default so =maak ci= still needs no engine.  Each view is a WebView in
-a fixed-size, undecorated, minimized GTK window -- a snapshot needs a mapped
-surface, and the window must not be in the user's face -- and the host runs a
-current-thread tokio runtime and pumps the default GLib main context from its
-frame clock.  A frame comes from =webkit_web_view_get_snapshot=, downloaded to
-premultiplied BGRA and resampled to the contract's =device_size(rect, scale)=,
-and reaches the window through the page surface that already exists (ADR-064,
-ADR-044).  The sandbox stays on (bubblewrap; =WEBKIT_DISABLE_SANDBOX= is never
-set), each view gets its own ephemeral =NetworkSession= so a per-view proxy and
-per-view cookies work, and =ANANSI_CACHE_DIR= is the data directory when the
-session is not ephemeral.  =Bitmap= and =BitmapError= moved to =anansi-view= so
-the host is engine-agnostic about engine pixels; =anansi-host= grew a
-=webkit-runtime= feature, =ANANSI_ENGINE=webkit= and WebKit's Section 3.6 rows
-in =--capabilities= (from the adapter's always-compiled audit), and =maak
-webkit=, =maak webkit-probe= and =maak conformance-webkit= drive it.  In
-=v0.43.0= WebKit's gaps were named rather than implied -- no devtools, no
-accessibility tree, no headless PDF, no document-start preload, no header
-rewrite, and no native widget in the chrome window yet -- and =v0.44.0= closed
-devtools, permissions and preloads while =v0.45.0= closed the headless PDF.  =v0.42.0= finished M8 with packaging:
-=guix.scm= and =default.nix= (exposed by the flake as =packages.<system>.anansi=)
-install the three binaries, the core and the configuration vocabulary, wrap the
-launcher so =anansi= runs from the store, and =maak guix-package= / =maak
-nix-package= build each and smoke the installed =anansi --version= against the
-version this tree declares.  =v0.41.0= continued M8-02: the socket
-the protocol runs on is the platform crate's too, so =anansi-ipc= names no OS
-type -- =Platform= gains =bind_local= (the endpoint the host serves on) and
-=connect_local_stream= (the asynchronous connect the framing holds), with a
-portable =LocalStream= and =LocalListener= in =anansi-platform=.  =v0.40.0= made
-the platform crate the host answers with a build feature (=platform-linux= by
-default, =platform-macos=, =platform-windows=) behind one seam in
-=anansi_host::platform=, moved the =--doctor= report to =anansi-platform=
-(derived from the =Platform= trait, so it prints the same JSON on every tier),
-and made =maak tiers= compile the host against each tier's crate.  =v0.39.0=,
-=v0.38.0=, =v0.37.0=, =v0.36.0= and =v0.35.0= were the rest of M8-02: =exec=,
-=stop_request= and =connect_local=, then =Paths=, =DirKind= and =PathError=,
-then =Service=, =ServiceError=, =Clipboard= and =Notifications=, then the
-socket's mode and the launcher's private runtime directory, and at the start the
-=Platform= trait itself with =platform-linux= and compile-checked =platform-macos=
-and =platform-windows= stubs -- so the launcher, the host and the protocol name
-no OS type.  =v0.34.0= finished M8-04 (every exported procedure and macro in the
-core carries a docstring), =v0.33.0= made the tab strip mouse-friendly and
-=v0.32.0= started M8 with =maak release=, the frozen port contract and the
-generated API reference.  =v0.31.1= fixed a window crash on a very long URL or
-tab title (titles and URLs are ellipsized and width-capped) and =v0.31.0= added
-the page tree, the headless =view-frame= backend, the IME wire and M7-05's
-threat model; =v0.29.0= added the thousand-navigation soak and =v0.28.0= the
-budget gate.  =v0.27.0= to =v0.17.0= finished M6: find in a real page, proxy
-contexts per view, the content path with reader and small-web modes and the
-context menu, the crawl and its sitemap, storage clearing, the capability matrix,
-the capture commands and the version probe that refuses an old engine before its
-library is loaded.
+🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
+one contract, a Guile core that owns the browser state and reloads from source
+while the window stays up, and a Rust host that owns the platform.  The last tag is
+=v0.49.0=; the [[file:docs/release-notes.org][release notes]] say what each tag
+added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
+promises a stable API yet.
 
-The rest of the plan is tracked in
-[[https://github.com/jjba23/anansi/issues][GitHub issues and milestones]]; the
-[[file:docs/roadmap.org][roadmap]] says where to start.  No tag promises a stable
-API yet, and anansi is packaged only for Guix and Nix.
+** What works today
+
+- *Browse*: tabs (child tabs, pinning, idle unloading), split panes, the visit
+  tree, history, bookmarks in =lenkesamler='s formats, sessions, and a page-tree
+  export.
+- *From the keyboard*: emacs-style keys by default, =M-x= with completion and
+  prompt arguments, a which-key panel under a held prefix, and =describe-=
+  commands that answer from the live browser.
+- *Hack it live*: modes are Guile files -- reader, small-web, user-css, blocklist,
+  dark, force-https, zoom -- the core reloads from source without the window
+  disappearing, and =M-x reload-config= applies an edit to =config.scm= at once.
+- *Pages*: find in page with match counts, zoom, downloads, save as PDF or BMP, a
+  context menu, reader mode, per-site permissions and certificate exceptions,
+  KeePassXC-backed password fill, per-view proxy contexts (Tor), clearing one
+  origin's data, request and content rules, and a site crawl into an outline and
+  a sitemap.
+- *Two engines*: Chromium through CEF, and WebKitGTK 6.0 as a supported second
+  engine, both behind one =Engine= contract; =anansi --capabilities= prints every
+  Section 3.6 row with the evidence behind it.
+- *A real window*: GTK 4 chrome -- tab strip, mode line, echo area, prompt and
+  which-key panel -- with =native=, =texture= and =frame= view backends and a
+  headless frame backend for tests.
+- *Install and check*: Guix and Nix packages; =maak= tasks for formatting, lint,
+  docs, builds, tiers, budgets, a soak, conformance and the release ritual; a
+  frozen port contract and a generated API reference.
+
+** What is not here yet
+
+- *1.0*: Linux is the tier-1 platform.  macOS and Windows have a platform crate
+  each and no port yet, Servo has no adapter, and the Emacs Lisp client is
+  post-1.0.
+- *Chromium*: no accessibility export, no document-start preloads, no permission
+  prompt handler yet.
+- *WebKit*: request rules beyond =block= are refused by name, the native widget is
+  not in the chrome window, and budgets plus the video, IME, fractional scaling
+  and memory checks are still open.
+- *The gate*: the Chromium conformance run is not yet a required CI job.
 
 * What is anansi?
 :PROPERTIES:

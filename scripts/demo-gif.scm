@@ -3,9 +3,11 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Film `maak window' and write one GIF: the start page, the M-x palette, the
-;; config file, a tab opened from it, a split frame, the visit tree, find in
-;; page, and the settings the config resolves to.
+;; Film `maak window' and write one GIF: the start page, the which-key panel
+;; under a held prefix, the M-x palette and its narrowing, the config file, the
+;; settings it resolves to in a child tab, a split frame, a zoom, the visit tree,
+;; find in page, and the config edited and reloaded under the running browser --
+;; the chrome's theme flips from dark to light without the window disappearing.
 ;;
 ;;   guile scripts/demo-gif.scm [--out FILE] [--work DIR] [--config FILE]
 ;;                              [--display DISPLAY] [--allow-shared-display]
@@ -75,7 +77,7 @@
 (define %frame-rate 12)
 
 ;; How long a scene waits for its pixels after the state has been observed.
-(define %settle-us 900000)
+(define %settle-us 550000)
 
 ;; Timeouts, in microseconds, so a wedged build is a sentence and not a hang.
 (define %startup-timeout-us 900000000)
@@ -426,6 +428,19 @@ that matched the first one twice would film the wrong state."
             "no Guile on this machine can load (json), which the core needs;"
             " install guile-json or name an interpreter with ANANSI_GUILE")))))
 
+(define (demo-engine)
+  "The engine this film drives: ANANSI_ENGINE, defaulting to chromium.
+
+The tree has two engines behind one window, and the film is about the browser
+rather than about one of them: `ANANSI_ENGINE=webkit' films the WebKitGTK
+engine, which needs no CEF distribution, and chromium is the default because it
+is the 1.0 engine."
+  (let ((name (or (non-empty-env "ANANSI_ENGINE") "chromium")))
+    (if (member name '("chromium" "webkit"))
+      name
+      (die (string-append "ANANSI_ENGINE is " name
+                          ", and the film drives chromium or webkit")))))
+
 (define (cef-root)
   (let ((named (or (non-empty-env "ANANSI_CEF") (non-empty-env "CEF_PATH")))
         (standard (string-append (or (getenv "HOME") "") "/.cache/anansi/cef")))
@@ -442,16 +457,28 @@ that matched the first one twice would film the wrong state."
             "no pinned CEF distribution is named, so there is no Chromium to film;"
             " set ANANSI_CEF, or run `maak cef-fetch' to fill ~/.cache/anansi/cef")))))
 
-(define (prebuild root)
-  (log-info "building the launcher, host and window")
-  (unless (exit-ok? (system* "env"
-                             (string-append "CEF_PATH=" root)
-                             "cargo" "build" "--locked"
-                             "--features" "anansi-host/cef-runtime"
-                             "--bins" "-p" "anansi-host" "-p" "anansi-chrome"))
-    (die (string-append
-          "the build failed; run `maak window' to see the same error in a task"
-          " that names the missing piece"))))
+(define (prebuild engine root)
+  "Build the launcher, host and window for ENGINE, and say what it built.
+
+A film needs the binary the film runs: chromium's host links CEF, webkit's links
+WebKitGTK, and the window is the same for both."
+  (log-info "building the launcher, host and window (~a)" engine)
+  (let ((status
+         (if (string=? engine "webkit")
+           (system* "env" "-u" "GUIX_LOCPATH"
+                    "cargo" "build" "--locked"
+                    "--features"
+                    "anansi-host/webkit-runtime,anansi-engine-webkit/webkit-runtime"
+                    "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+           (system* "env"
+                    (string-append "CEF_PATH=" root)
+                    "cargo" "build" "--locked"
+                    "--features" "anansi-host/cef-runtime"
+                    "--bins" "-p" "anansi-host" "-p" "anansi-chrome"))))
+    (unless (exit-ok? status)
+      (die (string-append
+            "the build failed; run `maak window' to see the same error in a task"
+            " that names the missing piece")))))
 
 ;; ====== The display ======
 
@@ -534,7 +561,7 @@ that matched the first one twice would film the wrong state."
 (define %app-log #f)
 (define %app-status #f)
 
-(define (start-app config root guile)
+(define (start-app config root guile engine)
   (let ((log (path %work "window.log"))
         (gtk-settings (path %work "xdg-config/gtk-4.0/settings.ini")))
     (when (file-exists? log) (delete-file log))
@@ -553,8 +580,9 @@ that matched the first one twice would film the wrong state."
                  (list (cons "ANANSI_GUILE" guile)
                        (cons "ANANSI_URL" "")
                        (cons "ANANSI_CONFIG" config)
-                       (cons "ANANSI_CEF" root)
-                       (cons "CEF_PATH" root)
+                       (cons "ANANSI_ENGINE" engine)
+                       (cons "ANANSI_CEF" (and (string=? engine "chromium") root))
+                       (cons "CEF_PATH" (and (string=? engine "chromium") root))
                        (cons "LD_LIBRARY_PATH" (path %root "target/debug"))
                        (cons "XDG_RUNTIME_DIR" (path %work "xdg"))
                        (cons "XDG_CONFIG_HOME" (path %work "xdg-config"))
@@ -667,16 +695,23 @@ failed scene still cleans up."
   (xdotool "windowfocus" window)
   (xdotool "mousemove" "--window" window "100" "100"))
 
+;; The chrome window the film drives.  Every key is sent after focusing it: an
+;; engine may open a window of its own per view (WebKitGTK does), and a window
+;; that takes the focus would otherwise swallow the next chord.
+(define %chrome-window #f)
+
+(define (focus-chrome)
+  (when %chrome-window
+    (xdotool "windowraise" %chrome-window)
+    (xdotool "windowfocus" %chrome-window)))
+
 (define (send-keys . keys)
+  (focus-chrome)
   (apply xdotool (append (list "key" "--clearmodifiers" "--delay" "40") keys)))
 
 (define (type-text text)
+  (focus-chrome)
   (xdotool "type" "--clearmodifiers" "--delay" "8" "--" text))
-
-(define (click-window window x y)
-  (xdotool "mousemove" "--window" window (number->string x) (number->string y))
-  (usleep 200000)
-  (xdotool "click" "1"))
 
 (define (open-url window url)
   (send-keys "ctrl+x" "ctrl+f")
@@ -688,6 +723,7 @@ failed scene still cleans up."
 ;; ====== The film ======
 
 (define %work #f)
+(define %engine "chromium")
 (define %display #f)
 (define %window-rect #f)
 (define %scenes '())
@@ -718,23 +754,51 @@ failed scene still cleans up."
     (set! %scenes (append %scenes (list (cons file duration))))
     (log-info "scene ~a: ~a (~as)" index name duration)))
 
+(define (rewrite-theme config)
+  "Flip CONFIG's theme row from dark to light, and return the new text.
+
+The film edits the file the browser is running from -- that is the point of the
+scene -- so the row is rewritten in place rather than a second file swapped in."
+  (let* ((text (slurp config))
+         (needle "'theme 'dark")
+         (at (string-contains text needle)))
+    (unless at
+      (die "the demo config has no (anansi! 'theme 'dark) row to flip"))
+    (let ((flipped (string-append (substring text 0 at)
+                                  "'theme 'light"
+                                  (substring text (+ at (string-length needle))))))
+      (write-file config flipped)
+      flipped)))
+
 (define (film session)
+  (set! %chrome-window (car session))
   (let ((window (car session))
-        (config-page (cadr session)))
+        (config-page (cadr session))
+        (config (caddr session))
+        (settings-page (cadddr session)))
     (focus-window window)
     (settle)
-    (capture-scene "the start page" 3.0)
+    (capture-scene "the start page" 2.0)
+
+    ;; which-key: the prefix is held past the compiled delay, so the panel of what
+    ;; C-x can lead to is on screen for a moment.
+    (send-keys "ctrl+x")
+    (usleep 950000)
+    (settle)
+    (capture-scene "which-key: what C-x leads to" 1.6)
+    (send-keys "Escape")
+    (settle)
 
     ;; The palette: open it, film it, narrow it, film it.
     (send-keys "alt+x")
     (require-marker %app-log "prompt \"Execute command\"" "the M-x palette")
     (settle)
-    (capture-scene "M-x, every command" 1.8)
+    (capture-scene "M-x, every command" 1.2)
     (type-text "split")
     (require-marker %app-log "prompt \"Execute command\" with 2 rows"
                     "the narrowed palette")
     (settle)
-    (capture-scene "M-x, narrowed to split" 1.8)
+    (capture-scene "M-x, narrowed to split" 1.2)
     (send-keys "Escape")
     (settle)
 
@@ -742,17 +806,22 @@ failed scene still cleans up."
     (open-url window (file-url config-page))
     (require-marker %app-log "\"anansi config.scm\"" "the config page's title")
     (settle)
-    (capture-scene "the config file" 3.2)
+    (capture-scene "the config file" 1.9)
 
-    ;; The page's link opens the resolved settings in a child tab.  The click is
-    ;; at the button the page places at the top right; y=100 is inside it for
-    ;; every strip height this window can have.
-    (click-window window 1068 100)
-    (require-marker %app-log "view.new-tab-request" "the new-tab request")
+    ;; The resolved settings open in a child tab, by the command a person would
+    ;; type.  `tab-new' takes a URL, and the policy the config sets makes the new
+    ;; tab a child of the one it came from.  (The page's own button does the same
+    ;; with a mouse; a click is a coordinate, and the page area sits at a different
+    ;; place in the window under each engine, so the film drives the keyboard.)
+    (send-keys "alt+x")
+    (require-marker %app-log "prompt \"Execute command\"" "the palette for tab-new")
+    (type-text (string-append "tab-new " (file-url settings-page)))
+    (send-keys "Return")
+    (require-marker %app-log "view.create" "the child tab's view")
     (require-marker %app-log "\"anansi settings\"" "the settings page's title")
     (require-marker %app-log "tab.strip revision" "the two-row tab strip")
     (settle)
-    (capture-scene "the settings, in a child tab" 3.2)
+    (capture-scene "the settings, in a child tab" 1.9)
 
     ;; Two panes of the same page, and the keyboard moving between them.
     (send-keys "ctrl+x" "3")
@@ -761,14 +830,32 @@ failed scene still cleans up."
     (send-keys "ctrl+x" "o")
     (require-marker %app-log "command other-window" "the focus move")
     (settle)
-    (capture-scene "a split frame" 2.2)
+    (capture-scene "a split frame" 1.5)
+
+    ;; Zoom, which is the page drawn at 160% and not a different page.
+    (send-keys "alt+x")
+    (require-marker %app-log "prompt \"Execute command\"" "the palette for zoom")
+    (type-text "zoom 1.6")
+    (send-keys "Return")
+    (require-marker %app-log "zoom 1.6" "the zoom request")
+    (settle)
+    (capture-scene "zoom, 160%" 1.4)
+    ;; Back to the page's own size, so the scenes after this one read at 100%.
+    (send-keys "alt+x")
+    (require-marker %app-log "prompt \"Execute command\"" "the palette for the reset")
+    (type-text "zoom 1.0")
+    (send-keys "Return")
+    ;; The core parses 1.0 as the number 1 and sends it as `zoom 1', which is the
+    ;; factor the engine is asked for.
+    (require-marker %app-log "zoom 1" "the zoom reset")
+    (settle)
 
     ;; The visit tree as echo rows below the page.
     (send-keys "ctrl+x" "h")
     (require-marker %app-log "command visit-tree" "the visit-tree command")
     (require-marker %app-log "chrome.rows with" "the echo rows")
     (settle)
-    (capture-scene "the visit tree" 2.4)
+    (capture-scene "the visit tree" 1.5)
 
     ;; Find in page, with the settings page's own theme row as the query.
     (send-keys "ctrl+s")
@@ -776,22 +863,36 @@ failed scene still cleans up."
     (type-text "theme")
     (require-marker %app-log "view.find-changed" "the find report")
     (settle)
-    (capture-scene "find in page" 2.4)
+    (capture-scene "find in page" 1.5)
     (send-keys "Escape")
     (settle)
 
-    ;; Back to the parent tab, whose strip row is now the inactive one.  The
-    ;; tab switch redraws the strip but does not republish the mode line, so a
-    ;; reload settles it on the page the strip now points at.
+    ;; Back to the parent tab, whose strip row is now the inactive one.
     (send-keys "ctrl+x" "t" "o")
     (require-marker %app-log "command tab-next" "the tab switch")
     (require-marker %app-log "tab.strip revision" "the switched strip")
     (settle)
+
+    ;; The file is edited under the running browser and reloaded: the chrome's
+    ;; theme goes from dark to light, and the page -- reloaded after it -- shows
+    ;; the row that did it.  The window does not disappear.
+    (rewrite-theme config)
+    (render-config-page config config-page)
+    (send-keys "alt+x")
+    (require-marker %app-log "prompt \"Execute command\"" "the palette for reload-config")
+    (type-text "reload-config")
+    (send-keys "Return")
+    ;; The core answers a reload by naming the file it read, which is the marker a
+    ;; film can hold on to: the command's own name is not in the log for a command
+    ;; chosen from M-x.
+    (require-marker %app-log "chrome reloaded" "the config reload")
+    (settle)
+    (capture-scene "the config reloaded: dark to light" 2.0)
     (send-keys "g")
     (require-marker %app-log "view.command" "the reload request")
     (require-marker %app-log "\"anansi config.scm\"" "the reloaded config page")
     (settle)
-    (capture-scene "the parent tab, reloaded" 3.0)))
+    (capture-scene "the parent tab, reloaded in the new theme" 1.7)))
 
 (define (run-ffmpeg . arguments)
   (let ((status (apply system* "ffmpeg"
@@ -886,6 +987,7 @@ failed scene still cleans up."
            "bytes: " (number->string size) "\n"
            "scenes: " (number->string (length %scenes)) "\n"
            "duration-seconds: " (format #f "~,1f" total) "\n"
+           "engine: " %engine "\n"
            "frame-rate: " (number->string %frame-rate) "\n"
            "gif-width: " (number->string %gif-width) "\n"
            "window: " (format #f "~ax~a+~a,~a"
@@ -932,9 +1034,11 @@ failed scene still cleans up."
     "  --allow-shared-display reuse $DISPLAY when no Xvfb is installed\n"
     "  --help                 show this text\n"
     "\n"
-    "The script needs maak, cargo, ffmpeg, xdotool, a Guile with guile-json,\n"
-    "and the pinned CEF distribution.  Xvfb is preferred and is required for an\n"
-    "isolated, repeatable run.\n")))
+    "ANANSI_ENGINE picks the engine: chromium (the default) needs the pinned\n"
+    "CEF distribution, webkit needs WebKitGTK 6.0 and no CEF.\n"
+    "\n"
+    "The script needs maak, cargo, ffmpeg, xdotool and a Guile with guile-json.\n"
+    "Xvfb is preferred and is required for an isolated, repeatable run.\n")))
 
 (define (parse-arguments arguments)
   (let loop ((rest arguments)
@@ -978,11 +1082,13 @@ failed scene still cleans up."
     (require-program "ffmpeg")
     (require-program "xdotool")
     (let* ((guile (core-interpreter))
-           (root (cef-root))
+           (engine (demo-engine))
+           (root (and (string=? engine "chromium") (cef-root)))
            (config (path work "config.scm"))
            (config-page (path work "config.html"))
            (settings-page (path work "settings.html")))
       (set! %core-guile guile)
+      (set! %engine engine)
       (set! %work work)
       (delete-tree work)
       (make-directories work)
@@ -992,7 +1098,7 @@ failed scene still cleans up."
       (delete-tree (path %root "reports/window/cache"))
       (delete-tree (path %root "reports/window/runtime"))
       (write-file config (slurp config-source))
-      (prebuild root)
+      (prebuild engine root)
       (render-config-page config config-page)
       (render-settings-page config settings-page guile)
       (log-info "config: ~a" config)
@@ -1000,7 +1106,7 @@ failed scene still cleans up."
         (set! %display display)
         (set! %window-rect #f)
         (set! %scenes '())
-        (start-app config root guile)
+        (start-app config root guile engine)
         (dynamic-wind
           (lambda () #t)
           (lambda ()
@@ -1020,7 +1126,7 @@ failed scene still cleans up."
                           (list-ref rectangle 3)
                           (car rectangle)
                           (cadr rectangle)))
-              (film (list window config-page))
+              (film (list window config-page config settings-page))
               (quit-app!)
               (assemble-gif out)
               (write-manifest out)
