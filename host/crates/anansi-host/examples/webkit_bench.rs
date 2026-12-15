@@ -39,9 +39,15 @@
 //!    against the same 15% threshold -- the M7-02 soak shape, not a second one.
 //!    The first sample is taken after the first fifty navigations so WebKit's
 //!    warm-up is not counted as a leak.
+//! 6. **churn.**  A bounded attach/destroy soak (M9-10): `CHURN_CYCLES` views
+//!    attached, loaded, framed and destroyed, one after another, sampled every
+//!    `CHURN_SAMPLE_EVERY` cycles with the same sampler and judged by the same
+//!    15% rule.  It is the tab-opened-and-closed leak the navigation soak cannot
+//!    show: a WebView, its GTK window, its network session and the web process
+//!    behind it are created and taken down `CHURN_CYCLES` times.
 //!
 //! What is *not* measured is part of the artifact's `gaps`: video pacing, IME,
-//! fractional scaling and the native-widget question are M9-10/M9-07, and GTK's
+//! fractional scaling and the native-widget question are M9-07/M9-10, and GTK's
 //! own paint of the chrome is M7-04's.
 //!
 //! Run it with `maak bench-webkit`, which builds the `webkit-runtime` feature,
@@ -101,6 +107,17 @@ const MEMORY_VIEWS: usize = 2;
 /// How often the memory scenario samples, in navigations -- M7-02's number.
 const SAMPLE_EVERY: usize = 50;
 
+/// How many attach/load/frame/destroy cycles the churn soak performs.
+///
+/// One cycle is a tab opened and closed: a GTK window, a `WebKitWebView`, a
+/// network session and the web process behind them.  Sixty cycles is a bounded
+/// run (a few seconds beyond the loads), and its six samples give the same
+/// growth-from-first-samples verdict the navigation soak has.
+const CHURN_CYCLES: usize = 60;
+
+/// How often the churn soak samples the process tree, in cycles.
+const CHURN_SAMPLE_EVERY: usize = 10;
+
 /// The page the first-frame and memory scenarios load: no network, one heading.
 const FIRST_FRAME_URL: &str = "data:text/html,<title>anansi webkit bench</title><h1>anansi webkit bench</h1><p>a page WebKit paints</p>";
 
@@ -140,6 +157,18 @@ struct Memory {
     verdict: Verdict,
 }
 
+/// The attach/destroy churn soak (M9-10), in the same shape as the navigation
+/// soak: the cycles it ran, how often it sampled, the samples, and the verdict
+/// against M7-02's threshold.
+#[derive(Clone, Debug, Serialize)]
+struct Churn {
+    cycles: usize,
+    sample_every: usize,
+    threshold_percent: f64,
+    samples: Vec<Sample>,
+    verdict: Verdict,
+}
+
 /// The whole artifact.
 #[derive(Clone, Debug, Serialize)]
 struct Artifact {
@@ -159,6 +188,8 @@ struct Artifact {
     destroy: Histogram,
     /// memory after a run of navigations through the same view.
     memory: Memory,
+    /// memory across `CHURN_CYCLES` views attached, loaded and destroyed.
+    churn: Churn,
     gaps: Gaps,
 }
 
@@ -519,6 +550,56 @@ fn measure_memory(engine: &mut WebKitEngine, total: usize) -> Result<Memory, Str
     })
 }
 
+/// Attach, load, frame and destroy `CHURN_CYCLES` views, sampling the process
+/// tree every `CHURN_SAMPLE_EVERY` cycles and judging the growth by the M7-02
+/// rule (M9-10).
+///
+/// The navigation soak keeps two views alive and moves them; this one opens and
+/// closes tabs.  They leak differently -- a session, a web process or a GTK
+/// window that a destroy does not release shows up here and not there -- so the
+/// artifact carries both, judged by one threshold.
+fn measure_churn(engine: &mut WebKitEngine) -> Result<Churn, String> {
+    let pid = std::process::id();
+    let mut samples = Vec::new();
+    for cycle in 1..=CHURN_CYCLES {
+        // A fresh id per cycle: a reused id would let a map entry answer for a view
+        // that was destroyed, and the leak this looks for is exactly the entry that
+        // was not removed.
+        let view = ViewId::new(500 + cycle as u64);
+        engine
+            .attach(view, RECT, SCALE)
+            .map_err(|e| e.to_string())?;
+        engine
+            .navigate(view, FIRST_FRAME_URL)
+            .map_err(|e| e.to_string())?;
+        wait_loaded(engine, view, FIRST_FRAME_URL)?;
+        let frame = wait_frame(engine, view, DEADLINE)?;
+        take_bitmap(engine, frame)?;
+        engine.destroy(view).map_err(|e| e.to_string())?;
+        // The host's ticker drains events every frame; a harness that let them
+        // queue would measure its own queue.
+        let mut discard = Vec::new();
+        engine.drain_events(&mut discard);
+        if cycle.is_multiple_of(CHURN_SAMPLE_EVERY) || cycle == CHURN_CYCLES {
+            let taken = soak::sample_tree(pid, cycle);
+            println!(
+                "webkit-bench: {cycle}/{CHURN_CYCLES} churn cycles, {:.1} MiB across {} processes",
+                taken.rss_mib, taken.processes
+            );
+            samples.push(taken);
+        }
+    }
+    let verdict = soak::evaluate(&samples, THRESHOLD_PERCENT)?;
+    println!("webkit-bench: churn {}", verdict.sentence_over("cycles"));
+    Ok(Churn {
+        cycles: CHURN_CYCLES,
+        sample_every: CHURN_SAMPLE_EVERY,
+        threshold_percent: THRESHOLD_PERCENT,
+        samples,
+        verdict,
+    })
+}
+
 /// The gap list the artifact carries.
 fn gaps() -> Gaps {
     Gaps {
@@ -554,6 +635,8 @@ fn run(engine: &mut WebKitEngine) -> Result<(), String> {
     let total = navigations();
     println!("webkit-bench: soaking {total} navigations for memory");
     let memory = measure_memory(engine, total)?;
+    println!("webkit-bench: churning {CHURN_CYCLES} attach/destroy cycles");
+    let churn = measure_churn(engine)?;
 
     let artifact = Artifact {
         generated_at_unix: SystemTime::now()
@@ -573,6 +656,7 @@ fn run(engine: &mut WebKitEngine) -> Result<(), String> {
         attach,
         destroy,
         memory,
+        churn,
         gaps: gaps(),
     };
 
@@ -587,6 +671,12 @@ fn run(engine: &mut WebKitEngine) -> Result<(), String> {
         return Err(format!(
             "the WebKit memory soak failed: {}",
             artifact.memory.verdict.sentence()
+        ));
+    }
+    if !artifact.churn.verdict.within_budget {
+        return Err(format!(
+            "the WebKit churn soak failed: {}",
+            artifact.churn.verdict.sentence_over("cycles")
         ));
     }
     Ok(())

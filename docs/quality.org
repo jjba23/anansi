@@ -240,6 +240,14 @@ times (200 by default) in alternation with a frame after each load, the whole
 process tree sampled with `anansi_host::soak::sample_tree` every 50 navigations,
 and the growth judged by `soak::evaluate` against M7-02's 15% threshold.
 
+Beside it, `churn` is M9-10's bounded attach/destroy soak (ADR-078): 60 cycles of
+attaching a fresh view, navigating it to a `data:` page, waiting for its load,
+taking its frame and destroying it, with a fresh view id every cycle, sampled
+every 10 cycles with the same sampler and judged by the same 15% threshold
+(`Verdict::sentence_over "cycles"`).  A run over the threshold fails the task the
+way the memory soak does.  The two soaks leak differently: the navigation soak
+keeps views alive and moves them, the churn soak opens and closes tabs.
+
 `scripts/budget-gate.scm --webkit` compares the five rows against
 `config/budgets.scm`'s `webkit-scenarios` with the 10% tolerance, the same
 `UNMEASURED` rule and the same seeded proof as the walking skeleton;
@@ -264,6 +272,14 @@ ceilings for the path with three to five times the headroom a slower mid-range
 machine needs, not a claim that a WebKit snapshot costs what this machine
 measured.
 
+The 2026-12-15 run that added the churn soak measured the same five rows at
+`webkit.first-frame` p95 246.7 ms, `webkit.snapshot` p95 51.6 ms,
+`webkit.input-to-frame` p95 65.6 ms, `webkit.attach` p95 26.3 ms and
+`webkit.destroy` p95 9.7 ms, with 200 navigations growing 1.2 MiB (0.2%) to
+660.4 MiB across 14 processes.  Its churn soak did 60 attach/destroy cycles in 7
+processes: 455.3 MiB at the first sample (after ten cycles) to 454.1 MiB at the
+last -- 1.2 MiB *down* (0.3%), inside the 15% threshold, with no process growth.
+
 `maak bench-webkit` skips by name when `webkitgtk-6.0.pc` is not on pkg-config's
 path or when there is neither a display nor `xvfb-run`; the harness prints
 `skipped:` and writes no artifact when GTK cannot open its display, and the task
@@ -280,15 +296,15 @@ stands at `v0.31.0`; each row says what proves it and where.
 |------+--------+----------|
 | Preedit, commit and cancel reach the engine through the backend contract | **verified**, all three backends | `host/crates/view-native/tests/harness.rs` sends pointer, wheel, key, text, `ImeEvent::preedit_at`, `ImeEvent::commit` and `ImeEvent::Cancelled` through `native`, `texture` and `frame` and asserts each arrived, in order, compared value-for-value |
 | The composition crosses the window→host wire | **verified** at the wire and host | `host/crates/chrome/src/page_input.rs` has `PageEvent::Ime(ImeEvent)` with the three phases as a `kind: "ime"` line (round-trip test); `Browser::input` forwards it to `Engine::ime` (`host/crates/anansi-host/src/browser.rs`, `an_input_event_reaches_the_engine_of_the_view_it_names`) |
-| Preedit and commit on Wayland | **named skip**: the GTK window has no `IMContext` connected yet | ADR-045 already records it; `PageEvent::Ime` has a producer at the wire, no producer in `chrome/src/input.rs`, so a screen-reader/IME run on Wayland cannot start until the window wires an input method |
-| Preedit and commit on X11 | **named skip**, the same reason | the same gap; the `windowed.rs` XTest path drives pointer, wheel and keys, and no composition |
+| Preedit and commit on Wayland | **named limitation, measured** (v0.53.0): the window attaches no input method | a `GtkIMContext` on the window's key controller — `GtkIMMulticontext` or the simple one — consumes printable keys in GTK 4.22 and commits them, so `t` arrived as `Ime(Commit)` and never as a page key press; the shipped schemes bind bare `g`, `R`, `H`, `L`, so those bindings would go dead. Composition needs the page to own the method, which is the native widget (#36); ADR-078 records the measurement |
+| Preedit and commit on X11 | the same limitation, the same measurement | the same run under Xvfb/XTest in `host/crates/chrome/tests/windowed.rs`, which is also the guard: it still requires a typed key to reach the page as a key press and its text |
 | Fractional scaling does not blur the page | **bug (named)**: the page is stretched at any scale ≠ 1.0 | `window_scale()` is 1.0 (`browser.rs`) and `textures.rs` draws the 1280×800 bitmap across the pane's logical points; ADR-045 and ADR-050 name the seam (`pane_at`) and the high-DPI conversation |
 | Fractional scaling does not misplace input | **verified** for the hit test: points throughout | `window::Placement` and `input.rs`'s `pane_at` work in logical points; the placement tests cover a centred frame |
 | A second monitor | **named skip**: no monitor is modelled | nothing in the host enumerates `GdkMonitor`s or reacts to a monitor change; there is no code path to verify |
 | Bidi | **named skip**: no fixture and no direction-aware rendering | `ChromeCapability::TextShaping` claims what Pango gives; `capabilities.rs` names bidi as the platform's text stack and nothing asserts a direction |
 | WebKit IME commit | **verified** at the adapter | `host/crates/engine-webkit/src/bin/webkit-probe.rs` focuses a field, calls `ime(Commit("にほん"))` and requires the field to hold the committed text; the adapter inserts through WebKit's `InsertText` editing command (ADR-075) |
-| WebKit IME pre-edit | **named limitation**: a pre-edit is accepted and not drawn | the probe's `Preedit` and `Cancelled` calls must leave the committed text unchanged; the adapter is not the GTK widget whose input method context owns an uncommitted composition, so `InsertText` on commit is the whole IME path (ADR-075) |
-| The chrome window's `GtkIMContext` | **named skip** (parked in #41/#11): the window still connects no input method | `page_input.rs` carries all three `ImeEvent` phases on the wire and `Browser::input` forwards them to `Engine::ime`; the window's producer is the parked half (ADR-075) |
+| WebKit IME pre-edit | **named limitation**: a pre-edit is accepted and not drawn | the probe's `Preedit` and `Cancelled` calls must leave the committed text unchanged; the adapter is not the GTK widget whose input method context owns an uncommitted composition, so `InsertText` on commit is the whole IME path (ADR-075), and the window's own limitation below leaves it that way (ADR-078) |
+| The chrome window's `GtkIMContext` | **named limitation, measured** (v0.53.0): the window attaches no input method | a producer was written and reverted: with a `GtkIMContext` on the key controller GTK 4.22 consumed a typed `t` as `Ime(Commit)` and emitted no key press, so the core's compiled keymap (bare `g`, `R`, `H`, `L`) would never see it; the window keeps no keymap and the map is the core's (ADR-045, ADR-048), so composition waits for the page to own the method (#36, ADR-078) |
 | WebKit fractional scaling: frame size and hit test | **verified** | the probe attaches a view at 800×600 at scale 1.25 and requires a 1000×750 frame and bitmap from `device_size`, clicks a logical point and requires the button to receive it, then resizes to 640×480 at scale 1.5 and requires a 960×720 frame (ADR-075) |
 | WebKit fractional scaling is blur-free | **bug (named)**: the snapshot is rendered at the widget's logical size and resampled up to the device size | `texture_to_bitmap` resamples the `GdkTexture` to `device_size(rect, scale)`; at scale ≠ 1 that upscales the page (the same class of named bug as Chromium's row above), so a fractional scale is soft (ADR-075) |
 | WebKit video | **named skip** on this machine's WebKitGTK: `canPlayType('video/webm; codecs="vp8"')` answers empty | the pinned Guix shell has GStreamer 1.28.9's base and bad plugins but not the good plugins' `libgstmatroska.so`/`libgstvpx.so`; a page with a WebM source crashes the Web Process there, so the probe asks `canPlayType` first and names the missing codec instead, keeping `EngineCapability::Video` =negotiated= (ADR-075) |
@@ -522,3 +538,17 @@ the missing codec and `Video` stays `negotiated`.  The storage check now waits
 for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
+
+=v0.53.0= settles M9-10 and M9-04 (ADR-076, ADR-078).  `webkit_bench` gains the
+attach/destroy `churn` soak of 60 cycles beside the navigation soak, judged by
+M7-02's 15% threshold, and `Verdict::sentence_over` names the unit a soak's
+samples counted.  The window's input method is a named, measured limitation
+rather than a producer: a `GtkIMContext` on the key controller makes GTK 4.22
+consume printable keys as commits -- the gate's `tests/windowed.rs` caught a
+typed `t` arriving as `Ime(Commit)` with no page key press -- and the core's
+compiled keymap binds bare `g`, `R`, `H` and `L`, so the window attaches none
+and composition waits for the page to own the method (#36).  And
+`webkit-webdriver` is retired: the spike under `reports/webdriver-spike/`
+measured that it needs a display and has no endpoint for any row M9 was measured
+on, so `maak conformance-webkit`, `maak webkit-probe` and `maak bench-webkit`
+with their named skips are the CI and headless contract.

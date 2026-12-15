@@ -31,8 +31,9 @@
 ;; `webkit.snapshot' (a dirty frame to its delivered snapshot), `webkit.input-to-frame'
 ;; (typed text or a click delivered on the host frame clock to the next
 ;; `take_frame'), `webkit.attach' and `webkit.destroy' (one view's setup and
-;; teardown).  The memory soak in the same artifact is judged by the M7-02 15%
-;; threshold rather than a millisecond ceiling, so it has no row here.
+;; teardown).  The memory soak and the attach/destroy churn soak (M9-10) in the
+;; same artifact are judged by the M7-02 15% threshold rather than a millisecond
+;; ceiling, so neither has a row here.
 ;;
 ;; *A floor where the measurement is noise.*  The present seam measures tens of
 ;; nanoseconds on the scripted engine; a budget of 1 ms there is a ceiling for

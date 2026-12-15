@@ -130,6 +130,16 @@ impl Verdict {
     /// machine that had less free memory.
     #[must_use]
     pub fn sentence(&self) -> String {
+        self.sentence_over("navigations")
+    }
+
+    /// The same line, naming what the samples counted.
+    ///
+    /// The navigation soak counts navigations and the attach/destroy churn soak
+    /// (M9-10) counts cycles; the numbers and the verdict are the same shape, and
+    /// only the word a person reads changes.
+    #[must_use]
+    pub fn sentence_over(&self, unit: &str) -> String {
         let direction = if self.growth_mib >= 0.0 {
             "grew"
         } else {
@@ -146,7 +156,7 @@ impl Verdict {
             format!("OVER the {:.0}% threshold", self.threshold_percent)
         };
         format!(
-            "memory {direction} {amount:.1} MiB ({:.1}%) from {:.1} MiB to {:.1} MiB over {} navigations, {} processes ({processes}), {verdict}",
+            "memory {direction} {amount:.1} MiB ({:.1}%) from {:.1} MiB to {:.1} MiB over {} {unit}, {} processes ({processes}), {verdict}",
             self.growth_percent.abs(),
             self.baseline.rss_mib,
             self.last.rss_mib,

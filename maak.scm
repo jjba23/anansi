@@ -1332,8 +1332,10 @@ scale 1.0: a fresh view's first frame (attach, navigate, load and the first
 resampled snapshot); a dirty frame to its delivered snapshot on a loaded view;
 typed text and a click delivered on the host's 16 ms frame clock to the next
 frame (@code{anansi_host::serve::FRAME_INTERVAL}); one view's attach and destroy;
-and a memory soak over two views navigated @code{ANANSI_SOAK_NAVIGATIONS} times
-(200 by default), sampled and judged by the M7-02 rule.
+a memory soak over two views navigated @code{ANANSI_SOAK_NAVIGATIONS} times
+(200 by default); and the attach/destroy churn soak of 60 views, each attached,
+loaded, framed and destroyed, sampled every 10 cycles -- both soaked by the
+M7-02 rule: the process tree's resident set, judged against the 15% threshold.
 
 Then @code{scripts/budget-gate.scm --webkit} compares every WebKit row of the
 artifact against @code{config/budgets.scm}'s @code{webkit-scenarios} separately,

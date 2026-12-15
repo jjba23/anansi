@@ -265,7 +265,9 @@ implements it with =WebKitUserScript= at document start.
   (#4), and making the Chromium conformance suite a required CI gate (#2,
   blocked by the runner image #28).
 - *M7 (performance, accessibility, hardening):* the engine page accessibility
-  export and a real screen-reader run (#10), the GTK =IMContext= producer,
+  export and a real screen-reader run (#10), composition in a page (the window
+  cannot own an input method without taking the core's bare-letter keys -- the
+  measurement is ADR-078 -- so it waits for the native widget, #36),
   fractional scaling, multi-monitor model and bidi fixture (#11), and the
   non-P0 security follow-ups (#42).
 - *M8 (packaging and 1.0):* a reproducible package for the pinned CEF
@@ -303,8 +305,8 @@ conformance suite.
      the Chromium conformance job run the pinned distribution instead of
      skipping; a planted adapter regression then fails the job as #2 asks.
    - #10 M7-03 and #11 M7-04: the page accessibility tree (Chromium side too),
-     real screen-reader runs, the GTK =IMContext= producer, fractional scaling,
-     monitors and bidi.
+     real screen-reader runs, a page-owned input method (ADR-078 measured why the
+     window cannot own one; it waits on #36), fractional scaling, monitors and bidi.
    - #42 M7-06: capability prompts/enforcement, config-sandbox time bound and
      allow-list, =SO_PEERCRED=, and the client-wire checks with M13.
    - #43 M8-06 and #44 M8-07: package the pinned CEF runtime reproducibly and
