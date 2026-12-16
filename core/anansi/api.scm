@@ -272,6 +272,7 @@
                session-frame
                session-workspace
                session-open-new-tab-policy
+               session-split-buffer
                session-history
                session-buffers
                ;; M3-08: the settings a mode reads.  `session-config' is the
@@ -437,8 +438,10 @@
                session-dispatch
                call-interactively
                open-url
+               open-url-new-buffer
                open-location
                switch-buffer
+               switch-buffer-here
                history-search
                bookmark-jump
                consult
@@ -551,6 +554,7 @@
                quit-session
                split-window-below
                split-window-right
+               new-buffer
                other-window
                resize-frame!
                parse-key-sequence
@@ -689,7 +693,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.3")
+  "1.1.4")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -2078,6 +2078,15 @@ Return =#t= when =value= is a mode.
 A mode is what =make-mode= returns and =define-mode= files away;
 nothing else in the core is one.
 
+** =new-buffer=
+
+Show a fresh buffer in the focused window, leaving the other panes alone.
+
+This is the `new-buffer` command.  It mints a new buffer showing the start page
+and points the focused window at it; any other pane or tab keeps the buffer it
+was showing.  It is the explicit half of `split-buffer`'s `independent` split: a
+pane gets a page of its own without navigating away from the one it had.
+
 ** =open-location=
 
 Open URL or search text in the focused window.
@@ -2126,6 +2135,17 @@ cursor it had: a refused navigation is not a page the user reached, so the mode
 line and the tree still agree.  A core with no
 =#:send= refuses before it creates anything, because a view it cannot place
 is a request that bought nothing.
+
+** =open-url-new-buffer=
+
+Open URL in a new independent buffer in the focused window.
+
+This is `open-url-new-buffer`.  It is `open-url` with a new buffer: the focused
+window is pointed at a fresh buffer (minted here) and navigated to URL, and both
+the buffer the window was showing and any other pane or tab that showed it stay
+exactly where they were.  A URL that is not a non-empty string is refused by
+name, as `open-url` refuses it, and a core with no `#:send` refuses before it
+mints anything.
 
 ** =orderless-match?=
 
@@ -3178,6 +3198,15 @@ one, so showing another closes the one it replaces.  A closed prompt is refused
 before the old one is touched.  A session with no `#:send' keeps the value and
 sends nothing, which is what a headless test needs.
 
+** =session-split-buffer=
+
+Return what a split gives the new pane in =session=: `same' or `independent'.
+
+=same= is Emacs's =C-x 2=: both panes show the focused pane's buffer.
+=independent= gives the new pane a fresh clone of that buffer, so the two
+panes navigate on their own.  It is the config row of the same name, and a
+reload writes it.
+
 ** =session-start-job!=
 
 Ask the host to start a job of =kind=, and return the job it minted.
@@ -3423,6 +3452,18 @@ Switch the focused window to a buffer the session already has.
 This is the =switch-buffer= command.  Its prompt lists every buffer any tab
 shows; choosing one activates that buffer's tab when needed and focuses the pane
 that already shows it, without navigating or reloading the page.
+
+** =switch-buffer-here=
+
+Point the focused window at a buffer the session already has.
+
+This is the =switch-buffer-here= command.  Its prompt lists every buffer any
+tab shows, and choosing one points the *focused* window at it: the buffer is
+shown here, without activating the tab or moving focus to another pane that
+already shows it.  It is how a split's panes are combined with any buffer the
+session holds; `switch-buffer' instead goes to the pane that already shows one.
+A buffer on another engine gets a view of its own for this pane, and the pane is
+navigated to the page the buffer is on.
 
 ** =switch-engine=
 

@@ -1,3 +1,82 @@
+* v1.1.4 -- independent tabs and buffers, a highlighted split, and a longer film
+
+This is =v1.1.4=.  Tabs and buffers are independent now: a split can hold two
+buffers that navigate on their own, navigating away from a shared buffer forks a
+new one for the focused pane, three commands under the new =C-x 4= prefix give a
+pane a buffer of its own, and the window marks a split whose panes show different
+pages with the gold accent border.  The demo film is re-shot with the new
+behaviour and expanded to twenty scenes.
+
+** A split's buffer is a choice
+
+The new =split-buffer= config row has two values.  =same=, the default, is
+Emacs's =C-x 2=: the new pane shows the focused pane's buffer and both views draw
+one page.  =independent= clones the focused pane's buffer into a fresh buffer id
+-- same page, engine, modes and visit cursor -- so navigating one pane never
+moves the other.  =(anansi! 'split-buffer 'independent)= takes effect on the next
+split, and a reload writes it.
+
+** Navigating away forks a new buffer
+
+When the focused pane shares its buffer with another pane or tab and a navigation
+would take it to a different page -- =open=, =M-x open-url=, =H= (back), =L=
+(forward) or the start page -- the core forks a new buffer for the focused pane
+first.  The panes and tabs that shared the old buffer keep the page they were
+reading, and the focused pane's navigation is recorded as a child of the cloned
+buffer's visit.  A navigation to the page already showing (a re-open or a retry)
+keeps the shared buffer, as reload does.
+
+** Three commands under C-x 4
+
+`new-buffer` (=C-x 4 n=) gives the focused window a fresh buffer on the start
+page; `open-url-new-buffer` (=C-x 4 f=, and a URL argument in =M-x=) opens a URL
+in a new buffer here; and `switch-buffer-here` (=C-x 4 b=) opens a prompt over
+every buffer any tab shows and points the focused pane at the chosen one without
+activating its tab or moving focus to another pane.  The existing
+`switch-buffer` (=C-x b=) still goes to the pane that already shows a buffer.
+The buffer prompts now show a buffer's readable address (=anansi:start=) rather
+than its data document.  The emacs keymap gains the =C-x 4= prefix, and
+`protocol/fixtures/keys-emacs.json` and `policy.json` were regenerated with it.
+
+** The window highlights different pages
+
+`view.show` gained an optional =buffer= field naming the buffer a pane shows (an
+additive change within window-state version 1, recorded in the state-line fixture
+and the port contract).  The window keeps the buffer id per view and strokes the
+pane border with the warm accent when two visible panes name different buffers --
+thicker on the focused pane -- keeping the neutral focus ring when they share one
+page.  A state without the field draws as it always did.
+
+** A longer film
+
+`scripts/demo-gif.scm` is expanded from twelve scenes to twenty: the =C-x 4=
+which-key panel, the M-x palette narrowed to the three new commands, a split of
+one buffer followed by a navigation that forks it (showing the gold accent), a
+focus move, `new-buffer`, the `switch-buffer-here` prompt and a buffer from
+another tab, `open-url-new-buffer`, zoom, the visit tree, find in page, the config
+edited and reloaded (light theme, strip left), and the second tab's independent
+panes kept across the switch.  The manifest now lists every scene by name and
+duration, and `resources/anansi-demo.gif` is re-shot with Chromium.
+
+** Docs, tests and checks
+
+- `docs/manual.org` documents the independent buffers, the =split-buffer= row,
+  the =C-x 4= commands and the highlight; `docs/core.org`, `docs/design.org` and
+  the port contract are updated, and `docs/api.org` was regenerated.
+- The session spec covers the fork on navigation, the same-URL case, an
+  independent split, `new-buffer`, `open-url-new-buffer` and `switch-buffer-here`;
+  the keys, api and config specs name the new prefix, commands and row.
+- `maak docs`: the gate read 94 commands and 371 public exports, found every
+  command named in `docs/manual.org`, and `docs/api.org` equals the live module.
+- Every Veritas unit test file is green (47 files, 59 suites, 759 tests and 3,548
+  assertions), including the new session tests and the regenerated key and policy
+  fixtures.
+- `cargo test --workspace --locked` (including the chrome's split-content test
+  and the state-line fixture), `sift format --check`, `sift lint --severity
+  warning` and `scripts/portability-lint.scm` are green.
+- `maak release-check` agrees that 1.1.4 is in `Cargo.toml`, `Cargo.lock`,
+  `core/anansi/api.scm`, `guix.scm`, `default.nix` and this entry.
+
 * v1.1.3 -- the C-x 8 character and emoji pickers
 
 This is =v1.1.3=.  Emacs's =C-x 8= prefix is where a person types a character the

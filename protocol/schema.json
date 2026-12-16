@@ -1284,7 +1284,11 @@
         "properties": {
           "event": { "const": "view.show" },
           "view": { "$ref": "#/$defs/viewId" },
-          "rect": { "$ref": "#/$defs/viewRect" }
+          "rect": { "$ref": "#/$defs/viewRect" },
+          "buffer": {
+            "$ref": "#/$defs/bufferId",
+            "description": "The id of the core buffer this view shows, when the core names one. The core records the same id in view.create, but a pane can be pointed at another buffer without a new view, so this is how a window knows which panes show the same content and which show different pages. A split whose panes name different buffers is drawn as an independent split. Optional and additive within version 1; a peer that does not know it ignores it."
+          }
         }
       },
       "keymap.changed": {

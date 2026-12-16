@@ -3,11 +3,18 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Film `maak window' and write one GIF: the start page, the which-key panel
-;; under a held prefix, the M-x palette and its narrowing, the config file, the
-;; settings it resolves to in a child tab, a split frame, a zoom, the visit tree,
-;; find in page, and the config edited and reloaded under the running browser --
-;; the chrome's theme flips from dark to light without the window disappearing.
+;; Film `maak window' and write one GIF.  The film is about tabs, buffers and the
+;; layout they make together: the start page, the which-key panel under a held
+;; prefix (C-x and the independent-buffer prefix C-x 4), the M-x palette and its
+;; narrowing to the three new buffer commands, the config file, the settings it
+;; resolves to in a child tab, a split of one buffer, a navigation that forks a
+;; new buffer so the other pane keeps its page (and the gold accent the window
+;; draws for a split whose panes show different pages), moving focus, `new-buffer',
+;; `switch-buffer-here' pointing a pane at another tab's buffer,
+;; `open-url-new-buffer', a zoom, the visit tree, find in page, the config edited
+;; and reloaded under the running browser -- the chrome's theme flips from dark
+;; to light and the strip moves left without the window disappearing -- and the
+;; second tab's independent panes kept across the switch.
 ;;
 ;;   guile scripts/demo-gif.scm [--out FILE] [--work DIR] [--config FILE]
 ;;                              [--display DISPLAY] [--allow-shared-display]
@@ -409,6 +416,41 @@ that matched the first one twice would film the wrong state."
                      "</span></pre>")
       (format #f "anansi --print-config · ~a settings · no findings" count)))))
 
+;; The page the film opens in an independent pane: the keys that split a pane,
+;; move focus and give a pane its own buffer, plus the `split-buffer` row.  It is
+;; a local file like the two configuration pages, so nothing in the film needs a
+;; network, and its heading is deliberately unlike the config and settings pages
+;; so the accent that marks two different pages in a split is unmistakable.
+(define %keys-source
+  (string-append
+   ";; a pane's buffer is its own once you move it\n"
+   "C-x 2      split the focused pane below\n"
+   "C-x 3      split the focused pane to the right\n"
+   "C-x o      move focus to the next pane\n"
+   "C-x 4 n    a fresh buffer in this pane\n"
+   "C-x 4 f    open a URL in a new buffer here\n"
+   "C-x 4 b    point this pane at any buffer\n"
+   "\n"
+   ";; split-buffer: same (default) or independent\n"
+   "(anansi! 'split-buffer 'independent)\n"
+   "\n"
+   ";; navigating away from a shared buffer forks a new one\n"
+   ";; and panes showing different buffers wear the gold accent"))
+
+(define (render-keys-page page)
+  (write-file
+   page
+   (html-page
+    "anansi: independent buffers"
+    "Independent buffers"
+    "anansi / tabs & buffers"
+    (string-append
+     "Tabs and buffers are independent: any pane of any tab can hold any buffer."
+     " Split a pane and navigate one side, and the other keeps the page it was"
+     " reading; the window highlights a split whose panes show different pages.")
+    (string-append "<pre>" (highlight-source %keys-source) "</pre>")
+    "resources/demo/config.scm · the independent-buffer film")))
+
 ;; ====== The machine the film needs ======
 
 (define (program-can-load-json? program)
@@ -752,7 +794,7 @@ failed scene still cleans up."
                    destination)))
     (unless (exit-ok? status)
       (die "could not capture scene ~a (~a)" index name))
-    (set! %scenes (append %scenes (list (cons file duration))))
+    (set! %scenes (append %scenes (list (list file name duration))))
     (log-info "scene ~a: ~a (~as)" index name duration)))
 
 ;; Rewrite one value in TEXT, refusing in a sentence when the row is not there.
@@ -784,7 +826,8 @@ move shows the new layout event placing the same tabs beside the page."
   (let ((window (car session))
         (config-page (cadr session))
         (config (caddr session))
-        (settings-page (cadddr session)))
+        (settings-page (cadddr session))
+        (keys-page (car (cddddr session))))
     (focus-window window)
     (settle)
     (capture-scene "the start page" 2.0)
@@ -798,16 +841,28 @@ move shows the new layout event placing the same tabs beside the page."
     (send-keys "Escape")
     (settle)
 
+    ;; which-key under the new C-x 4 prefix: the three independent-buffer commands
+    ;; appear once the prefix has been held past the compiled delay.  The prefix is
+    ;; extended before the first panel is due, so the film shows C-x 4's panel.
+    (send-keys "ctrl+x")
+    (usleep 180000)
+    (send-keys "4")
+    (usleep 950000)
+    (settle)
+    (capture-scene "which-key: the C-x 4 independent-buffer prefix" 1.8)
+    (send-keys "Escape")
+    (settle)
+
     ;; The palette: open it, film it, narrow it, film it.
     (send-keys "alt+x")
     (require-marker %app-log "prompt \"Execute command\"" "the M-x palette")
     (settle)
     (capture-scene "M-x, every command" 1.2)
-    (type-text "split")
-    (require-marker %app-log "prompt \"Execute command\" with 2 rows"
+    (type-text "C-x 4")
+    (require-marker %app-log "prompt \"Execute command\" with 3 rows"
                     "the narrowed palette")
     (settle)
-    (capture-scene "M-x, narrowed to split" 1.2)
+    (capture-scene "M-x, narrowed to the independent-buffer commands" 1.6)
     (send-keys "Escape")
     (settle)
 
@@ -832,14 +887,66 @@ move shows the new layout event placing the same tabs beside the page."
     (settle)
     (capture-scene "the settings, in a child tab" 1.9)
 
-    ;; Two panes of the same page, and the keyboard moving between them.
-    (send-keys "ctrl+x" "3")
-    (require-marker %app-log "command split-window-right" "the split command")
+    ;; A split on the settings buffer: both panes show the same buffer first
+    ;; (`split-buffer same`), so the two views draw one page and the ring is the
+    ;; neutral focus ring.
+    (send-keys "ctrl+x" "2")
+    (require-marker %app-log "command split-window-below" "the split command")
     (settle)
+    (capture-scene "a split: one buffer in two panes" 1.5)
+
+    ;; Move focus to the new pane and navigate it away.  The buffer is shared, so
+    ;; the core forks a new buffer for the focused pane: the top pane keeps the
+    ;; settings and the bottom shows the keys page.  Two different buffers make
+    ;; the window draw the split with the gold accent.
     (send-keys "ctrl+x" "o")
     (require-marker %app-log "command other-window" "the focus move")
     (settle)
-    (capture-scene "a split frame" 1.5)
+    (open-url window (file-url keys-page))
+    (require-marker %app-log "\"anansi: independent buffers\"" "the keys page's title")
+    (settle)
+    (capture-scene "independent: navigating forked a new buffer" 2.2)
+
+    ;; Focus back to the top pane: the accent stays and the ring is stronger there.
+    (send-keys "ctrl+x" "o")
+    (require-marker %app-log "command other-window" "the focus move back")
+    (settle)
+    (capture-scene "C-x o: the other pane has the keyboard" 1.4)
+
+    ;; new-buffer (C-x 4 n): a fresh start buffer in the focused pane, the other
+    ;; pane keeping its own page.
+    (send-keys "ctrl+x" "4" "n")
+    (require-marker %app-log "command new-buffer" "the new-buffer command")
+    (require-marker %app-log "view.load-changed" "the fresh buffer's start page")
+    (settle)
+    (capture-scene "C-x 4 n: a fresh buffer in this pane" 1.8)
+
+    ;; switch-buffer-here (C-x 4 b): the prompt lists every buffer any tab holds;
+    ;; choosing the parent tab's config buffer points this pane at it, so one
+    ;; buffer is shown in two tabs while the other pane keeps the keys page.
+    (send-keys "ctrl+x" "4" "b")
+    (require-marker %app-log "command switch-buffer-here" "the switch-buffer-here command")
+    (require-marker %app-log "prompt \"Switch buffer here\"" "the buffer prompt")
+    (settle)
+    (capture-scene "C-x 4 b: choose any buffer for this pane" 1.8)
+    (type-text "config")
+    (settle)
+    (send-keys "Return")
+    (require-marker %app-log "navigate " "the chosen buffer's navigation")
+    (require-marker %app-log "\"anansi config.scm\"" "the config page in the pane")
+    (settle)
+    (capture-scene "a pane pointed at another tab's buffer" 1.9)
+
+    ;; open-url-new-buffer from M-x, with the URL on the same line: a new buffer
+    ;; for the settings page in the focused pane, while the parent tab's config
+    ;; buffer is left exactly as it was.
+    (send-keys "alt+x")
+    (require-marker %app-log "prompt \"Execute command\"" "the palette for open-url-new-buffer")
+    (type-text (string-append "open-url-new-buffer " (file-url settings-page)))
+    (send-keys "Return")
+    (require-marker %app-log "\"anansi settings\"" "the new buffer's settings page")
+    (settle)
+    (capture-scene "open-url-new-buffer: a URL in a new buffer" 1.9)
 
     ;; Zoom, which is the page drawn at 160% and not a different page.
     (send-keys "alt+x")
@@ -902,7 +1009,15 @@ move shows the new layout event placing the same tabs beside the page."
     (require-marker %app-log "view.command" "the reload request")
     (require-marker %app-log "\"anansi config.scm\"" "the reloaded config page")
     (settle)
-    (capture-scene "the parent tab, reloaded in the new layout" 1.7)))
+    (capture-scene "the parent tab, reloaded in the new layout" 1.7)
+
+    ;; The second tab kept both of its independent panes, their buffers and their
+    ;; pages across the switch and the reload: its frame was never thrown away.
+    (send-keys "ctrl+x" "t" "o")
+    (require-marker %app-log "command tab-next" "the return to the second tab")
+    (require-marker %app-log "tab.strip revision" "the switched strip")
+    (settle)
+    (capture-scene "the second tab's independent buffers, kept" 2.0)))
 
 (define (run-ffmpeg . arguments)
   (let ((status (apply system* "ffmpeg"
@@ -938,7 +1053,7 @@ move shows the new layout event placing the same tabs beside the page."
        (map (lambda (scene)
               (format #f "file ~a~%duration ~a~%"
                       (concat-quote (path %work (car scene)))
-                      (cdr scene)))
+                      (caddr scene)))
             %scenes)
        "")
       (format #f "file ~a~%" (concat-quote (path %work last-file)))))
@@ -983,10 +1098,24 @@ move shows the new layout event placing the same tabs beside the page."
       (substring path (string-length prefix))
       path)))
 
+;; The film's scenes as the manifest prints them: one numbered line per captured
+;; scene with its name and duration, in the order they play.
+(define (film-table)
+  (let loop ((rest %scenes) (index 1) (out '()))
+    (if (null? rest)
+      (apply string-append (reverse out))
+      (loop (cdr rest)
+            (+ index 1)
+            (cons (format #f "  scene ~2,'0d  ~a (~,1fs)~%"
+                          index
+                          (cadr (car rest))
+                          (caddr (car rest)))
+                  out)))))
+
 (define (write-manifest out)
   (let* ((hash (sha256-file out))
          (size (stat:size (stat out)))
-         (total (reduce + 0 (map cdr %scenes)))
+         (total (reduce + 0 (map caddr %scenes)))
          (dirty (git-value (list "status" "--porcelain")))
          (manifest
           (string-append
@@ -997,6 +1126,9 @@ move shows the new layout event placing the same tabs beside the page."
            "bytes: " (number->string size) "\n"
            "scenes: " (number->string (length %scenes)) "\n"
            "duration-seconds: " (format #f "~,1f" total) "\n"
+           "film:\n"
+           (film-table)
+           (format #f "  (frames are kept under ~a)~%" (display-path %work))
            "engine: " %engine "\n"
            "frame-rate: " (number->string %frame-rate) "\n"
            "gif-width: " (number->string %gif-width) "\n"
@@ -1096,7 +1228,8 @@ move shows the new layout event placing the same tabs beside the page."
            (root (and (string=? engine "chromium") (cef-root)))
            (config (path work "config.scm"))
            (config-page (path work "config.html"))
-           (settings-page (path work "settings.html")))
+           (settings-page (path work "settings.html"))
+           (keys-page (path work "keys.html")))
       (set! %core-guile guile)
       (set! %engine engine)
       (set! %work work)
@@ -1111,6 +1244,7 @@ move shows the new layout event placing the same tabs beside the page."
       (prebuild engine root)
       (render-config-page config config-page)
       (render-settings-page config settings-page guile)
+      (render-keys-page keys-page)
       (log-info "config: ~a" config)
       (let ((display (start-display requested-display shared?)))
         (set! %display display)
@@ -1136,7 +1270,7 @@ move shows the new layout event placing the same tabs beside the page."
                           (list-ref rectangle 3)
                           (car rectangle)
                           (cadr rectangle)))
-              (film (list window config-page config settings-page))
+              (film (list window config-page config settings-page keys-page))
               (quit-app!)
               (assemble-gif out)
               (write-manifest out)

@@ -322,22 +322,24 @@ const CLOSED: &str = "closed";
 /// conversion.  The view id is how the window finds that view's page surface, and the
 /// frame is `None` until the engine has painted one: a pane before its first paint is an
 /// empty page, not a pane with no view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pane {
     view: ViewId,
     rect: Rect,
     focused: bool,
+    buffer: Option<String>,
     frame: Option<PageFrame>,
 }
 
 impl Pane {
     /// The pane showing `view` at `rect`, focused or not, with no frame yet.
     #[must_use]
-    pub const fn new(view: ViewId, rect: Rect, focused: bool) -> Self {
+    pub fn new(view: ViewId, rect: Rect, focused: bool) -> Self {
         Self {
             view,
             rect,
             focused,
+            buffer: None,
             frame: None,
         }
     }
@@ -348,8 +350,19 @@ impl Pane {
     /// still loading looks like; it is also how the host says "the page is blank",
     /// because a frame with no pixels is not a picture (invariant 1).
     #[must_use]
-    pub const fn showing(mut self, frame: Option<PageFrame>) -> Self {
+    pub fn showing(mut self, frame: Option<PageFrame>) -> Self {
         self.frame = frame;
+        self
+    }
+
+    /// The pane with the core buffer id it shows, when the core has named one.
+    ///
+    /// Two visible panes with different ids show different pages, which is what the
+    /// window draws as an independent split; two with the same id are one page
+    /// looked at twice.  `None` is a pane whose buffer the core has not named yet.
+    #[must_use]
+    pub fn with_buffer(mut self, buffer: Option<String>) -> Self {
+        self.buffer = buffer;
         self
     }
 
@@ -369,6 +382,12 @@ impl Pane {
     #[must_use]
     pub const fn focused(&self) -> bool {
         self.focused
+    }
+
+    /// The id of the core buffer this pane shows, or `None` before the core named one.
+    #[must_use]
+    pub fn buffer(&self) -> Option<&str> {
+        self.buffer.as_deref()
     }
 
     /// The engine's frame this pane is showing, or `None` before the first paint.
@@ -431,7 +450,7 @@ struct WireState {
 /// The numbers are the view's id, the rectangle in the frame's points, the focus and the
 /// frame the pane is showing -- no pixels: those are in the page surface, and the line
 /// that names the serial is what makes them readable (ADR-044).
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct WirePane {
     view: u64,
     x: i32,
@@ -439,6 +458,11 @@ struct WirePane {
     width: u32,
     height: u32,
     focused: bool,
+    /// The core buffer this pane shows, when the core named one.  Additive within
+    /// version 1: a state from a host that does not know it still parses, and a pane
+    /// without one is drawn without the independent-split highlight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    buffer: Option<String>,
     frame: Option<WireFrame>,
 }
 
@@ -466,6 +490,7 @@ impl WireState {
                     width: pane.rect.width(),
                     height: pane.rect.height(),
                     focused: pane.focused,
+                    buffer: pane.buffer.clone(),
                     frame: pane.frame.map(|frame| WireFrame {
                         serial: frame.serial().get(),
                         width: frame.size().width,
@@ -488,6 +513,7 @@ impl WireState {
                         Rect::new(pane.x, pane.y, Size::new(pane.width, pane.height)),
                         pane.focused,
                     )
+                    .with_buffer(pane.buffer)
                     .showing(pane.frame.map(|frame| {
                         PageFrame::new(
                             FrameSerial::new(frame.serial),
@@ -1516,11 +1542,13 @@ mod tests {
         WindowState::new(
             chrome("Example").with_echo(Echo::error("the page failed to load")),
             vec![
-                pane(0, 640, true).showing(Some(PageFrame::new(
-                    FrameSerial::new(9),
-                    Size::new(640, 800),
-                ))),
-                pane(640, 640, false),
+                pane(0, 640, true)
+                    .with_buffer(Some("b1".to_owned()))
+                    .showing(Some(PageFrame::new(
+                        FrameSerial::new(9),
+                        Size::new(640, 800),
+                    ))),
+                pane(640, 640, false).with_buffer(Some("b2".to_owned())),
             ],
         )
     }
@@ -1743,32 +1771,35 @@ mod tests {
     fn a_chrome_only_state_change_does_not_repaint_the_page() {
         let pane = Pane::new(ViewId::new(1), Rect::from_size(Size::new(640, 800)), true);
         assert!(
-            !page_needs_redraw(&[pane], &[pane]),
+            !page_needs_redraw(std::slice::from_ref(&pane), std::slice::from_ref(&pane)),
             "the same pane is not a reason to repaint the page"
         );
 
         let moved = Pane::new(ViewId::new(1), Rect::new(10, 0, Size::new(640, 800)), true);
         assert!(
-            page_needs_redraw(&[pane], &[moved]),
+            page_needs_redraw(std::slice::from_ref(&pane), std::slice::from_ref(&moved)),
             "a pane that moved repaints the page"
         );
 
-        let painted = pane.showing(Some(PageFrame::new(
+        let painted = pane.clone().showing(Some(PageFrame::new(
             FrameSerial::new(7),
             Size::new(640, 800),
         )));
         assert!(
-            page_needs_redraw(&[pane], &[painted]),
+            page_needs_redraw(std::slice::from_ref(&pane), std::slice::from_ref(&painted)),
             "a frame that arrived repaints the page"
         );
 
         let unfocused = Pane::new(ViewId::new(1), Rect::from_size(Size::new(640, 800)), false);
         assert!(
-            page_needs_redraw(&[pane], &[unfocused]),
+            page_needs_redraw(
+                std::slice::from_ref(&pane),
+                std::slice::from_ref(&unfocused)
+            ),
             "a focus change repaints the page"
         );
         assert!(
-            page_needs_redraw(&[], &[pane]),
+            page_needs_redraw(&[], std::slice::from_ref(&pane)),
             "the first pane repaints the page"
         );
     }

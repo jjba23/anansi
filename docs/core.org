@@ -269,6 +269,13 @@ in the layout, and a frame is what a tab shows.
 - *A buffer may be shown in more than one window*; it lives until its last
   view closes.  A tab's frame has one focused window, and that window's buffer
   is what the tab's title and the strip's selection show.
+- *Tabs and buffers are independent.*  A split's panes may show the same buffer
+  (=split-buffer same=, the default) or independent buffers (=split-buffer
+  independent=, or =new-buffer=, =open-url-new-buffer= and =switch-buffer-here=),
+  and navigating away from a shared buffer forks a new buffer for the focused
+  pane so the panes and tabs it was sharing keep their page.  Each =view.show=
+  names the pane's buffer id, and the window highlights a split whose panes show
+  different buffers with the accent border.
 
 Commands and keys (Emacs =tab-bar=, so muscle memory transfers):
 

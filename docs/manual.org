@@ -480,6 +480,9 @@ page changes while you type shows up in the mode line at once.
 | =M-s l= | =—= | =consult-open= | open a place chosen from buffers, bookmarks, history and downloads |
 | =M-s r= | =—= | =consult-search= | search places, commands and the web as you type |
 | =C-x b= | =—= | =switch-buffer= | switch the focused window to another buffer |
+| =C-x 4 b= | =—= | =switch-buffer-here= | point the focused pane at an existing buffer, leaving other panes alone |
+| =C-x 4 f= | =—= | =open-url-new-buffer= | open a URL in a new independent buffer in the focused pane |
+| =C-x 4 n= | =—= | =new-buffer= | give the focused pane a fresh buffer on the start page |
 | =C-x C-s= | =—= | =save-page= | save the focused page as a PDF or a BMP screenshot |
 | =C-x 8 RET= | =—= | =insert-char= | insert a Unicode character by name or code point into the focused field |
 | =C-x 8 e= | =—= | =insert-emoji= | insert an emoji into the focused field |
@@ -964,6 +967,7 @@ number of matches.
 | =M-x= (=execute-extended-command=) | every command with an interactive spec, its docstring, its key in the annotation and its arguments after its name |
 | =C-x C-f= (=open=) | the URL or search the line would open, and where it would go |
 | =switch-buffer= | every buffer any tab shows, once each, with its engine and mode count |
+| =switch-buffer-here= | the same buffers, but choosing one points the focused pane at it instead of moving to another pane |
 | =history-search= | every visit in the visit tree, with its site and visit count |
 | =bookmark-jump= | every bookmark link, with the folder in the detail and the site in the annotation |
 | =consult= | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
@@ -1174,26 +1178,62 @@ until then the tree lives in memory for the session.
 
 A frame is the split tree a tab shows: each pane is a window showing a buffer,
 one pane has the keyboard, and a buffer may be shown in more than one pane (each
-pane has its own engine view).
+pane has its own engine view).  Tabs and buffers are independent: a tab's panes
+may hold the same buffer or different ones, and the same buffer can be pointed
+at by any pane of any tab, so the panes of a split can be combined with any
+buffers the session holds.
 
 | Key | Command | What it does |
 |-----+---------+--------------|
-| =C-x 2= | =split-window-below= | split the focused pane, same buffer below |
-| =C-x 3= | =split-window-right= | split it, same buffer to the right |
+| =C-x 2= | =split-window-below= | split the focused pane below |
+| =C-x 3= | =split-window-right= | split the focused pane to the right |
 | =C-x o= | =other-window= | move focus to the next pane, wrapping |
+| =C-x 4 n= | =new-buffer= | give the focused pane a fresh buffer on the start page |
+| =C-x 4 f= | =open-url-new-buffer= | open a URL in a new independent buffer in the focused pane |
+| =C-x 4 b= | =switch-buffer-here= | point the focused pane at a buffer the session already has |
+
+What a split gives its new pane is the =split-buffer= setting.  Its default,
+=same=, is Emacs's =C-x 2=: both panes show the focused pane's buffer, and the
+two views draw the same page.  =independent= gives the new pane its own buffer --
+a fresh clone of the focused pane's buffer, same page and engine, under a new
+buffer id -- so the two panes navigate on their own.  Set it with
+=(anansi! 'split-buffer 'independent)= and reload.
+
+Independence also happens as you navigate.  When a pane shares its buffer with
+another pane or tab and a navigation would take it to a different page -- =open=,
+=M-x open-url=, =H= (back), =L= (forward) or the start page -- the core forks a
+new buffer for the focused pane first: the page that moves is the new buffer's,
+and the panes (and tabs) it was sharing the old buffer with keep the page they
+were reading.  A navigation to the page the buffer is already on (a re-open or a
+retry) keeps the shared buffer and moves every pane showing it, as reload does.
+The explicit ways to reach an independent buffer without navigating are
+=open-url-new-buffer=, which mints a new buffer and opens the URL in it, and
+=new-buffer=, which gives the pane a fresh buffer showing the start page.
+=switch-buffer-here= chooses among the buffers the session already holds and
+points the focused pane at the chosen one without activating its tab or moving
+focus to another pane; =switch-buffer= (=C-x b=) is the command that instead goes
+to the pane which already shows a buffer.  A buffer that was only shown in the
+pane you navigate away from is simply no longer listed: the session has no
+buffer registry, so a buffer lives in the windows that show it.
 
 The core owns the layout, so it decides the rectangles and tells the host with
 =view.show=; focus is core state too, so moving it sends =view.focus= for both
-the pane that lost the keyboard and the one that gained it.  The host applies
-each rectangle to the display backend and the engine, which is what makes a
-split resize both views.  Every command is listed in =M-x= with its docstring;
-commands that need arguments are marked until an argument prompt exists, and
-=C-x 2=, =C-x o= and =g= are in the emacs key scheme.
+the pane that lost the keyboard and the one that gained it.  Each =view.show=
+also names the buffer id the pane shows, so the window can tell a split whose
+panes share one page from an independent one.  The host applies each rectangle
+to the display backend and the engine, which is what makes a split resize both
+views.  Every command is listed in =M-x= with its docstring; commands that need
+arguments are marked until an argument prompt exists, and =C-x 2=, =C-x 3=,
+=C-x o=, =C-x 4 n=, =C-x 4 f=, =C-x 4 b= and =g= are in the emacs key scheme.
 
 The window draws those rectangles and the page inside each one: =maak window=
 shows the split the core stated, with the focused pane marked, its mode line
 following the focused view, and every pane showing its own view's page (ADR-044).
-A split is visible as geometry and as the pages in it.
+A split whose panes show the same buffer is framed with the neutral focus ring;
+a split whose panes name different buffers is highlighted with the warm accent
+(gold, thicker on the focused pane), so an independent split is visible at a
+glance.  A split is visible as geometry, as the pages in it, and as the accent
+that marks its panes showing different pages.
 
 * Tabs
 
@@ -1341,6 +1381,7 @@ contract, not an OS sandbox).
 | =which-key-delay= | integer 0-5000 | =600= | milliseconds before which-key shows them |
 | =tab-unload-idle= | whole seconds or =off= | =1800= | idle time before a hidden tab is unloaded |
 | =open-new-tab-policy= | =child=, =sibling=, =window= | =child= | where a page's new-tab request puts the tab |
+| =split-buffer= | =same=, =independent= | =same= | what a split gives its new pane: the same buffer or an independent copy |
 | =search-engine= | =duckduckgo=, =startpage=, =wikipedia=, =google= | =duckduckgo= | the engine =open= sends plain text to |
 | =strip-position= | =horizontal=, =left=, =right=, =off= | =horizontal= | where the tab strip is drawn |
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
@@ -1363,10 +1404,10 @@ A list is written either way: =(anansi! 'modes '("dark" zoom))= and
 =(anansi! 'modes '(dark zoom))= name the same two modes, and a value in a list
 that is neither a name nor a string is a finding.
 
-The key scheme, the two which-key rows, idle policy, new-tab policy and theme take
-effect now: a changed theme picks the stylesheet the window installs (see *Faces
-and the theme* below), and a reload republishes the keymap with the new which-key
-setting.
+The key scheme, the two which-key rows, idle policy, new-tab policy, split-buffer
+policy and theme take effect now: a changed theme picks the stylesheet the window
+installs (see *Faces and the theme* below), and a reload republishes the keymap
+with the new which-key setting.
 The three mode rows are read by the modes that own them (see *Modes*), and
 =modes= is what a session enables before its first keymap.  =repl= is read at
 start-up only: the socket is bound once, and a reload cannot move it.

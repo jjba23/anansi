@@ -622,6 +622,14 @@
                (vector->list (assoc-ref message "rect"))))
        (conversation-events conversation "view.show")))
 
+;; The `view.show' events as @code(@var{view} @var{buffer})} pairs, in the order
+;; the host read them: the buffer id is the one `view.show' now carries so the
+;; window can tell a split whose panes share a page from an independent one.
+(define (shown-buffers conversation)
+  (map (lambda (message)
+         (list (assoc-ref message "view") (assoc-ref message "buffer")))
+       (conversation-events conversation "view.show")))
+
 ;; The `view.focus' events as @code(@var{view} @var{focused})} pairs.
 (define (focuses conversation)
   (map (lambda (message)
@@ -657,12 +665,14 @@
 ;; A session over that scripted host.
 (define* (conversation-session conversation
                                #:key (idle-seconds 1800)
-                               (open-new-tab-policy 'child))
+                               (open-new-tab-policy 'child)
+                               (split-buffer 'same))
   (make-session #:request (conversation-request conversation)
                 #:close (lambda () #t)
                 #:send (conversation-send conversation)
                 #:idle-seconds idle-seconds
-                #:open-new-tab-policy open-new-tab-policy))
+                #:open-new-tab-policy open-new-tab-policy
+                #:split-buffer split-buffer))
 
 ;; A session over the same scripted host, but one request is refused with a
 ;; `capability-missing' the way a real host refuses a capability.  The transport
@@ -1252,13 +1262,14 @@
                               bookmark-save bookmark-import bookmark-export
                               quit
                               split-window-below split-window-right other-window
+                              new-buffer open-url-new-buffer switch-buffer-here
                               insert-mode normal-mode passthrough-mode escape)
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((open-url . 1) (set-blur . 1) (set-chrome-opacity . 1)
                      (tab-new . 1) (tab-move . 1) (zoom . 1)
-                     (switch-engine . 1))
+                     (switch-engine . 1) (open-url-new-buffer . 1))
           #:got (filter-map (lambda (command)
                               (let ((count (length (command-arguments command))))
                                 (and (> count 0)
@@ -2465,7 +2476,7 @@
           #:got (assoc-ref run "requests")
           #:name "the new view was created, refused, and then destroyed")))
 
-    (test "open-url in a split moves every pane, because the URL is the buffer's"
+    (test "open-url in a split forks a buffer, so the other pane keeps its page"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
              (keymap (key-scheme 'emacs)))
@@ -2473,12 +2484,138 @@
         (press session keymap "C-x 2")
         (let ((before (length (conversation-commands conversation))))
           (session-dispatch session 'open-url (list "https://example.org/second"))
+          (assert-equal #:expect '(("v1" "navigate"))
+            #:got (list-tail (conversation-commands conversation) before)
+            #:name "only the focused pane's view is navigated"))
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-equal #:expect "https://example.org/second"
+            #:got (buffer-url (window-buffer (car windows)))
+            #:name "the focused pane has a new buffer on the new address")
+          (assert-equal #:expect %url
+            #:got (buffer-url (window-buffer (cadr windows)))
+            #:name "and the other pane keeps the page it was reading")
+          (assert-true (not (eq? (window-buffer (car windows))
+                                 (window-buffer (cadr windows))))
+            #:name "the two panes now hold different buffers"))
+        (assert-true (and (member '("v1" "b2") (shown-buffers conversation)) #t)
+          #:name "and view.show names the forked buffer for the focused pane")))
+
+    (test "a navigation to the page already showing keeps the shared buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let ((before (length (conversation-commands conversation))))
+          (session-dispatch session 'open-url (list %url))
           (assert-equal #:expect '(("v1" "navigate") ("v2" "navigate"))
             #:got (list-tail (conversation-commands conversation) before)
-            #:name "both views are told the buffer's new address"))
-        (assert-equal #:expect "https://example.org/second"
+            #:name "both views are told the URL they already show"))
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-true (eq? (window-buffer (car windows))
+                            (window-buffer (cadr windows)))
+            #:name "and both panes still share one buffer"))))
+
+    (test "split-buffer independent gives the new pane its own buffer copy"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation #:split-buffer 'independent))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-true (not (eq? (window-buffer (car windows))
+                                 (window-buffer (cadr windows))))
+            #:name "the new pane shows a buffer of its own")
+          (assert-equal #:expect %url
+            #:got (buffer-url (window-buffer (cadr windows)))
+            #:name "and it starts on the page the split was on"))
+        (assert-true (and (member '("v1" "b1") (shown-buffers conversation))
+                       (member '("v2" "b2") (shown-buffers conversation))
+                       #t)
+          #:name "view.show names a different buffer for each pane")
+        (let ((before (length (conversation-commands conversation))))
+          (session-dispatch session 'open-url (list "https://example.org/second"))
+          (assert-equal #:expect '(("v1" "navigate"))
+            #:got (list-tail (conversation-commands conversation) before)
+            #:name "navigating the focused pane moves only its view"))
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-equal #:expect %url
+            #:got (buffer-url (window-buffer (cadr windows)))
+            #:name "and the independent pane keeps its own page"))))
+
+    (test "back in a split forks so the other pane stays on the newer page"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list "https://example.org/one"))
+        (session-dispatch session 'open-url (list "https://example.org/two"))
+        (press session keymap "C-x 2")
+        (press session keymap "H")
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-equal #:expect "https://example.org/one"
+            #:got (buffer-url (window-buffer (car windows)))
+            #:name "the focused pane walks back to the previous visit")
+          (assert-equal #:expect "https://example.org/two"
+            #:got (buffer-url (window-buffer (cadr windows)))
+            #:name "and the other pane keeps the page the buffer was on"))))
+
+    (test "new-buffer gives the focused pane a fresh buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (press session keymap "C-x 4 n")
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-equal #:expect "anansi:start"
+            #:got (buffer-url (window-buffer (car windows)))
+            #:name "the focused pane shows the start page in its new buffer")
+          (assert-equal #:expect %url
+            #:got (buffer-url (window-buffer (cadr windows)))
+            #:name "and the other pane keeps the buffer it was showing")
+          (assert-true (not (eq? (window-buffer (car windows))
+                                 (window-buffer (cadr windows))))
+            #:name "the new buffer is not the one the pane shared"))))
+
+    (test "open-url-new-buffer opens a URL in a new buffer in the focused pane"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (session-dispatch session 'open-url-new-buffer
+                          (list "https://example.org/other"))
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-equal #:expect "https://example.org/other"
+            #:got (buffer-url (window-buffer (car windows)))
+            #:name "the focused pane shows the new buffer's URL")
+          (assert-equal #:expect %url
+            #:got (buffer-url (window-buffer (cadr windows)))
+            #:name "while the other pane's buffer is untouched"))))
+
+    (test "switch-buffer-here points the focused pane at an existing buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (session-dispatch session 'open-url-new-buffer
+                          (list "https://example.org/other"))
+        (let ((prompt (call-interactively session 'switch-buffer-here)))
+          (assert-equal #:expect "Switch buffer here"
+            #:got (prompt-title prompt)
+            #:name "the prompt names the command")
+          (session-submit-prompt! session #:row-id "b1"))
+        (assert-equal #:expect "b1"
+          #:got (buffer-id (session-buffer session))
+          #:name "the focused pane now shows the chosen buffer")
+        (assert-equal #:expect %url
           #:got (buffer-url (session-buffer session))
-          #:name "and the buffer keeps the address both panes are showing")))
+          #:name "on the page that buffer is on")
+        (let ((windows (frame-windows (session-frame session))))
+          (assert-true (eq? (window-buffer (car windows))
+                            (window-buffer (cadr windows)))
+            #:name "and the pane was pointed at it without moving anything else"))))
 
     (test "reload in a split refreshes every pane, not only the focused one"
       (let* ((conversation (make-conversation))

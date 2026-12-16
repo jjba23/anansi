@@ -140,6 +140,17 @@ config module is what interprets these values; a row only states them."
     #:choices '(child sibling window)
     #:documentation
     "Where a page's new-tab request puts the tab: child, sibling or window.")
+   ;; What a split gives the new pane.  `same` is Emacs's `C-x 2`: both panes
+   ;; show the focused pane's buffer.  `independent` gives the new pane its own
+   ;; buffer -- the same page cloned into a fresh buffer id -- so navigating one
+   ;; pane never moves the other.
+   (make-key-spec
+    #:name 'split-buffer
+    #:type 'closed-set
+    #:default 'same
+    #:choices '(same independent)
+    #:documentation
+    "What a split gives its new pane: the same buffer or an independent copy.")
    ;; M6-01's neighbour: which search engine `open' sends plain text to.  The
    ;; command classifies text the same way whatever this row says -- a URL is
    ;; opened, a sentence is searched -- and the row only chooses the endpoint the

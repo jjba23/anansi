@@ -153,11 +153,12 @@
         (assert-equal #:expect '("C-x" "C-x C-x")
           #:got (keymap-prefixes keymap)
           #:name "every strict prefix of every binding, and nothing else"))
-      (assert-equal #:expect '("C-h" "C-x" "C-x 8" "C-x t" "M-s")
+      (assert-equal #:expect '("C-h" "C-x" "C-x 4" "C-x 8" "C-x t" "M-s")
         #:got (keymap-prefixes (key-scheme 'emacs))
         #:name
-        (string-append "the emacs scheme has C-h, C-x, the C-x 8 character prefix, "
-                       "the tab tree under C-x and M-s as prefixes")))
+        (string-append "the emacs scheme has C-h, C-x, the C-x 4 independent-buffer"
+                       " prefix, the C-x 8 character prefix, the tab tree under C-x"
+                       " and M-s as prefixes")))
     (test "a passthrough is one chord, and it cannot also be bound"
       (let ((keymap (make-keymap 'test-keys)))
         (define-key keymap "C-x C-f" 'open-url)
@@ -194,6 +195,9 @@
                                  ("C-s" . find-in-page)
                                  ("C-x 2" . split-window-below)
                                  ("C-x 3" . split-window-right)
+                                 ("C-x 4 b" . switch-buffer-here)
+                                 ("C-x 4 f" . open-url-new-buffer)
+                                 ("C-x 4 n" . new-buffer)
                                  ("C-x 8 RET" . insert-char)
                                  ("C-x 8 e" . insert-emoji)
                                  ("C-x C-+" . zoom)
@@ -555,6 +559,9 @@
                                  ("C-s" . "find-in-page")
                                  ("C-x 2" . "split-window-below")
                                  ("C-x 3" . "split-window-right")
+                                 ("C-x 4 b" . "switch-buffer-here")
+                                 ("C-x 4 f" . "open-url-new-buffer")
+                                 ("C-x 4 n" . "new-buffer")
                                  ("C-x 8 RET" . "insert-char")
                                  ("C-x 8 e" . "insert-emoji")
                                  ("C-x C-+" . "zoom")
@@ -585,7 +592,7 @@
                                  ("g" . "reload"))
           #:got (assoc-ref snapshot "bindings")
           #:name "the bindings carry command names as strings, which is what the wire holds")
-        (assert-equal #:expect '#("C-h" "C-x" "C-x 8" "C-x t" "M-s")
+        (assert-equal #:expect '#("C-h" "C-x" "C-x 4" "C-x 8" "C-x t" "M-s")
           #:got (assoc-ref snapshot "prefixes")
           #:name "the prefixes are a vector, because a JSON array is what the host decodes")
         (assert-equal #:expect '#("C-z")

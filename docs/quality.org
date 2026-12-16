@@ -555,6 +555,21 @@ for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
 
+=v1.1.4= makes tabs and buffers independent.  A =split-buffer= config row picks
+whether a split gives its new pane the focused buffer (=same=, the default) or a
+clone with its own buffer id (=independent=); a navigation away from a buffer that
+another pane or tab shares forks a new buffer for the focused pane first, so the
+other panes keep the page they were reading; and =new-buffer=, =open-url-new-buffer=
+and =switch-buffer-here= under the new =C-x 4= prefix reach the same combinations
+directly.  =view.show= gained an optional =buffer= id, the window stores it per
+pane and draws the gold accent border when two visible panes name different
+buffers, and the state-line fixture and port contract record the field.  The demo
+film grows to twenty scenes (the =C-x 4= which-key panel, the narrowed M-x, a fork
+with the accent, the new buffer commands and the two tabs' frames kept) and the
+manifest lists every scene.  The manual, core, design and port-contract docs are
+updated, the key and policy fixtures are regenerated, and `maak docs` reads 94
+commands and 371 public exports.
+
 =v1.1.3= adds the `C-x 8` character and emoji pickers.  A new internal module
 `(anansi characters)` owns two curated tables -- 327 characters across accents,
 dashes, quotations, spaces, combining marks, currency, mathematics, arrows,

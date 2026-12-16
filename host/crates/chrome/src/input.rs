@@ -795,17 +795,20 @@ mod tests {
             frame_y: y,
         };
         assert_eq!(
-            scroll_target(Some(hover(2, 700.0, 100.0)), &[focused, other]),
+            scroll_target(
+                Some(hover(2, 700.0, 100.0)),
+                &[focused.clone(), other.clone()]
+            ),
             Some(ViewId::new(2)),
             "the pane under the pointer wins over the one with the keyboard"
         );
         assert_eq!(
-            scroll_target(None, &[focused, other]),
+            scroll_target(None, &[focused.clone(), other.clone()]),
             Some(ViewId::new(1)),
             "outside every pane the focused page still scrolls"
         );
         assert_eq!(
-            scroll_target(Some(hover(2, 700.0, 100.0)), &[focused]),
+            scroll_target(Some(hover(2, 700.0, 100.0)), std::slice::from_ref(&focused)),
             Some(ViewId::new(1)),
             "a hover over a pane that has gone away falls back to the focused page"
         );
@@ -840,7 +843,7 @@ mod tests {
             "a pointer in a gap keeps its place when the layout changes under it"
         );
         assert_eq!(
-            scroll_target(None, &[other]),
+            scroll_target(None, std::slice::from_ref(&other)),
             None,
             "with no focused pane there is no page to scroll"
         );

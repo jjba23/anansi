@@ -54,14 +54,16 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_six_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's thirty-four bindings, as the core compiles them: the
+    // The emacs scheme's thirty-seven bindings, as the core compiles them: the
     // two that were there first, M1-01's three window commands, M1-04's stop,
     // reload and zoom, M1-07's restart, M1-08's `H` back, `L` forward and
     // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload under
     // `C-x t`, M2-03's M-x palette, M2-04's five page-search chords, M3-07's
-    // `C-x C-e` eval-expression, and the later Emacs habits: `C-x b`
-    // switch-buffer, `C-x C-s` save-page, and the `M-s` search prefix with
-    // `M-s l` consult-open and `M-s r` consult-search.  A
+    // `C-x C-e` eval-expression, the later Emacs habits (`C-x b` switch-buffer,
+    // `C-x C-s` save-page, and the `M-s` search prefix with `M-s l` consult-open
+    // and `M-s r` consult-search), and the independent-buffer prefix `C-x 4`
+    // with `C-x 4 b` switch-buffer-here, `C-x 4 f` open-url-new-buffer and
+    // `C-x 4 n` new-buffer.  A
     // `BTreeMap` is
     // sorted by the chord's spelling, which is why `C-g` comes before the `C-r`
     // and `C-s` ones and the `C-x` ones, the capital letters come before the
@@ -76,6 +78,9 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("C-s".to_owned(), "find-in-page".to_owned()),
             ("C-x 2".to_owned(), "split-window-below".to_owned()),
             ("C-x 3".to_owned(), "split-window-right".to_owned()),
+            ("C-x 4 b".to_owned(), "switch-buffer-here".to_owned()),
+            ("C-x 4 f".to_owned(), "open-url-new-buffer".to_owned()),
+            ("C-x 4 n".to_owned(), "new-buffer".to_owned()),
             ("C-x 8 RET".to_owned(), "insert-char".to_owned()),
             ("C-x 8 e".to_owned(), "insert-emoji".to_owned()),
             ("C-x C-+".to_owned(), "zoom".to_owned()),
@@ -113,6 +118,7 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
         vec![
             "C-h".to_owned(),
             "C-x".to_owned(),
+            "C-x 4".to_owned(),
             "C-x 8".to_owned(),
             "C-x t".to_owned(),
             "M-s".to_owned()

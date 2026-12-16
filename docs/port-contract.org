@@ -86,7 +86,7 @@ backend draws it and decides none of it (the same rule as =ChromeBackend= in
 byte to the writer's output.
 
 #+begin_src json
-{"version":1,"chrome":{"mode_line":{"spans":[{"role":"load","text":"finished"},{"role":"title","text":"Example"},{"role":"url","text":"https://example.org/"}]},"echo":{"kind":"error","spans":[{"role":"echo","text":"the page failed to load"}]},"tabs":{"revision":0,"rows":[]},"prompt":null,"faces":{"theme":"system","light":"","dark":""},"layout":{"interface":"browser","strip-position":"horizontal","strip-width":20},"which_key":null},"panes":[{"view":640,"x":0,"y":0,"width":640,"height":800,"focused":true,"frame":{"serial":9,"width":640,"height":800}},{"view":640,"x":640,"y":0,"width":640,"height":800,"focused":false,"frame":null}]}
+{"version":1,"chrome":{"mode_line":{"spans":[{"role":"load","text":"finished"},{"role":"title","text":"Example"},{"role":"url","text":"https://example.org/"}]},"echo":{"kind":"error","spans":[{"role":"echo","text":"the page failed to load"}]},"tabs":{"revision":0,"rows":[]},"prompt":null,"faces":{"theme":"system","light":"","dark":""},"layout":{"interface":"browser","strip-position":"horizontal","strip-width":20},"which_key":null},"panes":[{"view":640,"x":0,"y":0,"width":640,"height":800,"focused":true,"buffer":"b1","frame":{"serial":9,"width":640,"height":800}},{"view":640,"x":640,"y":0,"width":640,"height":800,"focused":false,"buffer":"b2","frame":null}]}
 #+end_src
 
 ** Top level
@@ -168,10 +168,14 @@ Each pane is one engine view placed in the frame's logical points:
 | =x=, =y= | number | the pane's origin in the frame's points |
 | =width=, =height= | number | the pane's size in the frame's points |
 | =focused= | boolean | whether the keyboard belongs to this pane |
+| =buffer= | string or omitted | the id of the core buffer this pane shows; two panes with different ids are an independent split |
 | =frame= | object or =null= | ={serial, width, height}= when the engine has painted one, =null= before the first paint |
 
 A pane's =frame= names a *frame serial* and its size in device pixels; it never
-carries pixels.
+carries pixels.  A pane's =buffer= is the core's buffer id (the same id
+=view.create= carries, updated by =view.show=); it is additive and optional
+within version 1, and a window uses it to draw the accent that marks a split
+whose panes show different pages.
 
 ** Enumerations
 

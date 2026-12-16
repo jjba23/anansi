@@ -194,6 +194,7 @@ pub(crate) fn draw_page(
     }
     let placement = Placement::new(width, height);
     let (width, height) = (f64::from(width), f64::from(height));
+    let distinct = distinct_content(panes);
     context.set_source_rgb(0.063, 0.067, 0.078);
     context.rectangle(0.0, 0.0, width, height);
     let _ = context.fill();
@@ -248,20 +249,56 @@ pub(crate) fn draw_page(
                 }
             }
         }
-        stroke_pane(context, x, y, w, h, pane.focused());
+        stroke_pane(context, x, y, w, h, pane.focused(), distinct);
     }
 }
 
+/// Whether `panes` show different content: at least two panes name a buffer and not
+/// all of them name the same one.
+///
+/// A split whose panes show the same buffer is one page looked at twice; a split whose
+/// panes name different buffers shows two pages, which is what the window marks with an
+/// accent so a person can tell an independent split from a mirrored one.  A pane that
+/// has not been told its buffer (a state from a host that has never heard of the field)
+/// does not count, so an old state draws the neutral ring it always did.
+pub(crate) fn distinct_content(panes: &[Pane]) -> bool {
+    let mut buffers = panes.iter().filter_map(Pane::buffer);
+    let Some(first) = buffers.next() else {
+        return false;
+    };
+    buffers.any(|buffer| buffer != first)
+}
+
 /// Stroke one pane's border: the ring that says where the page is and which pane has the
-/// keyboard.
+/// keyboard, and an accent when the split's panes show different pages.
 ///
 /// It is one function because it is drawn in two places: by [`draw_page`] over the frames
 /// a snapshot produced, and by the window's ring layer over the native widgets that cover
 /// the page area when the window hosts an engine (ADR-080).  Two copies of the numbers
 /// would be two pictures a person could tell apart.
-pub(crate) fn stroke_pane(context: &Context, x: f64, y: f64, w: f64, h: f64, focused: bool) {
-    context.set_line_width(if focused { 2.0 } else { 1.0 });
-    context.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.32 } else { 0.12 });
+pub(crate) fn stroke_pane(
+    context: &Context,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    focused: bool,
+    distinct: bool,
+) {
+    // `distinct` is the independent split's accent (the demo's warm gold, #f0c674):
+    // thicker and gold when the panes show different pages, the neutral white ring
+    // when they share one page.  The focused pane is always the stronger of the two.
+    context.set_line_width(match (distinct, focused) {
+        (true, true) => 3.0,
+        (true, false) => 1.5,
+        (false, true) => 2.0,
+        (false, false) => 1.0,
+    });
+    if distinct {
+        context.set_source_rgba(0.941, 0.776, 0.455, if focused { 0.95 } else { 0.55 });
+    } else {
+        context.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.32 } else { 0.12 });
+    }
     context.rectangle(x + 0.5, y + 0.5, w - 1.0, h - 1.0);
     let _ = context.stroke();
 }
@@ -276,6 +313,7 @@ pub(crate) fn stroke_panes(context: &Context, width: i32, height: i32, panes: &[
         return;
     }
     let (origin_x, origin_y) = Placement::new(width, height).origin();
+    let distinct = distinct_content(panes);
     for pane in panes {
         let (x, y) = (
             origin_x + f64::from(pane.rect().x),
@@ -288,7 +326,7 @@ pub(crate) fn stroke_panes(context: &Context, width: i32, height: i32, panes: &[
         if w <= 0.0 || h <= 0.0 {
             continue;
         }
-        stroke_pane(context, x, y, w, h, pane.focused());
+        stroke_pane(context, x, y, w, h, pane.focused(), distinct);
     }
 }
 
@@ -301,7 +339,7 @@ mod tests {
     use anansi_view::{FrameSerial, Rect, Size, ViewId};
     use gtk4::cairo::ImageSurface;
 
-    use super::{Textures, draw_page, import};
+    use super::{Textures, distinct_content, draw_page, import};
     use crate::page::{PageFrame, PageSurface};
     use crate::window::Pane;
 
@@ -345,7 +383,7 @@ mod tests {
         let painted =
             Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true).showing(Some(frame));
         assert!(
-            textures.refresh(&[painted]).is_none(),
+            textures.refresh(std::slice::from_ref(&painted)).is_none(),
             "a frame that is there imports"
         );
         assert!(textures.get(&painted).is_some(), "the pane has its surface");
@@ -380,7 +418,7 @@ mod tests {
         let before =
             Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), true).showing(Some(first));
         assert!(
-            textures.refresh(&[before]).is_none(),
+            textures.refresh(std::slice::from_ref(&before)).is_none(),
             "the first frame imports"
         );
         assert_eq!(
@@ -396,7 +434,7 @@ mod tests {
         let named = Pane::new(ViewId::new(1), Rect::from_size(Size::new(2, 2)), true)
             .showing(Some(PageFrame::new(FrameSerial::new(2), Size::new(2, 2))));
         assert!(
-            textures.refresh(&[named]).is_none(),
+            textures.refresh(std::slice::from_ref(&named)).is_none(),
             "a newer page is skipped, not reported as a broken frame"
         );
         assert_eq!(
@@ -408,7 +446,7 @@ mod tests {
         let arrived =
             Pane::new(ViewId::new(1), Rect::from_size(Size::new(2, 2)), true).showing(Some(newer));
         assert!(
-            textures.refresh(&[arrived]).is_none(),
+            textures.refresh(std::slice::from_ref(&arrived)).is_none(),
             "the state that names the newer frame imports it"
         );
         assert_eq!(
@@ -433,7 +471,7 @@ mod tests {
         let context = Context::new(&surface).expect("a context for the surface");
         let pane = Pane::new(ViewId::new(1), Rect::from_size(Size::new(0, 0)), true);
 
-        draw_page(&context, 0, 0, &[pane], &textures);
+        draw_page(&context, 0, 0, std::slice::from_ref(&pane), &textures);
         let mut data = [0_u8; 4];
         surface
             .with_data(|pixels| data.copy_from_slice(&pixels[..4]))
@@ -445,7 +483,7 @@ mod tests {
 
         // A pane with no rectangle is skipped: the background is drawn for the one
         // pixel of area, and no border is stroked for the pane.
-        draw_page(&context, 1, 1, &[pane], &textures);
+        draw_page(&context, 1, 1, std::slice::from_ref(&pane), &textures);
         surface
             .with_data(|pixels| data.copy_from_slice(&pixels[..4]))
             .expect("the surface has pixels");
@@ -453,6 +491,34 @@ mod tests {
             data,
             [19, 17, 16, 255],
             "the page area's dark background, and nothing for a zero-size pane"
+        );
+    }
+
+    #[test]
+    fn a_split_shows_distinct_content_only_when_its_panes_name_different_buffers() {
+        let pane = |focused: bool, buffer: Option<&str>| {
+            Pane::new(ViewId::new(1), Rect::from_size(Size::new(1, 1)), focused)
+                .with_buffer(buffer.map(str::to_owned))
+        };
+        assert!(
+            !distinct_content(&[pane(true, Some("b1"))]),
+            "one pane is not a split, whatever buffer it names"
+        );
+        assert!(
+            !distinct_content(&[pane(true, Some("b1")), pane(false, Some("b1"))]),
+            "two panes showing one buffer are one page looked at twice"
+        );
+        assert!(
+            distinct_content(&[pane(true, Some("b1")), pane(false, Some("b2"))]),
+            "two panes naming different buffers are an independent split"
+        );
+        assert!(
+            !distinct_content(&[pane(true, None), pane(false, None)]),
+            "a state from before the field draws the neutral ring, not an accent"
+        );
+        assert!(
+            !distinct_content(&[pane(true, Some("b1")), pane(false, None)]),
+            "a pane that has not named a buffer does not make the split distinct"
         );
     }
 }

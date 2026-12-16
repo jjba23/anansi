@@ -117,8 +117,9 @@ the set, not the walk."
     ;; M1-02: the M-x verb that asks for their arguments first; M1-01: the frame
     ;; the session lays out, the three layout commands and the resize.
     make-session session? session-buffer session-window session-frame
-    session-workspace session-open-new-tab-policy
-    session-command session-dispatch call-interactively open-url open-location switch-buffer
+    session-workspace session-open-new-tab-policy session-split-buffer
+    session-command session-dispatch call-interactively open-url open-url-new-buffer
+    open-location switch-buffer switch-buffer-here
     history-search bookmark-jump execute-extended-command consult consult-open
     consult-search insert-char insert-emoji context-menu
     reload stop restart back
@@ -168,7 +169,7 @@ the set, not the walk."
     make-find-state find-state? find-query find-match-case? find-regex?
     find-matches find-active find-open? find-summary
     history-node history-node-id history-node-url history-node-title
-    split-window-below split-window-right other-window resize-frame!
+    split-window-below split-window-right new-buffer other-window resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.
     parse-key-sequence key-sequence->string make-keymap keymap? keymap-name

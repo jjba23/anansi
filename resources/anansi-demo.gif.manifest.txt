@@ -1,20 +1,42 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: f766a873f26e8ac604925fb166a6f850cdef6dec6e61b68006e61c1f50587f1a
-bytes: 1042740
-scenes: 12
-duration-seconds: 19.4
+sha256: b070c47cbafa3a78902b1a15da05e06362287b90702d65224a81cb3789610579
+bytes: 1179708
+scenes: 20
+duration-seconds: 34.6
+film:
+  scene 01  the start page (2.0s)
+  scene 02  which-key: what C-x leads to (1.6s)
+  scene 03  which-key: the C-x 4 independent-buffer prefix (1.8s)
+  scene 04  M-x, every command (1.2s)
+  scene 05  M-x, narrowed to the independent-buffer commands (1.6s)
+  scene 06  the config file (1.9s)
+  scene 07  the settings, in a child tab (1.9s)
+  scene 08  a split: one buffer in two panes (1.5s)
+  scene 09  independent: navigating forked a new buffer (2.2s)
+  scene 10  C-x o: the other pane has the keyboard (1.4s)
+  scene 11  C-x 4 n: a fresh buffer in this pane (1.8s)
+  scene 12  C-x 4 b: choose any buffer for this pane (1.8s)
+  scene 13  a pane pointed at another tab's buffer (1.9s)
+  scene 14  open-url-new-buffer: a URL in a new buffer (1.9s)
+  scene 15  zoom, 160% (1.4s)
+  scene 16  the visit tree (1.5s)
+  scene 17  find in page (1.5s)
+  scene 18  the config reloaded: light theme, strip left (2.0s)
+  scene 19  the parent tab, reloaded in the new layout (1.7s)
+  scene 20  the second tab's independent buffers, kept (2.0s)
+  (frames are kept under reports/demo-gif)
 engine: chromium
 frame-rate: 12
 gif-width: 960
 window: 1280x1080+0,0
 display: :160
 script: scripts/demo-gif.scm
-script-sha256: aade2386cd7518e2bcc5d773b3374b0acfeae1189403cdf4a5f83afa329421d7
+script-sha256: 440aeb063b4b6c66cd8eb2f503262db296091167951a5b58b15578c79880a0b1
 config: reports/demo-gif/config.scm
-config-sha256: a199d0add2095457a34942c43956c561ceb1461cf60580bffd8a8f8773493394
-git-commit: 9cc044443b1e180e723608939abdc237e7b33a46
+config-sha256: 589121573817c8b6d824a333b38788e21aaa4decff508758a45f18e0ed5d3f70
+git-commit: fa30bb48e04e2408c834baf4c14145a2c115bcd5
 
 git-status: dirty
 tools:
@@ -22,4 +44,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /gnu/store/k6lh1kvgv7l5fb1ff4yzxmpz8vfd1z05-profile/bin/Xvfb
+  xvfb: /gnu/store/n8azg5mz2k1zqmmf0m72xqryig3cl8zn-xorg-server-21.1.26/bin/Xvfb

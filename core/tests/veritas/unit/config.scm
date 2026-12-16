@@ -105,7 +105,7 @@ thread, and the process id keeps two processes apart."
     (test "the key-spec table is the one home of every default"
       (assert-equal #:expect '(key-scheme which-key which-key-delay
                                           tab-unload-idle open-new-tab-policy
-                                          search-engine
+                                          split-buffer search-engine
                                           strip-position strip-width theme
                                           interface ui-preset frosted-glass blur
                                           chrome-opacity accent-color

@@ -714,6 +714,11 @@ struct OpenView {
     rect: Rect,
     /// Whether the core has told this host that this view has the keyboard focus.
     focused: bool,
+    /// The id of the core buffer this view shows, once the core has named one in
+    /// `view.show`.  It is how the window tells a split whose panes share one page
+    /// from one whose panes show different pages: two panes with different ids are
+    /// drawn as an independent split.  `None` before the first `view.show`.
+    buffer: Option<String>,
     /// Whether this view is currently in the window.  A view stays open and keeps its
     /// engine, page and scroll position when the core hides it for a tab switch; only
     /// the drawing (and the mode line's choice of a view) skips it.
@@ -989,7 +994,11 @@ impl Browser {
             .views
             .iter()
             .filter(|open| open.visible)
-            .map(|open| Pane::new(open.id, open.rect, open.focused).showing(open.frame))
+            .map(|open| {
+                Pane::new(open.id, open.rect, open.focused)
+                    .with_buffer(open.buffer.clone())
+                    .showing(open.frame)
+            })
             .collect();
         // The core's own message comes first: an engine error explains why there is
         // no page, but a person who asked for `list-faces` is owed the answer they
@@ -1531,6 +1540,7 @@ impl Browser {
             engine: control,
             rect: window_rect(),
             focused: false,
+            buffer: None,
             // A view starts out of the window: the core states where it goes with
             // `view.show` and which tab is current by showing only that tab's views.
             // Starting visible would paint a just-created background tab over the
@@ -2964,6 +2974,7 @@ impl Browser {
         let event = EventName::ViewShow;
         let handle = event_text(event, payload, "view")?;
         let rect = rectangle(event, payload)?;
+        let buffer = event_optional_text(event, payload, "buffer")?;
         let index = self.open_index(event, &handle)?;
         if self.views[index].suspended {
             return Err(ErrorBody::new(
@@ -2994,6 +3005,9 @@ impl Browser {
             })?;
         self.views[index].rect = rect;
         self.views[index].visible = true;
+        if let Some(buffer) = buffer {
+            self.views[index].buffer = Some(buffer);
+        }
         announce(&format!(
             "view.show {handle} {},{} {}x{}",
             rect.x,
@@ -3794,6 +3808,27 @@ fn event_text(event: EventName, payload: &Value, field: &str) -> Result<String, 
                 format!("needs a {field}, and this event has none"),
             )
         })
+}
+
+/// An optional text field of an event's payload, or the refusal naming the event.
+///
+/// `view.show` names the buffer a pane shows when it has one; a pane with no
+/// buffer leaves the field out, and a value present but empty or not text is
+/// refused rather than stored as a content id nobody could match.
+fn event_optional_text(
+    event: EventName,
+    payload: &Value,
+    field: &str,
+) -> Result<Option<String>, ErrorBody> {
+    match payload.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
+        Some(other) => Err(refusal(
+            event,
+            field,
+            format!("needs a {field} as non-empty text when it is present, not {other}"),
+        )),
+    }
 }
 
 /// The rectangle a `view.show` payload states, as the display layer's own type.

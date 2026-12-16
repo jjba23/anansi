@@ -366,6 +366,14 @@
       (cdr entry)
       (key-spec-default (key-spec-ref 'open-new-tab-policy)))))
 
+;; The effective split-buffer policy: the file's row when it has one, else the
+;; session's documented default (`same`).
+(define (effective-split-buffer config)
+  (let ((entry (configured-value config 'split-buffer)))
+    (if entry
+      (cdr entry)
+      (key-spec-default (key-spec-ref 'split-buffer)))))
+
 ;; Read the idle policy from the environment.  `#f` is the disabled policy,
 ;; `'invalid` is a word this parser will not guess at, and a non-negative integer
 ;; is the interval in seconds.
@@ -594,7 +602,10 @@
                               (key-spec-default (key-spec-ref 'key-scheme)))
                              (open-new-tab-policy
                               (key-spec-default
-                               (key-spec-ref 'open-new-tab-policy))))
+                               (key-spec-ref 'open-new-tab-policy)))
+                             (split-buffer
+                              (key-spec-default
+                               (key-spec-ref 'split-buffer))))
   (let ((session
          (make-session
           #:request (lambda (method params) (ipc-request connection method params))
@@ -639,6 +650,7 @@
           #:theme theme
           #:idle-seconds idle-seconds
           #:key-scheme key-scheme
+          #:split-buffer split-buffer
           #:open-new-tab-policy open-new-tab-policy)))
     ;; M3-07: the REPL's commands are in every session -- the buffer and `C-x C-e` --
     ;; whether or not the socket is open.  The socket is the run's decision.
@@ -1839,6 +1851,7 @@ it returned; the launcher is what turns the number into a process status."
          (idle-seconds (effective-idle-seconds config))
          (keys (effective-key-scheme config))
          (repl? (effective-repl config))
+         (split-buffer (effective-split-buffer config))
          (open-new-tab-policy (effective-open-new-tab-policy config)))
     (cond
       [(eq? action 'invalid)
@@ -2080,6 +2093,7 @@ it returned; the launcher is what turns the number into a process status."
                                                #:theme (config-value config 'theme)
                                                #:idle-seconds idle-seconds
                                                #:key-scheme keys
+                                               #:split-buffer split-buffer
                                                #:open-new-tab-policy
                                                open-new-tab-policy)))
                                          (send-keymap! connection session)

@@ -94,8 +94,10 @@ Hard constraints:
   (=M-n= and =C-r= walk the matches, =M-c= and =M-r= switch case and regular
   expressions); =M-x= lists every command with its docstring; =C-h k= says
   what a key runs.
-- =C-x b= lists buffers, =C-x 2= splits, each pane with its own engine view
-  and mode line.  A mode is a file you can read: it attaches to a buffer,
+- =C-x b= lists buffers, =C-x 2= splits, and each pane has its own engine view
+  and mode line and can hold its own independent buffer (=C-x 4 n=,
+  =C-x 4 f=, =C-x 4 b=, or a navigation away from a shared buffer, which forks).
+  A mode is a file you can read: it attaches to a buffer,
   adds keys, hooks the events it declared, and can apply document-end or
   document-start content rules through the policy bundle (the host compiles
   document-start rules into preload scripts for engines that advertise the

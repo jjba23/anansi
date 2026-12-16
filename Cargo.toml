@@ -21,6 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.4 makes tabs and buffers independent: a `split-buffer` row chooses whether
+# a split shares the focused pane's buffer or gives the new pane an independent
+# clone, navigating away from a shared buffer forks a new buffer for the focused
+# pane, `new-buffer` / `open-url-new-buffer` / `switch-buffer-here` sit under the
+# new `C-x 4` prefix, and the window marks a split whose panes show different
+# buffers with the gold accent border.
+#
 # 1.1.3 adds the C-x 8 character and emoji pickers: `insert-char` searches a
 # curated table by name, alias or code point and accepts any scalar value typed
 # as hex, and `insert-emoji` searches a curated emoji table grouped as smileys,
@@ -244,7 +251,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.3"
+version = "1.1.4"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

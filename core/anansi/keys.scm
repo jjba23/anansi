@@ -484,6 +484,13 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x 3" 'split-window-right)
     (define-key keymap "C-x o" 'other-window)
     (define-key keymap "C-x b" 'switch-buffer)
+    ;; The independent-buffer prefix: `C-x 4 f' opens a URL in a new buffer in the
+    ;; focused pane, `C-x 4 b' points the pane at a buffer the session has, and
+    ;; `C-x 4 n' gives it a fresh buffer.  A pane sharing its buffer with another
+    ;; also forks on its own when a navigation takes it somewhere else.
+    (define-key keymap "C-x 4 f" 'open-url-new-buffer)
+    (define-key keymap "C-x 4 b" 'switch-buffer-here)
+    (define-key keymap "C-x 4 n" 'new-buffer)
     (define-key keymap "C-x C-s" 'save-page)
     (define-key keymap "g" 'reload)
     (define-key keymap "F5" 'reload)

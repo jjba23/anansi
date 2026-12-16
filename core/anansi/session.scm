@@ -252,6 +252,7 @@
             session-frame
             session-workspace
             session-open-new-tab-policy
+            session-split-buffer
             session-modes
             session-hooks
             session-dispatch-hooks!
@@ -382,8 +383,10 @@
             session-dispatch
             call-interactively
             open-url
+            open-url-new-buffer
             open-location
             switch-buffer
+            switch-buffer-here
             history-search
             bookmark-jump
             consult
@@ -423,6 +426,7 @@
             quit-session
             split-window-below
             split-window-right
+            new-buffer
             other-window
             resize-frame!
             buffer-find-state
@@ -622,7 +626,13 @@
                  ;; a registry the session owns as it owns the mode registry, so a
                  ;; mode file can define one and a test builds one with exactly what
                  ;; it defined.
-                 ui-presets)
+                 ui-presets
+                 ;; What a split gives the new pane: `same' (the focused pane's
+                 ;; buffer, Emacs's `C-x 2') or `independent' (a fresh clone of
+                 ;; it, so navigating one pane never moves the other).  It is
+                 ;; policy, like `open-new-tab-policy': a config row and a reload
+                 ;; write it, and no command changes it.
+                 split-buffer)
   %session?
   (request %session-request)
   (close %session-close)
@@ -750,7 +760,10 @@
   ;; M7-06, R-3: the capability grants a person gave this session.
   (mode-grants %session-mode-grants %set-session-mode-grants!)
   ;; The UI presets: see the note on the record field.
-  (ui-presets %session-ui-presets %set-session-ui-presets!))
+  (ui-presets %session-ui-presets %set-session-ui-presets!)
+  ;; What a split gives its new pane: `same' or `independent'.  See the note on
+  ;; the record field.
+  (split-buffer %session-split-buffer %set-session-split-buffer!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -851,6 +864,8 @@ arrangement it names and decides none of it."
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
                         (key-spec-default (key-spec-ref 'open-new-tab-policy)))
+                       (split-buffer
+                        (key-spec-default (key-spec-ref 'split-buffer)))
                        (idle-seconds (session-default-idle-seconds))
                        (key-scheme
                         (key-spec-default (key-spec-ref 'key-scheme))))
@@ -954,6 +969,10 @@ is reachable through `session-workspace' and the policy through
     (refuse-session 'make-session
                     "the session's open-new-tab-policy is child, sibling or window, not ~s"
                     open-new-tab-policy))
+  (unless (memq split-buffer '(same independent))
+    (refuse-session 'make-session
+                    "the session's split-buffer is same or independent, not ~s"
+                    split-buffer))
   (unless (or (not idle-seconds)
             (and (integer? idle-seconds) (>= idle-seconds 0)))
     (refuse-session 'make-session
@@ -1025,7 +1044,8 @@ is reachable through `session-workspace' and the policy through
                                  '()
                                  ;; The UI presets: the registry the caller handed
                                  ;; over, the shipped presets by default.
-                                 ui-presets)))
+                                 ui-presets
+                                 split-buffer)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1141,6 +1161,7 @@ Answers the policy-bundle sections the change touched, as a list of symbols
          (which-key-delay (config-value config 'which-key-delay))
          (idle (config-value config 'tab-unload-idle))
          (policy (config-value config 'open-new-tab-policy))
+         (split (config-value config 'split-buffer))
          (theme (config-value config 'theme))
          (interface (config-value config 'interface))
          (appearance
@@ -1149,6 +1170,7 @@ Answers the policy-bundle sections the change touched, as a list of symbols
     (%set-session-key-scheme! session scheme)
     (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
     (%set-session-open-new-tab-policy! session policy)
+    (%set-session-split-buffer! session split)
     (%set-session-theme! session theme)
     (%set-session-config! session config)
     (if (or (not (eq? previous-interface interface))
@@ -1246,6 +1268,7 @@ refusal, the way an unknown mode name is: the row is data a person typed."
                  (if (eq? idle 'off) #f idle)))
       (%set-session-open-new-tab-policy!
        session (config-value applied 'open-new-tab-policy))
+      (%set-session-split-buffer! session (config-value applied 'split-buffer))
       (%set-session-theme! session (config-value applied 'theme))
       (apply-session-appearance! session applied)))
   session)
@@ -2730,20 +2753,50 @@ prompt is edited exactly as it was before M2-04."
             (focus-window! session 'command-error 'switch-buffer window #t))))
       buffer)))
 
+;; The readable address a buffer prompt row shows: the buffer's own URL when it
+;; has one -- `anansi:start' for the start page, the address that failed for an
+;; error page -- and the data document only when a buffer somehow has no URL yet.
+;; Building the row from the data document would print a percent-encoded page
+;; where the mode line and the visit tree say a name a person recognises.
+(define (buffer-row-address buffer)
+  (or (buffer-url buffer) (buffer-address buffer)))
+
 (define (buffer-choice-rows session)
   (map (lambda (buffer)
          (make-prompt-row
           #:id (buffer-id buffer)
           #:title (or (buffer-title buffer)
-                    (buffer-address buffer)
+                    (buffer-row-address buffer)
                     "New buffer")
-          #:detail (or (buffer-address buffer) "")
+          #:detail (or (buffer-row-address buffer) "")
           #:annotation (marginalia-join
                         (list (buffer-engine buffer)
                               (marginalia-count (length (buffer-modes buffer))
                                                 "mode" "modes")))
-          #:preview (or (buffer-address buffer) "")
+          #:preview (or (buffer-row-address buffer) "")
           #:action (lambda (row) (switch-to-buffer session buffer))))
+       (session-buffers session)))
+
+;; The rows `switch-buffer-here' lists: the same buffers and the same columns as
+;; `buffer-choice-rows', but choosing a row points WINDOW at the buffer instead
+;; of going to the pane that already shows it.  WINDOW is captured when the
+;; prompt opens so the row acts on the pane the person was looking at.
+(define (buffer-here-choice-rows session window)
+  (map (lambda (buffer)
+         (make-prompt-row
+          #:id (buffer-id buffer)
+          #:title (or (buffer-title buffer)
+                    (buffer-row-address buffer)
+                    "New buffer")
+          #:detail (or (buffer-row-address buffer) "")
+          #:annotation (marginalia-join
+                        (list (buffer-engine buffer)
+                              (marginalia-count (length (buffer-modes buffer))
+                                                "mode" "modes")))
+          #:preview (or (buffer-row-address buffer) "")
+          #:action (lambda (row)
+                     (show-buffer-in-window! session 'switch-buffer-here
+                                             window buffer))))
        (session-buffers session)))
 
 ;; A buffer's visits, depth first and oldest first.  `history-roots' gives each
@@ -2996,6 +3049,22 @@ that already shows it, without navigating or reloading the page."
   (show-command-prompt!
    session "Switch buffer" 'buffer
    (lambda (query) (buffer-choice-rows session))))
+
+(define (switch-buffer-here session)
+  "Point the focused window at a buffer the session already has.
+
+This is the @code{switch-buffer-here} command.  Its prompt lists every buffer any
+tab shows, and choosing one points the *focused* window at it: the buffer is
+shown here, without activating the tab or moving focus to another pane that
+already shows it.  It is how a split's panes are combined with any buffer the
+session holds; `switch-buffer' instead goes to the pane that already shows one.
+A buffer on another engine gets a view of its own for this pane, and the pane is
+navigated to the page the buffer is on."
+  (require-send session 'command-error 'switch-buffer-here %view-show)
+  (let ((window (session-window session)))
+    (show-command-prompt!
+     session "Switch buffer here" 'buffer
+     (lambda (query) (buffer-here-choice-rows session window)))))
 
 (define (history-search session)
   "Choose a visit from the session's history and open it again.
@@ -4151,6 +4220,18 @@ area; a page with no focused editable field refuses by name."
                     "Move focus to the next pane of this frame, wrapping."
                     other-window
                     #:interactive '())
+    (define-command registry 'new-buffer '()
+                    "Show a fresh buffer in the focused window, leaving other panes alone."
+                    new-buffer
+                    #:interactive '())
+    (define-command registry 'open-url-new-buffer '(url)
+                    "Open URL in a new independent buffer in the focused window."
+                    open-url-new-buffer
+                    #:interactive '(url))
+    (define-command registry 'switch-buffer-here '()
+                    "Point the focused window at a buffer the session already has."
+                    switch-buffer-here
+                    #:interactive '())
     ;; Engine modes (M3-03).  `insert-mode' lets the page type, `passthrough-mode'
     ;; hands it every key but the leader, and `escape' is what the leader runs.
     (define-command registry 'insert-mode '()
@@ -4233,6 +4314,15 @@ session has one window, and opening a second is not a tab).  It applies to a
 `view.new-tab-request' from the engine and to the `tab-new' command; a settings
 file sets it at M3-04."
   (%session-open-new-tab-policy session))
+
+(define (session-split-buffer session)
+  "Return what a split gives the new pane in @var{session}: `same' or `independent'.
+
+@code{same} is Emacs's @code{C-x 2}: both panes show the focused pane's buffer.
+@code{independent} gives the new pane a fresh clone of that buffer, so the two
+panes navigate on their own.  It is the config row of the same name, and a
+reload writes it."
+  (%session-split-buffer session))
 
 (define (session-idle-seconds session)
   "Return how long a hidden live tab may go unused before it is unloaded.
@@ -6911,10 +7001,18 @@ it."
 ;; one for the same view is a resize, which is exactly what it is after a split or
 ;; a `resize-frame!'.
 (define (show-window! session kind procedure window)
-  (send-event! session kind procedure %view-show
-               (list (cons "event" %view-show)
-                     (cons "view" (window-view window))
-                     (cons "rect" (list->vector (window-rect session window))))))
+  (let ((buffer (window-buffer window)))
+    (send-event! session kind procedure %view-show
+                 (append
+                  (list (cons "event" %view-show)
+                        (cons "view" (window-view window))
+                        (cons "rect" (list->vector (window-rect session window))))
+                  ;; Name the buffer this pane shows so the window can tell a split
+                  ;; whose panes share one page from one whose panes show different
+                  ;; ones.  A pane with no buffer has no id to send.
+                  (if buffer
+                    (list (cons "buffer" (buffer-id buffer)))
+                    '())))))
 
 ;; Tell the host whether WINDOW's view has the keyboard.  A pane with no view has
 ;; nothing to focus: the host has never heard of it, and inventing a handle here
@@ -7006,6 +7104,100 @@ it."
     (let ((view (create-view-with-proxy! session procedure buffer)))
       (set-window-view! window view)
       view)))
+
+;; ====== Independent buffers ======
+;;
+;; A frame's panes may show the same buffer -- Emacs's `C-x 2' clones the pane,
+;; not the page -- or different ones.  `split-buffer' decides what a split does,
+;; and a navigation away from a shared buffer forks the focused pane first: the
+;; panes (and tabs) it leaves behind keep the page they were on.  These are the
+;; values that machinery is built from, and `new-buffer', `open-url-new-buffer'
+;; and `switch-buffer-here' are the explicit commands that reach it.
+
+;; Mint a fresh buffer that begins as a copy of BUFFER: the same engine, page,
+;; title, load state, variables, modes and visit cursor, under a new buffer id.
+;; The copy shares nothing mutable with BUFFER, so navigating one never moves
+;; the other.  It is a new buffer and not a new visit: it keeps BUFFER's visit
+;; cursor, and its first navigation records its own child of that visit.
+(define (clone-buffer! session buffer)
+  (let ((clone (new-buffer! session)))
+    (set-buffer-engine! clone (buffer-engine buffer))
+    (set-buffer-url! clone (buffer-url buffer))
+    (set-buffer-title! clone (buffer-title buffer))
+    (set-buffer-load-state! clone (buffer-load-state buffer))
+    (set-buffer-variables! clone (list-copy (buffer-variables buffer)))
+    (set-buffer-modes! clone (buffer-modes buffer))
+    (set-buffer-visit-cursor! clone (buffer-visit-cursor buffer))
+    (set-buffer-page! clone (buffer-page buffer) (buffer-page-url buffer))
+    (set-buffer-retired-page! clone (buffer-retired-page buffer))
+    clone))
+
+;; How many windows of the workspace show BUFFER: one means navigating it moves
+;; only that pane, and more means it is shared by panes or tabs.
+(define (buffer-window-count session buffer)
+  (length (filter (lambda (window) (eq? (window-buffer window) buffer))
+                  (workspace-windows session))))
+
+(define (buffer-shared? session buffer)
+  (> (buffer-window-count session buffer) 1))
+
+;; Give WINDOW a private copy of the buffer it shows, so a navigation of WINDOW
+;; no longer moves the panes it shared that buffer with.  The host is told where
+;; the pane is again because `view.show' now names the clone, when this core has
+;; a way to tell it.  Answers the clone.
+(define (fork-buffer-for-window! session window)
+  (let* ((buffer (window-buffer window))
+         (clone (clone-buffer! session buffer)))
+    (set-window-buffer! window clone)
+    (when (and (window-view window) (%session-send session))
+      (show-window! session 'command-error 'fork-buffer window))
+    (refresh-buffer-tab-lifecycle! session clone)
+    clone))
+
+;; The buffer a navigation of WINDOW to ADDRESS should use.  When WINDOW's
+;; buffer is shared with another window and ADDRESS is not the page it is already
+;; on, the focused pane forks a clone first: navigating away from a shared buffer
+;; leaves the other panes (and the tabs they sit in) on the page they had.
+;; Otherwise the buffer is the one WINDOW already shows, or a fresh one when it
+;; had none.
+(define (navigation-buffer! session window address)
+  (let ((buffer (window-buffer window)))
+    (cond
+      [(not buffer) (new-buffer! session)]
+      [(and (buffer-shared? session buffer)
+         (not (equal? (buffer-url buffer) address)))
+       (fork-buffer-for-window! session window)]
+      [else buffer])))
+
+;; Point WINDOW at BUFFER, creating a view for it when the pane has none or when
+;; the buffer speaks another engine, and navigate that view to the page BUFFER is
+;; on.  Other panes are left alone even when they show the old buffer: this is
+;; how a split's panes are combined with any buffer the session already has.
+(define (show-buffer-in-window! session procedure window buffer)
+  (let ((current (window-buffer window)))
+    (unless (eq? current buffer)
+      ;; A view was created for the engine of the buffer the pane showed; a
+      ;; buffer on another engine needs a view of its own, so the old handle goes.
+      (when (and (window-view window)
+              current
+              (not (equal? (buffer-engine current) (buffer-engine buffer))))
+        (let ((old (window-view window)))
+          (set-window-view! window #f)
+          (catch 'ipc-error
+                 (lambda () (ask session %view-destroy (list (cons "view" old))))
+                 (lambda ignored #f))))
+      (set-window-buffer! window buffer)
+      (ensure-window-view! session procedure window buffer)
+      (show-window! session 'command-error procedure window)
+      (when (window-focus? window)
+        (focus-window! session 'command-error procedure window #t))
+      (let ((address (buffer-address buffer)))
+        (when (and address (window-view window))
+          (navigate-view! session buffer (window-view window) address)))
+      (let ((tab (tab-for-window session window)))
+        (when tab (refresh-tab-lifecycle! session tab)))
+      (touch-buffer-tab! session buffer)))
+  buffer)
 
 ;; ====== The start page, the error page and the crash page (M1-04, M1-07) ======
 
@@ -7215,6 +7407,34 @@ that lost the race with a destroy -- and @code{#f} is the honest answer."
            (touch-buffer-tab! session buffer)
            (apply throw key arguments))))
 
+;; Show the start document in BUFFER, shown in WINDOW, and return the buffer.
+;; The start page is what a fresh buffer begins on and what `show-start-page'
+;; returns to, so both share this body: the document is encoded once (or reused
+;; when the buffer already holds it), the pane's view is created or reused, and
+;; the navigation, visit and strip follow.
+(define (show-start-page-in! session procedure window buffer)
+  (let ((page-url (or (and (eq? (buffer-page buffer) 'start)
+                        (buffer-page-url buffer))
+                    (start-page-url))))
+    (set-window-buffer! window buffer)
+    (set-buffer-url! buffer (start-page-address))
+    (set-buffer-title! buffer #f)
+    (set-buffer-page! buffer 'start page-url)
+    (ensure-window-view! session procedure window buffer)
+    (show-window! session 'command-error procedure window)
+    (focus-window! session
+                   'command-error
+                   procedure
+                   window
+                   (window-focus? window))
+    (navigate-page-views!
+     session buffer
+     (lambda () (navigate-buffer! session buffer page-url)))
+    (note-visit! session buffer (buffer-url buffer))
+    (refresh-buffer-tab-lifecycle! session buffer)
+    (touch-buffer-tab! session buffer)
+    buffer))
+
 (define (show-start-page session)
   "Show the start page in the focused window and return its buffer.
 
@@ -7229,30 +7449,20 @@ A core with no @code{#:send} refuses before it creates a view, the same way
 `open-url' does: a view nobody can place is a request that bought nothing."
   (require-send session 'command-error 'show-start-page %view-show)
   (let* ((window (session-window session))
-         (buffer (or (session-buffer session) (new-buffer! session)))
-         ;; A fresh session already holds the start page's document; reuse it
-         ;; instead of encoding the same SXML a second time.
-         (page-url (or (and (eq? (buffer-page buffer) 'start)
-                         (buffer-page-url buffer))
-                     (start-page-url))))
-    (set-window-buffer! window buffer)
-    (set-buffer-url! buffer (start-page-address))
-    (set-buffer-title! buffer #f)
-    (set-buffer-page! buffer 'start page-url)
-    (ensure-window-view! session 'show-start-page window buffer)
-    (show-window! session 'command-error 'show-start-page window)
-    (focus-window! session
-                   'command-error
-                   'show-start-page
-                   window
-                   (window-focus? window))
-    (navigate-page-views!
-     session buffer
-     (lambda () (navigate-buffer! session buffer page-url)))
-    (note-visit! session buffer (buffer-url buffer))
-    (refresh-buffer-tab-lifecycle! session buffer)
-    (touch-buffer-tab! session buffer)
-    buffer))
+         (buffer (navigation-buffer! session window (start-page-address))))
+    (show-start-page-in! session 'show-start-page window buffer)))
+
+(define (new-buffer session)
+  "Show a fresh buffer in the focused window, leaving the other panes alone.
+
+This is the `new-buffer` command.  It mints a new buffer showing the start page
+and points the focused window at it; any other pane or tab keeps the buffer it
+was showing.  It is the explicit half of `split-buffer`'s `independent` split: a
+pane gets a page of its own without navigating away from the one it had."
+  (require-send session 'command-error 'new-buffer %view-show)
+  (let* ((window (session-window session))
+         (buffer (new-buffer! session)))
+    (show-start-page-in! session 'new-buffer window buffer)))
 
 (define (show-error-page session view url reason)
   "Show the error page for @var{url} in every pane showing @var{view}'s buffer.
@@ -7351,6 +7561,44 @@ page."
 
 ;; ====== Opening a URL ======
 
+;; Open URL in BUFFER, shown in WINDOW, and return the buffer.  This is the body
+;; `open-url' and `open-url-new-buffer' share once each has chosen its buffer:
+;; the pane's view is created or reused, placed, focused and navigated, and the
+;; visit and the strip follow.  The caller has already checked its URL and its
+;; send capability, and names PROCEDURE in a host refusal.
+(define (open-url-in-window! session procedure window buffer url)
+  (set-window-buffer! window buffer)
+  (ensure-window-view! session procedure window buffer)
+  (show-window! session 'command-error procedure window)
+  (focus-window! session
+                 'command-error
+                 procedure
+                 window
+                 (window-focus? window))
+  ;; The new address is committed only after the engine has accepted the
+  ;; navigation.  A host that refuses it leaves the buffer on the page it was
+  ;; on -- URL, page marker and visit cursor still agreeing -- instead of a
+  ;; mode line naming a page the visit tree has never heard of.  The page
+  ;; marker is cleared for the request, because a navigation away from an
+  ;; internal page is an ordinary one.
+  (let ((page (buffer-page buffer))
+        (page-url (buffer-page-url buffer)))
+    (set-buffer-page! buffer #f #f)
+    (catch #t
+           (lambda () (navigate-buffer! session buffer url))
+           (lambda (key . arguments)
+             (set-buffer-page! buffer page page-url)
+             (apply throw key arguments))))
+  (set-buffer-url! buffer url)
+  (set-buffer-title! buffer #f)
+  (note-visit! session buffer url)
+  ;; A URL opened in the active tab may replace a crash page, so the tab's
+  ;; lifecycle is derived from the pages its panes now show.
+  (let ((tab (workspace-active-tab (%session-workspace session))))
+    (refresh-tab-lifecycle! session tab))
+  (touch-buffer-tab! session buffer)
+  buffer)
+
 (define (open-url session url)
   "Open URL in the focused window, creating its buffer and view.
 
@@ -7389,39 +7637,28 @@ is a request that bought nothing."
   (unless (and (string? url) (> (string-length url) 0))
     (refuse-command 'open-url "open-url needs a URL to open, not ~s" url))
   (require-send session 'command-error 'open-url %view-show)
-  (let ((buffer (or (session-buffer session) (new-buffer! session)))
-        (window (session-window session)))
-    (set-window-buffer! window buffer)
-    (ensure-window-view! session 'open-url window buffer)
-    (show-window! session 'command-error 'open-url window)
-    (focus-window! session
-                   'command-error
-                   'open-url
-                   window
-                   (window-focus? window))
-    ;; The new address is committed only after the engine has accepted the
-    ;; navigation.  A host that refuses it leaves the buffer on the page it was
-    ;; on -- URL, page marker and visit cursor still agreeing -- instead of a
-    ;; mode line naming a page the visit tree has never heard of.  The page
-    ;; marker is cleared for the request, because a navigation away from an
-    ;; internal page is an ordinary one.
-    (let ((page (buffer-page buffer))
-          (page-url (buffer-page-url buffer)))
-      (set-buffer-page! buffer #f #f)
-      (catch #t
-             (lambda () (navigate-buffer! session buffer url))
-             (lambda (key . arguments)
-               (set-buffer-page! buffer page page-url)
-               (apply throw key arguments))))
-    (set-buffer-url! buffer url)
-    (set-buffer-title! buffer #f)
-    (note-visit! session buffer url)
-    ;; A URL opened in the active tab may replace a crash page, so the tab's
-    ;; lifecycle is derived from the pages its panes now show.
-    (let ((tab (workspace-active-tab (%session-workspace session))))
-      (refresh-tab-lifecycle! session tab))
-    (touch-buffer-tab! session buffer)
-    buffer))
+  (let* ((window (session-window session))
+         (buffer (navigation-buffer! session window url)))
+    (open-url-in-window! session 'open-url window buffer url)))
+
+;; ====== Independent buffer commands ======
+
+(define (open-url-new-buffer session url)
+  "Open URL in a new independent buffer in the focused window.
+
+This is `open-url-new-buffer`.  It is `open-url` with a new buffer: the focused
+window is pointed at a fresh buffer (minted here) and navigated to URL, and both
+the buffer the window was showing and any other pane or tab that showed it stay
+exactly where they were.  A URL that is not a non-empty string is refused by
+name, as `open-url` refuses it, and a core with no `#:send` refuses before it
+mints anything."
+  (unless (and (string? url) (> (string-length url) 0))
+    (refuse-command 'open-url-new-buffer
+                    "open-url-new-buffer needs a URL to open, not ~s" url))
+  (require-send session 'command-error 'open-url-new-buffer %view-show)
+  (let* ((window (session-window session))
+         (buffer (new-buffer! session)))
+    (open-url-in-window! session 'open-url-new-buffer window buffer url)))
 
 ;; ====== Reloading the page (M1-04) ======
 
@@ -7669,6 +7906,11 @@ arrived.  The buffer is returned, as `open-url' and `reload' return theirs."
            'back
            (string-append "the command back has nothing to navigate: the focused "
                           "window has no view")))
+        ;; A pane sharing its buffer with another forks before the walk: the
+        ;; page the other panes keep is the one this buffer is leaving.
+        (when (and (buffer-shared? session buffer)
+                (not (equal? (buffer-url buffer) (history-node-url parent))))
+          (set! buffer (fork-buffer-for-window! session window)))
         (navigate-to-visit! session buffer parent 'back)
         buffer))))
 
@@ -7710,6 +7952,11 @@ with no view refuse by name.  The buffer is returned."
            'forward
            (string-append "the command forward has nothing to navigate: the "
                           "focused window has no view")))
+        ;; As `back' does: a pane sharing its buffer forks before walking, so the
+        ;; panes it leaves behind stay on the page they were showing.
+        (when (and (buffer-shared? session buffer)
+                (not (equal? (buffer-url buffer) (history-node-url child))))
+          (set! buffer (fork-buffer-for-window! session window)))
         (navigate-to-visit! session buffer child 'forward)
         buffer))))
 
@@ -9341,6 +9588,14 @@ event loop to report."
     ;; refusal from `view.create' must not leave a second pane with no page in it.
     (let ((view (create-view-with-proxy! session command buffer)))
       (let ((new (split! frame)))
+        ;; `split-buffer' decides what the new pane shows: the same buffer (the
+        ;; default, Emacs's `C-x 2') or a fresh clone of it that navigates on its
+        ;; own.  The clone is made after the split succeeds, so a refused view
+        ;; leaves no buffer behind either.
+        (when (eq? (%session-split-buffer session) 'independent)
+          (let ((clone (clone-buffer! session buffer)))
+            (set-window-buffer! new clone)
+            (set! buffer clone)))
         (set-window-view! new view)
         (for-each (lambda (leaf) (show-window! session 'command-error command leaf))
                   (frame-windows frame))

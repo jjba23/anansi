@@ -18,5 +18,6 @@
 (anansi! 'accent-color "#d63384")     ; the accent the demo film wears
 (anansi! 'tab-unload-idle 900)        ; unload hidden tabs after 15 minutes
 (anansi! 'open-new-tab-policy 'child) ; a page's new tab becomes a child
+(anansi! 'split-buffer 'same)         ; a split shares the buffer; navigating forks
 (anansi! 'strip-position 'horizontal) ; horizontal, left, right or off
 (anansi! 'strip-width 24)             ; the vertical strip's width in columns
