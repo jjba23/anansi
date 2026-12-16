@@ -444,6 +444,8 @@
                consult
                consult-open
                consult-search
+               insert-char
+               insert-emoji
                context-menu
                execute-extended-command
                reload
@@ -687,7 +689,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.2")
+  "1.1.3")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

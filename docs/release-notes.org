@@ -1,3 +1,72 @@
+* v1.1.3 -- the C-x 8 character and emoji pickers
+
+This is =v1.1.3=.  Emacs's =C-x 8= prefix is where a person types a character the
+keyboard has no key for; anansi now has the same prefix with two pickers behind
+it: =C-x 8 RET= is =insert-char= and =C-x 8 e= is =insert-emoji=.  Both open one
+prompt, both are reachable from =M-x= by name, and choosing a row inserts its
+glyph at the caret of the focused page's editable field.
+
+** The character picker
+
+`insert-char` searches a curated table of 327 characters -- accented Latin
+letters and ligatures, dashes, quotations and punctuation, invisible spaces and
+combining marks, currency, mathematical operators, arrows, the Greek alphabet,
+fractions, box drawing and geometric shapes and common symbols -- by name, alias
+or code point.  It also reads a code point typed by hand: plain hex such as
+`2014` or `e9`, `#x2014`, `0x2014`, `U+2014` or the decimal `#d8212`.  A code
+point outside the table is offered by its label (for example `U+4E2D` as `中`)
+and inserts that scalar value, so any printable Unicode character is one prompt
+away.  A row shows the glyph and name, its group and alias words in the detail,
+its code-point label in the annotation and all of it in the preview.
+
+** The emoji picker
+
+`insert-emoji` searches a curated table of 409 emoji grouped the way a person
+thinks of them -- smileys and emotion, gestures and people, animals and nature,
+food and drink, travel and places, activities, objects, symbols, and flags and
+celebration.  A query matches the emoji's name, group, alias words or code
+points in any order, so `grin`, `heart love` and `U+1F600` each find the rows a
+person means; the row shows the emoji and name, its group and aliases, and its
+code points.  The picker's prompt shows fifteen rows at a time and scrolls as
+the selection moves, like `M-x`.
+
+** Inserting at the page's caret
+
+The core sends one `view.command evaluate` script per insertion.  The script
+looks at `document.activeElement`: a text-like input or a textarea is edited
+through `setRangeText` at its selection, a `contenteditable` element through the
+current Selection range (or the end when the selection is elsewhere), and the
+page's `input` (and, for a field, `change`) events are dispatched so a
+framework's model sees the edit.  The text travels as a JSON string literal, so
+a quote or a control character cannot end the script; the script answers
+`inserted` or `no-editable`.  A page with no focused editable element refuses by
+name and leaves the picker prompt open for another try.  `session-evaluate!`
+gained a purpose sentence so a password script and an insert script each name
+which script the page could not run.
+
+** Docs, keys and fixtures
+
+The manual gained a *Characters and emoji* section and the two commands in its
+navigation and completion tables; `docs/api.org` was regenerated from the live
+module; the emacs snapshot gains `C-x 8 RET` and `C-x 8 e` with the `C-x 8`
+prefix, and `protocol/fixtures/keys-emacs.json`, `protocol/fixtures/policy.json`
+and the host snapshot test were regenerated with it.
+
+** Checks
+
+- `maak docs`: the gate read 91 commands and 367 public exports, found every
+  command named in `docs/manual.org`, and `docs/api.org` equals the live module.
+- Every Veritas unit test file is green, including the new `characters` spec (6
+  tests, 38 assertions) and the session file's 10 suites, 229 tests and 1,185
+  assertions.
+- `cargo test -p anansi-input --locked` (21 tests) and `cargo test -p
+  anansi-host --locked --lib` (141 tests) are green with the regenerated
+  fixtures.
+- `sift format --check`, `sift lint --severity warning` and
+  `scripts/portability-lint.scm` are clean.
+- `maak release-check` agrees that 1.1.3 is in `Cargo.toml`, `Cargo.lock`,
+  `core/anansi/api.scm`, `guix.scm`, `default.nix` and this entry.
+
 * v1.1.2 -- more UI presets, consult keys under M-s, and appearance commands
 
 This is =v1.1.2=.  Three threads of the chrome's everyday use are finished in one

@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v1.1.2=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.3=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -45,8 +45,8 @@ promises a stable API yet.
   tree, history, bookmarks in =lenkesamler='s formats, sessions, and a page-tree
   export.
 - *From the keyboard*: emacs-style keys by default, =M-x= with completion and
-  prompt arguments, a which-key panel under a held prefix, and =describe-=
-  commands that answer from the live browser.
+  prompt arguments, a which-key panel under a held prefix, =C-x 8= character and
+  emoji pickers, and =describe-= commands that answer from the live browser.
 - *Hack it live*: modes are Guile files -- reader, small-web, user-css, blocklist,
   dark, force-https, zoom -- the core reloads from source without the window
   disappearing, and =M-x reload-config= applies an edit to =config.scm= at once.

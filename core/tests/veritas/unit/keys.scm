@@ -153,9 +153,11 @@
         (assert-equal #:expect '("C-x" "C-x C-x")
           #:got (keymap-prefixes keymap)
           #:name "every strict prefix of every binding, and nothing else"))
-      (assert-equal #:expect '("C-h" "C-x" "C-x t" "M-s")
+      (assert-equal #:expect '("C-h" "C-x" "C-x 8" "C-x t" "M-s")
         #:got (keymap-prefixes (key-scheme 'emacs))
-        #:name "the emacs scheme has C-h, C-x, the tab tree under it and M-s as prefixes"))
+        #:name
+        (string-append "the emacs scheme has C-h, C-x, the C-x 8 character prefix, "
+                       "the tab tree under C-x and M-s as prefixes")))
     (test "a passthrough is one chord, and it cannot also be bound"
       (let ((keymap (make-keymap 'test-keys)))
         (define-key keymap "C-x C-f" 'open-url)
@@ -192,6 +194,8 @@
                                  ("C-s" . find-in-page)
                                  ("C-x 2" . split-window-below)
                                  ("C-x 3" . split-window-right)
+                                 ("C-x 8 RET" . insert-char)
+                                 ("C-x 8 e" . insert-emoji)
                                  ("C-x C-+" . zoom)
                                  ("C-x C-c" . quit)
                                  ("C-x C-e" . eval-expression)
@@ -392,7 +396,18 @@
           #:got (keymap-ref emacs "M-s")
           #:name "M-s is a prefix, not a command")
         (assert-true (and (member "M-s" (keymap-prefixes emacs)) #t)
-          #:name "and its prefix is computed from the two consult bindings")))
+          #:name "and its prefix is computed from the two consult bindings")
+        (assert-equal #:expect 'insert-char
+          #:got (keymap-ref emacs "C-x 8 RET")
+          #:name "C-x 8 RET is the character picker")
+        (assert-equal #:expect 'insert-emoji
+          #:got (keymap-ref emacs "C-x 8 e")
+          #:name "C-x 8 e is the emoji picker")
+        (assert-equal #:expect #f
+          #:got (keymap-ref emacs "C-x 8")
+          #:name "C-x 8 is a prefix, not a command")
+        (assert-true (and (member "C-x 8" (keymap-prefixes emacs)) #t)
+          #:name "and its prefix is computed from the two picker bindings")))
 
     (test "C-h k describes a vi key in the vi map, and a prefix lists its grammar"
       (let* ((registry (make-command-registry))
@@ -540,6 +555,8 @@
                                  ("C-s" . "find-in-page")
                                  ("C-x 2" . "split-window-below")
                                  ("C-x 3" . "split-window-right")
+                                 ("C-x 8 RET" . "insert-char")
+                                 ("C-x 8 e" . "insert-emoji")
                                  ("C-x C-+" . "zoom")
                                  ("C-x C-c" . "quit")
                                  ("C-x C-e" . "eval-expression")
@@ -568,7 +585,7 @@
                                  ("g" . "reload"))
           #:got (assoc-ref snapshot "bindings")
           #:name "the bindings carry command names as strings, which is what the wire holds")
-        (assert-equal #:expect '#("C-h" "C-x" "C-x t" "M-s")
+        (assert-equal #:expect '#("C-h" "C-x" "C-x 8" "C-x t" "M-s")
           #:got (assoc-ref snapshot "prefixes")
           #:name "the prefixes are a vector, because a JSON array is what the host decodes")
         (assert-equal #:expect '#("C-z")

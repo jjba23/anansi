@@ -481,6 +481,8 @@ page changes while you type shows up in the mode line at once.
 | =M-s r= | =—= | =consult-search= | search places, commands and the web as you type |
 | =C-x b= | =—= | =switch-buffer= | switch the focused window to another buffer |
 | =C-x C-s= | =—= | =save-page= | save the focused page as a PDF or a BMP screenshot |
+| =C-x 8 RET= | =—= | =insert-char= | insert a Unicode character by name or code point into the focused field |
+| =C-x 8 e= | =—= | =insert-emoji= | insert an emoji into the focused field |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =R= | =R= | =restart= | restart the focused page after its renderer crashed |
 | =C-g= | =C-g= | =stop= | stop the load in the focused pane |
@@ -608,7 +610,8 @@ it came from the environment), with one sentence that lists the three.
 The three bind the commands the core actually has, and nothing else.  The emacs
 scheme is in the [[*Navigation][Navigation]] and [[*Finding text in a page][find]]
 tables above, and it also spells two habits the Emacs muscle memory already
-knows: =C-x b= switches buffer, =C-x C-s= saves the page, and =M-s= is the
+knows: =C-x b= switches buffer, =C-x C-s= saves the page, =C-x 8= is the
+character prefix (=C-x 8 RET= =insert-char=, =C-x 8 e= =insert-emoji=), and =M-s= is the
 search prefix with =M-s l= on =consult-open= and =M-s r= on =consult-search=;
 =cua= puts =C-o= on open, =F5= on reload, =C-f= / =F3= / =S-F3= on
 the find bar, =M-LEFT= and =M-RIGHT= on the visit tree and =C-q= on quit; =vi=
@@ -966,6 +969,8 @@ number of matches.
 | =consult= | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
 | =consult-open= (=M-s l=) | buffers, bookmarks, history and finished downloads -- the places a person opens |
 | =consult-search= (=M-s r=) | every source =consult= reads, plus one row that searches the web for a non-empty query |
+| =insert-char= (=C-x 8 RET=) | curated characters plus the character a typed code point names |
+| =insert-emoji= (=C-x 8 e=) | curated emoji, searched by name, group, alias word or code point |
 | =context-menu= | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
 
 =context-menu= is a right click or =M-x context-menu=.  It is a prompt like every
@@ -1046,6 +1051,37 @@ marginalia, vertico, consult -- are the Emacs packages the behaviour is the
 equivalent of; the implementation is the core's own, in
 =core/anansi/orderless.scm=, =core/anansi/marginalia.scm=, the prompt, and
 =consult= in the session (ADR-052).
+
+* Characters and emoji
+
+Emacs's =C-x 8= prefix is where a person types a character the keyboard has no
+key for, and anansi keeps that prefix: =C-x 8 RET= is =insert-char= and =C-x 8
+e= is =insert-emoji=.  Both open one prompt, and choosing a row inserts its glyph
+at the caret of the focused page's editable field.  A page field is an
+=input= (text, search, url, tel, email or password) or a =textarea= edited
+through =setRangeText=, or a =contenteditable= element edited through the
+current Selection range; the script dispatches =input= (and, for a field,
+=change) so the page's own framework sees the edit.  A page with no focused
+editable element refuses by name and leaves the prompt open for another try.
+
+=insert-char= searches a curated table by name, alias or code point: accents,
+dashes, quotations, spaces, combining marks, currency, mathematics, arrows,
+Greek letters, fractions, box drawing, shapes and symbols.  It also reads a
+code point typed by hand -- =2014=, =#x2014=, =0x2014=, =U+2014= or =#d8212= --
+and offers that character first even when no table holds it, which is how any
+Unicode scalar value reaches the page.  A row shows the glyph and name, names
+its group and aliases in the detail, prints the code points in the annotation
+and repeats all of it in the preview.
+
+=insert-emoji= searches a curated emoji table grouped as smileys, gestures and
+people, animals and nature, food and drink, travel and places, activities,
+objects, symbols and flags.  A query matches a row's name, group, alias words or
+code points in any order, so =grin=, =heart love= and =U+1F600= each find the
+rows a person means; each row shows the emoji and name, its group and aliases,
+and its code points.
+
+Both commands are in =M-x= as =insert-char= and =insert-emoji=, so a CUA or vi
+user can reach the same pickers by name.
 
 * Finding text in a page
 

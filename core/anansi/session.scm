@@ -147,6 +147,7 @@
   #:use-module (anansi frame)
   #:use-module (anansi tab)
   #:use-module (anansi prompt)
+  #:use-module (anansi characters)
   #:use-module (anansi find)
   #:use-module (anansi mode)
   #:use-module (anansi preset)
@@ -388,6 +389,8 @@
             consult
             consult-open
             consult-search
+            insert-char
+            insert-emoji
             context-menu
             context-menu-for-view
             execute-extended-command
@@ -1922,8 +1925,10 @@ touching a credential.
 
 ;; One page script.  A host that refuses evaluate is a command refusal; a closed
 ;; socket is the host leaving, and it is re-raised rather than reported as a
-;; password failure.
-(define (session-evaluate! session procedure view script)
+;; password failure.  PURPOSE names the script in the refusal sentence, so a
+;; password run and a character insert each say which script the page could not
+;; run.
+(define* (session-evaluate! session procedure view script #:key (purpose "page"))
   (let ((answer
          (catch 'ipc-error
                 (lambda ()
@@ -1936,14 +1941,16 @@ touching a credential.
                   (if (eq? (ipc-error-kind error) 'closed)
                     (throw key error)
                     (refuse-command procedure
-                                    "the page could not run the password script: ~a"
+                                    "the page could not run the ~a script: ~a"
+                                    purpose
                                     (ipc-error-message error)))))))
     ;; The host answers `{"value": VALUE}', not VALUE: the evaluate command is
     ;; one member of `view.command', and every member's result is an object.
     (let ((value (and (list? answer) (assoc-ref answer "value"))))
       (unless (string? value)
         (refuse-command procedure
-                        "the page answered the password script without a string: ~s"
+                        "the page answered the ~a script without a string: ~s"
+                        purpose
                         answer))
       value)))
 
@@ -1976,7 +1983,8 @@ submitted: the person signs in.
                       origin))
     (let ((view (session-page-view session 'session-password-fill!)))
       (let ((result (session-evaluate! session 'session-password-fill! view
-                                       (credential-fill-script credential))))
+                                       (credential-fill-script credential)
+                                       #:purpose "password")))
         (cond
           [(equal? result "filled")
            (session-say! session
@@ -2002,7 +2010,8 @@ called, and the secret is never put in an echo row, a prompt row or a message.
          (view (session-page-view session 'password-save))
          (backend (require-password-backend session 'password-save))
          (text (session-evaluate! session 'password-save view
-                                  (credential-extract-script)))
+                                  (credential-extract-script)
+                                  #:purpose "password"))
          (pair (password-form-call (lambda () (parse-form-extraction text))))
          (credential (make-credential #:origin origin
                                       #:username (car pair)
@@ -3635,6 +3644,111 @@ row opens the search in the focused window."
            (list (cons 'search
                        (lambda (query) (consult-web-search-rows session query)))))))
 
+;; ====== Character and emoji pickers (C-x 8) ======
+
+;; One prompt row for a character or emoji ENTRY.  The glyph leads the title and
+;; the name follows it, the detail names the group and alias words, the
+;; annotation is the code-point label, and the preview repeats all of it on one
+;; line.  The action inserts the glyph at the page's caret through one
+;; `evaluate' script and leaves a sentence in the echo area; a page with no
+;; focused editable element refuses by name and the prompt stays open for
+;; another try.
+(define* (picker-row session procedure entry #:key (detail #f))
+  (make-prompt-row
+   #:id (format #f "picker-~a" (character-entry-id entry))
+   #:title (character-entry-title entry)
+   #:detail (or detail (character-entry-detail entry))
+   #:annotation (character-entry-annotation entry)
+   #:preview (character-entry-preview entry)
+   #:action (lambda (row)
+              (session-insert-character! session procedure entry))))
+
+;; Insert ENTRY's glyph at the caret of SESSION's focused page and say so.
+(define (session-insert-character! session procedure entry)
+  (let* ((view (session-page-view session procedure))
+         (glyph (character-entry-glyph entry))
+         (outcome (session-evaluate! session procedure view
+                                     (insert-text-script glyph)
+                                     #:purpose "insert")))
+    (cond
+      [(equal? outcome "inserted")
+       (session-say! session
+                     (format #f "inserted ~a ~a (~a)"
+                             glyph
+                             (character-entry-name entry)
+                             (character-entry-label entry)))
+       entry]
+      [(equal? outcome "no-editable")
+       (refuse-command
+        procedure
+        "the page has no focused text field to insert ~a into"
+        glyph)]
+      [else
+        (refuse-command procedure
+                        "the page answered the insert script with ~s"
+                        outcome)])))
+
+;; The character picker's rows for QUERY: the curated matches plus, when the
+;; query parses as a code point, that character at the front.  The code-point
+;; row's detail carries the query as it was typed, so a spelling such as
+;; `#x2014' survives the prompt's own orderless filter as well as the source's.
+(define (character-picker-rows session query)
+  (let* ((text (string-trim-both (or query "")))
+         (code-point (parse-code-point text))
+         (exact (and code-point (character-entry-for-code-point code-point)))
+         (exact-id (and exact (character-entry-id exact))))
+    (map (lambda (entry)
+           (picker-row session
+                       'insert-char
+                       entry
+                       #:detail (if (and exact-id
+                                      (string=? exact-id
+                                                (character-entry-id entry)))
+                                  (format #f "~a (~a)"
+                                          (character-entry-detail entry)
+                                          text)
+                                  #f)))
+         (character-entries-for-query query))))
+
+;; The emoji picker's rows for QUERY: the curated emoji whose name, group,
+;; alias words or code points match, in table order.
+(define (emoji-picker-rows session query)
+  (map (lambda (entry) (picker-row session 'insert-emoji entry))
+       (emoji-entries-for-query query)))
+
+(define (insert-char session)
+  "Insert a Unicode character in the focused page's editable field.
+
+This is the @code{insert-char} command, bound to @code{C-x 8 RET} in the emacs
+scheme as Emacs binds it.  It opens one prompt over a curated table of common
+characters -- accents, dashes, quotations, spaces, currency, mathematics,
+arrows, Greek, fractions, box drawing and symbols -- searchable by name, alias
+or code point.  A code point typed as hex (=2014=, =#x2014=, =U+2014=) or decimal
+(=#d8212=) adds that character at the top even when no table holds it.  The
+preview shows the glyph, name, code points and aliases; choosing a row inserts
+the character at the caret of the page's focused editable field and says so in
+the echo area.  A page with no focused editable field refuses by name."
+  (show-command-prompt!
+   session "Insert character" 'character
+   (lambda (query) (character-picker-rows session query))
+   #:limit 12))
+
+(define (insert-emoji session)
+  "Insert an emoji in the focused page's editable field.
+
+This is the @code{insert-emoji} command, bound to @code{C-x 8 e} in the emacs
+scheme.  It opens one prompt over a curated table of emoji grouped as smileys,
+gestures and people, animals and nature, food and drink, travel and places,
+activities, objects, symbols and flags.  A query matches a row's name, group,
+alias words or code points, so @code{grin}, @code{heart love} and
+@code{U+1F600} each find the rows a person means.  Choosing a row inserts the
+emoji at the caret of the page's focused editable field and says so in the echo
+area; a page with no focused editable field refuses by name."
+  (show-command-prompt!
+   session "Insert emoji" 'emoji
+   (lambda (query) (emoji-picker-rows session query))
+   #:limit 15))
+
 ;; The commands the core ships.  Each one is an ordinary command: a name, an
 ;; argument spec, a docstring, an interactive spec and an implementation, and
 ;; each is registered through the same
@@ -3685,6 +3799,14 @@ row opens the search in the focused window."
     (define-command registry 'consult-search '()
                     "Search places, commands and the web in one prompt as you type."
                     consult-search
+                    #:interactive '())
+    (define-command registry 'insert-char '()
+                    "Insert a Unicode character in the focused page's editable field."
+                    insert-char
+                    #:interactive '())
+    (define-command registry 'insert-emoji '()
+                    "Insert an emoji in the focused page's editable field."
+                    insert-emoji
                     #:interactive '())
     (define-command registry 'context-menu '()
                     "Open the context menu for the focused page."

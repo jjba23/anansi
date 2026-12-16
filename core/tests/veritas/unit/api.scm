@@ -120,7 +120,7 @@ the set, not the walk."
     session-workspace session-open-new-tab-policy
     session-command session-dispatch call-interactively open-url open-location switch-buffer
     history-search bookmark-jump execute-extended-command consult consult-open
-    consult-search context-menu
+    consult-search insert-char insert-emoji context-menu
     reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
     tab-unload zoom switch-engine quit-session show-start-page

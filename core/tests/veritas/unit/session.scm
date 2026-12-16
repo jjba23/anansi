@@ -1224,7 +1224,8 @@
         (assert-equal
           #:expect '(open-url open switch-buffer history-search bookmark-jump
                               execute-extended-command consult consult-open
-                              consult-search context-menu
+                              consult-search insert-char insert-emoji
+                              context-menu
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
@@ -7317,6 +7318,114 @@
         (cons "kind" "crawl")
         (cons "status" status)))
 
+;; ====== Character and emoji pickers (C-x 8) ======
+
+(define picker-suite
+  (suite "the C-x 8 character and emoji pickers insert at the page's caret"
+    (test "insert-char offers curated rows and a code point typed by hand"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'insert-char)))
+        (assert-equal #:expect "Insert character"
+          #:got (prompt-title prompt)
+          #:name "the command opens the character prompt")
+        (prompt-set-input! prompt "em dash")
+        (let ((row (car (prompt-rows prompt))))
+          (assert-equal #:expect "—  EM DASH"
+            #:got (prompt-row-title row)
+            #:name "a name finds the em dash")
+          (assert-equal #:expect "U+2014"
+            #:got (prompt-row-annotation row)
+            #:name "with its code point in the annotation"))
+        (prompt-set-input! prompt "2014")
+        (assert-true (and (find (lambda (row)
+                                  (equal? "—  EM DASH" (prompt-row-title row)))
+                                (prompt-rows prompt))
+                       #t)
+          #:name "plain hex finds the same character")
+        (prompt-set-input! prompt "#x2014")
+        (assert-true (and (find (lambda (row)
+                                  (equal? "—  EM DASH" (prompt-row-title row)))
+                                (prompt-rows prompt))
+                       #t)
+          #:name "and the #x spelling survives the prompt's own filter")
+        (prompt-set-input! prompt "U+4E2D")
+        (let ((row (find (lambda (candidate)
+                           (equal? "中  U+4E2D" (prompt-row-title candidate)))
+                         (prompt-rows prompt))))
+          (assert-true (and row #t)
+            #:name "a code point outside the table is offered by its label")
+          (assert-equal #:expect "U+4E2D"
+            #:got (prompt-row-annotation row)
+            #:name "with its label as the annotation"))))
+
+    (test "insert-char inserts the chosen character with one evaluate"
+      (let* ((pair (password-session #:evaluate "inserted"))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (call-interactively session 'open-url)
+        (let ((prompt (call-interactively session 'insert-char)))
+          (prompt-set-input! prompt "em dash")
+          (session-submit-prompt! session))
+        (assert-equal #:expect "evaluate"
+          #:got (assoc-ref (cdr (last (recorded-requests recorded))) "command")
+          #:name "the picker runs one evaluate command")
+        (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+          (assert-true (and (string-contains script "—") #t)
+            #:name "the chosen character travels in the script")
+          (assert-true (and (string-contains script "setRangeText") #t)
+            #:name "and the script inserts it at the caret"))
+        (assert-matches #:pattern (make-regexp "^inserted — EM DASH \\(U\\+2014\\)")
+          #:got (car (reverse (session-echo session)))
+          #:name "the echo area names the glyph, name and code point")
+        (assert-equal #:expect #f
+          #:got (session-prompt-buffer session)
+          #:name "and a successful insert closes the prompt")))
+
+    (test "insert-emoji searches by name and inserts the chosen emoji"
+      (let* ((pair (password-session #:evaluate "inserted"))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (call-interactively session 'open-url)
+        (let ((prompt (call-interactively session 'insert-emoji)))
+          (assert-equal #:expect "Insert emoji"
+            #:got (prompt-title prompt)
+            #:name "the command opens the emoji prompt")
+          (prompt-set-input! prompt "heart love")
+          (assert-true (and (find (lambda (row)
+                                    (equal? "❤️  red heart"
+                                            (prompt-row-title row)))
+                                  (prompt-rows prompt))
+                         #t)
+            #:name "words in any order find a heart")
+          (prompt-set-input! prompt "😀")
+          (session-submit-prompt! session #:row-id "picker-1F600"))
+        (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+          (assert-true (and (string-contains script "😀") #t)
+            #:name "the chosen emoji travels in the insert script"))
+        (assert-matches #:pattern (make-regexp "^inserted 😀 grinning face \\(U\\+1F600\\)")
+          #:got (car (reverse (session-echo session)))
+          #:name "and the echo area says what was inserted")))
+
+    (test "a page with no editable element refuses and keeps the prompt open"
+      (let* ((pair (password-session #:evaluate "no-editable"))
+             (session (car pair)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((prompt (call-interactively session 'insert-char)))
+          (prompt-set-input! prompt "em dash")
+          (assert-matches #:pattern (make-regexp "no focused text field")
+            #:got (refusal-message (lambda () (session-submit-prompt! session)))
+            #:name "the refusal names the missing focused field")
+          (assert-true (eq? prompt (session-prompt-buffer session))
+            #:name "and the prompt stays open for another try"))))
+
+    (test "a session with no page view refuses the insert by name"
+      (let ((session (quiet-session)))
+        (let ((prompt (call-interactively session 'insert-char)))
+          (prompt-set-input! prompt "em dash")
+          (assert-matches #:pattern (make-regexp "no page view")
+            #:got (refusal-message (lambda () (session-submit-prompt! session)))
+            #:name "session-page-view names the missing view"))))))
+
 ;; Drive a sitemap job to its end: start it, write the outline the child would
 ;; have written, and report the job finished with STATUS.  The answer is the prompt
 ;; the session opened, or #f.  A job that did not end cleanly leaves no file, which
@@ -7479,5 +7588,5 @@
 
 (define (spec)
   (veritas-run session-suite privacy-suite capabilities-suite password-suite
-    faces-suite chrome-rows-suite policy-reload-suite mode-line-suite
-    sitemap-suite))
+    picker-suite faces-suite chrome-rows-suite policy-reload-suite
+    mode-line-suite sitemap-suite))

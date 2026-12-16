@@ -555,6 +555,25 @@ for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
 
+=v1.1.3= adds the `C-x 8` character and emoji pickers.  A new internal module
+`(anansi characters)` owns two curated tables -- 327 characters across accents,
+dashes, quotations, spaces, combining marks, currency, mathematics, arrows,
+Greek, fractions, box drawing, shapes and symbols, and 409 emoji across
+smileys, gestures and people, animals and nature, food and drink, travel and
+places, activities, objects, symbols and flags -- plus the code-point reader and
+the one JavaScript expression that inserts a glyph at the page's caret.  The
+reader accepts Emacs's spellings (`#x2014`, `0x2014`, `U+2014`, `#d8212`) and
+plain hex that holds a digit, so any Unicode scalar value reaches the page even
+when no table holds it.  `insert-char` (`C-x 8 RET`) and `insert-emoji` (`C-x 8
+e`) open prompts built from the same orderless matcher and row vocabulary as
+`M-x` and `consult`; the insert script edits an input or textarea through
+`setRangeText`, a `contenteditable` element through a Selection range, and
+dispatches `input`/`change` events, answering `inserted` or `no-editable` so a
+page with no focused field refuses by name and keeps the prompt open.  The
+compiled emacs snapshot gains the `C-x 8` prefix, and the key and policy
+fixtures, `docs/api.org` and the manual's key and completion tables were
+regenerated; `maak docs` reads 91 commands and 367 public exports.
+
 =v1.1.2= is a chrome and keymap release.  `(anansi preset)` ships ten presets
 instead of three -- `emacs`, `chrome` and `vi`, each with a `-glass` variant
 (frosted surfaces at blur 12 and opacity 85) and a `-vertical` variant (a strip

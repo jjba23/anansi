@@ -445,7 +445,9 @@ transfers: `C-x 2' splits the focused pane
 below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
 `C-x b' switches buffer and `C-x C-s' saves the page, the two Emacs chords a
 person reaches for without thinking; `M-s' is Emacs' search prefix, with `M-s l'
-opening `consult-open' and `M-s r' opening `consult-search'.
+opening `consult-open' and `M-s r' opening `consult-search'.  `C-x 8' is Emacs'
+character prefix: `C-x 8 RET' opens the character picker (`insert-char') and
+`C-x 8 e' the emoji picker (`insert-emoji').
 `g' reloads the page, one of the navigation commands M1-04 adds, and
 `F5' is the same command: the window has one live keymap until a settings file
 picks a scheme (Section 4.4), so binding both advertised reload keys keeps the
@@ -508,6 +510,10 @@ a mode that bound a key into the shared map would change every later session."
     ;; searches the places, commands and the web as you type.
     (define-key keymap "M-s l" 'consult-open)
     (define-key keymap "M-s r" 'consult-search)
+    ;; The character prefix: `C-x 8 RET' inserts a character by name or code
+    ;; point, as `insert-char' does, and `C-x 8 e' opens the emoji picker.
+    (define-key keymap "C-x 8 RET" 'insert-char)
+    (define-key keymap "C-x 8 e" 'insert-emoji)
     ;; M3-07: evaluate a form, as Emacs's `C-x C-e' does.  It stands beside the
     ;; prompt keys and takes no letter from a page.
     (define-key keymap "C-x C-e" 'eval-expression)
