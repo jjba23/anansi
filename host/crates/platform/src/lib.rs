@@ -65,7 +65,7 @@ use std::process::Command;
 
 use serde::{Serialize, Serializer};
 
-pub use local::{BoxedConnect, BoxedStream, LocalListener, LocalStream};
+pub use local::{BoxedConnect, BoxedStream, LocalListener, LocalStream, PeerCredentials};
 pub use paths::{
     BOOKMARKS_FILE, DirKind, HISTORY_FILE, PathError, Paths, SESSION_FILE, SOCKET_FILE,
 };

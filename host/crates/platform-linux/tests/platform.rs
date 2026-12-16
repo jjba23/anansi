@@ -27,6 +27,15 @@ fn linux_answers_the_platform_trait_and_covers_the_inventory() {
     );
     check_inventory(&services).expect("the Linux inventory matches the contract");
     for status in services {
+        // M7-06's R-2: peer credentials are the one service Linux answers, so the
+        // inventory reports that one available and every other row refusing.
+        if status.name == "peer-credentials" {
+            assert!(
+                status.is_available(),
+                "the listener reads SO_PEERCRED on every accepted socket"
+            );
+            continue;
+        }
         assert!(
             status.reason.is_some(),
             "{} should refuse in this build",

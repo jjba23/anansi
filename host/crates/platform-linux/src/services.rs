@@ -78,7 +78,14 @@ impl LinuxServices for Service {
     }
 
     fn availability(self) -> Result<(), ServiceError> {
-        Err(self.refusal())
+        match self {
+            // M7-06's R-2: the listener reads `SO_PEERCRED` from every accepted
+            // socket and hands the peer's uid, gid and pid over with the stream
+            // (`transport.rs`), so this is the one service of the inventory this
+            // build actually answers.
+            Service::PeerCredentials => Ok(()),
+            other => Err(other.refusal()),
+        }
     }
 }
 
@@ -244,11 +251,16 @@ const SIGNING_HOOKS_REASON: &str = concat!(
     "so that the packaging task finds one place to fill in"
 );
 
-/// Why the socket's peer-credential gate is not in place.
+/// What the peer-credential service does on Linux.
+///
+/// The one service of the inventory this crate answers: the listener reads
+/// `SO_PEERCRED` from the accepted socket through tokio (no `unsafe` here, and no
+/// libc dependency), so the peer's uid, gid and pid travel with the stream and the
+/// protocol refuses a peer that is not the user the endpoint belongs to (M7-06,
+/// R-2).  The sentence stays in this table so the doctor report has one line per
+/// service and one table for all of them.
 const PEER_CREDENTIALS_REASON: &str = concat!(
-    "the socket's third gate is not in place: reading the uid of the process on the ",
-    "other end means SO_PEERCRED (or SCM_CREDENTIALS) on the connected socket, which ",
-    "is a syscall reached through libc, and this crate has no unsafe code and no libc ",
-    "dependency; the mode 0600 socket and the handshake token are what v0 has ",
-    "(README.org, Section 5.3)"
+    "the peer-credential gate is in place on Linux: every accepted socket carries ",
+    "the peer's uid, gid and pid from SO_PEERCRED, and the handshake refuses a peer ",
+    "that is not the user the endpoint belongs to (README.org, Section 5.3)"
 );

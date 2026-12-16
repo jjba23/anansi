@@ -35,7 +35,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::pin::Pin;
 
-use anansi_platform::{BoxedConnect, BoxedStream, LocalConnection, LocalListener};
+use anansi_platform::{BoxedConnect, BoxedStream, LocalConnection, LocalListener, PeerCredentials};
 
 /// Connect to the local socket at `path`, as a reader and a writer.
 ///
@@ -73,21 +73,49 @@ pub(crate) fn connect_local(path: &Path) -> io::Result<LocalConnection> {
 /// use, a directory that does not exist, a permission refused.
 pub(crate) fn bind_local(path: &Path) -> io::Result<Box<dyn LocalListener>> {
     let listener = tokio::net::UnixListener::bind(path)?;
-    Ok(Box::new(LinuxListener { listener }))
+    // The socket file was just created by this process, so its owner is the user
+    // this endpoint belongs to: that is the credential an accepted peer has to
+    // match (M7-06, R-2).  It is read once, here, so the accept path makes no OS
+    // call of its own beyond the one `SO_PEERCRED` needs.
+    let owner = std::fs::metadata(path).ok().map(|metadata| {
+        use std::os::unix::fs::MetadataExt as _;
+        PeerCredentials {
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+            pid: None,
+        }
+    });
+    Ok(Box::new(LinuxListener { listener, owner }))
 }
 
-/// The Linux listener: a bound Unix socket, and nothing else.
+/// The Linux listener: a bound Unix socket and the user it belongs to.
 struct LinuxListener {
     /// The bound socket the accept is asked of.
     listener: tokio::net::UnixListener,
+    /// The uid and gid the socket file was created with.
+    owner: Option<PeerCredentials>,
 }
 
 impl LocalListener for LinuxListener {
     fn accept(&self) -> Pin<Box<dyn Future<Output = io::Result<BoxedStream>> + Send + '_>> {
         Box::pin(async move {
             let (stream, _) = self.listener.accept().await?;
-            Ok(Box::new(stream) as BoxedStream)
+            // `SO_PEERCRED` through tokio: the kernel's answer about the process on
+            // the other end, which is the check `docs/security.org`'s R-2 asks for.
+            // A socket whose credentials cannot be read is a stream with no claim
+            // attached, not a refusal here: the protocol crate decides what to do
+            // with `None`, and this tier's service row says it reports them.
+            let credentials = stream.peer_cred().ok().map(|cred| PeerCredentials {
+                uid: cred.uid(),
+                gid: cred.gid(),
+                pid: cred.pid().and_then(|pid| u32::try_from(pid).ok()),
+            });
+            Ok(BoxedStream::new(Box::new(stream), credentials))
         })
+    }
+
+    fn owner(&self) -> Option<PeerCredentials> {
+        self.owner
     }
 }
 
@@ -107,7 +135,9 @@ pub(crate) fn connect_local_stream(path: &Path) -> BoxedConnect {
     let path = path.to_path_buf();
     Box::pin(async move {
         let stream = tokio::net::UnixStream::connect(&path).await?;
-        Ok(Box::new(stream) as BoxedStream)
+        // The client side is the peer the listener describes, not the other way
+        // round, so a connect carries no credentials of its own.
+        Ok(BoxedStream::new(Box::new(stream), None))
     })
 }
 
@@ -229,6 +259,51 @@ mod tests {
                 "\"0.40.0\"",
                 "the two halves of the platform's transport meet on one stream"
             );
+        });
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// M7-06's R-2: the accept says who is on the other end, and the listener says
+    /// whose endpoint it is, so the protocol can refuse a peer that is not the user
+    /// the socket belongs to.
+    #[test]
+    fn an_accepted_stream_carries_the_peers_credentials_and_the_listener_its_owner() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime with a reactor");
+        let path = socket_path("credentials");
+        let _ = std::fs::remove_file(&path);
+        runtime.block_on(async {
+            let listener = bind_local(&path).expect("the endpoint binds");
+            let owner = listener
+                .owner()
+                .expect("a socket this process just bound belongs to this user");
+            let client_path = path.clone();
+            let client = tokio::spawn(async move {
+                let mut stream = connect_local_stream(&client_path)
+                    .await
+                    .expect("the endpoint is listening");
+                // Hold the connection open until the accept has read it.
+                stream.flush().await.expect("the connection stays open");
+                stream
+            });
+
+            let accepted = listener.accept().await.expect("one connection");
+            let peer = accepted
+                .credentials()
+                .expect("SO_PEERCRED answers for an accepted Unix socket");
+            assert_eq!(peer.uid, owner.uid, "the peer runs as the endpoint's owner");
+            assert_eq!(peer.gid, owner.gid, "and in the same group");
+            assert_eq!(
+                peer.pid,
+                Some(std::process::id()),
+                "the kernel names the process on the other end, which for this test is this one"
+            );
+            assert_eq!(owner.pid, None, "a socket file has no process id");
+            let _ = client.await;
         });
         let _ = std::fs::remove_file(&path);
     }

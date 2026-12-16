@@ -292,6 +292,57 @@ async fn the_handshake_tells_the_handler_who_connected() {
 }
 
 #[tokio::test]
+async fn an_accepted_connection_carries_the_credentials_the_kernel_reported() {
+    // M7-06's R-2: the socket's third gate.  A listener in a private directory
+    // belongs to the user that bound it, and the accept says who is on the other
+    // end -- `SO_PEERCRED` through the platform crate, so this test reads both
+    // answers from the contract and makes no OS call of its own.
+    let path = socket_path("peer-credentials");
+    let endpoint =
+        Endpoint::with_generated_token(&path).expect("a generated token must be mintable");
+    let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
+    let owner = listener
+        .owner()
+        .expect("Linux reports the user the socket belongs to")
+        .uid;
+
+    let client_endpoint = endpoint.clone();
+    let client = tokio::spawn(async move {
+        transport::connect_as(
+            &LinuxPlatform::new(),
+            &client_endpoint,
+            "anansi-core-credentials",
+            "0.2.1",
+            HANDSHAKE,
+        )
+        .await
+    });
+
+    let accepted = listener
+        .accept(HANDSHAKE)
+        .await
+        .expect("the same user's handshake passes");
+    let credentials = accepted
+        .connection
+        .credentials()
+        .expect("Linux reports the peer's credentials on an accepted socket");
+    assert_eq!(
+        credentials.uid, owner,
+        "the peer runs as the user the socket belongs to"
+    );
+    assert_eq!(
+        credentials.pid,
+        Some(std::process::id()),
+        "the kernel names the process on the other end, which for this test is this one"
+    );
+    client
+        .await
+        .expect("the client task must not panic")
+        .expect("the same user completes the handshake");
+    clean(&path);
+}
+
+#[tokio::test]
 async fn an_accepted_connection_carries_the_peer_and_serves_itself() {
     // The path a host takes when it has something to do at the moment of the
     // handshake -- print who connected -- rather than at the first request.
@@ -472,10 +523,13 @@ async fn a_handshake_for_another_protocol_is_refused_on_both_sides() {
     let listener = Listener::bind(&endpoint, &LinuxPlatform::new()).expect("the socket must bind");
     let server = tokio::spawn(async move { listener.accept(HANDSHAKE).await });
 
-    let mut raw = Connection::new(Box::new(
-        UnixStream::connect(&path)
-            .await
-            .expect("the socket must accept a connection"),
+    let mut raw = Connection::new(anansi_platform::BoxedStream::new(
+        Box::new(
+            UnixStream::connect(&path)
+                .await
+                .expect("the socket must accept a connection"),
+        ),
+        None,
     ));
     raw.send(&Message::Hello {
         protocol: 2,
@@ -859,7 +913,8 @@ async fn an_unframed_flood_is_refused_at_the_bound() {
     use tokio::io::AsyncWriteExt as _;
 
     let (received, mut sent) = UnixStream::pair().expect("a socket pair must be creatable");
-    let mut connection = Connection::new(Box::new(received));
+    let mut connection =
+        Connection::new(anansi_platform::BoxedStream::new(Box::new(received), None));
     // The flood is written from its own task: a socket's buffer is far smaller
     // than the bound, so writing it before reading would block the writer and
     // deadlock the test rather than the code under test.
@@ -1011,10 +1066,13 @@ async fn a_serve_failure_names_the_handshake() {
 /// A connection to `endpoint` that has completed the handshake by hand, so that a
 /// test can put lines on a real socket that the client would never produce.
 async fn handshaken_client(endpoint: &Endpoint) -> Connection {
-    let mut connection = Connection::new(Box::new(
-        UnixStream::connect(endpoint.path())
-            .await
-            .expect("the socket must accept a connection"),
+    let mut connection = Connection::new(anansi_platform::BoxedStream::new(
+        Box::new(
+            UnixStream::connect(endpoint.path())
+                .await
+                .expect("the socket must accept a connection"),
+        ),
+        None,
     ));
     connection
         .send(&Message::Hello {

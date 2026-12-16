@@ -594,10 +594,13 @@ async fn a_silent_peer_ends_in_a_named_handshake_failure() {
 
     // A peer that connects and never says hello: the case the handshake budget
     // exists for.
-    let mut silent = Connection::new(Box::new(
-        tokio::net::UnixStream::connect(&path)
-            .await
-            .expect("the socket must accept a connection"),
+    let mut silent = Connection::new(anansi_platform::BoxedStream::new(
+        Box::new(
+            tokio::net::UnixStream::connect(&path)
+                .await
+                .expect("the socket must accept a connection"),
+        ),
+        None,
     ));
 
     let (status, lines, errors) = host.finish().await;

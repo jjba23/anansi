@@ -18,6 +18,7 @@
 //! parallel with each other.  The path rules, which are about a process's
 //! environment, live in `tests/paths.rs` with a `main` of their own.
 
+use anansi_platform::Platform as _;
 use anansi_platform_linux::{
     Clipboard, LinuxClipboard, LinuxNotifications, LinuxServices, Notifications, Service,
     ServiceError,
@@ -83,9 +84,19 @@ fn notifications_refuse_with_the_reason_their_service_declares() {
 fn every_service_refuses_with_a_reason_that_names_something_missing() {
     let mut reasons: Vec<&'static str> = Vec::new();
     for service in Service::ALL {
+        // M7-06's R-2: the peer-credential gate is the one service this build
+        // answers (the listener reads SO_PEERCRED on every accepted socket), so it
+        // is the one service that is not in the refusal loop.
+        if service == Service::PeerCredentials {
+            assert!(
+                service.availability().is_ok(),
+                "peer credentials are read on Linux, so this service is available"
+            );
+            continue;
+        }
         let refusal = service
             .availability()
-            .expect_err("every service refuses in this build");
+            .expect_err("every other service refuses in this build");
         assert_eq!(
             refusal.service, service,
             "a refusal must carry the service that produced it"
@@ -126,9 +137,30 @@ fn every_service_refuses_with_a_reason_that_names_something_missing() {
     }
     assert_eq!(
         reasons.len(),
-        Service::ALL.len(),
-        "every service of the inventory must be checked"
+        Service::ALL.len() - 1,
+        "every service of the inventory must be checked, but the one this build answers"
     );
+}
+
+#[test]
+fn peer_credentials_are_the_one_service_linux_answers() {
+    let status = anansi_platform_linux::LinuxPlatform::new()
+        .services()
+        .into_iter()
+        .find(|status| status.name == "peer-credentials")
+        .expect("the inventory names the peer-credential gate");
+    assert!(
+        status.is_available(),
+        "the listener reads SO_PEERCRED, so the doctor report must say the service is there: {status:?}"
+    );
+    // Every other service still refuses, and the report says why.
+    let available: Vec<&str> = anansi_platform_linux::LinuxPlatform::new()
+        .services()
+        .into_iter()
+        .filter(|status| status.is_available())
+        .map(|status| status.name)
+        .collect();
+    assert_eq!(available, vec!["peer-credentials"]);
 }
 
 #[test]

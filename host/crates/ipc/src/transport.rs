@@ -71,7 +71,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anansi_platform::{BoxedStream, LocalListener, Platform};
+use anansi_platform::{BoxedStream, LocalListener, PeerCredentials, Platform};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time;
 
@@ -462,6 +462,16 @@ impl Listener {
         &self.path
     }
 
+    /// The user this endpoint belongs to, when the tier that bound it reports one.
+    ///
+    /// It is the uid an accepted peer has to run as (M7-06, R-2), and it is here so
+    /// a report or a test can say which user a socket is for without an OS call of
+    /// its own.
+    #[must_use]
+    pub fn owner(&self) -> Option<PeerCredentials> {
+        self.listener.owner()
+    }
+
     /// Accept the core's connection and complete the handshake.
     ///
     /// The hello is validated in the order that matters: the line must be a
@@ -497,6 +507,20 @@ impl Listener {
         engine: Option<&str>,
     ) -> Result<Accepted, HandshakeError> {
         let mut connection = self.accept_raw().await.map_err(HandshakeError::Io)?;
+        // The third gate, and the first one asked: a socket in a private runtime
+        // directory belongs to the user who bound it, so a peer running as another
+        // user is refused before it is allowed to say anything at all (M7-06, R-2).
+        // A tier that cannot report credentials answers `None` on both sides and the
+        // check is skipped -- the mode-0600 socket and the token are still the two
+        // gates that hold there.
+        if let (Some(peer), Some(owner)) = (connection.credentials(), self.listener.owner())
+            && peer.uid != owner.uid
+        {
+            return Err(HandshakeError::ForeignPeer {
+                uid: peer.uid,
+                expected: owner.uid,
+            });
+        }
         let hello = connection.recv(Deadline::after(handshake_timeout)).await?;
         let (protocol, name, version, token) = match hello {
             Message::Hello {
@@ -585,6 +609,13 @@ pub enum HandshakeError {
         /// The version this side speaks.
         expected: u32,
     },
+    /// The socket said the peer runs as another user.
+    ForeignPeer {
+        /// The uid the operating system reported for the peer.
+        uid: u32,
+        /// The uid the endpoint belongs to.
+        expected: u32,
+    },
     /// The peer's first line was a message, but not a `hello` or a `hello-ack`.
     Unexpected {
         /// The envelope the peer sent instead.
@@ -606,6 +637,10 @@ impl fmt::Display for HandshakeError {
                 formatter,
                 "the peer speaks protocol {got} and this side speaks {expected}"
             ),
+            Self::ForeignPeer { uid, expected } => write!(
+                formatter,
+                "the peer runs as uid {uid} and this endpoint belongs to uid {expected}, so it is refused: the socket in the runtime directory is its owner's (README.org, Section 5.3)"
+            ),
             Self::Unexpected { envelope } => write!(
                 formatter,
                 "the peer sent a {envelope} where the handshake belongs"
@@ -623,7 +658,8 @@ impl std::error::Error for HandshakeError {
             | Self::Closed
             | Self::BadToken
             | Self::UnsupportedVersion { .. }
-            | Self::Unexpected { .. } => None,
+            | Self::Unexpected { .. }
+            | Self::ForeignPeer { .. } => None,
         }
     }
 }
@@ -713,6 +749,7 @@ pub struct Connection {
     reader: ReadHalf<BoxedStream>,
     writer: WriteHalf<BoxedStream>,
     buffer: Vec<u8>,
+    credentials: Option<PeerCredentials>,
 }
 
 impl Connection {
@@ -724,12 +761,28 @@ impl Connection {
     /// handshake.
     #[must_use]
     pub fn new(stream: BoxedStream) -> Self {
+        // The accept read the peer's credentials off the socket before it handed
+        // the stream over (M7-06, R-2), so they travel with the connection: the
+        // handshake is where they are checked, and nothing below it can lose them.
+        let credentials = stream.credentials();
         let (reader, writer) = tokio::io::split(stream);
         Self {
             reader,
             writer,
             buffer: Vec::new(),
+            credentials,
         }
+    }
+
+    /// Who the operating system said is on the other end, when the tier that
+    /// accepted this connection reports peer credentials.
+    ///
+    /// `None` is a client-side connection or a tier whose socket has no
+    /// peer-credential call; the `peer-credentials` service row in `--doctor` says
+    /// which tiers report them.
+    #[must_use]
+    pub fn credentials(&self) -> Option<PeerCredentials> {
+        self.credentials
     }
 
     /// Send one message as one line.
@@ -891,5 +944,104 @@ pub async fn connect_as(
         other => Err(HandshakeError::Unexpected {
             envelope: other.envelope(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! M7-06's R-2, the half a test can drive: the credential check itself.
+    //!
+    //! A test cannot become another user, so the listener's answer about whose
+    //! endpoint it is is wrapped: the socket is real, the accept is real, and only
+    //! the owner's uid is the one a foreign peer would not match.  What is proved
+    //! is the *order* -- the check comes before the peer is allowed to say hello --
+    //! which is the decision the ADR records.
+
+    use std::future::Future;
+    use std::pin::Pin;
+
+    use anansi_platform::{BoxedStream, LocalListener, PeerCredentials, Platform};
+    use anansi_platform_linux::LinuxPlatform;
+
+    use super::{Endpoint, HandshakeError, Listener};
+
+    /// A real listener that claims to belong to somebody else.
+    struct Foreign {
+        /// The real listener, whose accept, credentials and socket are untouched.
+        inner: Box<dyn LocalListener>,
+        /// The user the test says the endpoint belongs to.
+        owner: PeerCredentials,
+    }
+
+    impl LocalListener for Foreign {
+        fn accept(
+            &self,
+        ) -> Pin<Box<dyn Future<Output = std::io::Result<BoxedStream>> + Send + '_>> {
+            self.inner.accept()
+        }
+
+        fn owner(&self) -> Option<PeerCredentials> {
+            Some(self.owner)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_is_not_the_endpoints_user_is_refused_before_it_can_say_hello() {
+        let directory =
+            std::env::temp_dir().join(format!("anansi-ipc-foreign-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a temporary directory");
+        let path = directory.join("anansi.sock");
+        let endpoint = Endpoint::with_generated_token(&path).expect("a token");
+        let platform = LinuxPlatform::new();
+
+        let real = platform.bind_local(&path).expect("the socket binds");
+        let owner = real.owner().expect("Linux reports the owner");
+        let foreign = Foreign {
+            inner: real,
+            owner: PeerCredentials {
+                uid: owner.uid.wrapping_add(1),
+                ..owner
+            },
+        };
+        let listener = Listener {
+            listener: Box::new(foreign),
+            path: path.clone(),
+            token: endpoint.token().to_owned(),
+        };
+
+        let client_path = path.clone();
+        let client = tokio::spawn(async move {
+            // The foreign peer connects and says nothing: the refusal must not
+            // wait for a hello it was never allowed to send.
+            tokio::net::UnixStream::connect(&client_path)
+                .await
+                .expect("the socket is listening")
+        });
+
+        let refused = listener
+            .accept_with_engine(std::time::Duration::from_secs(1), None)
+            .await
+            .expect_err("a peer from another user is refused");
+        match refused {
+            HandshakeError::ForeignPeer { uid, expected } => {
+                assert_eq!(
+                    uid, owner.uid,
+                    "the refusal names the uid the kernel reported"
+                );
+                assert_eq!(
+                    expected,
+                    owner.uid.wrapping_add(1),
+                    "and the uid the endpoint belongs to"
+                );
+            }
+            other => panic!("the refusal must be the credential gate, got {other:?}"),
+        }
+        let sentence = refused.to_string();
+        assert!(
+            sentence.contains("uid") && sentence.contains("belongs to"),
+            "the sentence names both uids: {sentence}"
+        );
+        let _ = client.await;
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

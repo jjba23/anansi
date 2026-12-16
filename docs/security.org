@@ -155,9 +155,14 @@ The session's socket is created 0600 in a directory the launcher creates 0700
 and removes on the way out; the handshake carries a 64-character lowercase-hex
 token minted per run, and a wrong token or an unsupported version is refused
 before any method is served (=host/crates/ipc/src/transport.rs=,
-=tests/socket.rs=).  Peer credentials (=SO_PEERCRED=) are *not* verified in v0:
-that is a named refusal in =host/crates/platform-linux/src/services.rs=, and the
-mode and the token are what the build has.  See finding R-2.
+=tests/socket.rs=).  The third gate -- the peer's credentials -- is asked first:
+=platform-linux='s listener reads =SO_PEERCRED= from every accepted socket
+through tokio (no =unsafe= and no libc there), hands the peer's uid, gid and pid
+over with the stream (=anansi_platform::PeerCredentials=), and the handshake
+refuses a peer whose uid is not the user the endpoint belongs to
+(=HandshakeError::ForeignPeer=) before it is allowed to say hello.  The
+=peer-credentials= service row in =--doctor= is the one Linux answers.  See
+finding R-2 (closed in =v0.54.0=).
 
 ** Config file to core (user-installed to browser)
 
@@ -221,15 +226,42 @@ configuration language needs) rather than a deny-list, and a step/time bound on
 evaluation.  Both are changes to the configuration language's contract and want
 a decision first.
 
-** R-2 (P2) — the socket has no peer-credential check
+** R-2 (P2) — closed in =v0.54.0=: the socket checks peer credentials
 
-=SO_PEERCRED= is not verified; the mode (0600), the directory (0700) and the
-per-run token are what v0 has.  =platform-linux= reports the missing service by
-name rather than emulating it.  A process running as the same user can read the
-token from the runtime directory, so a peer-credential check would add little
-against an attacker who already has the user's account; it would close a
-same-user confusion between two sessions' sockets.  The named refusal is the
-honest state; no test claims more.
+*What was true:* =SO_PEERCRED= was not verified; the mode (0600), the directory
+(0700) and the per-run token were what v0 had, and =platform-linux= reported the
+missing service by name rather than emulating it.
+
+*What is true now (v0.54.0):* the gate is in place and it is asked first.
+=platform-linux='s =LocalListener= reads =SO_PEERCRED= from the accepted socket
+through tokio's =peer_cred()= -- no =unsafe= and no libc dependency in that
+crate, which is what the old refusal named as the obstacle -- and the accepted
+stream carries the peer's uid, gid and pid as =anansi_platform::PeerCredentials=,
+a portable value with no OS type in it; the listener also reports the uid and
+gid of the socket it bound.  =anansi-ipc='s handshake compares the two before
+it reads a hello and refuses a peer from another user with
+=HandshakeError::ForeignPeer=, naming both uids.  A tier whose socket has no
+such call answers =None= on both sides and the check is skipped -- the mode and
+the token are still the two gates there, and the =peer-credentials= service row
+says which tiers report credentials (=Linux= does today; the macOS and Windows
+stubs keep their named refusals).
+
+*Tests:* =platform-linux/src/transport.rs='s
+=an_accepted_stream_carries_the_peers_credentials_and_the_listener_its_owner=
+(a real socket in this process: the peer is this user and the kernel names this
+pid), =anansi-ipc/tests/socket.rs='s
+=an_accepted_connection_carries_the_credentials_the_kernel_reported= (the whole
+handshake, with both numbers read from the contract) and
+=ipc/src/transport.rs='s
+=a_peer_that_is_not_the_endpoints_user_is_refused_before_it_can_say_hello= (a
+real accept whose listener claims another user: the refusal is =ForeignPeer=,
+not a timeout).  =platform-linux='s service tests assert =peer-credentials= is
+the one row the inventory reports available.
+
+*What it does not claim:* a process already running as the same user can still
+read the token from the runtime directory, so this closes the same-user
+confusion between two sessions' sockets and not a same-user attacker; the
+directory (0700), the mode (0600) and the token remain the other gates.
 
 ** R-3 (P1) — a mode's declared capabilities are not enforced
 
@@ -298,3 +330,4 @@ one.
 | 2026-12-14 | =v0.31.0= | Initial review: R-1 to R-6; no P0. |
 | 2026-12-15 | =v0.43.0= | Amendment: the WebKit adapter is in the tree (ADR-064). The sandbox, session and feature rules it is held to are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, and the note adds no finding of its own. |
 | 2026-12-15 | =v0.44.0= | Amendment: the WebKit adapter opens an inspector, resolves permission requests and runs document-start preloads (ADR-065). The three are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, no sandbox, session or feature rule changed, and the note adds no finding of its own. |
+| 2026-12-16 | =v0.54.0= | R-2 closed: the socket reads =SO_PEERCRED= through =anansi-platform= and the handshake refuses a peer from another user before hello. No other finding changed in this release. |

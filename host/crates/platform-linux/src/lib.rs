@@ -164,11 +164,14 @@ impl anansi_platform::Platform for LinuxPlatform {
     fn services(&self) -> Vec<anansi_platform::ServiceStatus> {
         Service::ALL
             .iter()
-            .map(|service| {
-                anansi_platform::ServiceStatus::unavailable(
-                    service.name(),
-                    crate::services::linux_reason(*service),
-                )
+            .map(|service| match service.availability() {
+                // M7-06's R-2: the peer-credential gate is the one service this
+                // build answers, so the inventory has to say so rather than report
+                // every row absent.
+                Ok(()) => anansi_platform::ServiceStatus::available(service.name()),
+                Err(refusal) => {
+                    anansi_platform::ServiceStatus::unavailable(service.name(), refusal.reason)
+                }
             })
             .collect()
     }

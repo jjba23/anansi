@@ -113,6 +113,21 @@ fn the_report_serialises_with_the_tier_the_paths_and_every_reason() {
     );
     for (entry, service) in services.iter().zip(Service::ALL) {
         assert_eq!(entry["service"], json!(service.name()));
+        if service == Service::PeerCredentials {
+            // M7-06's R-2: the one service this build answers, so the report says
+            // it is available and still prints what it is.
+            assert_eq!(
+                entry["available"],
+                json!(true),
+                "peer credentials are read on Linux, so the doctor must say the service is there"
+            );
+            assert!(
+                entry["reason"].is_null(),
+                "an available service carries no reason, got {:?}",
+                entry["reason"]
+            );
+            continue;
+        }
         assert_eq!(
             entry["available"],
             json!(false),

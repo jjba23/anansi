@@ -45,8 +45,9 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::task::{Context, Poll};
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// A connected local stream: what the protocol's framed lines travel on.
 ///
@@ -57,13 +58,110 @@ pub trait LocalStream: AsyncRead + AsyncWrite + Unpin + Send {}
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> LocalStream for T {}
 
+/// What the operating system said about the process on the other end of a local
+/// stream (M7-06's R-2, `docs/security.org`).
+///
+/// Three numbers and no OS type: the uid and gid the peer runs as, and its pid when
+/// the tier reports one (Linux does through `SO_PEERCRED`; a tier whose socket has
+/// no such call answers `None` for the whole value rather than guessing).  The
+/// numbers are what [`Platform`](crate::Platform) compares against its own -- this
+/// crate never calls `getuid` itself, so the credential check has one home per tier
+/// and no OS conditional above them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PeerCredentials {
+    /// The user id the peer runs as.
+    pub uid: u32,
+    /// The group id the peer runs as.
+    pub gid: u32,
+    /// The peer's process id, when the tier reports one.
+    pub pid: Option<u32>,
+}
+
+impl std::fmt::Display for PeerCredentials {
+    /// `uid 1000 gid 1000 pid 4242`, which is what a refusal sentence wants.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.pid {
+            Some(pid) => write!(formatter, "uid {} gid {} pid {pid}", self.uid, self.gid),
+            None => write!(formatter, "uid {} gid {}", self.uid, self.gid),
+        }
+    }
+}
+
 /// A connected stream as a value the protocol crate can hold.
 ///
 /// A trait object and not a generic, because `anansi-ipc` holds one connection
 /// per process and asks the platform for it through a `&dyn Platform`: a generic
 /// stream type would make every function that touches a connection generic too,
 /// for a value that is only ever the tier's own socket.
-pub type BoxedStream = Box<dyn LocalStream>;
+///
+/// It carries the peer credentials the tier read when it accepted the connection
+/// (M7-06, R-2): the protocol crate checks them against the user the endpoint
+/// belongs to, and it can only do that if the accept hands them over with the
+/// stream.  A connect has no peer to describe yet in the same sense -- the server's
+/// credentials are the listener's business -- so that side passes `None`.
+pub struct BoxedStream {
+    /// The tier's own socket, as the framing needs it.
+    inner: Box<dyn LocalStream>,
+    /// Who the accept said is on the other end, when the tier can say.
+    credentials: Option<PeerCredentials>,
+}
+
+impl std::fmt::Debug for BoxedStream {
+    /// A stream is its credentials and nothing else: the socket behind it has no
+    /// `Debug`, and a report that printed it would be printing an fd.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BoxedStream")
+            .field("credentials", &self.credentials)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BoxedStream {
+    /// A stream and what the accept learned about its peer.
+    #[must_use]
+    pub fn new(inner: Box<dyn LocalStream>, credentials: Option<PeerCredentials>) -> Self {
+        Self { inner, credentials }
+    }
+
+    /// Who is on the other end, when the tier that accepted it knows.
+    ///
+    /// `None` is a tier whose socket has no peer-credential call (M10, M11) or a
+    /// client-side stream: a refusal or a check cannot be built on it, which is
+    /// what the `peer-credentials` service row reports.
+    #[must_use]
+    pub fn credentials(&self) -> Option<PeerCredentials> {
+        self.credentials
+    }
+}
+
+impl AsyncRead for BoxedStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.inner).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for BoxedStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut *self.inner).poll_write(context, buffer)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.inner).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.inner).poll_shutdown(context)
+    }
+}
 
 /// The future a connect answers with.
 ///
@@ -86,4 +184,16 @@ pub trait LocalListener: Send + Sync {
     /// The future resolves when a peer connects, and fails with the
     /// operating system's error when the accept itself fails.
     fn accept(&self) -> Pin<Box<dyn Future<Output = io::Result<BoxedStream>> + Send + '_>>;
+
+    /// The user this endpoint belongs to, when the tier can say.
+    ///
+    /// A socket in a private runtime directory belongs to the process that bound
+    /// it, so the only peer an accept should admit is one running as the same
+    /// user (M7-06, R-2).  The answer is the *listener's* credentials -- taken when
+    /// it was bound -- so a caller can compare the peer's uid with it without an
+    /// OS call of its own.  `None` is a tier that does not report them; the
+    /// `peer-credentials` service row says which tiers do.
+    fn owner(&self) -> Option<PeerCredentials> {
+        None
+    }
 }
