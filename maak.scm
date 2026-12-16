@@ -951,16 +951,34 @@ has to mean the engine started and failed, not that the runner never had one.  T
 skip names what is missing and where to get it, so a green log with the skip says no
 WebKit ran, and a green run *without* the skip means WebKit did.  Nothing is fetched
 and no cache root is named: WebKitGTK is a distribution's library and not a pinned
-download (ADR-064; ADR-041 is the one that is)."
+download (ADR-064; ADR-041 is the one that is).
+
+The same run drives one real page through the *frame* display backend (M6-04, #4):
+@code{host/crates/anansi-host/tests/view_frame.rs} attaches the real adapter to a
+@code{FrameBackend} over the serialised-screen surface, waits for its frame, asserts the
+downloaded bitmap is the contract's size and carries the page's own background colour,
+types into the page's field through the backend, resizes through it, and requires one
+screencast line per presentation.  That is the line M6-04 left open -- a real page
+driven through the backend with its screenshot asserted -- and it takes the same
+named skip as the rest of this task: the test prints its own sentence when it was
+built without the feature or when GTK cannot open a display."
   (if (not (webkit-dev-available?))
       (log-info "skipped: no WebKitGTK 6.0 development files are on pkg-config's path (webkitgtk-6.0.pc is missing), so the WebKit conformance suite cannot run (M9; install the webkitgtk-6.0 development files or use the pinned Guix shell)~%")
-      (run (append (webkit-display)
-                   (list "cargo" "test" "--locked" "--features" "webkit-runtime"
-                         "--test" "conformance" "-p" "anansi-engine-webkit"
-                         "--" "--nocapture"))
-           #:env (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance-webkit")
-                       (string-append "ANANSI_GUILE=" (core-interpreter)))
-           #:verbose? #t)))
+      (begin
+        (run (append (webkit-display)
+                     (list "cargo" "test" "--locked" "--features" "webkit-runtime"
+                           "--test" "conformance" "-p" "anansi-engine-webkit"
+                           "--" "--nocapture"))
+             #:env (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance-webkit")
+                         (string-append "ANANSI_GUILE=" (core-interpreter)))
+             #:verbose? #t)
+        (run (append (webkit-display)
+                     (list "cargo" "test" "--locked" "--features"
+                           "anansi-host/webkit-runtime"
+                           "--test" "view_frame" "-p" "anansi-host"
+                           "--" "--nocapture"))
+             #:env (list (string-append "ANANSI_GUILE=" (core-interpreter)))
+             #:verbose? #t))))
 
 (define (webkit-probe)
   "Run the WebKit adapter's own probe against real WebKitGTK.

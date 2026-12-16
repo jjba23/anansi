@@ -320,7 +320,7 @@ reader/IME run and the high-DPI work are open.
 | M2 | prompt ranking at 100k; hint correctness under scroll and zoom; all strip layouts and unload/restore |
 | M3 | config reload, policy diff, hook budget, REPL round-trip |
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
-| M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links |
+| M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links; a real WebKit page driven through the `frame` backend with its bitmap and screencast asserted |
 | M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, and the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written |
 | M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
@@ -445,6 +445,14 @@ task, =maak webkit-probe= and =maak bench-webkit= are the whole WebKit CI and
 headless story: M9-04 retired a =webkit-webdriver= fallback after a spike
 measured one (ADR-076), because it needs a display anyway and has no endpoint
 for any of the rows M9 was measured on;
+the =frame= display backend with a real engine behind it (M6-04, #4):
+=host/crates/anansi-host/tests/view_frame.rs= runs inside =maak
+conformance-webkit= and drives a real WebKit page through =FrameBackend= over
+the =Screencast= surface -- attach, load, present the engine's frame, assert the
+downloaded bitmap's size and the page's own background colour, drive pointer,
+key and text through the backend and read the field back, resize and assert the
+new frame's size, and require one screencast line per presentation.  The scripted
+double's half is =view-frame/tests/backend.rs= in =maak ci=;
 e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
 platform conformance per tier; chrome backends against the same state; policy

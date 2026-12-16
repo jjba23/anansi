@@ -92,6 +92,18 @@ path = "tests/palette.rs"
 harness = false
 
 [[test]]
+# M6-04's remaining line (#4): a real WebKit page driven through the `frame`
+# backend with its screenshot asserted.  `harness = false` because WebKitGTK owns
+# the thread that initialised it, so the engine is built and driven on the
+# process's main thread.  The target is built without the feature so `maak ci`
+# still compiles it and needs no WebKitGTK; its first check prints a named skip
+# until `maak conformance-webkit` enables `webkit-runtime`, and a machine with the
+# feature but no display (or no WebKitGTK) skips for that reason.
+name = "view_frame"
+path = "tests/view_frame.rs"
+harness = false
+
+[[test]]
 # M7-05's crash-recovery drills: the real launcher surviving a core that is
 # SIGKILLed, and a windowed session surviving the window process dying.  A real
 # `anansi-window` cannot be replaced beside the `anansi-host` binary the launcher
