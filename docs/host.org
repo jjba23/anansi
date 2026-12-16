@@ -487,7 +487,7 @@ the host's tests cover both halves.
   until M12 -- is absent whatever its variable names, and has no capability rows.
 - *Open risk*: CEF OSR accelerated paint on Linux.  Mitigation: ship the
   native child view first, measure both in M0, and pick per platform from
-  measurement (Section 13, question 1).
+  measurement (issue #27 tracks that question).
 
 ** 6.3 WebKit (M9 Linux, M10 macOS)
 

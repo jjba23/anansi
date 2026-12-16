@@ -1,8 +1,9 @@
-# 056 -- KeePassXC is a CLI adapter with an injected unlock command
+# ADR-056 — KeePassXC is a CLI adapter with an injected unlock command
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-12
+- Milestone: M5-03 (the password adapter), with M6-01
+- Related: ADR-054
 
 ## Context
 

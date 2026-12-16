@@ -75,29 +75,32 @@ anansi                launcher: paths, env, engine probe, restart policy
 ├── anansi-core       Guile 3: buffers, windows, frames, modes, commands,
 │                        hooks, prompt, visit and bookmark trees, session,
 │                        config, REPL.  Restartable.  OS-neutral.
-├── anansi-host       Rust: view backends, input router, compiled keymap,
-│   │                    engine supervisor, IPC server, derived SQLite index,
-│   │                    downloads, permissions, a11y export, the window's state;
-│   │                    starts anansi-window when ANANSI_WINDOW=1.
-│   ├── platform-linux   paths, clipboard, IME, notifications, menus,
-│   │                    URL scheme, single instance, signing hooks
-│   ├── platform-macos   (M10)   ├── platform-windows  (M11)
-│   ├── view-native      CEF child view, WebKitGTK, WKWebView
-│   ├── view-texture     CEF OSR, Servo texture, WebView2 visual
-│   ├── view-frame       CDP screencast / screenshots (CI, SSH)
-│   ├── chrome-native    GTK 4 chrome (Linux default)
-│   ├── chrome-page      anansi:ui chrome rendered by an engine
-│   ├── input            pointer/key/wheel/IME routing, keymap snapshot
-│   ├── engine-chromium-cef  CEF adapter (required); starts CEF's browser,
-│   │                    renderer, GPU and utility processes
-│   ├── engine-webview2      WebView2 on Windows (optional)
-│   ├── engine-webkit        WebKitGTK 6.0 adapter (M9, Linux; WKWebView is
-│   │                    M10): one in-process view per WebView in a minimized
-│   │                    GTK window, behind a webkit-runtime feature
-│   ├── engine-servo         libservo adapter (M12)
-│   ├── store            derived SQLite index: visits, bookmarks, outlines
-│   ├── jobs             spawns and supervises the job children below
-│   └── ipc              protocol types + codec
+├── anansi-host       Rust: the browser, the frame clock, the input router, the
+│   │                    compiled keymap, the engine supervisor, the IPC server,
+│   │                    the derived SQLite index, downloads, jobs; starts
+│   │                    anansi-window when ANANSI_WINDOW=1.
+│   ├── anansi-window     the window program (anansi-chrome's binary): GTK 4
+│   │                    chrome, page area, input controllers -- and, for a
+│   │                    windowed WebKit session, the hosted WebKit adapter
+│   │                    and its engine-control wire (ADR-080)
+│   ├── anansi-chrome     the chrome state and its native/headless backends
+│   ├── anansi-view       the ViewBackend contract and the engine contract
+│   ├── anansi-view-native / anansi-view-texture / anansi-view-frame
+│   │                    the three display backends
+│   ├── anansi-engine-chromium-cef   the CEF adapter (the 1.0 engine); starts
+│   │                    CEF's browser, renderer, GPU and utility processes
+│   ├── anansi-engine-webkit         the WebKitGTK 6.0 adapter (M9, Linux)
+│   ├── anansi-engine-mock           the scripted double (tests)
+│   ├── anansi-conformance           the engine conformance suite
+│   ├── anansi-ipc        the host/core socket: codec, transport, schema
+│   ├── anansi-input      the compiled keymap router, chord snapshots
+│   ├── anansi-store      the derived SQLite index
+│   ├── anansi-jobs       spawns and supervises the job children
+│   ├── anansi-prompt-rank           the fuzzy scorer, top-N
+│   ├── anansi-guile-safe            the audited libguile boundary
+│   └── anansi-platform, anansi-platform-linux   the Platform trait and the
+│                        Linux tier (the macOS and Windows crates are
+│                        compile-checked stubs, M10/M11)
 ├── jobs (on demand)     anansi crawl | check-bookmarks | import-history:
 │                        supervised Guile children.  Own HTTP client, own user
 │                        agent, no cookies, no engine, cancellable by signal.
@@ -174,7 +177,10 @@ The first half of =texture= is in place for the window.  An off-screen engine
 paints into the host, the host writes each frame into a *page surface* (one
 =v<id>.bgra= file per view, a header naming the frame followed by its pixels, in
 the session's owner-only runtime directory), and the window process imports the
-file as a cairo surface and composites it into the pane (ADR-044, ADR-046).
+file as a cairo surface and composites it into the pane (ADR-044, ADR-046).  A
+windowed WebKit session takes the =native= path instead since =v1.1.0= (ADR-080):
+the window hosts the adapter and the =WebKitWebView= is the pane, so no surface
+file is written for that session at all.
 The file is a portable shared buffer: it needs no =unsafe= and no platform code
 in the host, and it keeps the window a process of its own (ADR-043).  The second
 half -- a dma-buf or a shared texture imported into the window instead of a file
@@ -305,23 +311,25 @@ which is the last thing M9's tier row asked for.
 | Capability | Chromium (CEF) | WebKit | Servo |
 |------------+----------------+--------+-------|
 | create/destroy view | yes | yes | yes |
-| navigate/reload/stop/back/forward | yes | yes | yes |
+| navigate/reload/stop/back/forward | negotiated: back and forward are the visit tree | negotiated: the same | yes |
 | URL/title/load events | yes | yes | yes |
-| evaluate script, preload scripts | yes | yes: =evaluate=, and a document-start preload through =WebKitUserScript= at =Start= | yes |
+| evaluate script, preload scripts | no: =evaluate= works, a document-start preload is refused by name | yes: =evaluate=, and a document-start preload through =WebKitUserScript= at =Start= | yes |
 | inject CSS | yes | yes | yes |
 | find with match count | yes | native (=WebKitFindController=) | partial |
 | zoom / viewport / device scale | yes | yes | partial |
-| request blocking / header rewrite | request interception | content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | network hooks |
+| request blocking / header rewrite | request interception: all four actions | content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | network hooks |
 | downloads | handler | native | partial |
-| permissions | yes | yes: a queued request resolved by =apply_permission= | partial |
+| permissions | no: no permission handler yet (#30) | yes: a queued request resolved by =apply_permission= | partial |
 | cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session with Intelligent Tracking Prevention on | partial |
 | print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
-| devtools | CEF window | yes: =WebKitWebInspector=, developer extras on | no |
-| accessibility tree | yes | yes: read from the session's AT-SPI bus, where WebKit publishes the page | partial |
+| devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no |
+| accessibility tree | no: a named refusal (#10) | yes: read from the session's AT-SPI bus, where WebKit publishes the page; a windowed native view refuses it by name (#45) | partial |
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per
-engine *version* and are probed at startup, not assumed.
+engine *version* and are probed at startup, not assumed.  =anansi --capabilities=
+is the authority on a row's answer in a given build: this table is what the two
+adapters declare today, row for row, one row per line of that report.
 
 =anansi --capabilities= prints this table as *this build* answers it, one row
 at a time, with evidence for a =yes= and a sentence for a =no= or a

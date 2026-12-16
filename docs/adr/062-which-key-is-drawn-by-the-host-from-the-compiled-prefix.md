@@ -1,8 +1,8 @@
-# ADR-062: which-key is drawn by the host from the compiled prefix
+# ADR-062 — which-key is drawn by the host from the compiled prefix
 
-Status: accepted; amended after the v0.23.0 windowed review
-Date: 2026-12-13
-Milestone: M6, after M6-06
+- Status: accepted; amended after the v0.23.0 windowed review
+- Date: 2026-12-13
+- Milestone: M6, after M6-06
 
 ## Context
 

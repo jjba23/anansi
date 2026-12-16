@@ -218,7 +218,7 @@ and in the issues, not left implicit.
   and =anansi --doctor= from a package (Guix, Nix and a distribution
   repository package), with one version number checked across the tree.
 
-** 1.5 Where anansi stands at v0.45.0
+** 1.5 Where anansi stands at v1.1.0
 
 *The spine works.*  The launcher starts a Guile 3 core and a Rust host as
 siblings (ADR-043); the core owns buffers, windows, frames, tabs, workspaces,
@@ -237,13 +237,13 @@ engine on Linux and answers Section 3.6's matrix row by row with tests and
 evidence, including the two rows that are honest gaps on that adapter (its
 own permission prompt has no handler yet, #30; devtools and accessibility
 export are named refusals).  WebKitGTK 6.0 is the supported second engine on
-Linux: an in-process GTK 4 view in a minimized surface (ADR-064), frames on
-the existing page surface, per-view sessions, and a Section 3.6 audit of its
-own — devtools, permissions, document-start preloads, print (BMP and
-headless PDF) and the page's accessibility tree (read from the session's AT-SPI
-bus, ADR-067) are =yes= as of v0.46.0; navigation and request rules are
-=negotiated=, the latter because only block is applied and it must name the host
-(ADR-068).  Both engines are driven by
+Linux: an in-process GTK 4 view whose frames reach the window on the page surface
+(ADR-064) when there is no window, and a `WebKitWebView` in the chrome window's
+own page area when there is one (ADR-080); per-view sessions; and a Section 3.6
+audit of its own — devtools, permissions, document-start preloads, print (BMP
+and headless PDF) and the page's accessibility tree (read from the session's
+AT-SPI bus, ADR-067) are =yes=; navigation and request rules are =negotiated=,
+the latter because only block is applied and it must name the host (ADR-068).  Both engines are driven by
 the same conformance suite and the same host and core without a core branch.
 The contract gained a =preload= capability and =Engine::set_preload_scripts=
 for document-start content rules (ADR-065); Chromium still refuses a
@@ -286,27 +286,24 @@ and one pull request; a decision that changes an interface is an ADR first;
 =maak ci= is green at every step, and each engine task also runs its
 conformance suite.
 
-1. *Finish M9's engine gaps first*, because they are the active milestone and
-   each one is a contract question the other engines inherit:
-   - #10's screen-reader run, whose page-tree half WebKit now answers (the
-     engine's own accessibility tree landed in v0.46.0, ADR-067; Chromium's
-     column is still =no=).
-   - #36 M9-07 (native WebKitGTK widget in the chrome window) settled in
-     =v1.1.0= (ADR-080): a windowed WebKit session hosts the widget in its pane
-     and the host drives it over the engine-control wire; #38, #41 and #40
-     settled in =v0.51.0= and =v0.53.0=.
-2. *Then close the remaining 1.0 blockers in M6/M7/M8*, in parallel where they
-   do not touch the same seam:
+1. *Close the remaining 1.0 blockers in M6/M7/M8*, in parallel where they do not
+   touch the same seam.  M9 closed in =v1.1.0= (#36, the native widget, ADR-080;
+   its one named gap is #45, a per-view accessible name in the native shape):
    - #2 M6-02 and #28: provision the byggsteg runner image so the Gates job and
      the Chromium conformance job run the pinned distribution instead of
      skipping; a planted adapter regression then fails the job as #2 asks.
-   - #10 M7-03 and #11 M7-04: the page accessibility tree (Chromium side too),
-     real screen-reader runs, a page-owned input method (ADR-078 measured why the
-     window cannot own one; it waits on #36), fractional scaling, monitors and bidi.
+   - #30 M6-01c: Chromium's permission request crosses to the core as an event
+     and the core's decision comes back; it is the last Section 3.6 row that
+     answers =no= on an engine that could answer =yes=.
+   - #10 M7-03 and #11 M7-04: the page accessibility tree on Chromium too (WebKit
+     answers off-screen since v0.46.0, ADR-067), real screen-reader runs, a
+     page-owned input method (ADR-078 measured why the window cannot own one, and
+     the native widget of v1.1.0 keeps the keyboard on ADR-045's wire),
+     fractional scaling, monitors and bidi.
    - #43 M8-06 and #44 M8-07: package the pinned CEF runtime reproducibly and
      add at least one distribution-repository package that passes the same
      smoke questions.
-3. *Then the post-1.0 line*: M10 macOS (#19), M11 Windows (#20), M12 Servo
+2. *Then the post-1.0 line*: M10 macOS (#19), M11 Windows (#20), M12 Servo
    (#21, experimental and never a gate), M13 the Emacs Lisp client (#22).
 
 *What does not change while we do it:* the engine renders and the browser

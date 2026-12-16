@@ -1,6 +1,6 @@
 # ADR-048 — the live window routes the compiled keymap
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 - Milestone: M1 (M1-03's compiled keymap reaches M1-04's reload)
 - Related: ADR-027 (Scheme compiles policy), ADR-045 (page input crosses the

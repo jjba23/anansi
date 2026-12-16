@@ -16,87 +16,101 @@ documentation map in the README says which file holds which section.
 README.org                  this entry point
 LICENSE                     MIT
 docs/
-  adr/                      decision records (Section 14)
-  manual.org                user manual
-  hacking.org               contributor guide
-  api.org                   generated from the live modules
+  adr/                      the decision records, one file each (docs/adr/README.org indexes them)
+  design.org                what we are building, the engine portfolio, non-goals, success criteria
+  architecture.org          the invariants, the planes, the processes, display backends,
+                            chrome, tiers, the Section 3.6 capability matrix
+  core.org                  the Guile core: object model, event loop, config, trees, tabs, REPL
+  host.org                  the Rust host, the IPC, key routing and the engine layer
+  manual.org                the user manual
+  hacking.org               the contributor guide and the gate
+  quality.org               budgets, security and privacy, testing and CI
+  port-contract.org         the window state line, the page surface and the policy bundle
+  api.org                   the public Scheme surface, generated from the live module
+  migration.org             what a v0.4 (navigisto) config, script or habit has to change
+  repository.org            this file: the layout and the task runner
+  roadmap.org               the release line and links to the GitHub milestones
+  glossary.org              the words this project uses in a fixed sense
+  release-notes.org         what each tag added and what it still lacks
 core/                       Guile 3 (anansi-core)
   anansi/
     api.scm                 the only stable import
-    buffer.scm window.scm frame.scm mode.scm command.scm keymap.scm hook.scm
-    prompt.scm session.scm download.scm permission.scm ipc.scm config.scm
-    repl.scm
+    buffer.scm window.scm frame.scm mode.scm modes.scm command.scm keys.scm
+    hook.scm prompt.scm session.scm session-file.scm download.scm privacy.scm
+    ipc.scm config.scm repl.scm find.scm orderless.scm marginalia.scm
     tree.scm                the generic node tree: ids, parents, ordering,
                             s-expression I/O, atomic write
-    history.scm             the visit tree, buffer cursors, back/forward
-    bookmark.scm            the bookmark tree in the lenkesamler shape
-    outline.scm             site outlines produced by a crawl
+    history.scm history-file.scm   the visit tree, buffer cursors, back/forward
+    bookmark.scm bookmark-io.scm   the bookmark tree in the lenkesamler shape
+    outline-file.scm sitemap.scm   site outlines and sitemaps produced by a crawl
+    page-tree.scm           the page's outline, read from the engine
     tab.scm                 tabs, tab groups, the tab forest, unload policy
-    job.scm                 the core's job registry: what the host reported,
-                            the sentences a person reads, the *Jobs* buffer
-    face.scm policy.scm     faces as values, and the policy bundle the host executes
-    modes.scm modes/        the modes this tree ships, one file each
-    crawl.scm linkcheck.scm the job-side commands (anansi crawl|check)
+    job.scm failures.scm    the job registry and the sentences a person reads
+    face.scm preset.scm policy.scm   faces and UI presets as values, and the
+                            policy bundle the host executes
+    engine*.scm engines.scm the engine vocabulary the core speaks
+    password.scm proxy.scm  KeePassXC-backed fill and per-view proxy contexts
+    preset.scm              UI presets: a name, a docstring and a checked alist of rows
+    crawl.scm               the job-side crawl commands
+    checks.scm              the checks the configuration and the tree answer
+    file.scm sha256.scm     file helpers and content addressing
     core.scm                the program the launcher starts: connect, handshake,
                             and hand the loop to the modules above
+    modes/                  the modes this tree ships, one file each: blocklist, dark,
+                            force-https, reader, small-web, user-css, zoom
     internal/
       lenkesamler.scm       one wrapper over the lenkesamler modules we consume
       araneola.scm          one wrapper over the araneola modules we consume
-    pages/                  SXML -> HTML for anansi: pages
-  tests/                    unit specs, tree fixtures, the local fixture site
+    pages.scm               SXML -> HTML for anansi's own pages
+  tests/veritas/            the Veritas suite: unit specs, fixtures, the local fixture site
 host/                       Rust workspace (anansi-host)
   crates/
-    anansi-host/         binary, supervision, launcher integration, the CLI
-    guile-safe/             audited libguile boundary (shared)
-    platform/               the =Platform= trait, the portable service inventory,
-                            the =--doctor= report and the local transport vocabulary
-    platform-linux/ platform-macos/ platform-windows/
-    view/                   the =ViewBackend= contract, geometry, capabilities,
-                            events, a recording surface (the seam of Section 3.3)
-    view-native/ view-texture/ view-frame/
+    anansi-host/            binary, supervision, launcher integration, the CLI, the
+                            browser, the jobs, the downloads, the soak
+    chrome/                 the declarative chrome state with its native and headless
+                            backends, the window process (anansi-window) and the
+                            engine-control wire (ADR-080)
+    view/                   the =ViewBackend= contract, geometry, capabilities, events,
+                            a recording surface (the seam of Section 3.3)
+    view-native/ view-texture/ view-frame/    the three display backends
     engine-mock/            the in-process scripted double (test only)
-    chrome/                 the declarative chrome state, with the native and
-                            headless backends in one crate; chrome-page joins it
-                            when the page backend lands
-    input/ engines/ ipc/ store/ a11y/
-    jobs/                   spawn/supervise anansi crawl|check children
-    prompt-rank/            fuzzy scorer (hittir port), debounce, top-N
-    engine-chromium-cef/    CEF adapter (the 1.0 engine), behind cef-runtime
-    engine-webkit/          WebKitGTK 6.0 adapter (M9, Linux), behind
-                            webkit-runtime: an in-process view in a minimized
-                            GTK window, snapshot frames, document-start
-                            preloads through WebKitUserContentManager
-                            (ADR-065), its own probe binary and conformance
-                            driver (ADR-064)
-    engine-webview2/ engine-servo/
-  cef/                      small C++/Rust shim, pinned CEF version
-  tests/conformance/        engine + platform + view scenarios
-  tests/e2e/
-protocol/                   one schema per peer -- the host IPC and the client
-                            socket -- generated both ways
-chrome-ui/                  native chrome client (may live in host/)
-webkit-helper/              optional WebKitGTK helper; not used by the v0.43.0
-                            or v0.44.0 slice, which hosts the view in-process
-                            (ADR-064)
-servo-helper/               optional Servo crash boundary (M12)
-cef/                        pinned CEF distribution and license notes
-siblings/                   pinned =lenkesamler= and =araneola= tags: SHA pins,
-                            upstream tests we run, and their MIT licence text;
-                            the record =manifest.scm=, =guix.scm= and the flake use
-editors/emacs/              anansi.el and anansi-client.el (M13, ADR-049):
-                            a remote control for a session, not a renderer
-config/                     default config, keymaps, modes, key table
+    engine-chromium-cef/    the Chromium adapter (the 1.0 engine), behind cef-runtime
+    engine-webkit/          the WebKitGTK 6.0 adapter (M9, Linux), behind
+                            webkit-runtime: off-screen in a minimized GTK window in
+                            the host, or a widget in the chrome window's page area
+                            (ADR-064, ADR-080), with its own probe binary and
+                            conformance driver
+    conformance/            the engine conformance suite, one contract for every engine
+    ipc/                     the host/core socket: codec, transport, schema mirror
+    input/                  the compiled keymap router and the chord snapshot
+    store/                  the derived SQLite index
+    jobs/                   spawn and supervise the crawl and link-check children
+    platform/               the =Platform= trait, the portable service inventory, the
+                            =--doctor= report and the local transport vocabulary
+    platform-linux/ platform-macos/ platform-windows/   one crate per tier
+    guile-safe/             the audited libguile boundary
+    prompt-rank/            the fuzzy scorer (hittir port), debounce, top-N
+  cef/                      what the bindings need beside them: the pinned distribution
+                            is fetched into a cache root (ADR-041), never vendored
+protocol/                   one schema (schema.json) and the fixture corpus it is tested with
+siblings/                   the pinned =lenkesamler= and =araneola= tags: SHA pins, the
+                            licences, and the record =manifest.scm=, =guix.scm= and the
+                            flake use
+config/                     the configuration vocabulary as data: budgets.scm (the
+                            budget ceilings) and key-specs.scm (the key table)
+scripts/                    the tree's own tooling, run by =maak=: portability-lint.scm,
+                            docs-gate.scm, budget-gate.scm, release.scm, siblings.scm,
+                            policy-bundle.scm, policy-snapshot.scm, demo-gif.scm
+resources/                  the demo film and its manifest and checksum, the images and
+                            badges the README shows, anansi.desktop
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each
-flake.nix                   the Nix dev shell and packages.anansi, plus the
-                            smoke check
-scripts/                    the tree's own tooling, run by =maak=:
-                            portability-lint.scm (invariant 12's gate, wired
-                            into =maak lint=), and the dev/bench/release helpers
-                            as their tasks land
+flake.nix                   the Nix dev shell and packages.anansi, plus the smoke check
 maak.scm                    one task file for the whole gate
-manifest.scm channels.scm   the Guix environment the tasks run in
+manifest.scm channels.scm   the Guix environment the tasks run in, and the channel pin
+reports/                    git-ignored artifacts the tasks write (bench, soak, release,
+                            conformance, the demo film)
 #+end_example
 
 Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
@@ -131,5 +145,6 @@ module.  Docs: =docs/design.org= for design, =docs/manual.org= for users,
 =docs/api.org= generated from the live =(anansi api)=, =docs/port-contract.org=
 for the values a port speaks, =docs/migration.org= for a v0.4 migration, ADRs
 for decisions, and the GitHub issues for the plan.  Versioning: browser
-and public Scheme API are semver from 1.0; internal modules, the IPC protocol
-and the WebKit helper protocol have their own versions.
+and public Scheme API are semver from 1.0; internal modules, the IPC protocol,
+the window state line, the policy bundle and the engine-control wire have their
+own versions (docs/port-contract.org).

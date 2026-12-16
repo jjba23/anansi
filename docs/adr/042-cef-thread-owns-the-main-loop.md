@@ -1,6 +1,6 @@
 # ADR-042 — the CEF thread is the host's main thread, and serve mode's runtime is not
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-04
 - Milestone: M0 (unblocks the second half of M0-06)
 - Related: ADR-009 (CEF process model), ADR-041 (the CEF distribution)

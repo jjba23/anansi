@@ -51,11 +51,12 @@ of its own, so you can run one while iterating.
 | 0 | =maak toolchain= | a tool the gate runs that is not on this machine: cargo, rustc, sift, veritas, timeout, pkg-config, Guile with =(json)=, GTK 4.18 -- with one sentence per missing program (#28) |
 | 1 | =maak fmt-check= | files that are not formatted (=cargo fmt=, =sift format=) |
 | 2 | =maak lint= | clippy warnings, sift warnings/errors, an OS conditional outside =platform/=, =view/= or an engine adapter |
-| 3 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale =docs/api.org=; checkdoc rules on the *live* registry (=maak api-docs= rewrites the reference) |
-| 3.5 | =maak siblings= | a pinned sibling whose three toolchain files disagree |
-| 4 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
-| 5 | =maak unit= | the Rust suite and the Veritas suite |
-| 6 | =maak siblings-test= | the pinned siblings' own suites |
+| 3 | =maak siblings= | a pinned sibling whose three toolchain files disagree |
+| 4 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale =docs/api.org=; checkdoc rules on the *live* registry (=maak api-docs= rewrites the reference) |
+| 5 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
+| 6 | =maak tiers= | a host that stops compiling against either of the two stub platform crates (=--no-default-features --features platform-macos= / =platform-windows=, =--lib --bins=) |
+| 7 | =maak unit= | the Rust suite and the Veritas suite |
+| 8 | =maak siblings-test= | the pinned siblings' own suites |
 
 The Veritas run in =maak unit= is bounded (issue #33): it runs under coreutils'
 =timeout= (1200 s by default; =ANANSI_VERITAS_TIMEOUT=<seconds>= overrides it),
@@ -93,7 +94,12 @@ core, and the core's default =child= policy creates and activates the second tab
 It is a separate process tree, not a conformance scenario, because the host and
 core are what the popup has to cross.  CI runs =maak ci= and =maak conformance-chromium=
 as two jobs, because the first must pass anywhere and the second runs the engine
-where one is installed and names its skip where none is.
+where one is installed and names its skip where none is.  =maak conformance-webkit=
+runs three checks in one task: the same suite against real WebKitGTK, a real page
+driven through the =frame= backend (M6-04), and the windowed native session
+(=host/crates/chrome/tests/native_engine.rs=, ADR-080), which opens
+=anansi-window --engine webkit= on a private Xvfb, loads a page into its pane and
+reads the pixels back.
 
 The GTK tab strip has its own display-backed check in
 =host/crates/chrome/tests/tabs.rs=.  It packs the real bar around a page, asks GTK

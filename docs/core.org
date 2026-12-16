@@ -146,12 +146,16 @@ sketch:
   first three are M3-04 and connect no socket; the =*Messages*= half arrived with
   the reload in M3-05, as the session's capped log that =M-x messages= shows.
 - *Paths are a capability.*  Config/data/cache/runtime dirs come from the
-  platform crate's path rules -- the launcher still resolves its own runtime
-  directory by the same three rules until the task that moves it onto the
-  platform crate lands -- and =--config= and =--data-dir= override.  No
-  =/usr/share= literal and no home-directory guess anywhere in the core.
+  platform crate's path rules (=anansi-platform=, `Paths`), which the launcher
+  and the host resolve through the `Platform` trait.  Each one has an
+  environment override -- =ANANSI_CONFIG_DIR=, =ANANSI_DATA_DIR=,
+  =ANANSI_CACHE_DIR=, =ANANSI_RUNTIME_DIR= -- then its XDG variable, then the
+  home-relative default, and a process with no home is a named error rather than
+  a directory under the current one.  =--config <file>= names the configuration
+  file itself.  No =/usr/share= literal and no home-directory guess anywhere in
+  the core.
 - *The running image is the documentation.*  =C-h f=, =C-h k=, =C-h m= and
-  =describe-variable= read docstrings from the live module; =docs/api= is
+  =describe-variable= read docstrings from the live module; =docs/api.org= is
   generated from the live module, never parsed from source text.
 
 ** 4.5 Trees: visits, bookmarks, outlines

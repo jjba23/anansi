@@ -1,6 +1,6 @@
 # ADR-047 — the window keeps one pending state, and one ending
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Milestone: M1 (M1-01's window, the other half of ADR-046)
 - Related: ADR-043 (the window is a process), ADR-044 (page pixels in the window),

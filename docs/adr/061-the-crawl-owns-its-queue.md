@@ -1,8 +1,8 @@
-# 061 -- The crawl owns its queue
+# ADR-061 — The crawl owns its queue
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-13
+- Milestone: M6-06 (the site crawl)
 
 ## Context
 

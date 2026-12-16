@@ -1,6 +1,6 @@
 # ADR-044 — the page's pixels reach the window through a page surface
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Milestone: M1 (M1-01's frame, with the page in it)
 - Related: ADR-034 (view backend default), ADR-041 (the CEF distribution),

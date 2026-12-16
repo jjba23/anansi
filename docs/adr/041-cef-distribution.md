@@ -1,6 +1,6 @@
 # ADR-041 — the CEF distribution is a pinned artefact, not a build-time download
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-04
 - Milestone: M0 (blocks M0-06 and M0-11)
 

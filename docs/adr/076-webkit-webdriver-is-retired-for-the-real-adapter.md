@@ -102,7 +102,7 @@ named skip as the contract (this ADR).
 
 ## What this does not decide
 
-Nothing about the native widget question (#36, ADR-077) or the GStreamer
+Nothing about the native widget question (#36, decided in ADR-080 in v1.1.0) or the GStreamer
 packaging gap ADR-075 records; no Chromium row.  If a later WebKitGTK ships a
 WebDriver that can answer permissions, content blockers and PDF, the question
 can be reopened from the spike's transcript — but it would still be a second

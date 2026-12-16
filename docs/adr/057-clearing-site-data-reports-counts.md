@@ -1,8 +1,8 @@
-# 057 -- Clearing site data reports what it cleared, and downloads are never executable
+# ADR-057 — Clearing site data reports what it cleared, and downloads are never executable
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-12
+- Milestone: M5-05 (clearing site data and safe downloads)
 
 ## Context
 

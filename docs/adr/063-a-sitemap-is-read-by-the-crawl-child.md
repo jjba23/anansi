@@ -1,8 +1,8 @@
-# 063 -- A sitemap is read by the crawl child, and offered from the outline file
+# ADR-063 — A sitemap is read by the crawl child, and offered from the outline file
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-14
+- Milestone: M6-07 (the sitemap before a crawl)
 
 ## Context
 

@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-16, v1.1.0)
+* The active plan (2026-12-16, v1.1.1)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -72,6 +72,7 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.1= | a documentation pass, no code changed: every document scanned against the tree -- the Section 3.6 matrix rows that contradicted the adapters' own =--capabilities= answers fixed, =docs/adr/README.org= added (the index of the 38 records, with the numbering gaps explained), ADR-041..048 marked accepted and 054..063 given the standard header, the repository layout and the process diagram rebuilt from the real tree, the engine-control wire in the port contract, and the manual, quality, design, hacking, core, host, security and glossary chapters brought back in line | yes |
 | =1.1.0= | M9: WebKit on Linux -- the last task settles (M9-07, #36, ADR-080): a windowed WebKit session hosts the adapter in the window, each view's =WebKitWebView= is a child of the page area at its pane's rectangle, the host drives it over an engine-control wire on the window's own pipe (request and answer by id, events and download reports pushed, no frames), input stays ADR-045's, the off-screen adapter stays the shape for every session with no window, and the accessibility export is refused by name in the native shape (#45); =maak conformance-webkit= runs the native session beside the off-screen suite | yes |
 | =0.56.0= | UI presets: `(anansi preset)` names a shape once (a checkable alist of the chrome's ordinary rows), three ship (`emacs`, `chrome`, `vi`), `M-x ui-preset` opens one prompt that switches the browser's shape at once with the current preset marked `current` and offered last, a `ui-preset` config row starts a session from one as a base layer under the file's own rows (which a reload reads again), and a mode can define a preset of its own with `define-ui-preset` | yes |
 | =0.55.0= | the chrome shows more: every tab carries a close mark (a Button named for the tab it closes) beside its title, the mode line gains a `zoom` span (`1.5x`) and a `find` span (`3/17`) that appear only when they have something to say, the prompt's annotation and the close mark have faces of their own and hover tints a tab or a prompt row, and `open`'s searches go to the engine a new `search-engine` setting names | yes |

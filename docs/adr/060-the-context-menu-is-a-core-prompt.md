@@ -1,8 +1,8 @@
-# 060 -- The context menu is a core prompt driven by a host event
+# ADR-060 — The context menu is a core prompt driven by a host event
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-13
+- Milestone: M6-05 (the context menu)
 
 ## Context
 

@@ -1,8 +1,9 @@
-# 058 -- The engine's version is read before its library is loaded
+# ADR-058 — The engine's version is read before its library is loaded
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-13
+- Milestone: M6-03 (the engine version report)
+- Related: ADR-041
 
 ## Context
 

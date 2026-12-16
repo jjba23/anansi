@@ -285,11 +285,19 @@ section above) and a display, or =xvfb-run=, because a WebKit view is a GTK widg
 in a real window.  Neither is part of =maak ci=: WebKit is never a build
 requirement.
 
-What the adapter is, and what it is not: each view is a =WebKitWebView= in a
-fixed-size, undecorated, *minimized* GTK window, because a snapshot needs a mapped
-surface and the surface must not be in your face (ADR-064).  A frame comes from
-=webkit_web_view_get_snapshot=, is resampled to the contract's size, and reaches
-the browser window on the page surface Chromium's frames take.  The sandbox stays
+What the adapter is, and what it is not: with no window in play -- =maak webkit=,
+=maak webkit-probe=, =maak conformance-webkit=, =maak bench-webkit= -- each view
+is a =WebKitWebView= in a fixed-size, undecorated, *minimized* GTK window, because
+a snapshot needs a mapped surface and the surface must not be in your face
+(ADR-064); a frame comes from =webkit_web_view_get_snapshot=, is resampled to the
+contract's size, and reaches the browser window on the page surface Chromium's
+frames take.  In a *windowed* session (=ANANSI_ENGINE=webkit maak window=) the
+window itself hosts the adapter instead (ADR-080): the view's =WebKitWebView= is
+a child of the page area at its pane's rectangle, so the page is drawn by the
+engine's own widget at the window's scale, with no snapshot and no page surface
+in between; the host drives it over the engine-control wire, and a windowed
+session's =M-x accessibility-tree= refuses by name (the page hangs under the
+browser window, which carries no per-view name yet, #45).  The sandbox stays
 on — =WEBKIT_DISABLE_SANDBOX= is never set — and each view has its own ephemeral
 session, so a per-view proxy and per-view cookies are the engine's own.
 
@@ -429,6 +437,9 @@ The page area draws the page.  Chromium paints off-screen in the host, the host
 puts each frame in a page surface -- one =v<id>.bgra= file per view, a header
 naming the frame followed by its pixels, in the session's runtime directory -- and
 the window imports it and composites it into the pane (ADR-034, ADR-044, ADR-046).
+A windowed WebKit session is the exception since =v1.1.0=: the window hosts the
+engine and its widget *is* the pane, so nothing is written to the surface
+(ADR-080).
 The file is what lets a page reach a window that is a process of its own: the
 window cannot be in the host, because GTK 4 and CEF each need the process's main
 thread and its GLib context, and one process cannot give both to both (ADR-043).
@@ -1279,11 +1290,14 @@ contract, not an OS sandbox).
 | =frosted-glass= | =#t= or =#f= | =#f= | translucent surfaces with a backdrop blur |
 | =blur= | integer 0-64 | =12= | the backdrop blur radius in pixels |
 | =chrome-opacity= | integer 20-100 | =85= | the translucent surfaces' opacity percentage |
-| =accent-color= | a CSS colour string | =""= | the accent colour; empty keeps the built-in accent | |
+| =accent-color= | a CSS colour string | =""= | the accent colour; empty keeps the built-in accent |
 | =modes= | a list of names | =()= | modes to enable at start-up |
 | =blocklist= | a list of host patterns | =()= | what the blocklist mode refuses |
 | =user-css= | a string (a file path) | =""= | the sheet the user CSS mode injects |
 | =repl= | =off=, =on= | =off= | whether the core listens for =anansi repl= |
+| =keepassxc-database= | a string (a file path) | =""= | the KeePassXC =.kdbx= the password adapter reads; empty keeps =pass= |
+| =keepassxc-key-file= | a string (a file path) | =""= | the optional key file that unlocks the database |
+| =keepassxc-password-command= | a string (a program and its arguments) | =""= | an executable whose first output line is the database's password |
 
 A list is written either way: =(anansi! 'modes '("dark" zoom))= and
 =(anansi! 'modes '(dark zoom))= name the same two modes, and a value in a list
@@ -1721,7 +1735,7 @@ and two sessions never see each other's definitions.
 the same module, and leaves both the form and its answer in the =*REPL*= buffer,
 an internal page at =anansi:repl=.  =M-x repl= shows the buffer, which works with
 the socket off.  The round trip is measured at p95 well under the 5 ms budget of
-Section 7.6 of the quality document, because the event loop's maintenance interval
+Section 7.1 of the quality document, because the event loop's maintenance interval
 drops to one millisecond while a REPL is open.
 
 Two limits are known and not hidden: the socket is bound at start-up, so a reload

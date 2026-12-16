@@ -1,8 +1,8 @@
-# 059 -- Content rules are applied by the host after a load
+# ADR-059 — Content rules are applied by the host after a load
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-13
+- Milestone: M6-05 (the content path and the reading modes)
 
 ## Context
 

@@ -1,8 +1,9 @@
-# 054 -- Passwords are an origin-keyed model with an injected backend
+# ADR-054 — Passwords are an origin-keyed model with an injected backend
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-12
+- Milestone: M5-03 (the password manager), with M6-01's password fill
+- Related: ADR-053, ADR-056
 
 ## Context
 

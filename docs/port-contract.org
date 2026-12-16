@@ -26,6 +26,13 @@ same three things, and none of them needs the core's Scheme:
 3. reads the page's pixels from the page surface directory the host names with
    =--page <directory>= ([[*The page surface][the page surface]]).
 
+A port *may* also host the engine itself: the host starts the window with
+=--engine <name>= when the session's engine is one the window can host (Linux's
+WebKitGTK adapter is, since =v1.1.0=, ADR-080) and then drives it over the
+[[*The engine-control wire][engine-control wire]] on the same two pipes.  A port
+that hosts no engine is never sent one; a port that is given a name it cannot
+host refuses the session on open with an =error= line, naming what it can host.
+
 The *engine* adapter is a separate contract (=docs/architecture.org= Section 3.6
 and the =anansi-view= crate); the *core* is not reimplemented by a port.
 
@@ -37,12 +44,13 @@ policy (for example one that hosts the keymap itself) reads
 
 * Versioning and compatibility
 
-Three contracts have a version of their own and they move independently:
+Four contracts have a version of their own and they move independently:
 
 | Contract | Version today | Where the constant lives |
 +----------+---------------+--------------------------+
 | the policy bundle | 1 | =policy-version= in =(anansi policy)= and =POLICY_VERSION= in =anansi-host= |
 | the window state line | 1 | =WINDOW_STATE_VERSION= in =anansi-chrome= |
+| the engine-control wire | 1 | =ENGINE_WIRE_VERSION= in =anansi-chrome= |
 | the host/core socket | 1 | =protocol/schema.json= and the handshake's =protocol= |
 
 The rules are the same for each:
@@ -213,6 +221,34 @@ kind's fields beside it (the same vocabulary the engine takes, =anansi-view=):
 
 The modifier flags are =shift=, =control=, =alt=, =logo= on the event object for
 =pointer=, =wheel= and =key=.
+
+* The engine-control wire
+
+Optional, and only for a window that was asked to host an engine with
+=--engine <name>= (Linux's WebKitGTK widget in the pane, ADR-080).  It uses the
+same two pipes as everything above, and every line carries a prefix so a state
+and a call never share a line:
+
+- =engine <json>=, host to window: one call with its id,
+  ={"version":1,"id":<n>,"call":<verb>,...}=.  The verbs are the engine
+  contract's calls (=attach=, =destroy=, =focus=, =set-view-rect=, =navigate=,
+  =reload=, =stop=, =set-zoom=, =evaluate=, =evaluate-within=,
+  =set-preload-scripts=, =find=, =set-intercept-rules=, =set-proxy=,
+  =clear-storage=, =open-devtools=, =accessibility-tree=, =apply-permission=,
+  =input=, =take-downloads=, =cancel-download=, =save-page=,
+  =tracking-prevention=).
+- =engine <json>=, window to host: the answer, by id,
+  ={"id":<n>,"result":"ok","value":...}= or ={"id":<n>,"result":"err","error":...}=.
+  An unanswered call ends at the host's deadline with a sentence.
+- =engine-event <json>=, window to host: one view event the engine queued
+  (=url-changed=, =title-changed=, =load-changed=, =crashed=, =find-changed=,
+  =new-tab-request=), pushed rather than asked for.
+- =engine-download <json>=, window to host: one download report, pushed the same
+  way.
+
+A line of another version is refused by name (the version is on every request);
+a line the window cannot read is reported on stderr and gets no answer, so the
+host's call ends at its deadline rather than silently missing.
 
 * The page surface
 

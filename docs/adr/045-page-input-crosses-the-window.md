@@ -1,6 +1,6 @@
 # ADR-045 — page input crosses the window as `input` lines
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Milestone: M1 (M1-01's frame, with a page you can use)
 - Related: ADR-034 (view backend default), ADR-043 (the window is a process),

@@ -1,3 +1,131 @@
+* v1.1.1 -- a documentation pass: the docs scanned against the tree and the reports they describe
+
+This is =v1.1.1=, and no code changed.  Every document in the tree -- the
+chapters under =docs/=, the README, the 38 decision records and the manual --
+was scanned against the tree it describes: local links, ADR references, file and
+directory paths, =maak= task names, issue numbers, numbered-section references,
+the manual's settings table against the configuration inventory, the manual's
+key tables against the compiled schemes, the environment variables and the CLI
+flags, and the claims the recent releases changed.  What the scan found wrong is
+fixed here; what it found missing is written.
+
+** The Section 3.6 matrix now matches what the adapters answer
+
+The capability matrix in =docs/architecture.org= had drifted from the adapters'
+own declarations -- the same declarations =anansi --capabilities= prints, row for
+row.  Chromium's column said =yes= to *evaluate script, preload scripts*,
+*permissions*, a *CEF window* for devtools and an *accessibility tree*; the
+adapter answers =no= to the preload half, to permissions (#30), to devtools
+(#31) and to the accessibility tree (#10), each by name.  The
+*navigate/reload/stop/back/forward* row said =yes= on both engines while the
+prose below it explained that back and forward are the visit tree and that the
+row is =negotiated=; the table now says =negotiated= and the prose stays.  WebKit's
+accessibility row gained the native shape's named refusal (#45).  The section now
+says outright that =anansi --capabilities= is the authority on a row's answer in
+a given build.
+
+** The decision records got an index, and their headers one shape
+
+=docs/adr/README.org= is new: the table of all 38 records -- number, title,
+status, date, milestone -- and the two facts a reader following a reference into
+an empty page needs.  The numbering has gaps that are deliberate: =ADR-001= to
+=033= and =035= to =040= are cited by the records and chapters that followed
+them but were decided before the directory kept the log (the index says what each
+one was about and where the decision now lives), and =073=, =074= and =077= were
+skipped while M9's measurements were recorded -- the native widget the older
+records called =ADR-077= is =ADR-080=.  ADR-076's dangling pointer to =ADR-077= is
+fixed to =ADR-080=.
+
+Ten records (054-063) had their own header shape -- =# 054 -- …= with a
+=## Status= section and no date or milestone; they now carry the standard
+=# ADR-NNN — …= heading and the =Status=, =Date=, =Milestone= and =Related=
+bullets the rest of the log uses, with the dates from the commits that added
+them.  ADR-041 to ADR-048 said =proposed= though every one of them shipped
+years of releases ago; they are =accepted=.  ADR-049, the post-1.0 editor client,
+is the one that is still a proposal, and the index says so.
+
+** The repository layout and the process diagram were rebuilt from the tree
+
+=docs/repository.org='s layout block listed files that do not exist (a
+=keymap.scm=, =permission.scm=, =outline.scm=, =linkcheck.scm= and a =pages/=
+directory under the core; =engines/=, =a11y/=, =chrome-ui/=, =webkit-helper/=,
+=cef/= and =editors/= under the host) and left out most of what does.  It is now
+the real tree: the core's modules one by one, the host's crates one by one
+(including =anansi-chrome='s window program, the two engine adapters, the
+conformance suite and the prompt ranker), the scripts the tasks run, the
+=config/=, =protocol/=, =resources/= and =reports/= directories, and the versioning
+sentence, which no longer names a WebKit helper protocol that was never built.
+Its "Section 14" pointer is the new index.
+
+=docs/architecture.org='s process diagram had the same problem in a different
+shape: =chrome-native=, =chrome-page=, =engine-webview2= and =engine-servo= are
+not crates in this tree, =anansi-window= was not drawn at all, and the platforms
+were drawn as children of the host's crate list.  The diagram now names the
+crates that exist, with the window program and its two shapes, and marks the
+port crates as the stubs they are.
+
+** The engine-control wire is in the port contract
+
+ADR-080 gave the window a second kind of line on the pipe it already had, so
+=docs/port-contract.org= gained *The engine-control wire*: the optional
+=--engine <name>= on a window that hosts an engine, the =engine= request lines and
+their answers by id, the pushed =engine-event= and =engine-download= lines, and a
+fourth row in the versioning table (=ENGINE_WIRE_VERSION= in =anansi-chrome=).
+A port that hosts no engine is never sent one and refuses a name it cannot host
+on open.
+
+** The rest of the scan's findings
+
+- =docs/manual.org=: the three KeePassXC settings rows (=keepassxc-database=,
+  =keepassxc-key-file=, =keepassxc-password-command=) joined the settings table,
+  which now equals the inventory's 22 rows, and the stray empty cell in the
+  =accent-color= row is gone.  The WebKit section and the page-area description
+  now say which shape is off-screen and which one is the native window (ADR-080),
+  and the REPL's budget pointer is =Section 7.1= (the budget table) rather than a
+  =7.6= that does not exist.
+- =docs/hacking.org=: the gate table is the order =maak ci= runs in -- =siblings=
+  before =docs=, and =maak tiers= between =build= and =unit= -- and the
+  conformance paragraph names =maak conformance-webkit='s third check, the
+  windowed native session.
+- =docs/design.org=: §1.5's heading is v1.1.0 and its WebKit paragraph names both
+  shapes; §1.6's ordered list no longer says M9 is the active milestone, adds
+  #30 and #45 to the 1.0 list, and drops the "#36" the input-method row waited
+  on.
+- =docs/quality.org=: the M7-04 matrix is described as what the code stands at in
+  v1.1.0 (it was labelled v0.31.0) and its two IME rows no longer point at the
+  closed #36.
+- =docs/core.org=: the paths bullet named a =--data-dir= flag that does not
+  exist and a launcher runtime directory "not yet on the platform crate" -- both
+  fixed: the four =ANANSI_*_DIR= overrides, the XDG fallbacks, =--config <file>=,
+  and the launcher's runtime directory on the =Platform= trait since v0.36.0.
+  =docs/api= is =docs/api.org=.
+- =docs/host.org=: "Section 13, question 1" is issue #27; the native shape has
+  its bullet, and "what this slice does not do" no longer says no widget is
+  embedded in the chrome window.
+- =docs/security.org=, =docs/design.org= and =docs/architecture.org=: the native
+  shape is named where the page surface and pixels are described (no page surface
+  is written for a windowed WebKit session).
+- =docs/glossary.org=: *pane host* and *engine-control wire*.
+
+** What the scan checked, and what it found clean
+
+54 documents; 0 broken local links; 0 dangling numbered-section references; the
+manual's 22 settings rows equal the inventory and the manual's key tables match
+every binding in the three schemes; every =ANANSI_*= variable and every =maak=
+task a document names exists; the =docs/adr/= numbering gaps are the two
+documented ones and nothing else.
+
+** Checks
+
+The tree is =1.1.1=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint=, =maak docs= (79 commands and
+  355 public exports, =docs/api.org= equal to the live module), =maak build=,
+  =maak tiers=, =maak unit= and =maak siblings=;
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading).
+
 * v1.1.0 -- M9: WebKit on Linux -- the window hosts the WebKit widget, and the host drives it over an engine-control wire
 
 This is =v1.1.0=, and it closes M9: the second engine is not only behind the same

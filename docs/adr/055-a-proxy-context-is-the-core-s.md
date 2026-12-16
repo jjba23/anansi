@@ -1,8 +1,8 @@
-# 055 -- A proxy context is the core's value and the engine's request context
+# ADR-055 — A proxy context is the core's value and the engine's request context
 
-## Status
-
-Accepted.
+- Status: accepted
+- Date: 2026-12-12
+- Milestone: M5-04 (proxy contexts), with M6-01
 
 ## Context
 

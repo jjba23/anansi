@@ -1,6 +1,6 @@
 # ADR-043 — the window is a process of its own
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-04
 - Milestone: M1 (M1-01's frame, on screen, before the texture backend)
 - Related: ADR-009 (CEF process model), ADR-034 (view backend default), ADR-041 (the

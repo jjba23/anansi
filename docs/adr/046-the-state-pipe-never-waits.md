@@ -1,6 +1,6 @@
 # ADR-046 — the state pipe never waits, and a page names its frame
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Milestone: M1 (M1-01's window, hardened)
 - Related: ADR-043 (the window is a process), ADR-044 (page pixels in the window),
