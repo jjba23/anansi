@@ -188,6 +188,18 @@ config module is what interprets these values; a row only states them."
     #:choices '(browser emacs)
     #:documentation
     "The chrome's arrangement: browser or emacs.")
+   ;; The preset row: a named bundle of the rows above and below it (the chrome's
+   ;; UI work).  `custom' -- the default -- keeps the rows exactly as the file
+   ;; writes them; a preset named here is a base layer under them, so a row the
+   ;; file names still wins.  The three are the ones the core ships; a preset a
+   ;; mode defines is chosen with `M-x ui-preset'.
+   (make-key-spec
+    #:name 'ui-preset
+    #:type 'closed-set
+    #:default 'custom
+    #:choices '(custom emacs chrome vi)
+    #:documentation
+    "A bundle of chrome rows to start from: custom (the rows as written), emacs, chrome or vi.")
    (make-key-spec
     #:name 'frosted-glass
     #:type 'boolean

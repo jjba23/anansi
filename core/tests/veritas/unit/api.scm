@@ -190,6 +190,12 @@ the set, not the walk."
     describe-modes
     buffer-modes session-modes session-keymap session-key-mode
     enable-mode disable-mode describe-mode
+    ;; The chrome's named shapes: the session's preset registry, the `ui-preset'
+    ;; command and the switch behind it, and the preset record a mode defines one
+    ;; with.
+    session-ui-presets ui-preset ui-preset-apply!
+    make-ui-preset ui-preset? ui-preset-name ui-preset-documentation ui-preset-rows
+    define-ui-preset ui-preset-ref ui-preset-list ui-preset-names
     ;; M3-08: the buffer's one-variable writer and reader, where a mode keeps its
     ;; per-buffer state, and the session's configuration, which is what a mode
     ;; reads a row from.

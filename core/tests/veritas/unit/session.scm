@@ -66,6 +66,8 @@
   #:use-module (anansi mode)
   #:use-module (anansi hook)
   #:use-module (anansi config)
+  #:use-module ((anansi preset)
+                #:select (define-ui-preset make-ui-preset-registry))
   #:use-module (anansi face)
   ;; The sitemap reading's two ends (M6-07): the outline file a job's child writes
   ;; and the tree the property builds in its place, so a property drives the same
@@ -1225,7 +1227,7 @@
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
-                              describe-face list-faces describe-policy
+                              describe-face list-faces ui-preset describe-policy
                               jobs check-bookmarks sitemap checks job-cancel
                               downloads download-cancel download-open download-reveal
                               permission-decision permissions permission-revoke
@@ -5926,6 +5928,166 @@
                                    (assert-length #:expect 1
                                      #:got (sent-faces sent)
                                      #:name "and no second stylesheet"))))))
+
+    (test "the ui-preset command offers the presets and switches the shape at once"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'ui-preset))
+             (rows (prompt-rows prompt)))
+        (assert-equal #:expect "UI preset"
+          #:got (prompt-title prompt)
+          #:name "the command opens the preset prompt")
+        (assert-equal #:expect '("emacs" "chrome" "vi")
+          #:got (map prompt-row-title rows)
+          #:name "the shipped three are offered in the order they were defined")
+        (assert-equal #:expect '("" "" "")
+          #:got (map prompt-row-annotation rows)
+          #:name "and no row is marked current until a shape is in force")
+        (let ((chrome (find (lambda (row)
+                              (equal? (prompt-row-title row) "chrome"))
+                            rows)))
+          (assert-equal #:expect
+            (string-append
+             "key-scheme cua, interface browser, strip-position horizontal, "
+             "which-key #f, frosted-glass #f")
+            #:got (prompt-row-detail chrome)
+            #:name "a row says the settings the preset would set")
+          (assert-matches #:pattern (make-regexp "Browser-shaped")
+            #:got (prompt-row-preview chrome)
+            #:name "and its preview says what the shape is for"))
+        (prompt-set-input! prompt "chrome")
+        (session-submit-prompt! session)
+        (let ((layout (session-layout-message session)))
+          (assert-equal #:expect "browser"
+            #:got (assoc-ref layout "interface")
+            #:name "choosing chrome applies the browser interface")
+          (assert-equal #:expect "horizontal"
+            #:got (assoc-ref layout "strip-position")
+            #:name "with tabs across the top")
+          (assert-equal #:expect "open"
+            #:got (snapshot-binding session "C-o")
+            #:name "and the CUA keys the preset names")
+          (assert-matches #:pattern (make-regexp "^ui preset: chrome")
+            #:got (car (session-echo session))
+            #:name "the echo area says which preset is now in force"))
+        (let* ((again (call-interactively session 'ui-preset))
+               (ordered (prompt-rows again)))
+          (assert-equal #:expect '("emacs" "vi" "chrome")
+            #:got (map prompt-row-title ordered)
+            #:name "the preset in force is offered last")
+          (assert-equal #:expect '("" "" "current")
+            #:got (map prompt-row-annotation ordered)
+            #:name "and its row is marked current")
+          (session-submit-prompt! session)
+          (assert-equal #:expect "emacs"
+            #:got (assoc-ref (session-layout-message session) "interface")
+            #:name "so Return on an empty query flips to another shape")
+          (assert-equal #:expect "open"
+            #:got (snapshot-binding session "C-x C-f")
+            #:name "and the keys flip back with it"))))
+
+    (test "the ui-preset row is a base layer under the rows the file writes"
+      (call-with-config-file
+       "(anansi! 'ui-preset 'chrome 'strip-position 'left 'strip-width 33)\n"
+       (lambda (path)
+         (let* ((session (reloading-session path))
+                (layout (session-layout-message session)))
+           (assert-equal #:expect "browser"
+             #:got (assoc-ref layout "interface")
+             #:name "the preset fills the interface the file did not name")
+           (assert-equal #:expect "left"
+             #:got (assoc-ref layout "strip-position")
+             #:name "an explicit row wins over the preset's")
+           (assert-equal #:expect 33
+             #:got (assoc-ref layout "strip-width")
+             #:name "and a row the preset does not set is the file's")
+           (assert-equal #:expect "open"
+             #:got (snapshot-binding session "C-o")
+             #:name "the preset's key scheme is in force"))))
+      (call-with-config-file
+       "(anansi! 'ui-preset 'emacs 'key-scheme 'cua)\n"
+       (lambda (path)
+         (let ((session (reloading-session path)))
+           (assert-equal #:expect "open"
+             #:got (snapshot-binding session "C-o")
+             #:name "a key scheme the file names wins over the preset's")
+           (assert-equal #:expect "emacs"
+             #:got (assoc-ref (session-layout-message session) "interface")
+             #:name "while the preset's other rows still apply")))))
+
+    (test "a reload reads the ui-preset row again and puts a switched shape back"
+      (call-with-config-file
+       "(anansi! 'ui-preset 'chrome)\n"
+       (lambda (path)
+         (let ((session (reloading-session path)))
+           (assert-equal #:expect "open"
+             #:got (snapshot-binding session "C-o")
+             #:name "start-up applies the preset the row names")
+           (session-dispatch session 'reload-config '())
+           (assert-equal #:expect "open"
+             #:got (snapshot-binding session "C-o")
+             #:name "a reload applies it again, so the shape stays")
+           (assert-equal #:expect '()
+             #:got (filter (lambda (row) (string-contains row "policy changed"))
+                           (session-messages session))
+             #:name "and the unchanged reload reports no policy change"))))
+      (call-with-config-file
+       "(anansi! 'theme 'dark)\n"
+       (lambda (path)
+         (let ((session (reloading-session path)))
+           (ui-preset-apply! session 'chrome)
+           (assert-equal #:expect "open"
+             #:got (snapshot-binding session "C-o")
+             #:name "a chosen preset applies at once")
+           (session-dispatch session 'reload-config '())
+           (assert-equal #:expect #f
+             #:got (snapshot-binding session "C-o")
+             #:name "and the next reload puts the file's own shape back")
+           (assert-equal #:expect 'dark
+             #:got (session-theme session)
+             #:name "with the rows the file names")))))
+
+    (test "a preset the session does not have is a message, not a failed start"
+      (call-with-config-file
+       "(anansi! 'ui-preset 'chrome)\n"
+       (lambda (path)
+         (let* ((session (make-session
+                          #:request (lambda (method parameters) '())
+                          #:close (lambda () #t)
+                          #:config (load-config-file path)
+                          #:ui-presets (make-ui-preset-registry)))
+                (layout (session-layout-message session)))
+           (assert-true (and (find (lambda (row)
+                                     (string-contains row "ui preset chrome"))
+                                   (session-messages session))
+                          #t)
+             #:name "the missing preset is named in *Messages*")
+           (assert-equal #:expect "browser"
+             #:got (assoc-ref layout "interface")
+             #:name "and the session starts on the table's own shape")
+           (assert-equal #:expect "open"
+             #:got (snapshot-binding session "C-x C-f")
+             #:name "with the default keys the host can route")
+           (assert-matches #:pattern (make-regexp "no ui preset named nope")
+             #:got (refusal-message (lambda () (ui-preset-apply! session 'nope)))
+             #:name "applying a name the session has is refused by name")))))
+
+    (test "a preset a mode defines joins the prompt and applies like the shipped three"
+      (let* ((session (quiet-session))
+             (registry (session-ui-presets session)))
+        (define-ui-preset registry 'zen "No strip, no key hints, just the page."
+                          '((strip-position . off) (which-key . #f)))
+        (let ((prompt (call-interactively session 'ui-preset)))
+          (assert-equal #:expect '("emacs" "chrome" "vi" "zen")
+            #:got (map prompt-row-title (prompt-rows prompt))
+            #:name "the mode's preset is offered after the shipped three"))
+        (ui-preset-apply! session 'zen)
+        (let ((layout (session-layout-message session)))
+          (assert-equal #:expect "off"
+            #:got (assoc-ref layout "strip-position")
+            #:name "choosing it applies the rows it declared")
+          (assert-equal #:expect "browser"
+            #:got (assoc-ref layout "interface")
+            #:name "and leaves a row it did not set where it was"))))
 
     (test "M3-06 describe-face asks for a name and leaves the description in the echo"
       (let* ((session (quiet-session))

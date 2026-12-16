@@ -89,6 +89,15 @@ thread, and the process id keeps two processes apart."
   (let ((finding (finding-with-kind config kind)))
     (and finding (config-finding-message finding))))
 
+;; The sentence of the `config-error' THUNK raised, or `#f' when it raised none.
+;; An overlay is refused where it is written, as a preset's rows are, and the
+;; message is what says which row and why.
+(define (refusal-message thunk)
+  (catch 'config-error
+         (lambda () (thunk) #f)
+         (lambda (key subroutine message arguments data)
+           (apply format #f message arguments))))
+
 ;; ====== The suite ======
 
 (define config-suite
@@ -98,7 +107,7 @@ thread, and the process id keeps two processes apart."
                                           tab-unload-idle open-new-tab-policy
                                           search-engine
                                           strip-position strip-width theme
-                                          interface frosted-glass blur
+                                          interface ui-preset frosted-glass blur
                                           chrome-opacity accent-color
                                           modes blocklist user-css repl
                                           keepassxc-database keepassxc-key-file
@@ -132,6 +141,9 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect 'duckduckgo
           #:got (config-value defaults 'search-engine)
           #:name "plain text is searched on DuckDuckGo until a file says otherwise")
+        (assert-equal #:expect 'custom
+          #:got (config-value defaults 'ui-preset)
+          #:name "no ui preset is applied until a file names one")
         (assert-equal #:expect (length key-specs)
           #:got (length (config-resolved defaults))
           #:name "every row resolves, explicitly or by default")))
@@ -837,6 +849,70 @@ thread, and the process id keeps two processes apart."
              (assert-true (equal? (config-file-stamp path)
                                   (config-file-stamp path))
                #:name "an unchanged file stamps the same twice"))))))
+
+    (test "config-overlay applies rows, replacing or filling in, and refuses the rest"
+      (let ((base (load-config-file #f)))
+        (let ((replaced (config-overlay base '((theme . dark) (key-scheme . vi)))))
+          (assert-equal #:expect 'dark
+            #:got (config-value replaced 'theme)
+            #:name "an overlay row replaces the setting")
+          (assert-equal #:expect 'vi
+            #:got (config-value replaced 'key-scheme)
+            #:name "and a second row in the same overlay is applied too")
+          (assert-equal #:expect 'system
+            #:got (config-value base 'theme)
+            #:name "while the configuration the overlay was made from is untouched")
+          (let ((under (config-overlay replaced
+                                       '((theme . light) (interface . emacs))
+                                       #:replace? #f)))
+            (assert-equal #:expect 'dark
+              #:got (config-value under 'theme)
+              #:name "with replace? #f a setting CONFIG names keeps its value")
+            (assert-equal #:expect 'emacs
+              #:got (config-value under 'interface)
+              #:name "and a setting CONFIG did not name is filled in")))
+        (assert-equal #:expect 'cua
+          #:got (config-value (config-overlay base '((key-scheme . "cua"))) 'key-scheme)
+          #:name "a closed-set value written as its string is normalised")
+        (assert-equal #:expect 33
+          #:got (config-value (config-overlay base '((strip-width . 33))) 'strip-width)
+          #:name "a number row is taken as written")
+        (assert-matches #:pattern (make-regexp "not a setting of the configuration inventory")
+          #:got (refusal-message
+                 (lambda () (config-overlay base '((no-such-setting . 1)))))
+          #:name "an unknown setting is refused by name")
+        (assert-matches #:pattern (make-regexp "not a value key-scheme takes")
+          #:got (refusal-message
+                 (lambda () (config-overlay base '((key-scheme . vim)))))
+          #:name "a value the setting's row refuses is refused by name")
+        (assert-matches #:pattern (make-regexp "above the maximum 60")
+          #:got (refusal-message
+                 (lambda () (config-overlay base '((strip-width . 99)))))
+          #:name "a value outside its bounds names the bound")
+        (assert-matches #:pattern (make-regexp "a \\(name \\. value\\) pair")
+          #:got (refusal-message
+                 (lambda () (config-overlay base '(key-scheme))))
+          #:name "a row that is not a pair is refused where it is written"))
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append "(anansi! 'theme 'dark)\n"
+                                      "(anansi! 'no-such-thing 1)\n"))
+           (let* ((config (load-config-file path))
+                  (overlaid (config-overlay config '((key-scheme . vi)))))
+             (assert-equal #:expect (finding-kinds config)
+               #:got (finding-kinds overlaid)
+               #:name "an overlay keeps the findings the file produced")
+             (assert-equal #:expect (config-files config)
+               #:got (config-files overlaid)
+               #:name "and the file the settings were read from")
+             (assert-equal #:expect (config-fatal? config)
+               #:got (config-fatal? overlaid)
+               #:name "and the fatal flag")
+             (assert-equal #:expect 'vi
+               #:got (config-value overlaid 'key-scheme)
+               #:name "while the overlay row is the setting it names"))))))
 
     (test "the starter file is rendered from the table"
       (let ((text (config-default-text)))

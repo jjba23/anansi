@@ -149,6 +149,7 @@
   #:use-module (anansi prompt)
   #:use-module (anansi find)
   #:use-module (anansi mode)
+  #:use-module (anansi preset)
   #:use-module ((anansi hook)
                 #:select (make-hook-registry dispatch-hook!))
   #:use-module ((anansi keys)
@@ -160,6 +161,7 @@
                           config-explicit
                           config-fatal?
                           config-value
+                          config-overlay
                           config-diagnostics-text))
   #:use-module (anansi job)
   #:use-module (anansi download)
@@ -259,6 +261,9 @@
             enable-mode
             disable-mode
             describe-mode
+            session-ui-presets
+            ui-preset
+            ui-preset-apply!
             session-mode-grants
             session-mode-granted?
             grant-mode-capabilities!
@@ -599,7 +604,12 @@
                  ;; in memory and for the session only -- a grant is an answer to a
                  ;; question this session asked, and a reload of the configuration
                  ;; starts no session with somebody else's answer.
-                 mode-grants)
+                 mode-grants
+                 ;; The UI presets this session offers (the chrome's named shapes):
+                 ;; a registry the session owns as it owns the mode registry, so a
+                 ;; mode file can define one and a test builds one with exactly what
+                 ;; it defined.
+                 ui-presets)
   %session?
   (request %session-request)
   (close %session-close)
@@ -725,7 +735,9 @@
   ;; paths and not trees, because the file the child wrote is the truth.
   (sitemap-jobs %session-sitemap-jobs)
   ;; M7-06, R-3: the capability grants a person gave this session.
-  (mode-grants %session-mode-grants %set-session-mode-grants!))
+  (mode-grants %session-mode-grants %set-session-mode-grants!)
+  ;; The UI presets: see the note on the record field.
+  (ui-presets %session-ui-presets %set-session-ui-presets!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -822,6 +834,7 @@ arrangement it names and decides none of it."
                        (privacy (make-privacy-store)) (privacy-file #f)
                        (password-backend #f)
                        (install-modes #f)
+                       (ui-presets (shipped-ui-preset-registry))
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
                         (key-spec-default (key-spec-ref 'open-new-tab-policy)))
@@ -960,6 +973,10 @@ is reachable through `session-workspace' and the policy through
       (refuse-session 'make-session
                       "the session's password backend is a password backend or #f, not ~s"
                       password-backend)))
+  (unless (ui-preset-registry? ui-presets)
+    (refuse-session 'make-session
+                    "the session's ui-presets are a preset registry, not ~s"
+                    ui-presets))
   (let* ((faces (session-faces-for config))
          (layout (layout-message-for config))
          (buffer (make-buffer #:id (mint-buffer-id 1)
@@ -992,7 +1009,10 @@ is reachable through `session-workspace' and the policy through
                                  ;; M7-06, R-3: no capability has been granted yet;
                                  ;; a session asks the first time a mode that declares
                                  ;; one is enabled.
-                                 '())))
+                                 '()
+                                 ;; The UI presets: the registry the caller handed
+                                 ;; over, the shipped three by default.
+                                 ui-presets)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1004,6 +1024,12 @@ is reachable through `session-workspace' and the policy through
     (when install-modes
       (check-procedure 'make-session 'install-modes install-modes)
       (install-modes session))
+    ;; The configuration's `ui-preset' row, applied as a base layer under the
+    ;; rows the file wrote itself: a row the file named wins, and the preset fills
+    ;; in the rest.  It runs after the modes are installed because a mode file can
+    ;; define a preset of its own, and before anything is published because the
+    ;; keymap, the faces and the layout are seeded from the settings below.
+    (apply-configured-ui-preset! session)
     ;; The modes the configuration names are enabled on the focused buffer now,
     ;; before the keymap the host is first sent, so a session starts routing the
     ;; keys the file asked for instead of publishing a second snapshot a moment
@@ -1065,6 +1091,221 @@ is reachable through `session-workspace' and the policy through
     (when config
       (for-each enable-one (or (config-value config 'modes) '()))))
   session)
+
+;; ====== Installing a configuration, and the UI presets that bundle one ======
+
+;; Make CONFIG the session's settings and publish what the window draws from them.
+;;
+;; One writer for the settings a config file owns, so a reload and a preset
+;; switch cannot disagree about which rows reach the session or which messages the
+;; window is sent: a reload calls this with the file's config, the `ui-preset'
+;; command calls it with the settings in force with a preset overlaid.  It does
+;; not touch `config-file' -- a reload names the file it read, a preset names none.
+(define (session-install-config! session config)
+  "Make @var{config} @var{session}'s settings and publish what changed.
+
+The key scheme, the idle policy, the new-tab policy, the theme and the
+appearance rows are written in one step.  The faces and the layout follow the
+rows that describe them: a changed appearance rebuilds the sheet from the default
+faces with the new glass, blur, opacity, accent and interface, and a changed
+strip row alone is a new layout message.  The keymap, the policy, the faces and
+the layout are then published, each comparing what it would send against what it
+sent, so a config that changed nothing the window draws sends nothing.
+
+Answers the policy-bundle sections the change touched, as a list of symbols
+(@code{keys}, @code{chrome}) -- what a reload's report names."
+  (let* ((previous (%session-config session))
+         (previous-scheme (%session-key-scheme session))
+         (previous-which-key (config-value previous 'which-key))
+         (previous-which-key-delay (config-value previous 'which-key-delay))
+         (previous-theme (%session-theme session))
+         (previous-interface (config-value previous 'interface))
+         (previous-appearance
+          (map (lambda (name) (config-value previous name))
+               '(frosted-glass blur chrome-opacity accent-color)))
+         (scheme (config-value config 'key-scheme))
+         (which-key (config-value config 'which-key))
+         (which-key-delay (config-value config 'which-key-delay))
+         (idle (config-value config 'tab-unload-idle))
+         (policy (config-value config 'open-new-tab-policy))
+         (theme (config-value config 'theme))
+         (interface (config-value config 'interface))
+         (appearance
+          (map (lambda (name) (config-value config name))
+               '(frosted-glass blur chrome-opacity accent-color))))
+    (%set-session-key-scheme! session scheme)
+    (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
+    (%set-session-open-new-tab-policy! session policy)
+    (%set-session-theme! session theme)
+    (%set-session-config! session config)
+    (if (or (not (eq? previous-interface interface))
+          (not (equal? previous-appearance appearance)))
+      (apply-session-appearance! session config)
+      (%set-session-layout! session (layout-message-for config)))
+    (session-publish-keymap! session)
+    ;; The bundle's intercept rules are the blocklist's, and a reload or a preset
+    ;; can change the config they compile from (M6-01).  A session with no window
+    ;; has nobody to tell.
+    (when (%session-send session)
+      (session-publish-policy-if-changed! session))
+    ;; A theme row that changed is a new stylesheet for the window; one that did
+    ;; not sends nothing, because the message is compared before it is sent.
+    (session-publish-faces! session)
+    (session-publish-layout! session)
+    (append
+     (if (and (eq? previous-scheme scheme)
+           (eq? previous-which-key which-key)
+           (= previous-which-key-delay which-key-delay))
+       '()
+       '(keys))
+     (if (and (eq? previous-theme theme)
+           (eq? previous-interface interface)
+           (equal? previous-appearance appearance)
+           (equal? (layout-message-for previous) (layout-message-for config)))
+       '()
+       '(chrome)))))
+
+;; The UI presets: a name, a docstring and a short alist of the chrome's rows
+;; (`(anansi preset)').  A preset is a base layer of ordinary settings, so a
+;; person can name one and still override a row, and the chrome learns no second
+;; way to be configured.
+(define (session-ui-presets session)
+  "Return @var{session}'s UI-preset registry.
+
+A session owns it as it owns the mode registry: the three the core ships start in
+it, a mode file may add one, and a test builds a session with exactly the presets
+it defined."
+  (%session-ui-presets session))
+
+;; The settings a preset is overlaid on: the session's own config, or the table's
+;; defaults for a session that started without a file.
+(define (session-preset-base session)
+  (or (%session-config session) (load-config-file #f)))
+
+;; Whether every row PRESET sets is the value SESSION has now.
+(define (ui-preset-current? session preset)
+  "Answer whether every row @var{preset} sets is the value @var{session} has now."
+  (let ((config (session-preset-base session)))
+    (every (lambda (entry)
+             (equal? (config-value config (car entry)) (cdr entry)))
+           (ui-preset-rows preset))))
+
+(define (apply-ui-preset-underlay session config)
+  "Return @var{config} with the `ui-preset' row it names applied as a base layer.
+
+The preset's rows fill in what @var{config} did not name and the rows the file
+wrote win, which is how a file says `ui-preset chrome' and still names a strip
+width of its own.  A name the session has no preset for appends a message and
+answers @var{config} as it was: the row is data a person typed, so an unknown name
+is a message and not a refusal, as an unknown mode name is.  A configuration that
+names no preset -- or the default `custom' -- is answered unchanged."
+  (let* ((named (and config (config-value config 'ui-preset)))
+         (name (and (symbol? named) (not (eq? named 'custom)) named)))
+    (if name
+      (let ((preset (ui-preset-ref (%session-ui-presets session) name)))
+        (if preset
+          (config-overlay config (ui-preset-rows preset) #:replace? #f)
+          (begin
+            (append-messages!
+             session
+             (list (format #f
+                           "the configuration names the ui preset ~a, and this session has ~s"
+                           name
+                           (ui-preset-names (%session-ui-presets session)))))
+            config)))
+      config)))
+
+(define (apply-configured-ui-preset! session)
+  "Apply the `ui-preset' row @var{session}'s configuration names, if it names one.
+
+Runs once, while the session is being built.  The preset's rows are a base layer
+under the rows the file wrote: a row the file named wins, and the preset fills in
+the rest, which is how a file says `ui-preset chrome' and still names a strip
+width of its own.  A name the session has no preset for is a message and not a
+refusal, the way an unknown mode name is: the row is data a person typed."
+  (let* ((config (%session-config session))
+         (applied (apply-ui-preset-underlay session config)))
+    (unless (eq? applied config)
+      (%set-session-config! session applied)
+      (%set-session-key-scheme! session (config-value applied 'key-scheme))
+      (%set-session-idle-seconds!
+       session (let ((idle (config-value applied 'tab-unload-idle)))
+                 (if (eq? idle 'off) #f idle)))
+      (%set-session-open-new-tab-policy!
+       session (config-value applied 'open-new-tab-policy))
+      (%set-session-theme! session (config-value applied 'theme))
+      (apply-session-appearance! session applied)))
+  session)
+
+(define (ui-preset-apply! session name)
+  "Apply the UI preset @var{name} to @var{session} now and return the preset.
+
+This is what the `ui-preset' command runs.  The preset's rows are overlaid on the
+settings in force -- here the preset wins, because choosing it is the
+instruction -- and the keymap, the faces, the layout and the policy are rebuilt
+and published the way a reload publishes them.  Everything else the session holds
+-- its buffers, tabs, visit tree and an open prompt -- stays, and the settings
+stay until the next reload or preset, which is what makes the switch reversible.
+A name the session has no preset for is refused by name."
+  (let ((preset (ui-preset-ref (%session-ui-presets session) name)))
+    (unless preset
+      (refuse-command 'ui-preset-apply!
+                      "there is no ui preset named ~a; this session has ~s"
+                      name
+                      (ui-preset-names (%session-ui-presets session))))
+    (let ((config (config-overlay (session-preset-base session)
+                                  (ui-preset-rows preset))))
+      (session-install-config! session config)
+      (session-say! session
+                    (format #f "ui preset: ~a (~a)"
+                            (ui-preset-name preset)
+                            (ui-preset-rows-text preset)))
+      preset)))
+
+;; One prompt row for PRESET: its name, the rows it sets, and whether it is the
+;; shape already in force.
+(define (ui-preset-row session preset)
+  (make-prompt-row
+   #:id (symbol->string (ui-preset-name preset))
+   #:title (symbol->string (ui-preset-name preset))
+   #:detail (ui-preset-rows-text preset)
+   #:annotation (if (ui-preset-current? session preset) "current" "")
+   #:preview (ui-preset-documentation preset)
+   #:action (lambda (row)
+              (ui-preset-apply! session (ui-preset-name preset)))))
+
+;; The rows the `ui-preset' prompt offers.
+;;
+;; The presets that are not in force come first and the current one last, so
+;; Return on an empty query chooses the next shape instead of the one already
+;; applied: `M-x ui-preset' and Return flips between two presets without reading
+;; the list.
+(define (ui-preset-rows-for session)
+  (let* ((presets (ui-preset-list (%session-ui-presets session)))
+         (current (filter (lambda (preset) (ui-preset-current? session preset)) presets))
+         (others (filter (lambda (preset) (not (ui-preset-current? session preset))) presets)))
+    (map (lambda (preset) (ui-preset-row session preset))
+         (append others current))))
+
+(define (ui-preset session)
+  "Choose a UI preset -- Emacs-shaped, Chrome-shaped, modal or a mode's own -- and apply it now.
+
+This is the `ui-preset' command.  It opens one prompt listing the presets the
+session has, each with the rows it would set, the one in force marked
+@code{current} and last, and a preview of what the preset is for.  Choosing one
+applies its settings at once: the keys, the interface, the tab strip, which-key
+and the glass change without a restart and without editing the configuration, and
+everything the session holds stays where it was.  The preset's rows win over the
+settings in force until the next reload or preset, so choosing another one is all
+it takes to switch back.
+
+@example
+(ui-preset session)
+@end example"
+  (show-command-prompt!
+   session "UI preset"
+   'preset
+   (lambda (query) (ui-preset-rows-for session))))
 
 ;; ====== Privacy: permissions and certificate exceptions (M5) ======
 
@@ -3412,6 +3653,10 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
                     "Show every face and its documentation in the echo area."
                     list-faces
                     #:interactive '())
+    (define-command registry 'ui-preset '()
+                    "Change the browser's interface, keys and look to a named preset."
+                    ui-preset
+                    #:interactive '())
     (define-command registry 'describe-policy '()
                     "Describe the policy bundle: keys, events, prompt, chrome and the rest."
                     describe-policy
@@ -4016,80 +4261,26 @@ nothing would be a report about nothing."
               ;; before they are overwritten.  Diffing two compiled bundles would
               ;; say the same and cost two compiles inside the reload's 100 ms
               ;; budget.
-              (let* ((previous-config (%session-config session))
-                     (previous-scheme (%session-key-scheme session))
-                     (previous-which-key
-                      (config-value previous-config 'which-key))
-                     (previous-which-key-delay
-                      (config-value previous-config 'which-key-delay))
-                     (previous-theme (%session-theme session))
-                     (previous-interface
-                      (config-value previous-config 'interface))
-                     (previous-appearance
-                      (map (lambda (name) (config-value previous-config name))
-                           '(frosted-glass blur chrome-opacity accent-color)))
-                     (scheme (config-value config 'key-scheme))
-                     (which-key (config-value config 'which-key))
-                     (which-key-delay (config-value config 'which-key-delay))
-                     (idle (config-value config 'tab-unload-idle))
-                     (policy (config-value config 'open-new-tab-policy))
-                     (theme (config-value config 'theme))
-                     (interface (config-value config 'interface))
-                     (appearance
-                      (map (lambda (name) (config-value config name))
-                           '(frosted-glass blur chrome-opacity accent-color))))
-                (%set-session-key-scheme! session scheme)
-                (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
-                (%set-session-open-new-tab-policy! session policy)
-                (%set-session-theme! session theme)
-                (%set-session-config! session config)
-                (%set-session-config-file! session file)
-                ;; The faces and the layout follow the rows that describe them:
-                ;; a changed appearance rebuilds the sheet from the default faces
-                ;; with the new glass, blur, opacity, accent and interface; a
-                ;; changed strip row alone is a new layout message.
-                (if (or (not (eq? previous-interface interface))
-                      (not (equal? previous-appearance appearance)))
-                  (apply-session-appearance! session config)
-                  (%set-session-layout! session (layout-message-for config)))
-                (session-publish-keymap! session)
-                ;; The bundle's intercept rules are the blocklist's, and a reload
-                ;; can change the config they compile from (M6-01).  A session
-                ;; with no window has nobody to tell.
-                (when (%session-send session)
-                  (session-publish-policy-if-changed! session))
-                ;; A theme row that changed is a new stylesheet for the window;
-                ;; one that did not sends nothing, because the message is
-                ;; compared before it is sent.
-                (session-publish-faces! session)
-                (session-publish-layout! session)
-                (let* ((changed
-                        (append
-                         (if (and (eq? previous-scheme scheme)
-                               (eq? previous-which-key which-key)
-                               (= previous-which-key-delay which-key-delay))
-                           '()
-                           '(keys))
-                         (if (and (eq? previous-theme theme)
-                               (eq? previous-interface interface)
-                               (equal? previous-appearance appearance)
-                               (equal? (layout-message-for previous-config)
-                                       (layout-message-for config)))
-                           '()
-                           '(chrome))))
-                       (report (if (null? changed)
-                                 '()
-                                 (list
-                                  (format #f "policy changed: ~a"
-                                          (string-join
-                                           (map symbol->string changed)
-                                           ", ")))))
-                       (rows (append (list (format #f "reloaded ~a" file))
-                                     report
-                                     diagnostics)))
-                  (append-messages! session rows)
-                  (%set-session-echo! session
-                                      (append (%session-echo session) rows)))
+              (%set-session-config-file! session file)
+              ;; The file's `ui-preset' row is part of what the file says, so a
+              ;; reload applies it as a base layer under the file's own rows
+              ;; exactly as start-up does: a reload of an unchanged file is then
+              ;; the same shape and reports nothing.
+              (let* ((applied (apply-ui-preset-underlay session config))
+                     (changed (session-install-config! session applied))
+                     (report (if (null? changed)
+                               '()
+                               (list
+                                (format #f "policy changed: ~a"
+                                        (string-join
+                                         (map symbol->string changed)
+                                         ", ")))))
+                     (rows (append (list (format #f "reloaded ~a" file))
+                                   report
+                                   diagnostics)))
+                (append-messages! session rows)
+                (%set-session-echo! session
+                                    (append (%session-echo session) rows))
                 #t)]))])))
 
 (define (session-config-tick! session stamp)

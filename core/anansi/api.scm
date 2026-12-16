@@ -202,6 +202,7 @@
   #:use-module (anansi marginalia)
   #:use-module (anansi find)
   #:use-module (anansi mode)
+  #:use-module (anansi preset)
   #:use-module (anansi hook)
   #:use-module (anansi job)
   #:use-module (anansi download)
@@ -613,7 +614,21 @@
                session-key-mode
                enable-mode
                disable-mode
-               describe-mode))
+               describe-mode
+               ;; The chrome's named shapes: the presets a session offers, the
+               ;; switch that applies one now, and the way a mode defines one.
+               session-ui-presets
+               ui-preset
+               ui-preset-apply!
+               make-ui-preset
+               ui-preset?
+               ui-preset-name
+               ui-preset-documentation
+               ui-preset-rows
+               define-ui-preset
+               ui-preset-ref
+               ui-preset-list
+               ui-preset-names))
 
 ;; The version of the checkout, written once for the core.
 ;;

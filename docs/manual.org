@@ -651,6 +651,59 @@ host already routes with.  There is no separate mode command.  The core owns the
 setting; the host owns the prefix state and the pause, so a half-typed key never
 asks the core anything (ADR-062).
 
+* UI presets
+
+A UI preset is a named shape for the browser: a docstring and a short list of the
+chrome's ordinary settings.  A mode gives a buffer behaviour; a preset gives the
+window a shape, and you can switch between shapes without a restart and without
+editing the configuration.  Three ship:
+
+| Preset | Shape | Rows it sets |
+|--------+-------+--------------|
+| =emacs= | Emacs keys, the Emacs interface, no tab strip | =key-scheme emacs=, =interface emacs=, =strip-position off=, =which-key #t=, =which-key-delay 600=, =frosted-glass #f= |
+| =chrome= | CUA keys, tabs across the top, no key hints | =key-scheme cua=, =interface browser=, =strip-position horizontal=, =which-key #f=, =frosted-glass #f= |
+| =vi= | modal editing with the mode word on the mode line | =key-scheme vi=, =interface emacs=, =strip-position off=, =which-key #t=, =frosted-glass #f= |
+
+=M-x ui-preset= opens one prompt listing every preset the session has.  Each row
+shows the settings the preset would set, its documentation as the preview, and
+the preset already in force is marked =current= and offered *last*: press Return
+on an empty query and the browser flips to another shape; call it again and it
+flips back.  Choosing a preset applies its settings at once -- the keys, the
+interface, the tab strip, which-key and the glass -- while your buffers, tabs,
+visit tree and an open prompt stay where they were.  The preset's rows win over
+the settings in force until the next reload or preset, so switching back is one
+more =M-x ui-preset=.
+
+To start a session in a preset, name it in =config.scm=:
+
+#+begin_src scheme
+;; ~/.config/anansi/config.scm
+(anansi! 'ui-preset 'chrome)
+#+end_src
+
+The row is a base layer under the rest of the file: a row the file names itself
+wins, and the preset fills in the rest, so =(anansi! 'ui-preset 'chrome
+'strip-width 33)= is Chrome with a wider strip.  The default, =custom=, keeps the
+rows exactly as the file writes them.  A preset the session does not have is a
+row in =*Messages*= and the session starts on the table's own shape.  =M-x
+reload-config= reads the row again with the rest of the file, so a preset chosen
+by =M-x ui-preset= lasts until the next reload, which puts the file's shape back.
+
+A preset is a value, as a mode and a face are: a name, a docstring and a list of
+the inventory's rows, each checked where it is written -- a setting the table has
+not got, or a value its row would refuse, is refused by name.  A mode file adds a
+preset of its own while the session starts:
+
+#+begin_src scheme
+(define-ui-preset (session-ui-presets session) 'zen
+                  "No strip, no key hints, just the page."
+                  '((strip-position . off) (which-key . #f)))
+#+end_src
+
+The mode's preset joins =M-x ui-preset= after the shipped three and applies like
+them; the registry is the session's, so a mode adds one and a test builds a
+session holding exactly what it defined.
+
 * Modes
 
 A mode is a file that gives a buffer behaviour and keys without touching the
@@ -1217,6 +1270,7 @@ contract, not an OS sandbox).
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
 | =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
 | =interface= | =browser=, =emacs= | =browser= | the chrome's arrangement |
+| =ui-preset= | =custom=, =emacs=, =chrome=, =vi= | =custom= | a bundle of chrome rows to start from; the file's own rows win |
 | =frosted-glass= | =#t= or =#f= | =#f= | translucent surfaces with a backdrop blur |
 | =blur= | integer 0-64 | =12= | the backdrop blur radius in pixels |
 | =chrome-opacity= | integer 20-100 | =85= | the translucent surfaces' opacity percentage |
@@ -1247,6 +1301,8 @@ line inverse like an Emacs status bar.  =frosted-glass=, =blur=,
 =chrome-opacity= and =accent-color= rewrite the face stylesheet through
 `apply-appearance!', so the glass, transparency, blur and accent are all values
 the configuration names and =M-x reload-config= applies without restarting.
+The =ui-preset= row names a bundle of these rows to start from; see
+[[*UI presets][UI presets]].
 
 ** Checking and printing
 

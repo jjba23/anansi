@@ -75,6 +75,8 @@
             config-findings
             config-files
             config-value
+            config-check-value
+            config-overlay
             config-resolved
             config-ok?
             config-fatal?
@@ -454,6 +456,67 @@ the same choice; the accepted value is always the symbol in the table."
                            (format #f "invalid value ~s for ~a: ~a"
                                    value (key-spec-name spec)
                                    (value-description spec))))))
+
+(define (config-check-value name value)
+  "Return VALUE normalised for the setting NAME, or raise `config-error'.
+
+This is the check `anansi!' makes of a row, exposed for a caller that has a value
+in hand and no file: a UI preset's rows are validated where the preset is
+applied, so a preset that names a setting with a value its row would refuse is a
+refusal by name and not a setting nobody can predict."
+  (let ((spec (key-spec-ref name)))
+    (unless spec
+      (scm-error 'config-error 'config-check-value
+                 "~s is not a setting of the configuration inventory"
+                 (list name) #f))
+    (receive (accepted? normalised) (normalise-value spec value)
+             (unless accepted?
+               (scm-error 'config-error 'config-check-value
+                          "~s is not a value ~a takes: ~a"
+                          (list value name (value-description spec))
+                          #f))
+             (let ((bounds (check-bounds spec normalised)))
+               (when bounds
+                 (scm-error 'config-error 'config-check-value
+                            "~s is not a value ~a takes: ~a"
+                            (list value name bounds)
+                            #f)))
+             normalised)))
+
+(define* (config-overlay config rows #:key (replace? #t))
+  "Return a @code{<config>} like CONFIG with ROWS applied to its settings.
+
+ROWS is an alist of setting name to value, and every row has to be a row of the
+inventory with a value that row accepts -- a closed-set value may be a symbol or
+its string, as in a file -- and anything else is refused by name, because an
+overlay comes from a preset rather than from a file whose findings a person
+reads.  With @var{replace?} @code{#t} (the default) a row wins over the setting
+CONFIG's file named; with @code{#f} it fills in only a setting CONFIG did not
+name, which is how a configuration names a preset as a starting point and still
+wins with its own explicit row.
+
+The findings, the files read and the fatal flag are CONFIG's: an overlay changes
+settings, not the file that was read."
+  (unless (config? config)
+    (scm-error 'config-error 'config-overlay
+               "an overlay is applied to a configuration, not ~s" (list config) #f))
+  (let loop ((rest rows) (explicit (config-explicit config)))
+    (if (null? rest)
+      (make-config explicit
+                   (config-findings config)
+                   (config-files config)
+                   (config-fatal? config))
+      (let* ((entry (car rest))
+             (row (and (pair? entry) (car entry)))
+             (value (and (pair? entry) (cdr entry))))
+        (unless (and (pair? entry) (symbol? row))
+          (scm-error 'config-error 'config-overlay
+                     "a setting row is a (name . value) pair, not ~s" (list entry) #f))
+        (let ((normalised (config-check-value row value)))
+          (loop (cdr rest)
+                (if (and (not replace?) (assq row explicit))
+                  explicit
+                  (assq-set! explicit row normalised))))))))
 
 (define (record-pair! key value)
   "Validate and record one KEY/VALUE pair from a config file."

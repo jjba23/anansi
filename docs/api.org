@@ -763,6 +763,15 @@ A chord that is already bound is refused: a key cannot both be the browser's and
 the page's, and the host's routing table would answer whichever arm it tested
 first.
 
+** =define-ui-preset=
+
+Define (or replace) a UI preset called =name= in =registry=.
+
+A definition with a name the registry already has replaces that preset in place,
+so the prompt's order does not move; a new name is appended.  The answer is the
+preset.  This is what a mode file calls to offer a preset of its own, and what
+`make-session' calls to install the three the core ships.
+
 ** =describe-command=
 
 Return a description of the command =registry= holds as =name=.
@@ -1792,6 +1801,18 @@ is reachable through `session-workspace' and the policy through
               #:close (lambda () (ipc-close connection))
               #:prompt (lambda (name kind text) (read-a-URL-from-the-prompt text)))
 #+end_example
+
+** =make-ui-preset=
+
+Return a new UI preset called =name=, documented by =documentation=.
+
+=name= is a symbol a person types after `ui-preset', and =documentation=
+a non-empty string said in the prompt's preview.  =rows= is a list of
+=(setting . value)= pairs, each naming a row of the configuration inventory
+and carrying a value that row accepts -- the check is `config-check-value''s, so
+a preset that names a setting the table does not have, or a value its row would
+refuse, is refused here where its author is looking and not when a person chooses
+it.  A preset with no rows is refused too: it would be a name that does nothing.
 
 ** =make-window=
 
@@ -3114,6 +3135,14 @@ is closed only after the action returns, so an action that navigates and then
 throws leaves the prompt open for the person to retry rather than swallowing the
 failure.
 
+** =session-ui-presets=
+
+Return =session='s UI-preset registry.
+
+A session owns it as it owns the mode registry: the three the core ships start in
+it, a mode file may add one, and a test builds a session with exactly the presets
+it defined.
+
 ** =session-window=
 
 Return the focused window of =session='s active tab.
@@ -3461,6 +3490,59 @@ when one refusal is reported, which is the same post-commit cleanup rule as
 
 Return =#t= when =value= is a tab.
 
+** =ui-preset=
+
+Choose a UI preset -- Emacs-shaped, Chrome-shaped, modal or a mode's own -- and apply it now.
+
+This is the `ui-preset' command.  It opens one prompt listing the presets the
+session has, each with the rows it would set, the one in force marked
+=current= and last, and a preview of what the preset is for.  Choosing one
+applies its settings at once: the keys, the interface, the tab strip, which-key
+and the glass change without a restart and without editing the configuration, and
+everything the session holds stays where it was.  The preset's rows win over the
+settings in force until the next reload or preset, so choosing another one is all
+it takes to switch back.
+
+#+begin_example
+(ui-preset session)
+#+end_example
+
+** =ui-preset-apply!=
+
+Apply the UI preset =name= to =session= now and return the preset.
+
+This is what the `ui-preset' command runs.  The preset's rows are overlaid on the
+settings in force -- here the preset wins, because choosing it is the
+instruction -- and the keymap, the faces, the layout and the policy are rebuilt
+and published the way a reload publishes them.  Everything else the session holds
+-- its buffers, tabs, visit tree and an open prompt -- stays, and the settings
+stay until the next reload or preset, which is what makes the switch reversible.
+A name the session has no preset for is refused by name.
+
+** =ui-preset-documentation=
+
+Return =preset='s documentation, as the sentence a person reads.
+
+** =ui-preset-list=
+
+Return every preset in =registry=, in definition order.
+
+** =ui-preset-name=
+
+Return =preset='s name, as the symbol a person types after `ui-preset'.
+
+** =ui-preset-names=
+
+Return the names of the presets in =registry=, in definition order.
+
+** =ui-preset-ref=
+
+Return the preset called =name= in =registry=, or =#f=.
+
+** =ui-preset-rows=
+
+Return the =(setting . value)= rows =preset= sets, in written order.
+
 ** =url-origin=
 
 Return the origin of =value=, or =#f= when it is not an http(s) URL.
@@ -3639,3 +3721,4 @@ from).  They are listed so the reference is complete and the gap is
 visible: `dokgen check' reports the same names.
 
 - =proxy-kinds=
+- =ui-preset?=
