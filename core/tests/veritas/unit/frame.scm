@@ -23,6 +23,8 @@
   #:use-module (anansi buffer)
   #:use-module (anansi window)
   #:use-module (anansi frame)
+  #:use-module ((anansi find)
+                #:select (make-find-state find-apply-report))
   #:use-module (srfi srfi-1)
   #:export (spec))
 
@@ -292,7 +294,41 @@
         (assert-matches #:pattern (make-regexp "not a window of this frame")
           #:got (refusal-message
                  (lambda () (frame-mode-line-spans frame (make-window))))
-          #:name "a pane this frame does not draw is refused, as the line is")))))
+          #:name "a pane this frame does not draw is refused, as the line is")
+
+        ;; A zoomed page says so, and a page at its own size adds nothing.
+        (let ((buffer (window-buffer window)))
+          (set-buffer-modes! buffer '())
+          (set-buffer-variable! buffer 'zoom 1.5)
+          (assert-true (equal? (cons 'zoom "1.5x")
+                               (assq 'zoom (frame-mode-line-spans frame window)))
+            #:name "a zoomed page carries a zoom span naming the factor")
+          (set-buffer-variable! buffer 'zoom 1.1)
+          (assert-true (equal? (cons 'zoom "1.1x")
+                               (assq 'zoom (frame-mode-line-spans frame window)))
+            #:name "and the factor is rounded to what a person reads")
+          (set-buffer-variable! buffer 'zoom 1.0)
+          (assert-false (assq 'zoom (frame-mode-line-spans frame window))
+            #:name "a page at its own size has no zoom span at all")
+
+          ;; A page search says which match the engine is on over how many it found.
+          (set-buffer-variable!
+           buffer 'find
+           (find-apply-report (make-find-state #:query "anansi") "anansi" 17 3))
+          (assert-true (equal? (cons 'find "3/17")
+                               (assq 'find (frame-mode-line-spans frame window)))
+            #:name "an open search carries a find span: the match over the count")
+          (set-buffer-variable! buffer 'find (make-find-state))
+          (assert-false (assq 'find (frame-mode-line-spans frame window))
+            #:name "a buffer nobody is searching has no find span")
+
+          ;; The terminal one-liner is the same row joined, so the two cannot
+          ;; disagree about what the buffer's mode line says.
+          (set-buffer-variable! buffer 'zoom 2.0)
+          (assert-matches #:pattern (make-regexp "2x")
+            #:got (frame-mode-line frame window)
+            #:name "the one-line mode line carries the zoom span too")
+          (set-buffer-variable! buffer 'zoom 1.0))))))
 
 (define (spec)
   (veritas-run frame-suite))

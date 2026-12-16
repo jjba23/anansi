@@ -4558,6 +4558,49 @@ mod tests {
             "the row is the core's own, span for span and in its order"
         );
 
+        // The zoom and find spans are the core's too: a zoomed page says its
+        // factor and an open search says which match over how many, and the host
+        // draws both without deciding them.
+        browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({
+                    "event": "chrome.mode-line",
+                    "spans": [
+                        { "role": "mode", "text": "b2" },
+                        { "role": "load", "text": "finished" },
+                        { "role": "title", "text": "Example Domain" },
+                        { "role": "url", "text": "https://example.org/" },
+                        { "role": "zoom", "text": "1.5x" },
+                        { "role": "find", "text": "3/17" }
+                    ]
+                }),
+            )
+            .expect("a row with zoom and find is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the row sent a state to the window");
+        let spans: Vec<(String, String)> = last
+            .chrome()
+            .mode_line_spans()
+            .iter()
+            .map(|span| (span.role().name().to_owned(), span.text().to_owned()))
+            .collect();
+        assert_eq!(
+            spans,
+            vec![
+                ("mode".to_owned(), "b2".to_owned()),
+                ("load".to_owned(), "finished".to_owned()),
+                ("title".to_owned(), "Example Domain".to_owned()),
+                ("url".to_owned(), "https://example.org/".to_owned()),
+                ("zoom".to_owned(), "1.5x".to_owned()),
+                ("find".to_owned(), "3/17".to_owned()),
+            ],
+            "a zoomed, searching buffer's row reaches the window span for span"
+        );
+
         // A row the schema does not allow is refused by name rather than drawn.
         let too_many: Vec<serde_json::Value> = (0..=MODE_LINE_SPANS_MAX)
             .map(|index| json!({ "role": "mode", "text": format!("m{index}") }))

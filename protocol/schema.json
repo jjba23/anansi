@@ -1395,7 +1395,7 @@
         }
       },
       "chrome.mode-line": {
-        "description": "The mode line of the buffer the window is showing, as a row of spans. The mode line is core state: which facts it carries, in which order, and what the buffer is called are the core's decisions, so the core sends the spans and the window draws them without composing anything. A span's role is the drawing vocabulary and never a second statement of meaning: mode for the buffer's name and the modes enabled on it, load for the engine's load state, title for the page's title, url for the buffer's address. An empty text is a span of length zero, not a missing span, so replacing a title with an empty one is a change and not an absence. Sent once when the session starts, after faces.changed, and again only when a rendered span differs from the last one the core sent -- a title, an address, a load state, a focus change, a tab switch, or a mode enabled or disabled. Coalescible: only the newest mode line is one a window can show (ADR-051).",
+        "description": "The mode line of the buffer the window is showing, as a row of spans. The mode line is core state: which facts it carries, in which order, and what the buffer is called are the core's decisions, so the core sends the spans and the window draws them without composing anything. A span's role is the drawing vocabulary and never a second statement of meaning: mode for the buffer's name and the modes enabled on it, load for the engine's load state, title for the page's title, url for the buffer's address, zoom for a page zoomed away from its own size, find for the search a buffer carries (the match the engine is on over how many it found). An empty text is a span of length zero, not a missing span, so replacing a title with an empty one is a change and not an absence. Sent once when the session starts, after faces.changed, and again only when a rendered span differs from the last one the core sent -- a title, an address, a load state, a focus change, a tab switch, or a mode enabled or disabled. Coalescible: only the newest mode line is one a window can show (ADR-051).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1412,8 +1412,8 @@
               "properties": {
                 "role": {
                   "type": "string",
-                  "enum": ["mode", "url", "title", "load"],
-                  "description": "What the span is for, which is what a backend styles it by."
+                  "enum": ["mode", "url", "title", "load", "zoom", "find"],
+                  "description": "What the span is for, which is what a backend styles it by: mode for the buffer and the modes on it, load for the engine's load state, title for the page's title, url for the buffer's address, zoom for a page that is not at its own size, and find for the match a page search is on and how many it found.  A zoom or find span is sent only when it has something to say."
                 },
                 "text": {
                   "type": "string",

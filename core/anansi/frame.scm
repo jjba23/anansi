@@ -46,6 +46,8 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (anansi buffer)
+  #:use-module ((anansi find)
+                #:select (find-state? find-open? find-matches find-active))
   #:use-module (anansi window)
   #:export (make-frame
             frame-record?
@@ -472,16 +474,48 @@ size that is not two positive whole numbers are refused by name.
 
 ;; ====== The mode line of one pane ======
 
+;; The zoom factor a buffer carries, as the one span a mode line shows for it.
+;;
+;; A buffer at its own size shows nothing: the span exists to say the page is not
+;; at 100%, and a mode line that always printed "1x" would spend a segment on the
+;; common case.  The number is rounded to two decimals so 1.1 multiplied three
+;; times reads 1.33x and not 1.3310000000000004x, and a whole factor prints without
+;; them, so doubling a page reads 2x.
+(define (mode-line-zoom-span buffer)
+  (let ((factor (buffer-variable buffer 'zoom 1.0)))
+    (if (and (real? factor) (not (= factor 1.0)))
+      (let ((rounded (exact->inexact (/ (round (* factor 100)) 100))))
+        (list (cons 'zoom
+                    (string-append
+                     (if (= rounded (truncate rounded))
+                       (number->string (inexact->exact (truncate rounded)))
+                       (number->string rounded))
+                     "x"))))
+      '())))
+
+;; The page search a buffer carries, as the one span a mode line shows for it:
+;; which match the engine is on over how many it found.  A buffer nobody is
+;; searching shows nothing, and a search that found nothing shows `0/0' -- the
+;; count is the engine's, and the person asked for the search.
+(define (mode-line-find-span buffer)
+  (let ((state (buffer-variable buffer 'find #f)))
+    (if (and (find-state? state) (find-open? state))
+      (list (cons 'find
+                  (format #f "~a/~a" (find-active state) (find-matches state))))
+      '())))
+
 (define (frame-mode-line-spans frame window)
   "Return the mode line of @var{window} in @var{frame}, as a row of pairs.
 
 Each pair is a role and the text it carries, in drawing order, and the roles are
 the chrome's own vocabulary: @code{mode} for the buffer's name and for each mode
 enabled on it, @code{load} for the load state the engine reported, @code{title}
-for the page's title and @code{url} for the buffer's address.  The row is the
-value the window draws, so *which* facts a mode line carries and in which order is
-decided here, in Scheme, and the window styles the spans it is sent without
-composing anything (ADR-051).
+for the page's title, @code{url} for the buffer's address, @code{zoom} for a page
+that is zoomed away from its own size (nothing when it is at 100%) and @code{find}
+for the page search the buffer carries (nothing when nothing is searched).  The
+row is the value the window draws, so *which* facts a mode line carries and in
+which order is decided here, in Scheme, and the window styles the spans it is sent
+without composing anything (ADR-051).
 
 An empty title or URL is an empty string and not a missing pair: the field is
 there and nothing has filled it, which is a different fact from a mode line that
@@ -503,7 +537,11 @@ two cannot say different things about the same buffer."
             (buffer-modes buffer))
        (list (cons 'load (symbol->string (buffer-load-state buffer)))
              (cons 'title (or (buffer-title buffer) ""))
-             (cons 'url (or (buffer-url buffer) ""))))
+             (cons 'url (or (buffer-url buffer) "")))
+       ;; Two spans that are there only when they have something to say: a page at
+       ;; its own size and a page nobody is searching add nothing to the row.
+       (mode-line-zoom-span buffer)
+       (mode-line-find-span buffer))
       '())))
 
 (define (frame-mode-line frame window)

@@ -105,7 +105,11 @@ const fn mode_class(role: SpanRole) -> &'static str {
         SpanRole::Url => "anansi-url",
         SpanRole::Title => "anansi-title",
         SpanRole::Load => "anansi-load",
-        SpanRole::Echo => "anansi-echo",
+        SpanRole::Zoom => "anansi-zoom",
+        SpanRole::Find => "anansi-find",
+        // An `Echo`-role span in the mode line is a message, not the echo *area*:
+        // the area's own class is painted by `show_echo` on the echo labels.
+        SpanRole::Echo => "anansi-message",
     }
 }
 
@@ -130,6 +134,20 @@ const TAB_UNLOADED: &str = "anansi-tab-unloaded";
 
 /// The CSS class a crashed tab row carries.
 const TAB_CRASHED: &str = "anansi-tab-crashed";
+
+/// The CSS class the close mark on a tab carries.
+///
+/// It is its own class and not `anansi-tab`: a row is one tab, the mark beside its
+/// title is a button, and a stylesheet that styled a title and its close mark the
+/// same would be telling a person the two are one thing.
+const TAB_CLOSE: &str = "anansi-tab-close";
+
+/// What the close mark says.
+///
+/// A multiplication sign and not a letter: it is the mark every tab strip on the
+/// desktop uses, and its accessible name is the thing a reader hears ("Close
+/// Documentation"), so the glyph is decoration and the sentence is the meaning.
+const TAB_CLOSE_GLYPH: &str = "\u{00D7}";
 
 /// The CSS class every prompt row carries.
 const PROMPT_ROW: &str = "anansi-prompt-row";
@@ -198,6 +216,14 @@ const MODE_SPAN_MAX_CHARS: i32 = 120;
 /// grow the window (see [`MODE_SPAN_MAX_CHARS`]).  The full title remains the
 /// tab's accessible name.
 const TAB_TITLE_MAX_CHARS: i32 = 32;
+
+/// The interaction rules: what a control does while the pointer is over it.
+///
+/// A theme owns colours, and hover feedback is not a colour any one face owns: a
+/// rule here tints whatever the theme drew, so a tab or a prompt row answers the
+/// pointer without a second palette to keep in step with the first.  It is
+/// installed after the theme's sheet and is the same in light and dark.
+const INTERACTION_CSS: &str = "\n.anansi-tab:hover { background-color: rgba(128, 128, 128, 0.18); }\n.anansi-tab-close:hover { color: #b00020; }\n.anansi-prompt-row:hover { background-color: rgba(128, 128, 128, 0.14); }\n";
 
 /// The CSS class the mode line's box carries.
 const MODE_LINE: &str = "anansi-mode-line";
@@ -486,7 +512,14 @@ type TabClick = Rc<RefCell<Option<Rc<dyn Fn(TabChoice)>>>>;
 /// release rather than the one that was there when the widget was built.
 #[derive(Clone)]
 struct TabWidget {
+    /// The row's box: the title label and the close mark side by side.
+    row: gtk::Box,
+    /// The title: the tab's accessible name, with the markers a person sees.
     label: gtk::Label,
+    /// The close mark: a button of its own, so closing a tab is one click and not
+    /// only a middle click.
+    close: gtk::Label,
+    /// The core's id for the tab this row draws now, shared with both gestures.
     id: Rc<Cell<u64>>,
 }
 
@@ -940,13 +973,57 @@ impl NativeChrome {
                         }
                     });
                     label.add_controller(click);
-                    self.tabs.append(&label);
-                    let widget = TabWidget { label, id };
+                    // The close mark: its own button, with its own gesture, so a
+                    // primary click on the mark closes the tab while a primary click
+                    // on the title still selects it.  The role is set here, before
+                    // the label is in a realised tree, for the reason every role in
+                    // this file is (`gtk_widget_set_accessible_role` refuses a
+                    // change once a context exists).
+                    let close = gtk::Label::new(Some(TAB_CLOSE_GLYPH));
+                    close.set_xalign(1.0);
+                    close.add_css_class(TAB_CLOSE);
+                    close.set_accessible_role(gtk::AccessibleRole::Button);
+                    let close_id = Rc::clone(&id);
+                    let close_click = Rc::clone(&self.tab_click);
+                    let close_gesture = gtk::GestureClick::new();
+                    close_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+                    close_gesture.connect_released(move |_gesture, _presses, _x, _y| {
+                        let id = close_id.get();
+                        if id == 0 {
+                            return;
+                        }
+                        if let Some(callback) = close_click.borrow().as_ref() {
+                            callback(TabChoice::Close(id));
+                        }
+                    });
+                    close.add_controller(close_gesture);
+                    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                    // A vertical strip's rows fill its width; a horizontal strip's
+                    // row keeps its natural width.
+                    row_box.set_hexpand(true);
+                    row_box.append(&label);
+                    row_box.append(&close);
+                    self.tabs.append(&row_box);
+                    let widget = TabWidget {
+                        row: row_box,
+                        label,
+                        close,
+                        id,
+                    };
                     self.tab_labels.push(widget.clone());
                     widget
                 }
             };
             widget.id.set(row.id());
+            widget.row.set_visible(true);
+            widget.close.set_visible(true);
+            // The mark is decoration; a reader hears which tab it closes.
+            widget
+                .close
+                .update_property(&[gtk::accessible::Property::Label(&format!(
+                    "Close {}",
+                    row.title()
+                ))]);
             let label = &widget.label;
             label.set_text(&tab_row_text(row));
             label.set_visible(true);
@@ -977,7 +1054,9 @@ impl NativeChrome {
             describe_tab(label, row, index, strip.rows().len(), has_children);
         }
         for widget in self.tab_labels.iter().skip(strip.rows().len()) {
+            widget.row.set_visible(false);
             widget.label.set_visible(false);
+            widget.close.set_visible(false);
         }
     }
 
@@ -1235,7 +1314,7 @@ impl NativeChrome {
             gtk::style_context_remove_provider_for_display(&display, &old);
         }
         let provider = gtk::CssProvider::new();
-        provider.load_from_string(css);
+        provider.load_from_string(&format!("{css}{INTERACTION_CSS}"));
         gtk::style_context_add_provider_for_display(
             &display,
             &provider,

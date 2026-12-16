@@ -612,6 +612,16 @@ red in both themes."
            #:class "anansi-load"
            #:light '((:foreground . "#555555"))
            #:dark '((:foreground . "#aaaaaa")))
+  (defface registry 'mode-line-zoom
+           "The page's zoom factor, when it is not the page's own size."
+           #:class "anansi-zoom"
+           #:light '((:foreground . "#8a4b00") (:weight . bold))
+           #:dark '((:foreground . "#ffd479") (:weight . bold)))
+  (defface registry 'mode-line-find
+           "Where a page search is: the match the engine is on over how many it found."
+           #:class "anansi-find"
+           #:light '((:foreground . "#0b57d0") (:weight . bold))
+           #:dark '((:foreground . "#8ab4f8") (:weight . bold)))
   (defface registry 'echo-area
            "The echo area: what the last command said."
            #:class "anansi-echo"
@@ -715,4 +725,14 @@ red in both themes."
            #:class "anansi-prompt-preview"
            #:light '((:foreground . "#555555") (:slant . italic))
            #:dark '((:foreground . "#aaaaaa") (:slant . italic)))
+  (defface registry 'prompt-annotation
+           "The prompt row's right-hand note, such as a command's key or a row's count."
+           #:class "anansi-prompt-annotation"
+           #:light '((:foreground . "#666666"))
+           #:dark '((:foreground . "#a0a0a0")))
+  (defface registry 'tab-close
+           "The close mark on a tab."
+           #:class "anansi-tab-close"
+           #:light '((:foreground . "#777777") (:padding . "0 4px"))
+           #:dark '((:foreground . "#999999") (:padding . "0 4px")))
   registry)

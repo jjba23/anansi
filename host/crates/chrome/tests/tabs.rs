@@ -269,6 +269,23 @@ fn run() -> Result<(), Failure> {
             labels.len()
         )));
     }
+    // Every row carries a close mark beside its title: one button per tab, so
+    // closing a tab is a control a person can see and click.
+    let closes = tab_closes(&strip_box)?;
+    if closes.len() != labels.len() {
+        return Err(Failure::Check(format!(
+            "the strip has {} close marks for {} tabs",
+            closes.len(),
+            labels.len()
+        )));
+    }
+    for close in &closes {
+        if !close.is_visible() {
+            return Err(Failure::Check(
+                "a tab row's close mark is not visible for a live row".to_owned(),
+            ));
+        }
+    }
     for label in &labels {
         let marked = has_active_marker(label.text().as_str());
         let classed = label.has_css_class(ACTIVE_CLASS);
@@ -411,15 +428,48 @@ fn sized(widget: &impl IsA<gtk::Widget>, parent: &impl IsA<gtk::Widget>) -> bool
 }
 
 /// The strip's direct label children, in drawing order.
+/// The title label of each tab row in the strip.
+///
+/// A row is a box holding its title and its close mark (M7's UI work: closing a tab
+/// is one click, not only a middle click); the title is the label carrying the
+/// tab's own class, so a close mark beside it is not counted as another tab.
 fn tab_labels(tabs: &gtk::Box) -> Result<Vec<gtk::Label>, String> {
     let mut labels = Vec::new();
     let mut child = tabs.first_child();
     while let Some(widget) = child {
         child = widget.next_sibling();
-        let label = widget
-            .downcast::<gtk::Label>()
-            .map_err(|_| "the strip contains a widget that is not a label".to_owned())?;
-        labels.push(label);
+        let row = widget
+            .downcast::<gtk::Box>()
+            .map_err(|_| "the strip contains a widget that is not a row box".to_owned())?;
+        let title = row
+            .first_child()
+            .and_then(|child| child.downcast::<gtk::Label>().ok())
+            .filter(|label| label.has_css_class("anansi-tab"))
+            .ok_or_else(|| "a tab row's first child is not its title label".to_owned())?;
+        labels.push(title);
     }
     Ok(labels)
+}
+
+/// The close mark of each tab row, in the strip's order.
+///
+/// One per row, a `Button` to a screen reader (the mark is decoration and the
+/// accessible name says which tab it closes), so closing a tab is a control and not
+/// a gesture a person has to know.
+fn tab_closes(tabs: &gtk::Box) -> Result<Vec<gtk::Label>, String> {
+    let mut closes = Vec::new();
+    let mut child = tabs.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        let row = widget
+            .downcast::<gtk::Box>()
+            .map_err(|_| "the strip contains a widget that is not a row box".to_owned())?;
+        let close = row
+            .last_child()
+            .and_then(|child| child.downcast::<gtk::Label>().ok())
+            .filter(|label| label.has_css_class("anansi-tab-close"))
+            .ok_or_else(|| "a tab row has no close mark".to_owned())?;
+        closes.push(close);
+    }
+    Ok(closes)
 }

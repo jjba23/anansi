@@ -73,6 +73,48 @@ fn has_property(widget: &gtk::Widget, property: gtk::ffi::GtkAccessibleProperty)
     unsafe { gtk::ffi::gtk_test_accessible_has_property(accessible(widget), property) != 0 }
 }
 
+/// The accessible label of `widget`, read through GTK's own test helper.
+///
+/// `gtk_test_accessible_check_property` compares a property with a value and
+/// answers the difference or null, so the label is checked by naming what it has
+/// to be.  The variadic call is declared here because gtk-rs wraps the boolean
+/// helpers and not this one.
+fn has_property_value(widget: &gtk::Widget, value: &str) -> bool {
+    unsafe extern "C" {
+        fn gtk_test_accessible_check_property(
+            accessible: *mut gtk::ffi::GtkAccessible,
+            property: gtk::ffi::GtkAccessibleProperty,
+            ...
+        ) -> *mut std::ffi::c_char;
+    }
+    let Some(text) = std::ffi::CString::new(value).ok() else {
+        return false;
+    };
+    // SAFETY: the widget is alive for the call, its accessible pointer is owned by
+    // it, the property is a string one, and the returned message is freed here.
+    unsafe {
+        let message = gtk_test_accessible_check_property(
+            accessible(widget),
+            gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+            text.as_ptr(),
+        );
+        if message.is_null() {
+            true
+        } else {
+            gtk::glib::ffi::g_free(message.cast());
+            false
+        }
+    }
+}
+
+/// What a close button's accessible label says, for a failure message.
+fn accessible_label(widget: &gtk::Widget) -> String {
+    widget
+        .downcast_ref::<gtk::Label>()
+        .map(|label| label.text().to_string())
+        .unwrap_or_default()
+}
+
 fn has_relation(widget: &gtk::Widget, relation: gtk::ffi::GtkAccessibleRelation) -> bool {
     // SAFETY: as above.
     unsafe { gtk::ffi::gtk_test_accessible_has_relation(accessible(widget), relation) != 0 }
@@ -166,6 +208,40 @@ fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
             && has_relation(widget, gtk::ffi::GTK_ACCESSIBLE_RELATION_SET_SIZE)
     }) {
         return Some("every tab must carry its position and the strip's size".to_owned());
+    }
+
+    // The close mark on each tab: a button with a name, one per tab, so a reader
+    // can close a tab without knowing the middle click.  The accessible name is the
+    // sentence a reader hears, and the glyph it draws is `×`, so the name is what
+    // this checks: GTK's own helper compares a property value and hands back the
+    // difference, which is the same shape the state check above uses.
+    let close_buttons: Vec<&gtk::Widget> = widgets
+        .iter()
+        .filter(|widget| has_role(widget, gtk::AccessibleRole::Button))
+        .collect();
+    if close_buttons.len() != tabs.len() {
+        return Some(format!(
+            "expected one close button per tab ({}), found {}",
+            tabs.len(),
+            close_buttons.len()
+        ));
+    }
+    for button in &close_buttons {
+        if !label_text(button).starts_with('\u{00D7}') {
+            return Some(format!(
+                "a tab's close button draws {:?}, not the close mark",
+                label_text(button)
+            ));
+        }
+        let named = ["Close Docs", "Close Sub"]
+            .iter()
+            .any(|name| has_property_value(button, name));
+        if !named {
+            return Some(format!(
+                "a tab's close button is not named after the tab it closes: {:?}",
+                accessible_label(button)
+            ));
+        }
     }
 
     // The mode line: a status region with an accessible label.

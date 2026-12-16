@@ -69,13 +69,28 @@ pub enum SpanRole {
     /// The engine's load state, as `anansi_view::LoadState` spells it: `started`,
     /// `finished` or `failed`.
     Load,
+    /// A page zoomed away from its own size, as the core spells the factor
+    /// (`1.5x`).  The core sends no zoom span for a page at 100%, so a mode line
+    /// with one is a page that is not at its own size.
+    Zoom,
+    /// A page search: the match the engine is on over how many it found (`3/17`).
+    /// The core sends no find span for a buffer nobody is searching.
+    Find,
     /// Text in the echo area.
     Echo,
 }
 
 impl SpanRole {
     /// Every role, in the order a report prints them and a backend resets them.
-    pub const ALL: [Self; 5] = [Self::Mode, Self::Url, Self::Title, Self::Load, Self::Echo];
+    pub const ALL: [Self; 7] = [
+        Self::Mode,
+        Self::Url,
+        Self::Title,
+        Self::Load,
+        Self::Zoom,
+        Self::Find,
+        Self::Echo,
+    ];
 
     /// The role's name in a report and as a style token: kebab-case.
     ///
@@ -89,6 +104,8 @@ impl SpanRole {
             Self::Url => "url",
             Self::Title => "title",
             Self::Load => "load",
+            Self::Zoom => "zoom",
+            Self::Find => "find",
             Self::Echo => "echo",
         }
     }
