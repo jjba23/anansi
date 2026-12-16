@@ -1,3 +1,51 @@
+* v1.1.6 -- a pane-hosted WebKit view exports its own accessibility tree
+
+This is =v1.1.6=.  It closes ADR-080's last named gap (#45): in a windowed
+WebKit session =M-x accessibility-tree= now answers for a pane-hosted view, and
+two views in a split return their own pages.
+
+** Each pane's wrapper carries the view's accessible name
+
+A pane-hosted view has no window of its own, so its =gtk::Fixed= wrapper in the
+chrome window's page area is now an accessible group: =AccessibleRole::Group=
+with =Property::Label= =anansi webkit view <n>=.  Off-screen the view's window
+keeps that same title.  =WebKitEngine::accessibility_tree= no longer refuses in
+pane mode; it validates the view and runs the same AT-SPI walk, and =a11y.rs=
+searches this application's accessible tree for the per-view name -- a window
+off-screen, or the labelled pane wrapper in the chrome window -- before taking
+the WebKit subtree beneath it.  Attaching, moving, hiding, resizing and
+destroying a view now acts on the wrapper so the WebView follows it, and the
+walk's depth cap rises to 12 for the chrome window's widget tree.  A failed
+=org.a11y.Bus.GetAddress= call names the missing accessibility bus service, and
+the errors say "view accessible" rather than "window" where either shape can
+answer.
+
+** The native session checks a split
+
+=host/crates/chrome/tests/native_engine.rs= now attaches a second view beside
+the first, loads a blue page with =second heading= next to the red =first
+heading= page, and polls each view's =accessibility_tree= export.  It requires
+both exports to name =at-spi=, not be truncated, carry their own page's heading
+and never the other's.  The test skips by name when the session has no
+accessibility bus (the child does not inherit =NO_AT_BRIDGE=; a
+=dbus-run-session= is enough), while a missing view or page fails.  A run under
+=dbus-run-session= passed with real AT-SPI trees, and a run with an invalid
+session bus printed the named skip and passed.
+
+** Docs and checks
+
+ADR-080's limitation paragraph now describes the labelled pane group and the
+split check; ADR-064 and ADR-067 have update notes, and the manual, architecture
+Section 3.6 row and prose, design, host, quality, roadmap, README, hacking
+guide, capabilities evidence and =maak conformance-webkit= description state
+the closed gap.  Verified: =native_engine= passes with and without an
+accessibility bus; clippy =D warnings= and rustfmt are clean for
+=anansi-engine-webkit= and =anansi-chrome= with and without =webkit-runtime=;
+=maak lint=, =maak fmt-check=, =maak docs= (94 commands, 371 public exports),
+=maak docs-consistency= (53 documents, 38 ADR records) and =maak release-check=
+(1.1.6 in =Cargo.toml=, =Cargo.lock=, =core/anansi/api.scm=, =guix.scm=,
+=default.nix= and this entry) are clean.
+
 * v1.1.5 -- the docs consistency gate and chrome golden images
 
 This is =v1.1.5=.  Two gates close risks #27 named: the documentation is now
