@@ -1,3 +1,125 @@
+* v0.53.0 -- M9-10 and M9-04 settle: the churn is soaked, the window composes nothing (measured), WebDriver is retired
+
+This is =v0.53.0=.  Two of M9's last three tasks close: the WebKit bench soaks
+a tab opened and closed, the window's input method is a named, measured
+limitation, and a spike retired the =webkit-webdriver= question by measuring it
+(ADR-076, ADR-078).  M9-07 (#36, the native widget in the chrome window) is
+M9's one open task and is not in this release; the off-screen view and the page
+surface are unchanged.
+
+** The window's input method: written, measured, reverted
+
+M9-10's remaining window half was a =GtkIMContext= producer: the page area's
+input method on the window's key controller, its =commit=, =preedit-changed= and
+=preedit-end= collapsed into the contract's three phases and sent to the focused
+view as =PageEvent::Ime=.  It was built, and then measured by the gate itself: a
+=GtkIMContext= on the key controller makes GTK 4.22 *consume* printable keys and
+emit =commit=.  =host/crates/chrome/tests/windowed.rs= types =t= through XTest
+while the =C-x= panel is up and requires the key to reach the page; with a
+method attached the host received
+
+#+begin_src
+PageInput { view: 2, event: Ime(Commit { text: "t" }) }
+#+end_src
+
+and no =PageEvent::Key= at all.  That is the same result with
+=GtkIMMulticontext= (the display's method) and with =GtkIMContextSimple= (dead
+keys only): GTK's contexts own the printable keys.
+
+The window keeps no keymap of its own -- the core's compiled map does, and every
+key the page area sees is a key the host has not claimed (ADR-045, ADR-048) --
+and the shipped schemes bind bare letters: =g= reloads, =R= restarts, =H= and =L=
+go back and forward, in =emacs=, and =R= restarts in =cua=.  A method that takes
+printable keys takes those bindings with it.  So the window attaches no input
+method (ADR-078), =PageEvent::Ime= keeps its producer at the wire, the host and
+both adapters, the WebKit adapter's =ime(Commit)= stays the probe's check
+(ADR-075), and composition in a page waits for the page to own the method: the
+native WebKitGTK widget of #36, whose =WebKitWebView= composes with its own
+context while the window's controller keeps the chords it claims.
+=tests/windowed.rs= is the regression guard for any later attempt: it still
+requires a typed key to reach the page as a key press and its text.
+
+** WebKit's attach/destroy churn is soaked
+
+=webkit_bench= gains a sixth scenario, =churn=: 60 views attached, navigated to
+a =data:= page, waited for their load, framed and destroyed -- one tab opened
+and closed per cycle, with a fresh view id each time so a map entry a destroy
+failed to remove cannot be answered by a reused one.  The process tree is
+sampled every 10 cycles with =anansi_host::soak::sample_tree= and judged by the
+same =soak::evaluate= and the same 15% threshold as the navigation soak;
+=Verdict::sentence_over= names the unit the samples counted (=cycles=, where
+the navigation soak's line says =navigations=).  The artifact carries it under
+=churn= beside =memory=, and a run over the threshold fails =maak bench-webkit=
+the way the memory soak does.  The two soaks leak differently: the navigation
+soak keeps views alive and moves them; the churn soak opens and closes tabs.
+
+The 2026-12-15 run on this machine (WebKitGTK 2.50.3, the pinned Guix shell)
+measured the five budgeted rows at p95 246.7 ms first frame, 51.6 ms snapshot,
+65.6 ms input-to-frame, 26.3 ms attach and 9.7 ms destroy -- all inside their
+ceilings -- with 200 navigations growing 1.2 MiB (0.2%) to 660.4 MiB across 14
+processes, and 60 churn cycles in 7 processes going from 455.3 MiB at the first
+sample to 454.1 MiB at the last (1.2 MiB down, 0.3%).
+
+** A pre-edit is still not drawn in a WebKit page
+
+The adapter still inserts a commit through WebKit's =InsertText= and does
+nothing with a pre-edit: WebKitGTK has no public call that draws an uncommitted
+composition in a page from outside the widget, and the adapter's view is not the
+focused GTK widget whose input method context owns one (ADR-064, ADR-075).
+ADR-078 leaves that where it was.
+
+** webkit-webdriver is retired
+
+M9-04's second half asked whether a =webkit-webdriver= fallback earns its keep
+for CI or a headless runner.  A spike against =WebKitWebDriver= 2.50.3 -- whose
+scripts and transcripts live under =reports/webdriver-spike/= -- measured what
+it can and cannot do.  It can start a session, navigate, evaluate, find an
+element, type into it, click, screenshot (a 29 KB PNG), open a second tab and
+set the window rectangle.  It answers =unknown command= to every row M9 was
+measured on: content blockers, a permission prompt, the Web Inspector, the
+accessibility tree, print to PDF, download behaviour and request interception.
+Its cookie set read back empty, and without =DISPLAY= the session never opens --
+the driver logs =Failed to open display= -- so it is not a headless path either.
+ADR-076 retires the fallback: =maak conformance-webkit=, =maak webkit-probe= and
+=maak bench-webkit=, each with its named skip when =webkitgtk-6.0.pc= is absent
+or no display exists, are the CI and headless contract.  No capability row
+moves: none was ever answered by WebDriver.
+
+** What is not in this release
+
+M9-07 (#36): the native WebKitGTK widget in the chrome window.  The widget and
+its =Engine= live in the host process and the chrome window is another process
+(ADR-043), so the native path needs an engine-control wire between them -- a
+codec for the =Engine= vocabulary, an RPC server driven from the window's GLib
+loop and a proxy =Engine= in the host.  It is M9's last open task, and #18 stays
+open for it.
+
+** Checks
+
+The tree is =0.53.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy over every target,
+  sift and the portability lint over 336 source files: nothing outside the
+  allowed crates), =maak docs= (78 commands and 343 public exports, =docs/api.org=
+  equal to the live module), =maak build=, =maak tiers=, =maak unit= and =maak
+  siblings= (=106 passed, 0 failed=); the Rust suite is 678 tests passed and 0
+  failed and the Veritas suite is 719 tests and 3,298 assertions across 45 files
+  and 56 suites;
+- =host/crates/chrome/tests/windowed.rs= ran under the pinned =Xvfb= and its
+  input paths passed: pointer, wheel and keys reach the page, which is the check
+  that failed while the input method was attached and is what proves the revert;
+- =cargo clippy --locked -p anansi-host --all-targets --features webkit-runtime --
+  -D warnings= is clean (the bench harness only compiles with the feature on);
+- =maak bench-webkit= ran end to end in the pinned Guix shell against WebKitGTK
+  2.50.3: all five budgeted rows inside their ceilings and both soaks inside the
+  15% threshold (the numbers are above);
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading);
+- the palette test skipped by name this run: its core load needs
+  =ANANSI_GUILE= to find the repository's =config= modules and this run pinned it
+  to the system interpreter.  A skip is named, never counted as a pass.
+
 * v0.52.0 -- M9-10 starts: WebKit's video, IME and fractional scale are probed
 
 This is =v0.52.0=.  M9-10's verification begins and its first half lands: three

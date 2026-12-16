@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.53.0 settles M9-10 and M9-04 (ADR-076, ADR-078): the WebKit bench soaks 60
+# attach/destroy churn cycles under the 15% threshold beside the navigation soak,
+# the window's input method is a named, measured limitation (a GtkIMContext on
+# the key controller has GTK 4.22 consume printable keys as commits, which would
+# take the core's bare-letter bindings with it, so the window attaches none and
+# composition waits for the page to own the method), and `webkit-webdriver` is
+# retired: a spike measured that it needs a display and has no endpoint for any
+# row M9 was measured on.  The native widget (#36) is M9's last open task.
 # 0.52.0 probes WebKit's video, IME and fractional scale (M9-10, ADR-075): the
 # probe asks canPlayType before playing and names the missing GStreamer plugins
 # rather than crashing the web process, checks an IME commit and the accepted
@@ -187,7 +195,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.52.0"
+version = "0.53.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
