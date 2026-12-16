@@ -258,6 +258,10 @@
             enable-mode
             disable-mode
             describe-mode
+            session-mode-grants
+            session-mode-granted?
+            grant-mode-capabilities!
+            session-ungranted-capabilities
             session-prompt-buffer
             session-find-prompt
             session-show-prompt!
@@ -588,7 +592,13 @@
                  ;; session may have two readings in flight, and it holds paths
                  ;; and not outlines: the child writes the file, and the core
                  ;; reads it once when the job ends.
-                 sitemap-jobs)
+                 sitemap-jobs
+                 ;; The capability grants a person gave this session (M7-06's R-3):
+                 ;; an alist of mode name to the capabilities allowed for it.  It is
+                 ;; in memory and for the session only -- a grant is an answer to a
+                 ;; question this session asked, and a reload of the configuration
+                 ;; starts no session with somebody else's answer.
+                 mode-grants)
   %session?
   (request %session-request)
   (close %session-close)
@@ -712,7 +722,9 @@
   ;; hash rather than an alist because a reading may be started for several
   ;; sites in one session and an id is what the finished event names; it holds
   ;; paths and not trees, because the file the child wrote is the truth.
-  (sitemap-jobs %session-sitemap-jobs))
+  (sitemap-jobs %session-sitemap-jobs)
+  ;; M7-06, R-3: the capability grants a person gave this session.
+  (mode-grants %session-mode-grants %set-session-mode-grants!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -975,7 +987,11 @@ is reachable through `session-workspace' and the policy through
                                  privacy privacy-file #f
                                  password-backend (list '() '())
                                  ;; M6-07: no sitemap reading is in flight yet.
-                                 (make-hash-table))))
+                                 (make-hash-table)
+                                 ;; M7-06, R-3: no capability has been granted yet;
+                                 ;; a session asks the first time a mode that declares
+                                 ;; one is enabled.
+                                 '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1042,7 +1058,9 @@ is reachable through `session-workspace' and the policy through
                           (map mode-name
                                (mode-registry-modes (%session-modes session))))))]
           [(memq (mode-name mode) (buffer-modes buffer)) #t]
-          [else (enable-mode session (mode-name mode) #:buffer buffer)])))
+          ;; The configuration is the person's own instruction, so its mode rows
+          ;; are granted without a question (M7-06, R-3).
+          [else (enable-mode session (mode-name mode) #:buffer buffer #:grant #t)])))
     (when config
       (for-each enable-one (or (config-value config 'modes) '()))))
   session)
@@ -5799,7 +5817,112 @@ enabling a mode that claims no keys, therefore sends nothing."
              (apply throw key arguments)))
     (%set-session-mode-work! session previous)))
 
-(define* (enable-mode session name #:key (buffer (session-buffer session)))
+;; ====== Capability grants (M7-06, R-3) ======
+
+;; A mode declares the capabilities it may ask the platform for
+;; (`mode-capabilities'); the grant is what a person allowed this session to let
+;; it have.  The table lives in the session and nowhere else: a grant answers a
+;; question asked in this session, and a reload of the configuration does not
+;; inherit one.
+;; A capability list a grant names: symbols, each in the vocabulary
+;; (`mode-capability-vocabulary'), refused by name otherwise.
+(define (check-mode-capabilities procedure capabilities)
+  (unless (and (list? capabilities) (every symbol? capabilities))
+    (refuse-command procedure "capabilities are a list of symbols, not ~s" capabilities))
+  (for-each
+   (lambda (capability)
+     (unless (memq capability (mode-capability-vocabulary))
+       (refuse-command procedure
+                       "a capability is one of ~a, not ~s"
+                       (string-join (map symbol->string (mode-capability-vocabulary)) ", ")
+                       capability)))
+   capabilities)
+  (delete-duplicates capabilities))
+
+(define (session-mode-grants session)
+  "Return the capability grants @var{session} holds, as an alist of mode name to capabilities.
+
+Each row is @code{(mode-name capability ...)} and only the grants a person gave
+are in it."
+  (%session-mode-grants session))
+
+(define (session-mode-granted? session name capability)
+  "Return @code{#t} when @var{session} has granted @var{capability} to the mode @var{name}."
+  (let ((row (assq name (%session-mode-grants session))))
+    (and row (memq capability (cdr row)) #t)))
+
+(define* (grant-mode-capabilities! session name capabilities)
+  "Grant @var{capabilities} to the mode @var{name} for @var{session} and return them.
+
+This is the one writer of the grant table.  It is what the capability prompt's
+Allow row calls and what a mode file can call for a capability it has already
+asked for some other way; a capability outside `mode-capability-vocabulary' is
+refused by name, because a grant nobody can ask about is not a grant."
+  (let ((known (check-mode-capabilities 'grant-mode-capabilities! capabilities)))
+    (let ((row (assq name (%session-mode-grants session))))
+      (%set-session-mode-grants! session
+                                 (if row
+                                   (begin
+                                     (set-cdr! row (append (cdr row)
+                                                           (remove (lambda (capability)
+                                                                     (memq capability (cdr row)))
+                                                                   known)))
+                                     (%session-mode-grants session))
+                                   (cons (cons name (delete-duplicates known))
+                                         (%session-mode-grants session)))))
+    known))
+
+;; The capabilities of MODE that SESSION has no grant for, in declaration order.
+(define (session-ungranted-capabilities session mode)
+  "Return the capabilities @var{mode} declares that @var{session} has not been granted."
+  (remove (lambda (capability)
+            (session-mode-granted? session (mode-name mode) capability))
+          (mode-capabilities mode)))
+
+;; The names of a capability list, as a sentence a person reads: "network and clipboard".
+(define (capability-names capabilities)
+  (cond
+    [(null? capabilities) "none"]
+    [(null? (cdr capabilities)) (symbol->string (car capabilities))]
+    [else
+      (string-append
+       (string-join (map symbol->string (drop-right capabilities 1)) ", ")
+       " and "
+       (symbol->string (car (last-pair capabilities))))]))
+
+;; Ask the person to allow MODE's ungranted capabilities.
+;;
+;; Two rows and no third: Allow grants them for this session and enables the mode
+;; on BUFFER now that nothing is ungranted; Deny leaves the mode off and says so.
+;; The prompt is the only question a mode's capabilities ever cost a person, and
+;; it is asked once per mode and capability: the grant is remembered, so enabling
+;; the mode again -- a toggle, another buffer -- asks nothing.
+(define (mode-capability-prompt session mode ungranted buffer)
+  (let ((name (mode-name mode))
+        (names (capability-names ungranted)))
+    (show-command-prompt!
+     session
+     (format #f "The mode ~a asks for ~a" name names)
+     'mode-capability
+     (lambda (query)
+       (list
+        (make-prompt-row
+         #:id "allow"
+         #:title "Allow"
+         #:detail (format #f "grant ~a to ~a for this session" names name)
+         #:action (lambda (row)
+                    (grant-mode-capabilities! session name ungranted)
+                    (enable-mode session name #:buffer buffer)))
+        (make-prompt-row
+         #:id "deny"
+         #:title "Deny"
+         #:detail (format #f "do not enable ~a" name)
+         #:action (lambda (row)
+                    (session-say!
+                     session
+                     (format #f "the mode ~a stays off: you did not grant it ~a" name names)))))))))
+
+(define* (enable-mode session name #:key (buffer (session-buffer session)) (grant #f))
   "Enable the mode @var{name} on @var{buffer} and return the mode.
 
 This is the procedure a mode file calls, and the only writer of a buffer's mode
@@ -5818,6 +5941,13 @@ the host while the browser is running.
 @var{buffer} defaults to the focused buffer; naming another buffer is what a mode
 file uses to prepare a tab it is not showing.
 
+A mode that declares capabilities (M7-06's R-3) is asked about first: the
+capabilities the session has not been granted open a prompt -- Allow records the
+grant for this session and enables the mode, Deny leaves the mode off and says so
+-- and the call answers @code{#f} rather than a mode.  @var{grant} skips the
+question for a caller that is the person's own instruction (the configuration's
+@code{modes} row passes @code{#:grant #t}) and records the grant instead.
+
 @example
 (enable-mode session 'blocklist)
 @end example"
@@ -5825,33 +5955,50 @@ file uses to prepare a tab it is not showing.
     (unless (buffer? buffer)
       (refuse-command 'enable-mode "enable-mode needs a buffer, not ~s" buffer))
     (let ((enabled-name (mode-name mode)))
-      (when (memq enabled-name (buffer-modes buffer))
-        (refuse-command 'enable-mode
-                        "the mode ~s is already enabled on ~s"
-                        enabled-name
-                        (buffer-id buffer)))
-      (when (mode-work-marked? session buffer enabled-name)
-        (refuse-command 'enable-mode
-                        "the mode ~s is already being enabled on ~s"
-                        enabled-name
-                        (buffer-id buffer)))
-      (let ((callback (mode-enable mode)))
-        (when callback (call-mode-callback session buffer mode callback)))
-      ;; The callback is user code and may have enabled a companion mode.  Read
-      ;; the list again instead of writing one captured before it ran, and add
-      ;; this name only if the callback did not already do it.
-      (let ((current (buffer-modes buffer)))
-        (unless (memq enabled-name current)
-          (set-buffer-modes! buffer (append current (list enabled-name)))))
-      (session-publish-keymap! session)
-      ;; A mode can compile request or content rules, so the host's copy is stale
-      ;; until the bundle is sent again (M6-01, M6-05).  A hidden buffer's modes are not in the
-      ;; focused bundle; the focus move publishes when it is shown.  A session
-      ;; with no window has nobody to tell.
-      (when (and (%session-send session)
-              (eq? buffer (session-buffer session)))
-        (session-publish-policy-if-changed! session))
-      mode)))
+      ;; M7-06, R-3: a mode that declares capabilities the session has not been
+      ;; granted is asked about instead of enabled.  The prompt's Allow row records
+      ;; the grant and calls this procedure again; a mode with no capabilities, or
+      ;; one already granted, goes straight to enabling.  `#:grant #t` is for a
+      ;; caller that *is* the person's instruction -- the configuration's own mode
+      ;; rows -- and it records the grant without asking.
+      (let ((ungranted (session-ungranted-capabilities session mode)))
+        (if (and (not (null? ungranted)) (not grant))
+            (begin
+              ;; The prompt is open; its Allow row enables the mode, and this call
+              ;; answers that it asked rather than that it enabled.
+              (mode-capability-prompt session mode ungranted buffer)
+              #f)
+            (begin
+              (unless (null? ungranted)
+                (grant-mode-capabilities! session enabled-name ungranted))
+              (when (memq enabled-name (buffer-modes buffer))
+                (refuse-command 'enable-mode
+                                "the mode ~s is already enabled on ~s"
+                                enabled-name
+                                (buffer-id buffer)))
+              (when (mode-work-marked? session buffer enabled-name)
+                (refuse-command 'enable-mode
+                                "the mode ~s is already being enabled on ~s"
+                                enabled-name
+                                (buffer-id buffer)))
+              (let ((callback (mode-enable mode)))
+                (when callback (call-mode-callback session buffer mode callback)))
+              ;; The callback is user code and may have enabled a companion mode.
+              ;; Read the list again instead of writing one captured before it ran,
+              ;; and add this name only if the callback did not already do it.
+              (let ((current (buffer-modes buffer)))
+                (unless (memq enabled-name current)
+                  (set-buffer-modes! buffer (append current (list enabled-name)))))
+              (session-publish-keymap! session)
+              ;; A mode can compile request or content rules, so the host's copy is
+              ;; stale until the bundle is sent again (M6-01, M6-05).  A hidden
+              ;; buffer's modes are not in the focused bundle; the focus move
+              ;; publishes when it is shown.  A session with no window has nobody to
+              ;; tell.
+              (when (and (%session-send session)
+                      (eq? buffer (session-buffer session)))
+                (session-publish-policy-if-changed! session))
+              mode))))))
 
 (define* (disable-mode session name #:key (buffer (session-buffer session)))
   "Disable the mode @var{name} on @var{buffer} and return the mode.
@@ -5915,7 +6062,10 @@ it said; the program prints and clears the echo after the command, as it does fo
 `visit-tree'."
   (let* ((buffer (session-buffer session))
          (modes (or (buffer-mode-values session buffer) '()))
-         (text (describe-modes (key-scheme (%session-key-scheme session)) modes)))
+         ;; The session's grants travel with the description (M7-06, R-3), so a
+         ;; mode that declares a capability prints what it was granted beside it.
+         (text (describe-modes (key-scheme (%session-key-scheme session)) modes
+                               #:grants (session-mode-grants session))))
     (%set-session-echo! session (append (%session-echo session) (text->rows text)))
     text))
 

@@ -4798,7 +4798,7 @@
           #:got (length (conversation-events conversation "keymap.changed"))
           #:name "nothing has been published yet: the cache is the handshake's snapshot")
         (assert-eq #:expect reader
-          #:got (enable-mode session 'reader)
+          #:got (enable-mode session 'reader #:grant #t)
           #:name "enable-mode returns the mode it enabled")
         (assert-equal #:expect '(reader)
           #:got (buffer-modes (session-buffer session))
@@ -4848,14 +4848,14 @@
           #:got (map mode-name (mode-registry-modes registry))
           #:name "the session lists the two modes the test defined")
         (assert-matches #:pattern (make-regexp "there is no mode named nope")
-          #:got (caught-command (lambda () (enable-mode session 'nope)))
+          #:got (caught-command (lambda () (enable-mode session 'nope #:grant #t)))
           #:name "an unknown name is refused and listed")
         (assert-matches #:pattern (make-regexp "this session has \\(reader other\\)")
-          #:got (caught-command (lambda () (enable-mode session 'nope)))
+          #:got (caught-command (lambda () (enable-mode session 'nope #:grant #t)))
           #:name "the refusal names the modes that do exist")
-        (enable-mode session 'reader)
+        (enable-mode session 'reader #:grant #t)
         (assert-matches #:pattern (make-regexp "already enabled")
-          #:got (caught-command (lambda () (enable-mode session 'reader)))
+          #:got (caught-command (lambda () (enable-mode session 'reader #:grant #t)))
           #:name "enabling a mode twice is refused")
         (assert-matches #:pattern (make-regexp "is not enabled")
           #:got (caught-command (lambda () (disable-mode session 'other)))
@@ -4863,6 +4863,95 @@
         (assert-matches #:pattern (make-regexp "there is no mode named")
           #:got (caught-command (lambda () (disable-mode session "missing")))
           #:name "a string name is looked up, and an unknown one refused")))
+
+    (test "M7-06 R-3 a mode's capability is asked for, granted and described"
+      ;; A mode that declares a capability is not enabled until a person allows
+      ;; it: enabling it opens a prompt, Allow records the grant for the session
+      ;; and enables the mode, Deny leaves the mode off, and describe-mode prints
+      ;; what was granted beside what was declared (ADR-079).
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (reader (define-mode registry 'reader "Read the page as prose."
+                                  #:capabilities '(network clipboard)))
+             (quiet (define-mode registry 'quiet "A mode that asks for nothing.")))
+        (assert-equal #:expect #f
+          #:got (enable-mode session 'reader)
+          #:name "enabling a mode with an ungranted capability answers the prompt, not the mode")
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "and the mode is not on the buffer while the question is open")
+        (let ((prompt (session-prompt-buffer session)))
+          (assert-true (prompt? prompt)
+            #:name "the capability prompt is the session's open prompt")
+          (assert-equal #:expect "The mode reader asks for network and clipboard"
+            #:got (prompt-title prompt)
+            #:name "the prompt names the mode and the capabilities it declared")
+          (assert-equal #:expect '("allow" "deny")
+            #:got (map prompt-row-id (prompt-rows prompt))
+            #:name "the prompt offers Allow and Deny and nothing else"))
+        ;; Allow: the grant is recorded and the mode is enabled now that nothing is
+        ;; ungranted.  The prompt's own row runs this, which is the path a person
+        ;; takes.
+        (session-submit-prompt! session #:row-id "allow")
+        (assert-equal #:expect '(reader)
+          #:got (buffer-modes (session-buffer session))
+          #:name "allowing enables the mode")
+        (assert-true (session-mode-granted? session 'reader 'network)
+          #:name "and the grant is recorded for the session")
+        (assert-equal #:expect '((reader network clipboard))
+          #:got (session-mode-grants session)
+          #:name "the grant table holds the mode and both capabilities it asked for")
+        (disable-mode session 'reader)
+        ;; A granted mode is enabled again with no second question.
+        (assert-eq #:expect reader
+          #:got (enable-mode session 'reader)
+          #:name "a granted mode is enabled without asking again")
+        (assert-equal #:expect #f
+          #:got (session-prompt-buffer session)
+          #:name "and no prompt is open")
+        ;; The description prints the grant beside the declaration.
+        (let ((text (describe-mode session)))
+          (assert-matches #:pattern (make-regexp "Declares capabilities: network, clipboard")
+            #:got text
+            #:name "describe-mode prints what the mode declared")
+          (assert-matches #:pattern (make-regexp "Granted capabilities: network, clipboard")
+            #:got text
+            #:name "and what it was granted"))
+        (disable-mode session 'reader)
+        ;; A mode that declares nothing is enabled with no question at all.
+        (assert-eq #:expect quiet
+          #:got (enable-mode session 'quiet)
+          #:name "a mode with no capabilities needs no grant")
+        ;; A grant outside the five is refused by name, whatever it asks.
+        (assert-matches #:pattern (make-regexp "network, filesystem, clipboard, page-write, process")
+          #:got (caught-command
+                 (lambda () (grant-mode-capabilities! session 'quiet '(teletransport))))
+          #:name "granting a capability outside the vocabulary is refused naming the five")))
+
+    (test "M7-06 R-3 denying a capability leaves the mode off and says so"
+      (let* ((session (quiet-session))
+             (registry (session-modes session))
+             (tracker (define-mode registry 'tracker "A mode that wants the network."
+                                   #:capabilities '(network)
+                                   #:enable (lambda (session buffer mode) #t))))
+        (enable-mode session 'tracker)
+        (session-submit-prompt! session #:row-id "deny")
+        (assert-equal #:expect '()
+          #:got (buffer-modes (session-buffer session))
+          #:name "denying leaves the mode off the buffer")
+        (assert-false (session-mode-granted? session 'tracker 'network)
+          #:name "and records no grant")
+        (assert-equal #:expect #f
+          #:got (session-prompt-buffer session)
+          #:name "the prompt closed on the answer")
+        (assert-true (and (string-contains (string-join (session-echo session) "\n")
+                                           "the mode tracker stays off")
+                       #t)
+          #:name "and the echo area says the mode stays off and why")
+        ;; No grant means the same question the next time.
+        (assert-equal #:expect #f
+          #:got (enable-mode session 'tracker)
+          #:name "a denied mode asks again when it is enabled again")))
 
     (test "M-3-01 a failing enable leaves its own mode off the buffer"
       (let* ((session (quiet-session))
@@ -4880,7 +4969,7 @@
           #:got (mode-registry-ref registry 'broken)
           #:name "the failing mode is registered under its name")
         (assert-true (catch #t
-                            (lambda () (enable-mode session 'broken) #f)
+                            (lambda () (enable-mode session 'broken #:grant #t) #f)
                             (lambda (key . arguments) #t))
           #:name "the callback's failure reaches the caller")
         (assert-equal #:expect '()
@@ -4890,7 +4979,7 @@
           #:got (keymap-ref (session-keymap session) "C-c b")
           #:name "and the failed mode's key is not routed")
         (assert-true (catch #t
-                            (lambda () (enable-mode session 'broken) #f)
+                            (lambda () (enable-mode session 'broken #:grant #t) #f)
                             (lambda (key . arguments) #t))
           #:name "a retry reaches the callback again, not a leftover marker")
         (assert-equal #:expect 2
@@ -4913,12 +5002,12 @@
         (assert-eq #:expect companion
           #:got (mode-registry-ref registry 'companion)
           #:name "the companion mode is registered before either is enabled")
-        (enable-mode session 'reader)
+        (enable-mode session 'reader #:grant #t)
         (assert-equal #:expect '(companion reader)
           #:got (buffer-modes (session-buffer session))
           #:name "the callback's mode stays, and the mode that ran it is added after")
         (assert-matches #:pattern (make-regexp "already enabled")
-          #:got (caught-command (lambda () (enable-mode session 'companion)))
+          #:got (caught-command (lambda () (enable-mode session 'companion #:grant #t)))
           #:name "the callback's mode was recorded once, not twice")))
 
     (test "M-3-01 a disable callback can turn off a companion mode"
@@ -4934,8 +5023,8 @@
         (assert-eq #:expect companion
           #:got (mode-registry-ref registry 'companion)
           #:name "the companion is the mode the callback belongs to")
-        (enable-mode session 'reader)
-        (enable-mode session 'companion)
+        (enable-mode session 'reader #:grant #t)
+        (enable-mode session 'companion #:grant #t)
         (disable-mode session 'companion)
         (assert-equal #:expect '()
           #:got (buffer-modes (session-buffer session))
@@ -4954,7 +5043,7 @@
                                               (vector-set! attempts 0
                                                            (+ 1 (vector-ref attempts 0)))
                                               (error "the mode's disable failed")))))
-        (enable-mode session 'sticky)
+        (enable-mode session 'sticky #:grant #t)
         (assert-true (catch #t
                             (lambda () (disable-mode session 'sticky) #f)
                             (lambda (key . arguments) #t))
@@ -4983,12 +5072,12 @@
           (define-mode registry 'self
                        "Enable itself, which would recurse."
                        #:enable (lambda (session buffer mode)
-                                  (enable-mode session 'self #:buffer buffer))))
+                                  (enable-mode session 'self #:buffer buffer #:grant #t))))
         (assert-eq #:expect self
           #:got (mode-registry-ref registry 'self)
           #:name "the self-enabling mode is registered")
         (assert-matches #:pattern (make-regexp "already being enabled")
-          #:got (caught-command (lambda () (enable-mode session 'self)))
+          #:got (caught-command (lambda () (enable-mode session 'self #:grant #t)))
           #:name "the callback's second enable is refused by name")
         (assert-equal #:expect '()
           #:got (buffer-modes (session-buffer session))
@@ -5002,7 +5091,7 @@
                        "Disable itself, which would recurse."
                        #:disable (lambda (session buffer mode)
                                    (disable-mode session 'sticky #:buffer buffer))))
-        (enable-mode session 'sticky)
+        (enable-mode session 'sticky #:grant #t)
         (assert-matches #:pattern (make-regexp "already being disabled")
           #:got (caught-command (lambda () (disable-mode session 'sticky)))
           #:name "the callback's second disable is refused by name")
@@ -5020,7 +5109,7 @@
                                              (unless (eq? buffer other)
                                                (enable-mode session 'reader
                                                             #:buffer other))))))
-        (enable-mode session 'reader)
+        (enable-mode session 'reader #:grant #t)
         (assert-equal #:expect '(reader)
           #:got (buffer-modes (session-buffer session))
           #:name "the focused buffer records the mode that was enabled")
@@ -5041,7 +5130,7 @@
         (set! hidden (session-buffer session))
         (session-dispatch session 'tab-new (list "https://b.example/"))
         (forget-sent! conversation)
-        (enable-mode session 'reader #:buffer hidden)
+        (enable-mode session 'reader #:buffer hidden #:grant #t)
         (assert-equal #:expect 0
           #:got (length (conversation-events conversation "keymap.changed"))
           #:name "a mode on a buffer without the keyboard sends no snapshot")
@@ -5068,7 +5157,7 @@
           #:got (mode-registry-ref registry 'reader)
           #:name "the mode to publish is registered under its name")
         (session-dispatch session 'open-url (list "https://a.example/"))
-        (enable-mode session 'reader)
+        (enable-mode session 'reader #:grant #t)
         (forget-sent! conversation)
         (session-dispatch session 'tab-new (list "https://b.example/"))
         (assert-equal #:expect #f
@@ -5113,8 +5202,8 @@
         (assert-equal #:expect '()
           #:got (command-interactive-spec (session-command session 'describe-mode))
           #:name "and it asks for nothing")
-        (enable-mode session 'reader)
-        (enable-mode session 'dark)
+        (enable-mode session 'reader #:grant #t)
+        (enable-mode session 'dark #:grant #t)
         (set! text (session-dispatch session 'describe-mode '()))
         (assert-matches #:pattern (make-regexp "2 modes are enabled")
           #:got text
@@ -5146,7 +5235,7 @@
              (keys (let ((map (make-keymap 'reader)))
                      (define-key map "C-c a" 'read-page))))
         (define-mode modes 'reader "Read the page as prose." #:keymap keys)
-        (enable-mode session 'reader)
+        (enable-mode session 'reader #:grant #t)
         (assert-equal #:expect 'normal
           #:got (session-key-mode session)
           #:name "a session starts in normal mode")
@@ -5586,7 +5675,7 @@
         ;; The mode's file adds its handler once, when it loads; enable/disable
         ;; only manage the mode on a buffer.
         (add-hook-handler! hooks 'view.load-changed handler)
-        (enable-mode session 'watcher)
+        (enable-mode session 'watcher #:grant #t)
         (session-dispatch-hooks! session '(("event" . "view.load-changed")))
         (assert-equal #:expect 1
           #:got (vector-ref runs 0)
@@ -5966,7 +6055,7 @@
                      #:intercept (lambda (session buffer mode)
                                    (list (list (cons "action" "block")
                                                (cons "pattern" "ads.example.com")))))
-        (enable-mode session 'blocker)
+        (enable-mode session 'blocker #:grant #t)
         (let* ((requests (filter (lambda (request)
                                    (equal? "policy.set" (car request)))
                                  (recorded-requests recorded)))
@@ -5989,7 +6078,7 @@
                      #:content (lambda (session buffer mode)
                                  (list (list (cons "kind" "css")
                                              (cons "text" "body { color: #222; }")))))
-        (enable-mode session 'quiet)
+        (enable-mode session 'quiet #:grant #t)
         (let* ((requests (filter (lambda (request)
                                    (equal? "policy.set" (car request)))
                                  (recorded-requests recorded)))

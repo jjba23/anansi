@@ -828,11 +828,13 @@ Return a description of =modes= and the keymap they compose with =base=.
 
 This is what the =describe-mode= command prints.  The first line counts the
 modes and the conflicts, then each mode gets a paragraph -- its name and priority,
-its documentation, the events and capabilities it declares and the keys it claims
--- and, when two layers disagreed, a final section lists every conflict in the
-order it arose, naming which layer won and which lost.  The conflicts are computed
-by `compose-modes', so the report and the keymap cannot disagree about what
-happened.
+its documentation, the events and capabilities it declares, the capabilities a
+person has granted it (=grants=, the session's alist of mode name to granted
+capabilities; a mode the session has granted nothing prints no granted line) and
+the keys it claims -- and, when two layers disagreed, a final section lists every
+conflict in the order it arose, naming which layer won and which lost.  The
+conflicts are computed by `compose-modes', so the report and the keymap cannot
+disagree about what happened.
 
 An empty =modes= list answers the first line and nothing else: a buffer with
 no modes is a fact worth stating, not an error.
@@ -944,6 +946,13 @@ the host while the browser is running.
 
 =buffer= defaults to the focused buffer; naming another buffer is what a mode
 file uses to prepare a tab it is not showing.
+
+A mode that declares capabilities (M7-06's R-3) is asked about first: the
+capabilities the session has not been granted open a prompt -- Allow records the
+grant for this session and enables the mode, Deny leaves the mode off and says so
+-- and the call answers =#f= rather than a mode.  =grant= skips the
+question for a caller that is the person's own instruction (the configuration's
+=modes= row passes =#:grant #t=) and records the grant instead.
 
 #+begin_example
 (enable-mode session 'blocklist)

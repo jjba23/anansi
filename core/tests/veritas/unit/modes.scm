@@ -229,14 +229,14 @@
 
     (test "the blocklist compiles nothing when its row is empty"
       (let ((session (mode-session)))
-        (enable-mode session 'blocklist)
+        (enable-mode session 'blocklist #:grant #t)
         (assert-equal #:expect '()
           #:got (intercept-rules session)
           #:name "a mode with no patterns blocks nothing, not everything")))
 
     (test "the dark mode compiles one sheet into the content section"
       (let ((session (mode-session)))
-        (enable-mode session 'dark)
+        (enable-mode session 'dark #:grant #t)
         (let ((rules (content-rules session)))
           (assert-equal #:expect 1
             #:got (length rules)
@@ -253,7 +253,7 @@
 
     (test "reader mode compiles a scoped sheet and the script that chooses it"
       (let ((session (mode-session)))
-        (enable-mode session 'reader)
+        (enable-mode session 'reader #:grant #t)
         (let ((rules (content-rules session)))
           (assert-equal #:expect 2
             #:got (length rules)
@@ -276,7 +276,7 @@
 
     (test "small-web mode compiles one sheet and touches no script"
       (let ((session (mode-session)))
-        (enable-mode session 'small-web)
+        (enable-mode session 'small-web #:grant #t)
         (let ((rules (content-rules session)))
           (assert-equal #:expect 1
             #:got (length rules)
@@ -306,7 +306,7 @@
     (test "the user CSS mode compiles a file path, and nothing when the row is empty"
       (let* ((config (config-with "(anansi! 'user-css \"/tmp/my.css\")\n"))
              (session (mode-session #:config config)))
-        (enable-mode session 'user-css)
+        (enable-mode session 'user-css #:grant #t)
         (let ((rules (content-rules session)))
           (assert-equal #:expect 1
             #:got (length rules)
@@ -318,7 +318,7 @@
             #:got (assoc-ref (car rules) "kind")
             #:name "as a stylesheet")))
       (let ((session (mode-session)))
-        (enable-mode session 'user-css)
+        (enable-mode session 'user-css #:grant #t)
         (assert-equal #:expect '()
           #:got (content-rules session)
           #:name "an unconfigured sheet is no rule at all")))
@@ -327,7 +327,7 @@
       (let* ((recorder (make-recorder))
              (session (mode-session #:recorded recorder)))
         (open-url session "https://example.org/")
-        (enable-mode session 'force-https)
+        (enable-mode session 'force-https #:grant #t)
         (assert-equal #:expect '(("upgrade" "*"))
           #:got (map (lambda (rule)
                        (list (assoc-ref rule "action")
@@ -368,7 +368,7 @@
 
     (test "the zoom mode steps the page and stops at the core's bounds"
       (let ((session (mode-session)))
-        (enable-mode session 'zoom)
+        (enable-mode session 'zoom #:grant #t)
         (open-url session "https://example.org/")
         (session-dispatch session 'zoom-in '())
         (assert-true (> (buffer-variable (session-buffer session) 'zoom 1.0) 1.0)
@@ -426,7 +426,7 @@
                      #:capabilities '(network)
                      #:intercept (list (list (cons "action" "block")
                                              (cons "pattern" "probe.example"))))
-        (enable-mode session 'probe)
+        (enable-mode session 'probe #:grant #t)
         (assert-equal #:expect "probe-show"
           #:got (snapshot-binding session "C-c p")
           #:name "its key is in the compiled snapshot the host routes")

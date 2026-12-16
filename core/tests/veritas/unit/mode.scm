@@ -145,7 +145,29 @@
       (assert-matches #:pattern (make-regexp "procedure or #f")
         #:got (refusal-message
                (lambda () (make-mode 'reader "Documented." #:enable 'run)))
-        #:name "a callback is a procedure or #f"))
+        #:name "a callback is a procedure or #f")
+      ;; M7-06, R-3: a capability is one of the five a person can grant, so a
+      ;; word nobody can grant is refused where the mode is defined rather than
+      ;; becoming a capability that is silently never asked about.
+      (assert-matches #:pattern (make-regexp "network, filesystem, clipboard, page-write, process")
+        #:got (refusal-message
+               (lambda () (make-mode 'reader "Documented."
+                                     #:capabilities '(network teletransport))))
+        #:name "a capability outside the five is refused naming the vocabulary"))
+
+    (test "the capability vocabulary is the five a person can grant"
+      (assert-equal #:expect '(network filesystem clipboard page-write process)
+        #:got (mode-capability-vocabulary)
+        #:name "mode-capability-vocabulary is the closed list")
+      ;; Every shipped declaration is in the vocabulary: the check above would
+      ;; have refused a shipped mode at load time otherwise.
+      (for-each
+       (lambda (capability)
+         (assert-true (and (memq capability (mode-capability-vocabulary)) #t)
+           #:name (format #f "~a is one of the five" capability)))
+       '(network filesystem clipboard page-write process))
+      (assert-true (mode? (make-mode 'quiet "A mode that asks for nothing."))
+        #:name "a mode declaring no capability is still a mode"))
 
     ;; ====== The rules a mode compiles for the host (M3-08, M6-01b) ======
     (test "a mode compiles a block or an upgrade rule, and refuses the rest"

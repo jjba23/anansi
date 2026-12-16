@@ -177,7 +177,7 @@
                      "Watch an event the protocol already forwards."
                      #:events '(view.load-changed)
                      #:capabilities '(clipboard network))
-        (enable-mode session 'watcher)
+        (enable-mode session 'watcher #:grant #t)
         (let ((policy (session-policy session)))
           (assert-equal #:expect 9
             #:got (vector-length (policy-events policy))
@@ -188,7 +188,7 @@
         (define-mode registry 'bad-watcher
                      "Declares an event the host does not forward."
                      #:events '(view.focus))
-        (enable-mode session 'bad-watcher)
+        (enable-mode session 'bad-watcher #:grant #t)
         (assert-matches #:pattern (make-regexp "not an event the host forwards")
           #:got (refusal-message (lambda () (session-policy session)))
           #:name "a name the host cannot route is refused, not promised")))

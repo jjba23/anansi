@@ -97,6 +97,7 @@
             mode-priority
             mode-events
             mode-capabilities
+            mode-capability-vocabulary
             mode-intercept
             mode-content
             mode-intercept-rules
@@ -152,6 +153,43 @@
             value))
   (unless (= (length value) (length (delete-duplicates value)))
     (refuse procedure "a mode's ~a names something twice: ~s" slot value))
+  value)
+
+;; The five capabilities a mode may declare (docs/quality.org Section 8; M7-06's
+;; R-3).  A closed vocabulary: a declaration is what the core prompts for and a
+;; person grants, so a name nobody can grant -- a typo, or a word from a later
+;; release -- would be a capability that is silently never asked about.  The list
+;; is the one the security chapter and the mode docstrings already name, spelled
+;; once here so the check and the docs cannot drift.
+(define %capability-vocabulary '(network filesystem clipboard page-write process))
+
+(define (mode-capability-vocabulary)
+  "Return the capabilities a mode may declare, as a list of symbols.
+
+It is the closed vocabulary of `docs/quality.org' Section 8 and
+`docs/security.org': @code{network}, @code{filesystem}, @code{clipboard},
+@code{page-write} and @code{process}.  `make-mode' refuses a capability outside
+it by name, and the grant a person gives is asked for by one of these words.
+
+@example
+(mode-capability-vocabulary)
+@result{} (network filesystem clipboard page-write process)
+@end example"
+  %capability-vocabulary)
+
+;; A list of declared capabilities: symbols, no repeats, and every one of them in
+;; the vocabulary.  A name outside it is refused naming the five, because the
+;; prompt a person answers is built from them.
+(define (check-capability-list procedure value)
+  (check-symbol-list procedure "capabilities" value)
+  (for-each
+   (lambda (capability)
+     (unless (memq capability %capability-vocabulary)
+       (refuse procedure
+               "a mode's capabilities are the five a person can grant (~a), not ~s"
+               (string-join (map symbol->string %capability-vocabulary) ", ")
+               capability)))
+   value)
   value)
 
 ;; A callback is a procedure or #f.  It is checked here rather than at call
@@ -474,7 +512,7 @@ that rewrites headers spells it as one entry more:
               keymap
               priority
               (check-symbol-list 'make-mode "events" events)
-              (check-symbol-list 'make-mode "capabilities" capabilities)
+              (check-capability-list 'make-mode capabilities)
               (check-rule-source 'make-mode "intercept" check-intercept-rule intercept)
               (check-rule-source 'make-mode "content" check-content-rule content)
               (check-callback 'make-mode "enable" enable)
@@ -996,9 +1034,20 @@ or print it."
     [(procedure? source) (format #f "  ~a: compiled when the policy is.~%" label)]
     [else (format #f "  ~a: ~a.~%" label (length source))]))
 
+;; The capabilities a person has granted this mode, as a sentence, or #f when the
+;; mode declares none (M7-06, R-3).  A grant is the session's, so it arrives with
+;; the description rather than living on the mode: the same mode is granted on one
+;; session and not on another.
+(define (granted-line mode grants)
+  (let ((granted (let ((row (assq (mode-name mode) grants)))
+                   (and row (cdr row)))))
+    (and (pair? granted)
+      (format #f "  Granted capabilities: ~a.~%"
+              (string-join (map symbol->string granted) ", ")))))
+
 ;; One mode's paragraph: the name and priority, the documentation, what it
-;; declares and the keys it claims.
-(define (mode-paragraph mode)
+;; declares, what it has been granted and the keys it claims.
+(define* (mode-paragraph mode #:key (grants '()))
   (string-append
    (format #f "~a (priority ~a)~%" (mode-name mode) (mode-priority mode))
    "  " (mode-documentation mode) "\n"
@@ -1010,21 +1059,24 @@ or print it."
            (if (null? (mode-capabilities mode))
              "none"
              (string-join (map symbol->string (mode-capabilities mode)) ", ")))
+   (or (granted-line mode grants) "")
    (rule-source-line "Intercept rules" (mode-intercept mode))
    (rule-source-line "Content rules" (mode-content mode))
    (mode-keys-line mode)
    "\n"))
 
-(define (describe-modes base modes)
+(define* (describe-modes base modes #:key (grants '()))
   "Return a description of @var{modes} and the keymap they compose with @var{base}.
 
 This is what the @code{describe-mode} command prints.  The first line counts the
 modes and the conflicts, then each mode gets a paragraph -- its name and priority,
-its documentation, the events and capabilities it declares and the keys it claims
--- and, when two layers disagreed, a final section lists every conflict in the
-order it arose, naming which layer won and which lost.  The conflicts are computed
-by `compose-modes', so the report and the keymap cannot disagree about what
-happened.
+its documentation, the events and capabilities it declares, the capabilities a
+person has granted it (@var{grants}, the session's alist of mode name to granted
+capabilities; a mode the session has granted nothing prints no granted line) and
+the keys it claims -- and, when two layers disagreed, a final section lists every
+conflict in the order it arose, naming which layer won and which lost.  The
+conflicts are computed by `compose-modes', so the report and the keymap cannot
+disagree about what happened.
 
 An empty @var{modes} list answers the first line and nothing else: a buffer with
 no modes is a fact worth stating, not an error.
@@ -1045,7 +1097,8 @@ no modes is a fact worth stating, not an error.
                 (if (= count 1) " is" "s are")
                 conflict-count
                 (if (= conflict-count 1) " is" "s are"))
-        (for-each (lambda (mode) (display (mode-paragraph mode))) modes)
+        (for-each (lambda (mode) (display (mode-paragraph mode #:grants grants)))
+                  modes)
         (when (pair? conflicts)
           (display "Conflicts (the higher priority wins):\n")
           (for-each (lambda (conflict)

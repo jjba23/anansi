@@ -722,6 +722,22 @@ bad rule does not blank the page.
 
 =define-mode= files the mode in the session's registry under its name;
 =enable-mode= turns it on for the focused buffer and =disable-mode= turns it off.
+
+*Capabilities and the grant.*  A mode's =#:capabilities= is a declaration from the
+closed list of five -- =network=, =filesystem=, =clipboard=, =page-write= and
+=process= -- and =make-mode= refuses a word outside it, naming the five, because
+a capability nobody can grant would be one that is never asked about.  Enabling a
+mode that declares a capability the session has not been granted opens a prompt:
+=Allow= records the grant for this session and turns the mode on, =Deny= leaves
+the mode off and says so in the echo area, and =enable-mode= answers =#f= rather
+than the mode while the question is open.  A grant is remembered per mode and
+capability, so a toggle or a second buffer asks nothing; a session with no grant
+asks again.  The configuration's own =modes= row is the person's instruction and
+records the grant without asking.  =M-x describe-mode= prints what a mode
+declares and, once something is granted, what it was granted; the grant lives in
+the session's memory and not on disk, so a later run asks again.  A mode is
+Scheme in the core's own process, so this is a record of consent and not an OS
+sandbox: the core cannot take back what the language gives a mode.
 The buffer remembers the names enabled on it (=buffer-modes=), so a tab switch
 keeps each buffer's modes its own.  Enabling runs the mode's =enable= callback
 before the buffer records the name; disabling runs =disable= while the buffer
@@ -744,8 +760,9 @@ report prints, never a silent loss.  The host is sent a new =keymap.changed=
 snapshot when the composed map actually differs, and nothing when it does not.
 
 =M-x describe-mode= (or calling it from the REPL) lists the enabled modes with
-their documentation, declared events and capabilities, the keys each claims and
-the conflicts composition resolved; the same rows are left in the echo area.
+their documentation, declared events and capabilities, the capabilities the
+session has granted each one, the keys each claims and the conflicts composition
+resolved; the same rows are left in the echo area.
 *The modes that ship.*  =blocklist= compiles one =block= rule per pattern in the
 =blocklist= row (a list of host patterns) and opens its own prompt with those
 patterns.  =dark= injects a small =color-scheme= sheet so a page that ignores the
