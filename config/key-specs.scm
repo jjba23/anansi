@@ -140,6 +140,18 @@ config module is what interprets these values; a row only states them."
     #:choices '(child sibling window)
     #:documentation
     "Where a page's new-tab request puts the tab: child, sibling or window.")
+   ;; M6-01's neighbour: which search engine `open' sends plain text to.  The
+   ;; command classifies text the same way whatever this row says -- a URL is
+   ;; opened, a sentence is searched -- and the row only chooses the endpoint the
+   ;; search goes to, so a person who prefers another engine is not a person who
+   ;; pastes URLs by hand.
+   (make-key-spec
+    #:name 'search-engine
+    #:type 'closed-set
+    #:default 'duckduckgo
+    #:choices '(duckduckgo startpage wikipedia google)
+    #:documentation
+    "The search engine `open' sends plain text to: duckduckgo, startpage, wikipedia or google.")
    (make-key-spec
     #:name 'strip-position
     #:type 'closed-set

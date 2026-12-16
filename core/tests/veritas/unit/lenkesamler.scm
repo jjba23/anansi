@@ -94,7 +94,32 @@
                      (lambda () (url-or-search "  "))
                      (lambda (key subr message arguments data)
                        (apply format #f message arguments)))
-        #:name "a blank location refuses rather than opening an empty page"))))
+        #:name "a blank location refuses rather than opening an empty page"))
+
+    (test "the search prefix is a parameter, so the engine is a setting"
+      ;; The search-engine row (M3-04) picks an endpoint; the classification and
+      ;; the encoding are the same whatever it picks.
+      (assert-equal
+        #:expect "https://en.wikipedia.org/w/index.php?search=guile%20scheme"
+        #:got (search-url-with "https://en.wikipedia.org/w/index.php?search="
+                               "guile scheme")
+        #:name "a prefix replaces the endpoint and the query is still encoded")
+      (assert-false (search-url-with "https://example.org/?q=" "   ")
+        #:name "a blank query has no search under any prefix")
+      (assert-matches #:pattern (make-regexp "non-empty string")
+        #:got (catch 'lenkesamler-error
+                     (lambda () (search-url-with "" "query"))
+                     (lambda (key subr message arguments data)
+                       (apply format #f message arguments)))
+        #:name "an empty prefix is refused by name")
+      (assert-equal #:expect "codeberg.org/x"
+        #:got (url-or-search-with "https://kagi.com/search?q=" "codeberg.org/x")
+        #:name "a URL is still a URL under another engine")
+      (assert-equal #:expect "https://kagi.com/search?q=guile%20scheme"
+        #:got (url-or-search-with "https://kagi.com/search?q=" "guile scheme")
+        #:name "and a sentence is a search under it")
+      (assert-false (url-or-search-with "https://kagi.com/search?q=" "  ")
+        #:name "a blank location answers #f rather than raising, as search-url does"))))
 
 (define (spec)
   (veritas-run lenkesamler-suite))

@@ -168,7 +168,8 @@
   #:use-module (anansi policy)
   #:use-module (anansi command)
   #:use-module ((anansi internal lenkesamler)
-                #:select (absolute-url? search-url url-or-search))
+                #:select (absolute-url? search-url search-url-with
+                                        url-or-search url-or-search-with))
   ;; The bookmark tree and its two file ends (M4-05, M4-06).  The session owns one
   ;; tree and the commands below are its only writer, which is what Section 4.5's
   ;; rule 3 asks for; the file itself is `(anansi bookmark)'s.
@@ -2668,13 +2669,44 @@ would be a second source of truth for the same rows."
 ;; The four M2-03 commands.  Each opens the session's one prompt and each row's
 ;; action is an ordinary command implementation; `session-submit-prompt!' is what
 ;; runs the selected action when the host forwards Return.
+;; The search endpoint the `search-engine` row names (M3-04's row; the browser's
+;; own).  One table: the row's choices are the keys, so a settings file cannot
+;; name an engine the command has no prefix for, and a test can read the same
+;; mapping the command uses.
+(define %search-prefixes
+  '((duckduckgo . "https://duckduckgo.com/?q=")
+    (startpage . "https://www.startpage.com/sp/search?query=")
+    (wikipedia . "https://en.wikipedia.org/w/index.php?search=")
+    (google . "https://www.google.com/search?q=")))
+
+(define (search-prefix session)
+  "Return the search endpoint @var{session}'s `search-engine` row names.
+
+The row is a closed set, so its value is always a key of `%search-prefixes'; a
+session with no configuration answers DuckDuckGo's, which is the row's own
+default.  The table is the one place a prefix lives, so a choice added to the
+config table is added here beside it."
+  (let* ((config (%session-config session))
+         (engine (or (and config (config-value config 'search-engine)) 'duckduckgo))
+         (row (assq engine %search-prefixes)))
+    (if row (cdr row) (cdr (assq 'duckduckgo %search-prefixes)))))
+
+(define (session-url-or-search session value)
+  "Return the URL to open for @var{value} in @var{session}: the URL itself or a search.
+
+The same classification `url-or-search' makes -- a known scheme or a host-shaped
+token is a URL, anything else is a search -- with the search sent to the endpoint
+`search-prefix' names rather than to one hard-coded engine."
+  (url-or-search-with (search-prefix session) value))
+
 (define (open-location session)
   "Open URL or search text in the focused window.
 
 This is the @code{open} command.  It opens a one-row prompt; typing a URL or a
 search filters that row, and choosing it opens @code{http}, @code{mailto},
 @code{magnet} and the other schemes in `url-schemes' as URLs while plain text
-becomes a DuckDuckGo search.  The scheme list, not a per-command branch, decides:
+becomes a search on the engine the @code{search-engine} setting names
+(DuckDuckGo by default).  The scheme list, not a per-command branch, decides:
 `codeberg.org/x' is host-shaped, and `mailto:someone@example.org' and
 `magnet:?xt=...' name schemes this browser already knows."
   (show-command-prompt!
@@ -2690,8 +2722,9 @@ becomes a DuckDuckGo search.  The scheme list, not a per-command branch, decides
            #:id "location"
            #:title text
            #:detail (if (absolute-url? text) "URL" "Search")
-           #:preview (url-or-search text)
-           #:action (lambda (row) (open-url session (url-or-search text))))))))))
+           #:preview (session-url-or-search session text)
+           #:action (lambda (row)
+                      (open-url session (session-url-or-search session text))))))))))
 
 (define (switch-buffer session)
   "Switch the focused window to a buffer the session already has.

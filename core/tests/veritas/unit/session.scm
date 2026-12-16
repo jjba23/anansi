@@ -4107,6 +4107,47 @@
             #:got (last-navigate-url recorded)
             #:name "and the URL is opened verbatim, with no search prefix"))))
 
+    (test "the search-engine row chooses the engine plain text is searched on"
+      ;; The `open' command classifies text the same way whatever the setting says;
+      ;; the row only chooses where a search goes, so a person who prefers another
+      ;; engine does not have to paste URLs by hand.
+      (let ((searched (string-append "https://en.wikipedia.org/w/index.php?search="
+                                     "guile%20scheme")))
+        (call-with-config-file "(anansi! 'search-engine 'wikipedia)\n"
+                               (lambda (path)
+                                 (let ((recorded (make-requests)))
+                                   (let* ((session (make-session
+                                                    #:request (recording-request recorded)
+                                                    #:close (lambda () #t)
+                                                    #:send (lambda (message) #t)
+                                                    #:config (load-config-file path)
+                                                    #:config-file path))
+                                          (prompt (call-interactively session 'open)))
+                                     (prompt-set-input! prompt "guile scheme")
+                                     (assert-equal #:expect searched
+                                       #:got (prompt-preview prompt)
+                                       #:name "the preview is the configured engine's search")
+                                     (session-submit-prompt! session)
+                                     (assert-equal #:expect searched
+                                       #:got (last-navigate-url recorded)
+                                       #:name "Return opens the configured engine's search")
+                                     ;; A URL is still a URL: the row chooses the
+                                     ;; engine for searches and nothing else.
+                                     (let ((prompt (call-interactively session 'open)))
+                                       (prompt-set-input! prompt "codeberg.org/x")
+                                       (assert-equal #:expect "codeberg.org/x"
+                                         #:got (prompt-preview prompt)
+                                         #:name "the preview of a URL is the URL itself"))))))
+        ;; A row outside the closed set is a finding, not a silent fallback.
+        (call-with-config-file "(anansi! 'search-engine 'altavista)\n"
+                               (lambda (path)
+                                 (let ((config (load-config-file path)))
+                                   (assert-false (config-ok? config)
+                                     #:name "an engine outside the four is refused")
+                                   (assert-equal #:expect 'duckduckgo
+                                     #:got (config-value config 'search-engine)
+                                     #:name "and the default engine stands"))))))
+
     (test "M-3 prompt.input appends text, removes it, selects and submits"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation)))

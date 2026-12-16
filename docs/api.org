@@ -1139,10 +1139,12 @@ Return the mode line of =window= in =frame=, as a row of pairs.
 Each pair is a role and the text it carries, in drawing order, and the roles are
 the chrome's own vocabulary: =mode= for the buffer's name and for each mode
 enabled on it, =load= for the load state the engine reported, =title=
-for the page's title and =url= for the buffer's address.  The row is the
-value the window draws, so *which* facts a mode line carries and in which order is
-decided here, in Scheme, and the window styles the spans it is sent without
-composing anything (ADR-051).
+for the page's title, =url= for the buffer's address, =zoom= for a page
+that is zoomed away from its own size (nothing when it is at 100%) and =find=
+for the page search the buffer carries (nothing when nothing is searched).  The
+row is the value the window draws, so *which* facts a mode line carries and in
+which order is decided here, in Scheme, and the window styles the spans it is sent
+without composing anything (ADR-051).
 
 An empty title or URL is an empty string and not a missing pair: the field is
 there and nothing has filled it, which is a different fact from a mode line that
@@ -1993,7 +1995,8 @@ Open URL or search text in the focused window.
 This is the =open= command.  It opens a one-row prompt; typing a URL or a
 search filters that row, and choosing it opens =http=, =mailto=,
 =magnet= and the other schemes in `url-schemes' as URLs while plain text
-becomes a DuckDuckGo search.  The scheme list, not a per-command branch, decides:
+becomes a search on the engine the =search-engine= setting names
+(DuckDuckGo by default).  The scheme list, not a per-command branch, decides:
 `codeberg.org/x' is host-shaped, and `mailto:someone@example.org' and
 `magnet:?xt=...' name schemes this browser already knows.
 

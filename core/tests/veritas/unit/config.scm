@@ -96,6 +96,7 @@ thread, and the process id keeps two processes apart."
     (test "the key-spec table is the one home of every default"
       (assert-equal #:expect '(key-scheme which-key which-key-delay
                                           tab-unload-idle open-new-tab-policy
+                                          search-engine
                                           strip-position strip-width theme
                                           interface frosted-glass blur
                                           chrome-opacity accent-color
@@ -128,6 +129,9 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect 'system
           #:got (config-value defaults 'theme)
           #:name "the chrome follows the system theme")
+        (assert-equal #:expect 'duckduckgo
+          #:got (config-value defaults 'search-engine)
+          #:name "plain text is searched on DuckDuckGo until a file says otherwise")
         (assert-equal #:expect (length key-specs)
           #:got (length (config-resolved defaults))
           #:name "every row resolves, explicitly or by default")))

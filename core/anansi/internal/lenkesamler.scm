@@ -33,7 +33,9 @@
             url-string-with-protocol
             absolute-url?
             search-url
+            search-url-with
             url-or-search
+            url-or-search-with
             lenkesamler-available?
             bookmark-datum?
             bookmarks-source
@@ -164,6 +166,51 @@ false, which is what sends them to the search template.
 (define %search-prefix
   "https://duckduckgo.com/?q=")
 
+(define (search-url-with prefix query)
+  "Return the search URL for QUERY under PREFIX, or #f when QUERY is empty.
+
+PREFIX is the search engine's own endpoint up to the query --
+@code{https://duckduckgo.com/?q=} for the default -- and QUERY is UTF-8
+percent-encoded, because encoding is not a per-engine choice: a space is
+@code{%20}, not a @code{+} a different engine would read differently.  A prefix
+that is not a non-empty string is refused by name; a blank query has no search to
+make and answers #f, which is what `search-url' answers too.
+
+@example
+(search-url-with \"https://en.wikipedia.org/w/index.php?search=\" \"guile scheme\")
+@result{} \"https://en.wikipedia.org/w/index.php?search=guile%20scheme\"
+@end example"
+  (unless (and (string? prefix) (not (string-null? prefix)))
+    (scm-error 'lenkesamler-error 'search-url-with
+               "a search prefix is a non-empty string, not ~s" (list prefix) #f))
+  (unless (string? query)
+    (scm-error 'lenkesamler-error 'search-url-with
+               "a search query is a string, not ~s" (list query) #f))
+  (let ((trimmed (string-trim-both query)))
+    (and (not (string-null? trimmed))
+      (string-append prefix (percent-encode trimmed)))))
+
+(define (url-or-search-with prefix value)
+  "Return the URL to open for VALUE under the search PREFIX.
+
+VALUE itself when it is a URL, otherwise the `search-url-with' of it.  A blank
+VALUE answers @code{#f}, as `search-url-with' does: there is no page to open and no
+search to make, and the caller decides whether that is a refusal.
+
+@example
+(url-or-search-with \"https://kagi.com/search?q=\" \"guile scheme\")
+@result{} \"https://kagi.com/search?q=guile%20scheme\"
+@end example"
+  (unless (string? value)
+    (scm-error 'lenkesamler-error 'url-or-search-with
+               "a location is a string, not ~s" (list value) #f))
+  (let ((trimmed (string-trim-both value)))
+    (if (string-null? trimmed)
+      #f
+      (if (absolute-url? trimmed)
+        trimmed
+        (search-url-with prefix trimmed)))))
+
 (define (search-url query)
   "Return the search URL for QUERY, or #f when QUERY is empty or whitespace.
 
@@ -175,12 +222,7 @@ a page of nothing.
 (search-url \"guile scheme\")
 @result{} \"https://duckduckgo.com/?q=guile%20scheme\"
 @end example"
-  (unless (string? query)
-    (scm-error 'lenkesamler-error 'search-url
-               "a search query is a string, not ~s" (list query) #f))
-  (let ((trimmed (string-trim-both query)))
-    (and (not (string-null? trimmed))
-      (string-append %search-prefix (percent-encode trimmed)))))
+  (search-url-with %search-prefix query))
 
 (define (url-or-search value)
   "Return the URL to open for VALUE: VALUE itself when it is a URL, otherwise
@@ -198,12 +240,9 @@ that did nothing and said it had.
   (unless (string? value)
     (scm-error 'lenkesamler-error 'url-or-search
                "a location is a string, not ~s" (list value) #f))
-  (let ((trimmed (string-trim-both value)))
-    (if (absolute-url? trimmed)
-      trimmed
-      (or (search-url trimmed)
-        (scm-error 'lenkesamler-error 'url-or-search
-                   "there is nothing to open in ~s" (list value) #f)))))
+  (or (url-or-search-with %search-prefix value)
+    (scm-error 'lenkesamler-error 'url-or-search
+               "there is nothing to open in ~s" (list value) #f)))
 
 ;; ====== The sibling, and the one shape anansi stores ======
 ;;
