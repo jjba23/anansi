@@ -477,6 +477,10 @@ page changes while you type shows up in the mode line at once.
 |-------------+-----------+---------+--------------|
 | =M-x= | =M-x= | =execute-extended-command= | choose a command by name, giving its arguments on the same line |
 | =C-x C-f= | =C-o= | =open= | ask for a URL or search and open it in the focused pane |
+| =M-s l= | =—= | =consult-open= | open a place chosen from buffers, bookmarks, history and downloads |
+| =M-s r= | =—= | =consult-search= | search places, commands and the web as you type |
+| =C-x b= | =—= | =switch-buffer= | switch the focused window to another buffer |
+| =C-x C-s= | =—= | =save-page= | save the focused page as a PDF or a BMP screenshot |
 | =g= | =F5= | =reload= | reload the page the focused pane is showing |
 | =R= | =R= | =restart= | restart the focused page after its renderer crashed |
 | =C-g= | =C-g= | =stop= | stop the load in the focused pane |
@@ -603,7 +607,10 @@ it came from the environment), with one sentence that lists the three.
 
 The three bind the commands the core actually has, and nothing else.  The emacs
 scheme is in the [[*Navigation][Navigation]] and [[*Finding text in a page][find]]
-tables above; =cua= puts =C-o= on open, =F5= on reload, =C-f= / =F3= / =S-F3= on
+tables above, and it also spells two habits the Emacs muscle memory already
+knows: =C-x b= switches buffer, =C-x C-s= saves the page, and =M-s= is the
+search prefix with =M-s l= on =consult-open= and =M-s r= on =consult-search=;
+=cua= puts =C-o= on open, =F5= on reload, =C-f= / =F3= / =S-F3= on
 the find bar, =M-LEFT= and =M-RIGHT= on the visit tree and =C-q= on quit; =vi=
 gives =h= and =l= to the visit tree, =j= and =k= to the tab strip, =r= to reload,
 =R= to restart, =/= / =n= / =N= to the page search, =:= and =M-x= to the command
@@ -663,7 +670,9 @@ The pause is 600 milliseconds by default.  These rows change it:
 
 The row is the toggle: it is read at start-up and by =M-x reload-config=, which
 applies both rows at once because they travel in the compiled keymap snapshot the
-host already routes with.  There is no separate mode command.  The core owns the
+host already routes with.  =M-x toggle-which-key= flips the row in a running
+session and republishes the snapshot, the same instruction as a reload with that
+row changed.  The core owns the
 setting; the host owns the prefix state and the pause, so a half-typed key never
 asks the core anything (ADR-062).
 
@@ -672,13 +681,21 @@ asks the core anything (ADR-062).
 A UI preset is a named shape for the browser: a docstring and a short list of the
 chrome's ordinary settings.  A mode gives a buffer behaviour; a preset gives the
 window a shape, and you can switch between shapes without a restart and without
-editing the configuration.  Three ship:
+editing the configuration.  Ten ship -- the three schemes, their glass and
+vertical variants, and a minimal shape:
 
 | Preset | Shape | Rows it sets |
 |--------+-------+--------------|
 | =emacs= | Emacs keys, the Emacs interface, no tab strip | =key-scheme emacs=, =interface emacs=, =strip-position off=, =which-key #t=, =which-key-delay 600=, =frosted-glass #f= |
+| =emacs-glass= | Emacs-shaped with frosted surfaces | =key-scheme emacs=, =interface emacs=, =strip-position off=, =which-key #t=, =which-key-delay 600=, =frosted-glass #t=, =blur 12=, =chrome-opacity 85= |
+| =emacs-vertical= | Emacs-shaped with tabs down the left | =key-scheme emacs=, =interface emacs=, =strip-position left=, =strip-width 20=, =which-key #t=, =which-key-delay 600=, =frosted-glass #f= |
 | =chrome= | CUA keys, tabs across the top, no key hints | =key-scheme cua=, =interface browser=, =strip-position horizontal=, =which-key #f=, =frosted-glass #f= |
+| =chrome-glass= | Browser-shaped with frosted surfaces | =key-scheme cua=, =interface browser=, =strip-position horizontal=, =which-key #f=, =frosted-glass #t=, =blur 12=, =chrome-opacity 85= |
+| =chrome-vertical= | Browser-shaped with tabs down the left | =key-scheme cua=, =interface browser=, =strip-position left=, =strip-width 20=, =which-key #f=, =frosted-glass #f= |
 | =vi= | modal editing with the mode word on the mode line | =key-scheme vi=, =interface emacs=, =strip-position off=, =which-key #t=, =frosted-glass #f= |
+| =vi-glass= | Modal with frosted surfaces | =key-scheme vi=, =interface emacs=, =strip-position off=, =which-key #t=, =which-key-delay 600=, =frosted-glass #t=, =blur 12=, =chrome-opacity 85= |
+| =vi-vertical= | Modal with tabs down the left | =key-scheme vi=, =interface emacs=, =strip-position left=, =strip-width 20=, =which-key #t=, =which-key-delay 600=, =frosted-glass #f= |
+| =minimal= | CUA keys, browser interface, no strip, hints or glass | =key-scheme cua=, =interface browser=, =strip-position off=, =which-key #f=, =frosted-glass #f= |
 
 =M-x ui-preset= opens one prompt listing every preset the session has.  Each row
 shows the settings the preset would set, its documentation as the preview, and
@@ -716,7 +733,7 @@ preset of its own while the session starts:
                   '((strip-position . off) (which-key . #f)))
 #+end_src
 
-The mode's preset joins =M-x ui-preset= after the shipped three and applies like
+The mode's preset joins =M-x ui-preset= after the shipped presets and applies like
 them; the registry is the session's, so a mode adds one and a test builds a
 session holding exactly what it defined.
 
@@ -947,6 +964,8 @@ number of matches.
 | =history-search= | every visit in the visit tree, with its site and visit count |
 | =bookmark-jump= | every bookmark link, with the folder in the detail and the site in the annotation |
 | =consult= | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
+| =consult-open= (=M-s l=) | buffers, bookmarks, history and finished downloads -- the places a person opens |
+| =consult-search= (=M-s r=) | every source =consult= reads, plus one row that searches the web for a non-empty query |
 | =context-menu= | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
 
 =context-menu= is a right click or =M-x context-menu=.  It is a prompt like every
@@ -964,7 +983,12 @@ Chromium's own menu: the page's actions are the core's, as its other policy is.
 A click in one pane of a split focuses that pane before the menu opens, so its
 rows act on the page that was clicked.
 
-=consult= is =M-x consult=; it has no key of its own yet.  Choosing a row runs
+=consult= is =M-x consult=.  =M-s l= is =consult-open=, the same prompt over the
+four sources that are places to open -- buffers, bookmarks, history and finished
+downloads -- with commands left out.  =M-s r= is =consult-search=, the interactive
+half: every character narrows all five sources, and a non-empty query adds a row
+that searches the web for it on the engine the =search-engine= setting names.
+Choosing a row runs
 the same action the dedicated command runs, so a buffer activates its tab, a
 visit opens its URL, a command runs through =call-interactively=, and a finished
 download asks the host to open the file.  The preview above the mode line follows
@@ -1286,7 +1310,7 @@ contract, not an OS sandbox).
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
 | =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
 | =interface= | =browser=, =emacs= | =browser= | the chrome's arrangement |
-| =ui-preset= | =custom=, =emacs=, =chrome=, =vi= | =custom= | a bundle of chrome rows to start from; the file's own rows win |
+| =ui-preset= | =custom=, =emacs=, =emacs-glass=, =emacs-vertical=, =chrome=, =chrome-glass=, =chrome-vertical=, =vi=, =vi-glass=, =vi-vertical=, =minimal= | =custom= | a bundle of chrome rows to start from; the file's own rows win |
 | =frosted-glass= | =#t= or =#f= | =#f= | translucent surfaces with a backdrop blur |
 | =blur= | integer 0-64 | =12= | the backdrop blur radius in pixels |
 | =chrome-opacity= | integer 20-100 | =85= | the translucent surfaces' opacity percentage |
@@ -1431,6 +1455,25 @@ replaces the accent faces' foreground; and =interface= restyles the mode line fo
 the Emacs arrangement.  A mode that redefines a face still wins, and a reload that
 changes the appearance rebuilds the sheet from the default faces with the mode's
 own faces copied over.
+
+The same rows can be changed without editing a file or restarting the browser:
+
+| Command | What it does |
+|---------+--------------|
+| =M-x enable-frosted-glass= | turn the frosted glass on with the blur and opacity in force |
+| =M-x disable-frosted-glass= | turn it off and republish the opaque sheet |
+| =M-x toggle-frosted-glass= | flip the switch either way |
+| =M-x set-blur= | set the blur radius in pixels (=M-x set-blur 20=) |
+| =M-x set-chrome-opacity= | set the translucency percentage (=M-x set-chrome-opacity 70=) |
+| =M-x set-accent-color= | read a CSS colour in the prompt; an empty line restores the built-in accent |
+| =M-x toggle-which-key= | show the which-key panel, or hide it if it is showing |
+| =M-x set-theme= | choose =light=, =dark= or =system= from a prompt |
+
+Each one is the same instruction as a reload with that row changed: the row is
+overlaid on the settings in force and the faces, layout, keymap and policy are
+republished through the same comparisons, so a command that changed nothing the
+window draws sends nothing.  Like a preset chosen with =M-x ui-preset=, the change
+lasts until the next reload or preset.
 
 ** Accessibility
 

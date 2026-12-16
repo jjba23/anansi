@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.2 adds more UI presets (the emacs, chrome and vi schemes with glass and
+# vertical-strip variants, plus minimal), Emacs key tweaks (`C-x b` switch-buffer,
+# `C-x C-s` save-page, and the `M-s l` / `M-s r` consult-open and consult-search
+# prefix), and appearance commands for the frosted glass, blur, chrome opacity,
+# accent colour, theme and which-key rows.
+#
 # 1.1.1 is a documentation pass: no code changed.  A scan of every document
 # against the tree and the reports they describe fixed the Section 3.6 matrix rows
 # that contradicted the adapters' own --capabilities answers, added the ADR index
@@ -232,7 +238,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

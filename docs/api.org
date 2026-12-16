@@ -558,6 +558,30 @@ detail merely mentions it.  Choosing a row runs the same action the dedicated
 command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
 `call-interactively' for a command, and `download-open' for a file.
 
+** =consult-open=
+
+Open a place in the focused window, chosen from buffers, bookmarks, history and downloads.
+
+This is the =consult-open= command, bound to =M-s l= in the emacs
+scheme.  It is the open half of =consult=: one prompt over the session's
+buffers, bookmarks, history and finished downloads, each row's annotation naming
+its source, and choosing a row runs the same action the dedicated command would
+-- a buffer activates its tab, a visit or bookmark opens its URL through
+`open-url', and a finished download asks the host to open the file.  Commands are
+not offered here; `M-x' and `consult-search' list them.
+
+** =consult-search=
+
+Search places, commands and the web in one prompt that updates as you type.
+
+This is the =consult-search= command, bound to =M-s r= in the emacs
+scheme.  It is the interactive half of the completion stack: every character you
+type narrows buffers, bookmarks, history, commands and finished downloads, and a
+non-empty query adds one row that searches the web for it on the engine the
+=search-engine= setting names, the same classification `open' makes.
+Choosing a place opens it, choosing a command runs it, and choosing the search
+row opens the search in the focused window.
+
 ** =context-menu=
 
 Open the context menu for SESSION's focused page.
@@ -770,7 +794,7 @@ Define (or replace) a UI preset called =name= in =registry=.
 A definition with a name the registry already has replaces that preset in place,
 so the prompt's order does not move; a new name is appended.  The answer is the
 preset.  This is what a mode file calls to offer a preset of its own, and what
-`make-session' calls to install the three the core ships.
+`make-session' calls to install the presets the core ships.
 
 ** =describe-command=
 
@@ -867,6 +891,14 @@ rule; a key that does nothing would leave them unsure the key arrived.
 (devtools session)
 #+end_example
 
+** =disable-frosted-glass=
+
+Turn the chrome's frosted glass off and republish the faces.
+
+This is the =disable-frosted-glass= command.  It sets the
+=frosted-glass= row to =#f= and republishes the default sheet's
+colours at once, so the surfaces are opaque again without a reload.
+
 ** =disable-mode=
 
 Disable the mode =name= on =buffer= and return the mode.
@@ -935,6 +967,16 @@ downloaded nothing gets one sentence rather than an empty page.
 #+begin_example
 (downloads session)
 #+end_example
+
+** =enable-frosted-glass=
+
+Turn the chrome's frosted glass on and republish the faces.
+
+This is the =enable-frosted-glass= command.  It sets the
+=frosted-glass= row to =#t= with the blur and opacity in force and
+applies the new stylesheet at once, so the chrome's surfaces turn translucent
+without editing a file or restarting.  The change lasts until the next reload or
+UI preset, which is what makes it reversible.
 
 ** =enable-mode=
 
@@ -3139,7 +3181,7 @@ failure.
 
 Return =session='s UI-preset registry.
 
-A session owns it as it owns the mode registry: the three the core ships start in
+A session owns it as it owns the mode registry: the shipped presets start in
 it, a mode file may add one, and a test builds a session with exactly the presets
 it defined.
 
@@ -3175,6 +3217,24 @@ Return =#t= when =value= is a session.
 A session is what =make-session= returns and what every procedure in this
 module takes; nothing else in the core is one.
 
+** =set-accent-color=
+
+Read a CSS colour in a prompt and use it as the chrome's accent.
+
+This is the =set-accent-color= command.  The text typed in the prompt is the
+CSS colour the =accent-color= row sets; an empty line restores the built-in
+accent.  The accent reaches the faces at once, so the URL and the other accent
+faces change without a reload.
+
+** =set-blur=
+
+Set the frosted glass blur radius in pixels, from 0 through 64.
+
+This is the =set-blur= command.  It takes a whole number in the range the
+=blur= row accepts and refuses anything else by name with the row's bounds.
+The blur is applied at once and shows on the chrome's surfaces while frosted
+glass is on.
+
 ** =set-buffer-variable!=
 
 Set =buffer='s variable =name= to =value= and return =buffer=.
@@ -3185,6 +3245,15 @@ two modes setting one variable cannot reorder a third's.  The whole-list writer,
 `set-buffer-variables!', is what the session uses for the state it owns -- the
 zoom, the search -- where replacing the list is the honest shape.
 
+** =set-chrome-opacity=
+
+Set the chrome's translucency as a percentage, from 20 through 100.
+
+This is the =set-chrome-opacity= command.  It takes a whole number in the
+range the =chrome-opacity= row accepts and refuses anything else by name
+with the row's bounds.  The alpha is applied at once and shows on the chrome's
+surfaces while frosted glass is on.
+
 ** =set-frame-size!=
 
 Make =frame= =width= by =height= pixels and return it.
@@ -3192,6 +3261,14 @@ Make =frame= =width= by =height= pixels and return it.
 Both are positive whole numbers.  The layout is not stored: `frame-layout'
 recomputes it from the new size every time it is asked, which is why a resize can
 never leave a stale rectangle behind.
+
+** =set-theme=
+
+Choose the chrome's theme from light, dark and system.
+
+This is the =set-theme= command.  It opens a prompt listing the three theme
+rows with the one in force marked =current=; choosing one applies its
+stylesheet at once, and =system= leaves the choice to the window.
 
 ** =set-window-view!=
 
@@ -3489,6 +3566,24 @@ when one refusal is reported, which is the same post-commit cleanup rule as
 ** =tab?=
 
 Return =#t= when =value= is a tab.
+
+** =toggle-frosted-glass=
+
+Turn the chrome's frosted glass on or off, whichever it is not.
+
+This is the =toggle-frosted-glass= command: one command for the switch, so
+a person does not have to remember whether the glass is on to put it the other
+way.  It runs the enable or the disable command for the value in force, so the
+sentence in the echo area says which shape the command just chose.
+
+** =toggle-which-key=
+
+Show the which-key panel, or hide it if it is showing.
+
+This is the =toggle-which-key= command: it flips the =which-key= row
+and republishes the compiled keymap, which is where the setting travels to the
+host.  The row is the toggle the configuration names, so the choice lasts until
+the next reload or UI preset.
 
 ** =ui-preset=
 

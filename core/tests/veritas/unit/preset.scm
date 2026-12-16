@@ -18,9 +18,10 @@
 ;; definition order and redefining one replaces it in place, so the prompt's order
 ;; does not move under a person's eyes.  Nothing here needs a global list.
 ;;
-;; Third, *the shipped three are real presets*: their rows are rows the inventory
-;; has and values it takes, which is what makes `emacs', `chrome' and `vi'
-;; selectable in a config file whose row is a closed set of exactly those names.
+;; Third, *the shipped presets are real presets*: their rows are rows the
+;; inventory has and values it takes, which is what makes `emacs', `chrome',
+;; `vi' and their variants selectable in a config file whose row is a closed set
+;; of exactly those names.
 ;;
 ;; The session's use of a preset -- applying one to the running browser, the
 ;; prompt that chooses between them, the `ui-preset' config row -- is the
@@ -130,11 +131,16 @@
           #:got (map ui-preset-name (ui-preset-list registry))
           #:name "the list is the names in the same order")))
 
-    (test "the three presets the core ships are valid presets over the real table"
+    (test "the presets the core ships are valid presets over the real table"
       (let ((registry (shipped-ui-preset-registry)))
-        (assert-equal #:expect '(emacs chrome vi)
+        (assert-equal #:expect
+          '(emacs emacs-glass emacs-vertical
+                  chrome chrome-glass chrome-vertical
+                  vi vi-glass vi-vertical minimal)
           #:got (ui-preset-names registry)
-          #:name "the core ships emacs, chrome and vi, in that order")
+          #:name
+          (string-append "the core ships the three schemes with their glass and "
+                         "vertical variants, and minimal"))
         ;; Constructing the registry already checked every row against the
         ;; inventory; these assertions say what the shapes are, so a change to a
         ;; preset is a change a reader sees here.
@@ -178,9 +184,9 @@
 
         (assert-equal #:expect '(extra)
           #:got (let ((registry (shipped-ui-preset-registry)))
-                  (define-ui-preset registry 'extra "A preset added to the shipped three."
+                  (define-ui-preset registry 'extra "A preset added to the shipped ten."
                                     '((strip-width . 40)))
-                  (list-tail (ui-preset-names registry) 3))
+                  (list-tail (ui-preset-names registry) 10))
           #:name "the shipped registry is a fresh value a caller can add to")))))
 
 (define (spec)

@@ -264,6 +264,14 @@
             session-ui-presets
             ui-preset
             ui-preset-apply!
+            enable-frosted-glass
+            disable-frosted-glass
+            toggle-frosted-glass
+            set-blur
+            set-chrome-opacity
+            set-accent-color
+            toggle-which-key
+            set-theme
             session-mode-grants
             session-mode-granted?
             grant-mode-capabilities!
@@ -378,6 +386,8 @@
             history-search
             bookmark-jump
             consult
+            consult-open
+            consult-search
             context-menu
             context-menu-for-view
             execute-extended-command
@@ -1011,7 +1021,7 @@ is reachable through `session-workspace' and the policy through
                                  ;; one is enabled.
                                  '()
                                  ;; The UI presets: the registry the caller handed
-                                 ;; over, the shipped three by default.
+                                 ;; over, the shipped presets by default.
                                  ui-presets)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
@@ -1172,7 +1182,7 @@ Answers the policy-bundle sections the change touched, as a list of symbols
 (define (session-ui-presets session)
   "Return @var{session}'s UI-preset registry.
 
-A session owns it as it owns the mode registry: the three the core ships start in
+A session owns it as it owns the mode registry: the shipped presets start in
 it, a mode file may add one, and a test builds a session with exactly the presets
 it defined."
   (%session-ui-presets session))
@@ -1305,7 +1315,8 @@ it takes to switch back.
   (show-command-prompt!
    session "UI preset"
    'preset
-   (lambda (query) (ui-preset-rows-for session))))
+   (lambda (query) (ui-preset-rows-for session))
+   #:limit 12))
 
 ;; ====== Privacy: permissions and certificate exceptions (M5) ======
 
@@ -3516,6 +3527,70 @@ a row and it runs the same @code{call-interactively} a key or @code{M-x} runs."
           (marginalia-join (list label (prompt-row-annotation row)))))
        rows))
 
+;; One prompt over SOURCES, each a `(label . rows-procedure)' pair.  The rows of
+;; a source are labelled with its name so a mixed list says where a row came
+;; from, and the prompt is the session's one open prompt, refreshed before it is
+;; published.  Every consult command builds its prompt here, so the titles, the
+;; source labels and the row labelling cannot drift between them.
+(define* (consult-prompt session title sources #:key (limit 20))
+  (let ((prompt (make-prompt #:title title #:limit limit)))
+    (for-each
+     (lambda (source)
+       (prompt-add-source!
+        prompt (car source)
+        (lambda (query deliver)
+          (consult-source-rows (car source) ((cdr source) query)))))
+     sources)
+    (prompt-refresh! prompt)
+    (session-show-prompt! session prompt)
+    prompt))
+
+;; The five sources `consult' composes, in the order a person reads them: where
+;; the browser is, where it can go, where it has been, what it can do and what
+;; it wrote.
+(define (consult-sources session)
+  (list (cons 'buffer
+              (lambda (query) (buffer-choice-rows session)))
+        (cons 'bookmark
+              (lambda (query) (bookmark-choice-rows session)))
+        (cons 'history
+              (lambda (query) (history-choice-rows session)))
+        (cons 'command
+              (lambda (query) (command-choice-rows session query)))
+        (cons 'download
+              (lambda (query)
+                (download-choice-rows session 'completed download-open-one)))))
+
+;; The four sources that are places to open: everything `consult' offers except
+;; the commands, which are run rather than opened.
+(define (consult-open-sources session)
+  (list (cons 'buffer
+              (lambda (query) (buffer-choice-rows session)))
+        (cons 'bookmark
+              (lambda (query) (bookmark-choice-rows session)))
+        (cons 'history
+              (lambda (query) (history-choice-rows session)))
+        (cons 'download
+              (lambda (query)
+                (download-choice-rows session 'completed download-open-one)))))
+
+;; The one row `consult-search' adds for a non-empty query: the text searched
+;; the way `open' would search it, so `M-s r' can turn a query into a web search
+;; without leaving the prompt.  An empty query adds no row: there is nothing to
+;; search for yet.
+(define (consult-web-search-rows session query)
+  (let ((text (string-trim-both query)))
+    (if (string-null? text)
+      '()
+      (let ((url (session-url-or-search session text)))
+        (list (make-prompt-row
+               #:id "search-web"
+               #:title (format #f "Search for ~a" text)
+               #:detail url
+               #:annotation "web"
+               #:preview url
+               #:action (lambda (row) (open-url session url))))))))
+
 (define (consult session)
   "Search every place a person goes, and every command, in one prompt.
 
@@ -3530,29 +3605,35 @@ a detail's, so a buffer named after what was typed comes before a visit whose
 detail merely mentions it.  Choosing a row runs the same action the dedicated
 command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
 `call-interactively' for a command, and `download-open' for a file."
-  (let ((prompt (make-prompt #:title "Consult" #:limit 20))
-        (sources
-         (list (cons 'buffer
-                     (lambda (query) (buffer-choice-rows session)))
-               (cons 'bookmark
-                     (lambda (query) (bookmark-choice-rows session)))
-               (cons 'history
-                     (lambda (query) (history-choice-rows session)))
-               (cons 'command
-                     (lambda (query) (command-choice-rows session query)))
-               (cons 'download
-                     (lambda (query)
-                       (download-choice-rows session 'completed download-open-one))))))
-    (for-each
-     (lambda (source)
-       (prompt-add-source!
-        prompt (car source)
-        (lambda (query deliver)
-          (consult-source-rows (car source) ((cdr source) query)))))
-     sources)
-    (prompt-refresh! prompt)
-    (session-show-prompt! session prompt)
-    prompt))
+  (consult-prompt session "Consult" (consult-sources session)))
+
+(define (consult-open session)
+  "Open a place in the focused window, chosen from buffers, bookmarks, history and downloads.
+
+This is the @code{consult-open} command, bound to @code{M-s l} in the emacs
+scheme.  It is the open half of @code{consult}: one prompt over the session's
+buffers, bookmarks, history and finished downloads, each row's annotation naming
+its source, and choosing a row runs the same action the dedicated command would
+-- a buffer activates its tab, a visit or bookmark opens its URL through
+`open-url', and a finished download asks the host to open the file.  Commands are
+not offered here; `M-x' and `consult-search' list them."
+  (consult-prompt session "Consult open" (consult-open-sources session)))
+
+(define (consult-search session)
+  "Search places, commands and the web in one prompt that updates as you type.
+
+This is the @code{consult-search} command, bound to @code{M-s r} in the emacs
+scheme.  It is the interactive half of the completion stack: every character you
+type narrows buffers, bookmarks, history, commands and finished downloads, and a
+non-empty query adds one row that searches the web for it on the engine the
+@code{search-engine} setting names, the same classification `open' makes.
+Choosing a place opens it, choosing a command runs it, and choosing the search
+row opens the search in the focused window."
+  (consult-prompt
+   session "Consult search"
+   (append (consult-sources session)
+           (list (cons 'search
+                       (lambda (query) (consult-web-search-rows session query)))))))
 
 ;; The commands the core ships.  Each one is an ordinary command: a name, an
 ;; argument spec, a docstring, an interactive spec and an implementation, and
@@ -3596,6 +3677,14 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
     (define-command registry 'consult '()
                     "Search buffers, bookmarks, history and commands in one prompt."
                     consult
+                    #:interactive '())
+    (define-command registry 'consult-open '()
+                    "Open a place, choosing from buffers, bookmarks, history and downloads."
+                    consult-open
+                    #:interactive '())
+    (define-command registry 'consult-search '()
+                    "Search places, commands and the web in one prompt as you type."
+                    consult-search
                     #:interactive '())
     (define-command registry 'context-menu '()
                     "Open the context menu for the focused page."
@@ -3656,6 +3745,42 @@ command would: `switch-buffer' for a buffer, `open-url' for a visit or bookmark,
     (define-command registry 'ui-preset '()
                     "Change the browser's interface, keys and look to a named preset."
                     ui-preset
+                    #:interactive '())
+    ;; The appearance commands: the frosted glass switch and the rows that shape
+    ;; it, each reachable from M-x without editing a file.  The two numeric rows
+    ;; ask for a whole number after the command's name, as `zoom' asks for its
+    ;; factor; the accent colour reads a line in the prompt.
+    (define-command registry 'enable-frosted-glass '()
+                    "Turn the chrome's frosted glass on and republish the faces."
+                    enable-frosted-glass
+                    #:interactive '())
+    (define-command registry 'disable-frosted-glass '()
+                    "Turn the chrome's frosted glass off and republish the faces."
+                    disable-frosted-glass
+                    #:interactive '())
+    (define-command registry 'toggle-frosted-glass '()
+                    "Turn the chrome's frosted glass on or off, whichever it is not."
+                    toggle-frosted-glass
+                    #:interactive '())
+    (define-command registry 'set-blur '(blur)
+                    "Set the frosted glass blur radius in pixels, from 0 through 64."
+                    set-blur
+                    #:interactive '(number))
+    (define-command registry 'set-chrome-opacity '(opacity)
+                    "Set the chrome's translucency as a percentage, from 20 through 100."
+                    set-chrome-opacity
+                    #:interactive '(number))
+    (define-command registry 'set-accent-color '()
+                    "Read a CSS colour in a prompt and use it as the chrome's accent."
+                    set-accent-color
+                    #:interactive '())
+    (define-command registry 'toggle-which-key '()
+                    "Show the which-key panel, or hide it if it is showing."
+                    toggle-which-key
+                    #:interactive '())
+    (define-command registry 'set-theme '()
+                    "Choose the chrome's theme from light, dark and system."
+                    set-theme
                     #:interactive '())
     (define-command registry 'describe-policy '()
                     "Describe the policy bundle: keys, events, prompt, chrome and the rest."
@@ -4464,6 +4589,173 @@ redefining one.  The rows are left in the echo area and returned."
   (let ((rows (text->rows (list-faces-text (%session-faces session)))))
     (%set-session-echo! session (append (%session-echo session) rows))
     rows))
+
+;; ====== Changing the appearance from a command ======
+;;
+;; The appearance rows are ordinary settings, and a command that changes one is
+;; the same instruction as a reload with a different config file: overlay the row
+;; on the settings in force and let `session-install-config!' do the rest.  The
+;; faces, the layout, the keymap and the policy are republished through the same
+;; comparisons, so a command that changed nothing the window draws sends nothing,
+;; and a command that changed the glass sends one stylesheet and no second
+;; message.  The change lasts until the next reload or UI preset, exactly as a
+;; preset chosen with `M-x ui-preset' does.
+
+;; The settings in force with one row set to VALUE.  A row the inventory refuses
+;; -- an out-of-range blur, a colour that is not text -- is converted from the
+;; config layer's `config-error' into this layer's `command-error' so a prompt
+;; and `M-x' report it the way they report any other refused command.
+(define (session-set-config-row! session name value)
+  "Set row @var{name} of @var{session}'s settings to @var{value} and apply it."
+  (catch 'config-error
+         (lambda ()
+           (let ((config (config-overlay (session-preset-base session)
+                                         (list (cons name value)))))
+             (session-install-config! session config)
+             config))
+         (lambda (key procedure message arguments data)
+           (apply refuse-command 'session-set-config-row! message arguments))))
+
+;; The value SESSION has for row NAME now.
+(define (session-row-value session name)
+  (config-value (session-preset-base session) name))
+
+;; One whole number from a command's argument: a number as the palette hands it
+;; over, or the text a prompt answers.  A factor or a radius is not a real number
+;; for these rows, so a value that is not whole is refused here before the row's
+;; own bounds are asked.
+(define (session-whole-number procedure value)
+  (let ((number (cond
+                  [(number? value) value]
+                  [(string? value) (string->number (string-trim-both value))]
+                  [else #f])))
+    (unless (and number (integer? number))
+      (refuse-command procedure "~s is not a whole number" value))
+    number))
+
+;; The one line the frosted glass commands leave in the echo area and *Messages*:
+;; what the glass is now, with the two rows that shape it.
+(define (session-frosted-glass-sentence session)
+  (format #f "frosted glass: ~a (~apx blur, ~a% opacity)"
+          (if (session-row-value session 'frosted-glass) "on" "off")
+          (session-row-value session 'blur)
+          (session-row-value session 'chrome-opacity)))
+
+(define (enable-frosted-glass session)
+  "Turn the chrome's frosted glass on and republish the faces.
+
+This is the @code{enable-frosted-glass} command.  It sets the
+@code{frosted-glass} row to @code{#t} with the blur and opacity in force and
+applies the new stylesheet at once, so the chrome's surfaces turn translucent
+without editing a file or restarting.  The change lasts until the next reload or
+UI preset, which is what makes it reversible."
+  (session-set-config-row! session 'frosted-glass #t)
+  (session-say! session (session-frosted-glass-sentence session))
+  session)
+
+(define (disable-frosted-glass session)
+  "Turn the chrome's frosted glass off and republish the faces.
+
+This is the @code{disable-frosted-glass} command.  It sets the
+@code{frosted-glass} row to @code{#f} and republishes the default sheet's
+colours at once, so the surfaces are opaque again without a reload."
+  (session-set-config-row! session 'frosted-glass #f)
+  (session-say! session (session-frosted-glass-sentence session))
+  session)
+
+(define (toggle-frosted-glass session)
+  "Turn the chrome's frosted glass on or off, whichever it is not.
+
+This is the @code{toggle-frosted-glass} command: one command for the switch, so
+a person does not have to remember whether the glass is on to put it the other
+way.  It runs the enable or the disable command for the value in force, so the
+sentence in the echo area says which shape the command just chose."
+  (if (session-row-value session 'frosted-glass)
+    (disable-frosted-glass session)
+    (enable-frosted-glass session)))
+
+(define (set-blur session value)
+  "Set the frosted glass blur radius in pixels, from 0 through 64.
+
+This is the @code{set-blur} command.  It takes a whole number in the range the
+@code{blur} row accepts and refuses anything else by name with the row's bounds.
+The blur is applied at once and shows on the chrome's surfaces while frosted
+glass is on."
+  (let ((blur (session-whole-number 'set-blur value)))
+    (session-set-config-row! session 'blur blur)
+    (session-say! session (format #f "blur: ~apx" blur))
+    session))
+
+(define (set-chrome-opacity session value)
+  "Set the chrome's translucency as a percentage, from 20 through 100.
+
+This is the @code{set-chrome-opacity} command.  It takes a whole number in the
+range the @code{chrome-opacity} row accepts and refuses anything else by name
+with the row's bounds.  The alpha is applied at once and shows on the chrome's
+surfaces while frosted glass is on."
+  (let ((opacity (session-whole-number 'set-chrome-opacity value)))
+    (session-set-config-row! session 'chrome-opacity opacity)
+    (session-say! session (format #f "chrome opacity: ~a%" opacity))
+    session))
+
+(define (set-accent-color session)
+  "Read a CSS colour in a prompt and use it as the chrome's accent.
+
+This is the @code{set-accent-color} command.  The text typed in the prompt is the
+CSS colour the @code{accent-color} row sets; an empty line restores the built-in
+accent.  The accent reaches the faces at once, so the URL and the other accent
+faces change without a reload."
+  (show-input-prompt!
+   session
+   "Accent colour (CSS; empty for the built-in one)"
+   (lambda (session text)
+     (let ((accent (string-trim-both text)))
+       (session-set-config-row! session 'accent-color accent)
+       (session-say! session
+                     (if (string-null? accent)
+                       "accent colour: the built-in accent"
+                       (format #f "accent colour: ~a" accent)))))))
+
+(define (toggle-which-key session)
+  "Show the which-key panel, or hide it if it is showing.
+
+This is the @code{toggle-which-key} command: it flips the @code{which-key} row
+and republishes the compiled keymap, which is where the setting travels to the
+host.  The row is the toggle the configuration names, so the choice lasts until
+the next reload or UI preset."
+  (let ((next (not (session-row-value session 'which-key))))
+    (session-set-config-row! session 'which-key next)
+    (session-say! session (format #f "which-key: ~a" (if next "on" "off")))
+    session))
+
+;; One prompt row per theme choice: the name a person types, what it means, and
+;; the one in force marked `current'.
+(define (theme-choice-rows session)
+  (let ((current (session-row-value session 'theme)))
+    (map (lambda (name description)
+           (make-prompt-row
+            #:id (string-append "theme-" (symbol->string name))
+            #:title (symbol->string name)
+            #:detail description
+            #:annotation (if (eq? current name) "current" "")
+            #:preview description
+            #:action (lambda (row)
+                       (session-set-config-row! session 'theme name)
+                       (session-say! session (format #f "theme: ~a" name)))))
+         '(light dark system)
+         '("The light chrome stylesheet."
+           "The dark chrome stylesheet."
+           "Follow the desktop's light or dark preference."))))
+
+(define (set-theme session)
+  "Choose the chrome's theme from light, dark and system.
+
+This is the @code{set-theme} command.  It opens a prompt listing the three theme
+rows with the one in force marked @code{current}; choosing one applies its
+stylesheet at once, and @code{system} leaves the choice to the window."
+  (show-command-prompt! session "Theme" 'theme
+                        (lambda (query) (theme-choice-rows session))
+                        #:limit 3))
 
 ;; ====== The policy bundle (M3-06) ======
 

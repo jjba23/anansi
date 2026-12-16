@@ -1223,11 +1223,16 @@
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
           #:expect '(open-url open switch-buffer history-search bookmark-jump
-                              execute-extended-command consult context-menu
+                              execute-extended-command consult consult-open
+                              consult-search context-menu
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
-                              describe-face list-faces ui-preset describe-policy
+                              describe-face list-faces ui-preset
+                              enable-frosted-glass disable-frosted-glass
+                              toggle-frosted-glass set-blur set-chrome-opacity
+                              set-accent-color toggle-which-key set-theme
+                              describe-policy
                               jobs check-bookmarks sitemap checks job-cancel
                               downloads download-cancel download-open download-reveal
                               permission-decision permissions permission-revoke
@@ -1250,7 +1255,8 @@
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
-          #:expect '((open-url . 1) (tab-new . 1) (tab-move . 1) (zoom . 1)
+          #:expect '((open-url . 1) (set-blur . 1) (set-chrome-opacity . 1)
+                     (tab-new . 1) (tab-move . 1) (zoom . 1)
                      (switch-engine . 1))
           #:got (filter-map (lambda (command)
                               (let ((count (length (command-arguments command))))
@@ -3914,6 +3920,55 @@
                        #t)
           #:name "a key sequence finds the command it runs")))
 
+    (test "consult-open offers the places to open, and no commands"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'consult-open)))
+        (assert-equal #:expect "Consult open"
+          #:got (prompt-title prompt)
+          #:name "the command opens its own prompt")
+        (let ((ids (map prompt-row-id (prompt-rows prompt))))
+          (assert-true (and (find (lambda (id) (string-prefix? "buffer-" id)) ids) #t)
+            #:name "the openable places are offered")
+          (assert-equal #:expect '()
+            #:got (filter (lambda (id) (string-prefix? "command-" id)) ids)
+            #:name "and the command source is left out"))
+        (prompt-set-input! prompt "C-x C-f")
+        (assert-false (find (lambda (row)
+                              (string-prefix? "command-" (prompt-row-id row)))
+                            (prompt-rows prompt))
+          #:name "so a key annotation cannot turn it into the M-x palette")))
+
+    (test "consult-search adds the web row for a query and searches commands too"
+      (let* ((session (quiet-session))
+             (prompt (call-interactively session 'consult-search)))
+        (assert-equal #:expect "Consult search"
+          #:got (prompt-title prompt)
+          #:name "the command opens the interactive search prompt")
+        (assert-equal #:expect '()
+          #:got (filter (lambda (row)
+                          (equal? (prompt-row-id row) "search-search-web"))
+                        (prompt-rows prompt))
+          #:name "an empty query offers no web-search row")
+        (prompt-set-input! prompt "guile scheme")
+        (let ((search (find (lambda (row)
+                              (equal? (prompt-row-id row) "search-search-web"))
+                            (prompt-rows prompt))))
+          (assert-true (and search #t)
+            #:name "a non-empty query adds one web-search row")
+          (assert-matches #:pattern (make-regexp "guile scheme")
+            #:got (prompt-row-title search)
+            #:name "whose title names the query")
+          (assert-equal #:expect "https://duckduckgo.com/?q=guile%20scheme"
+            #:got (prompt-row-preview search)
+            #:name "and whose preview is the search URL the row would open"))
+        (prompt-set-input! prompt "execute extended")
+        (assert-true (and (find (lambda (row)
+                                  (equal? (prompt-row-title row)
+                                          "execute-extended-command"))
+                                (prompt-rows prompt))
+                       #t)
+          #:name "the command source is searched as it is in consult")))
+
     (test "the context menu is a prompt of ordinary commands (M6 context menu)"
       (let* ((session (quiet-session))
              (prompt (context-menu session))
@@ -5936,10 +5991,12 @@
         (assert-equal #:expect "UI preset"
           #:got (prompt-title prompt)
           #:name "the command opens the preset prompt")
-        (assert-equal #:expect '("emacs" "chrome" "vi")
+        (assert-equal #:expect '("emacs" "emacs-glass" "emacs-vertical"
+                                 "chrome" "chrome-glass" "chrome-vertical"
+                                 "vi" "vi-glass" "vi-vertical" "minimal")
           #:got (map prompt-row-title rows)
-          #:name "the shipped three are offered in the order they were defined")
-        (assert-equal #:expect '("" "" "")
+          #:name "the shipped presets are offered in the order they were defined")
+        (assert-equal #:expect '("" "" "" "" "" "" "" "" "" "")
           #:got (map prompt-row-annotation rows)
           #:name "and no row is marked current until a shape is in force")
         (let ((chrome (find (lambda (row)
@@ -5971,10 +6028,13 @@
             #:name "the echo area says which preset is now in force"))
         (let* ((again (call-interactively session 'ui-preset))
                (ordered (prompt-rows again)))
-          (assert-equal #:expect '("emacs" "vi" "chrome")
+          (assert-equal #:expect '("emacs" "emacs-glass" "emacs-vertical"
+                                   "chrome-glass" "chrome-vertical"
+                                   "vi" "vi-glass" "vi-vertical" "minimal"
+                                   "chrome")
             #:got (map prompt-row-title ordered)
             #:name "the preset in force is offered last")
-          (assert-equal #:expect '("" "" "current")
+          (assert-equal #:expect '("" "" "" "" "" "" "" "" "" "current")
             #:got (map prompt-row-annotation ordered)
             #:name "and its row is marked current")
           (session-submit-prompt! session)
@@ -6077,9 +6137,12 @@
         (define-ui-preset registry 'zen "No strip, no key hints, just the page."
                           '((strip-position . off) (which-key . #f)))
         (let ((prompt (call-interactively session 'ui-preset)))
-          (assert-equal #:expect '("emacs" "chrome" "vi" "zen")
+          (assert-equal #:expect '("emacs" "emacs-glass" "emacs-vertical"
+                                   "chrome" "chrome-glass" "chrome-vertical"
+                                   "vi" "vi-glass" "vi-vertical" "minimal"
+                                   "zen")
             #:got (map prompt-row-title (prompt-rows prompt))
-            #:name "the mode's preset is offered after the shipped three"))
+            #:name "the mode's preset is offered after the shipped presets"))
         (ui-preset-apply! session 'zen)
         (let ((layout (session-layout-message session)))
           (assert-equal #:expect "off"
@@ -6088,6 +6151,95 @@
           (assert-equal #:expect "browser"
             #:got (assoc-ref layout "interface")
             #:name "and leaves a row it did not set where it was"))))
+
+    (test "the frosted glass commands change the row and republish the faces"
+      (let* ((session (quiet-session))
+             (default (assoc-ref (session-faces-message session) "light")))
+        (assert-equal #:expect #f
+          #:got (string-contains default "backdrop-filter")
+          #:name "the default sheet has no glass blur")
+        (call-interactively session 'enable-frosted-glass)
+        (let ((light (assoc-ref (session-faces-message session) "light")))
+          (assert-matches #:pattern (make-regexp "backdrop-filter: blur\\(12px\\)")
+            #:got light
+            #:name "enabling the glass republishes the stylesheet with the blur")
+          (assert-matches #:pattern (make-regexp "rgba\\(255, 255, 255, 0\\.85\\)")
+            #:got light
+            #:name "and the default opacity"))
+        (assert-matches #:pattern (make-regexp "^frosted glass: on")
+          #:got (car (reverse (session-echo session)))
+          #:name "the echo area says the glass is on")
+        (call-interactively session 'set-blur #:arguments '(20))
+        (assert-matches #:pattern (make-regexp "backdrop-filter: blur\\(20px\\)")
+          #:got (assoc-ref (session-faces-message session) "light")
+          #:name "set-blur changes the radius at once")
+        (assert-matches #:pattern (make-regexp "blur: 20px")
+          #:got (car (reverse (session-echo session)))
+          #:name "and says the radius it set")
+        (assert-matches #:pattern (make-regexp "above the maximum 64")
+          #:got (refusal-message
+                 (lambda () (call-interactively session 'set-blur #:arguments '(99))))
+          #:name "a radius outside the row's bounds is refused by name")
+        (call-interactively session 'set-chrome-opacity #:arguments '(70))
+        (assert-matches #:pattern (make-regexp "rgba\\(255, 255, 255, 0\\.7\\)")
+          #:got (assoc-ref (session-faces-message session) "light")
+          #:name "set-chrome-opacity changes the alpha at once")
+        (let ((prompt (call-interactively session 'set-accent-color)))
+          (assert-equal #:expect "Accent colour (CSS; empty for the built-in one)"
+            #:got (prompt-title prompt)
+            #:name "set-accent-color opens the core's input prompt")
+          (session-prompt-input! session "text" "#ff6600")
+          (session-prompt-input! session "key" "RET"))
+        (assert-matches #:pattern (make-regexp "\\.anansi-url \\{ color: #ff6600; \\}")
+          #:got (assoc-ref (session-faces-message session) "light")
+          #:name "and the accent reaches the URL face")
+        (call-interactively session 'toggle-frosted-glass)
+        (assert-equal #:expect #f
+          #:got (string-contains (assoc-ref (session-faces-message session) "light")
+                                 "backdrop-filter")
+          #:name "toggling the glass off restores the opaque sheet")
+        (assert-matches #:pattern (make-regexp "^frosted glass: off")
+          #:got (car (reverse (session-echo session)))
+          #:name "and the echo area says so")
+        (call-interactively session 'toggle-frosted-glass)
+        (assert-true (and (string-contains
+                           (assoc-ref (session-faces-message session) "light")
+                           "backdrop-filter")
+                       #t)
+          #:name "and toggling it again turns it back on")))
+
+    (test "toggle-which-key and set-theme change their rows and publish them"
+      (let* ((session (quiet-session))
+             (before (assoc-ref (session-keymap-snapshot session) "which-key")))
+        (assert-equal #:expect '(("enabled" . #t) ("delay-ms" . 600))
+          #:got before
+          #:name "which-key starts on by default")
+        (call-interactively session 'toggle-which-key)
+        (assert-equal #:expect '(("enabled" . #f) ("delay-ms" . 600))
+          #:got (assoc-ref (session-keymap-snapshot session) "which-key")
+          #:name "toggle-which-key flips the compiled snapshot")
+        (assert-matches #:pattern (make-regexp "^which-key: off")
+          #:got (car (session-echo session))
+          #:name "and the echo area says which way it went")
+        (let* ((prompt (call-interactively session 'set-theme))
+               (rows (prompt-rows prompt)))
+          (assert-equal #:expect "Theme"
+            #:got (prompt-title prompt)
+            #:name "set-theme opens a prompt of the three themes")
+          (assert-equal #:expect '("light" "dark" "system")
+            #:got (map prompt-row-title rows)
+            #:name "in the order the row lists them")
+          (let ((system (find (lambda (row)
+                                (equal? (prompt-row-title row) "system"))
+                              rows)))
+            (assert-equal #:expect "current"
+              #:got (prompt-row-annotation system)
+              #:name "the theme in force is marked current"))
+          (prompt-set-input! prompt "dark")
+          (session-submit-prompt! session)
+          (assert-equal #:expect 'dark
+            #:got (session-theme session)
+            #:name "choosing one applies the theme row at once"))))
 
     (test "M3-06 describe-face asks for a name and leaves the description in the echo"
       (let* ((session (quiet-session))

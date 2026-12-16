@@ -54,12 +54,14 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_six_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's twenty-eight bindings, as the core compiles them: the
+    // The emacs scheme's thirty-two bindings, as the core compiles them: the
     // two that were there first, M1-01's three window commands, M1-04's stop,
     // reload and zoom, M1-07's restart, M1-08's `H` back, `L` forward and
     // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload under
-    // `C-x t`, M2-03's M-x palette, M2-04's five page-search chords, and M3-07's
-    // `C-x C-e` eval-expression.  A
+    // `C-x t`, M2-03's M-x palette, M2-04's five page-search chords, M3-07's
+    // `C-x C-e` eval-expression, and the later Emacs habits: `C-x b`
+    // switch-buffer, `C-x C-s` save-page, and the `M-s` search prefix with
+    // `M-s l` consult-open and `M-s r` consult-search.  A
     // `BTreeMap` is
     // sorted by the chord's spelling, which is why `C-g` comes before the `C-r`
     // and `C-s` ones and the `C-x` ones, the capital letters come before the
@@ -78,6 +80,8 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("C-x C-c".to_owned(), "quit".to_owned()),
             ("C-x C-e".to_owned(), "eval-expression".to_owned()),
             ("C-x C-f".to_owned(), "open".to_owned()),
+            ("C-x C-s".to_owned(), "save-page".to_owned()),
+            ("C-x b".to_owned(), "switch-buffer".to_owned()),
             ("C-x h".to_owned(), "visit-tree".to_owned()),
             ("C-x o".to_owned(), "other-window".to_owned()),
             ("C-x t 0".to_owned(), "tab-close".to_owned()),
@@ -93,6 +97,8 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("M-c".to_owned(), "find-toggle-case".to_owned()),
             ("M-n".to_owned(), "find-next".to_owned()),
             ("M-r".to_owned(), "find-toggle-regex".to_owned()),
+            ("M-s l".to_owned(), "consult-open".to_owned()),
+            ("M-s r".to_owned(), "consult-search".to_owned()),
             ("M-x".to_owned(), "execute-extended-command".to_owned()),
             ("R".to_owned(), "restart".to_owned()),
             ("g".to_owned(), "reload".to_owned()),
@@ -102,7 +108,12 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     );
     assert_eq!(
         snapshot.prefixes,
-        vec!["C-h".to_owned(), "C-x".to_owned(), "C-x t".to_owned()]
+        vec![
+            "C-h".to_owned(),
+            "C-x".to_owned(),
+            "C-x t".to_owned(),
+            "M-s".to_owned()
+        ]
     );
     assert_eq!(snapshot.passthrough, vec!["C-z".to_owned()]);
     assert_eq!(snapshot.leader, "ESC");

@@ -153,9 +153,9 @@
         (assert-equal #:expect '("C-x" "C-x C-x")
           #:got (keymap-prefixes keymap)
           #:name "every strict prefix of every binding, and nothing else"))
-      (assert-equal #:expect '("C-h" "C-x" "C-x t")
+      (assert-equal #:expect '("C-h" "C-x" "C-x t" "M-s")
         #:got (keymap-prefixes (key-scheme 'emacs))
-        #:name "the emacs scheme has C-h, C-x and the tab tree under it as prefixes"))
+        #:name "the emacs scheme has C-h, C-x, the tab tree under it and M-s as prefixes"))
     (test "a passthrough is one chord, and it cannot also be bound"
       (let ((keymap (make-keymap 'test-keys)))
         (define-key keymap "C-x C-f" 'open-url)
@@ -196,6 +196,8 @@
                                  ("C-x C-c" . quit)
                                  ("C-x C-e" . eval-expression)
                                  ("C-x C-f" . open)
+                                 ("C-x C-s" . save-page)
+                                 ("C-x b" . switch-buffer)
                                  ("C-x h" . visit-tree)
                                  ("C-x o" . other-window)
                                  ("C-x t 0" . tab-close)
@@ -211,13 +213,16 @@
                                  ("M-c" . find-toggle-case)
                                  ("M-n" . find-next)
                                  ("M-r" . find-toggle-regex)
+                                 ("M-s l" . consult-open)
+                                 ("M-s r" . consult-search)
                                  ("M-x" . execute-extended-command)
                                  ("R" . restart)
                                  ("g" . reload))
           #:got (keymap-bindings emacs)
           #:name
           (string-append "emacs binds every command, plus C-g, H, L, R, g, F5, the "
-                         "tab tree and the page search's five chords"))
+                         "tab tree, the page search's five chords, the Emacs "
+                         "buffer and save chords and the M-s consult prefix"))
         (assert-equal #:expect '(("C-+" . zoom)
                                  ("C-f" . find-in-page)
                                  ("C-g" . stop)
@@ -365,6 +370,29 @@
         (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
           #:got (describe-key registry emacs "C-s")
           #:name "and says the find command asks nothing, which is how M-x reaches it")))
+
+    (test "the emacs scheme keeps the Emacs habits and the consult prefix"
+      (let ((emacs (key-scheme 'emacs)))
+        (assert-equal #:expect 'open
+          #:got (keymap-ref emacs "C-x C-f")
+          #:name "C-x C-f is open, as find-file is in Emacs")
+        (assert-equal #:expect 'switch-buffer
+          #:got (keymap-ref emacs "C-x b")
+          #:name "C-x b switches buffer")
+        (assert-equal #:expect 'save-page
+          #:got (keymap-ref emacs "C-x C-s")
+          #:name "C-x C-s saves the page")
+        (assert-equal #:expect 'consult-open
+          #:got (keymap-ref emacs "M-s l")
+          #:name "M-s l is the consult open prompt")
+        (assert-equal #:expect 'consult-search
+          #:got (keymap-ref emacs "M-s r")
+          #:name "M-s r is the interactive consult search")
+        (assert-equal #:expect #f
+          #:got (keymap-ref emacs "M-s")
+          #:name "M-s is a prefix, not a command")
+        (assert-true (and (member "M-s" (keymap-prefixes emacs)) #t)
+          #:name "and its prefix is computed from the two consult bindings")))
 
     (test "C-h k describes a vi key in the vi map, and a prefix lists its grammar"
       (let* ((registry (make-command-registry))
@@ -516,6 +544,8 @@
                                  ("C-x C-c" . "quit")
                                  ("C-x C-e" . "eval-expression")
                                  ("C-x C-f" . "open")
+                                 ("C-x C-s" . "save-page")
+                                 ("C-x b" . "switch-buffer")
                                  ("C-x h" . "visit-tree")
                                  ("C-x o" . "other-window")
                                  ("C-x t 0" . "tab-close")
@@ -531,12 +561,14 @@
                                  ("M-c" . "find-toggle-case")
                                  ("M-n" . "find-next")
                                  ("M-r" . "find-toggle-regex")
+                                 ("M-s l" . "consult-open")
+                                 ("M-s r" . "consult-search")
                                  ("M-x" . "execute-extended-command")
                                  ("R" . "restart")
                                  ("g" . "reload"))
           #:got (assoc-ref snapshot "bindings")
           #:name "the bindings carry command names as strings, which is what the wire holds")
-        (assert-equal #:expect '#("C-h" "C-x" "C-x t")
+        (assert-equal #:expect '#("C-h" "C-x" "C-x t" "M-s")
           #:got (assoc-ref snapshot "prefixes")
           #:name "the prefixes are a vector, because a JSON array is what the host decodes")
         (assert-equal #:expect '#("C-z")

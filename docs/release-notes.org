@@ -1,3 +1,66 @@
+* v1.1.2 -- more UI presets, consult keys under M-s, and appearance commands
+
+This is =v1.1.2=.  Three threads of the chrome's everyday use are finished in one
+release: more shapes to switch the browser into, a more Emacs-shaped =emacs=
+keymap with the completion stack under its own prefix, and commands that change
+the frosted glass and the rows beside it without editing a file.
+
+** Ten UI presets
+
+`(anansi preset)` ships ten presets now instead of three: the original `emacs`,
+`chrome` and `vi`; each with a `-glass` variant (the same shape with frosted
+surfaces, blur 12 and opacity 85) and a `-vertical` variant (the same shape with
+the tab strip down the left at 20 columns); and `minimal` (CUA keys, the browser
+interface, no strip, no hints, no glass).  The `ui-preset` config row's closed
+set, the manual's table and the prompt all name the ten, `M-x ui-preset` shows
+twelve rows at a time so a mode's own preset is visible beside them, and every
+variant is a plain bundle of the same inventory rows, so it overrides and reloads
+exactly as the three did.
+
+** The Emacs keymap and the M-s consult prefix
+
+`C-x C-f` stays `open`; the emacs scheme gains the two habits Emacs users reach
+for -- `C-x b` for `switch-buffer` and `C-x C-s` for `save-page` -- and gives the
+search prefix its Emacs meaning.  `M-s l` opens `consult-open`: one consult
+prompt over the buffers, bookmarks, history and finished downloads, the places a
+person opens, without the command source.  `M-s r` opens `consult-search`, the
+interactive half: every character narrows all five consult sources and a
+non-empty query adds one row that searches the web for it on the engine the
+`search-engine` row names.  The compiled snapshot's prefixes gain `M-s`, and
+`protocol/fixtures/keys-emacs.json` and `protocol/fixtures/policy.json` were
+regenerated with it; the host's snapshot and golden-bundle tests read the new
+files.
+
+** Appearance commands
+
+The rows that describe the glass are commands now: `enable-frosted-glass`,
+`disable-frosted-glass`, `toggle-frosted-glass`, `set-blur`,
+`set-chrome-opacity`, `set-accent-color`, `toggle-which-key` and `set-theme`.
+Each is the same instruction as a reload with that row changed -- the row is
+overlaid on the settings in force and the faces, layout, keymap and policy are
+republished through the same comparisons -- so a command that changes nothing the
+window draws sends nothing, and the change lasts until the next reload or preset.
+The manual gained a table of the eight and a description of what each one
+changes.  `config-overlay` also copies the configuration's explicit alist before
+replacing a row, so an overlay no longer mutates the configuration it was given;
+that is what makes the appearance command's "previous settings" comparison see a
+real change and send one new stylesheet.
+
+** Checks
+
+- `maak docs`: the gate read 89 commands and 365 public exports, found every
+  command named in `docs/manual.org`, and `docs/api.org` equals the live module.
+- The Veritas unit suite: every one of the 46 test files is green, including the
+  session file's 224 tests and 1,166 assertions, the keymap and preset specs, and
+  the policy bundle's golden fixture.
+- `cargo test -p anansi-input --locked` (21 tests) and `cargo test -p
+  anansi-host --locked --lib` (141 tests) are green; the policy-filtered host
+  suite and the input snapshot test read the regenerated fixtures.
+- `scripts/portability-lint.scm` read 343 source files and found nothing outside
+  the crate families that may name a platform.
+- `maak release-check` agrees that 1.1.2 is in `Cargo.toml`, `Cargo.lock`,
+  `core/anansi/api.scm`, `guix.scm`, `default.nix` and this entry.
+
 * v1.1.1 -- a documentation pass: the docs scanned against the tree and the reports they describe
 
 This is =v1.1.1=, and no code changed.  Every document in the tree -- the

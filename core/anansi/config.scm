@@ -500,7 +500,14 @@ settings, not the file that was read."
   (unless (config? config)
     (scm-error 'config-error 'config-overlay
                "an overlay is applied to a configuration, not ~s" (list config) #f))
-  (let loop ((rest rows) (explicit (config-explicit config)))
+  ;; The pairs are copied before `assq-set!' replaces one: the setter writes into
+  ;; an existing pair, and CONFIG is a value two callers may both hold.  An
+  ;; overlay that mutated its base would make a session's "previous settings" a
+  ;; copy of the new ones, so a command that changed an appearance row would
+  ;; compare the row against itself and send no new stylesheet.
+  (let loop ((rest rows)
+             (explicit (map (lambda (entry) (cons (car entry) (cdr entry)))
+                            (config-explicit config))))
     (if (null? rest)
       (make-config explicit
                    (config-findings config)

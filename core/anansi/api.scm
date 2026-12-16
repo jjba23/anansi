@@ -442,6 +442,8 @@
                history-search
                bookmark-jump
                consult
+               consult-open
+               consult-search
                context-menu
                execute-extended-command
                reload
@@ -620,6 +622,14 @@
                session-ui-presets
                ui-preset
                ui-preset-apply!
+               enable-frosted-glass
+               disable-frosted-glass
+               toggle-frosted-glass
+               set-blur
+               set-chrome-opacity
+               set-accent-color
+               toggle-which-key
+               set-theme
                make-ui-preset
                ui-preset?
                ui-preset-name
@@ -677,7 +687,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.1")
+  "1.1.2")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

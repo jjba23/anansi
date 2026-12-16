@@ -555,6 +555,26 @@ for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
 
+=v1.1.2= is a chrome and keymap release.  `(anansi preset)` ships ten presets
+instead of three -- `emacs`, `chrome` and `vi`, each with a `-glass` variant
+(frosted surfaces at blur 12 and opacity 85) and a `-vertical` variant (a strip
+down the left at 20 columns), plus `minimal` -- and the `ui-preset` config row's
+closed set, the manual's table and the prompt all name the ten.  The emacs scheme
+adds `C-x b` (`switch-buffer`) and `C-x C-s` (`save-page`), keeps `C-x C-f`
+(`open`), and uses Emacs's `M-s` search prefix for `M-s l` (`consult-open`: the
+buffers, bookmarks, history and downloads) and `M-s r` (`consult-search`: all
+five consult sources plus a web-search row for the query).  Eight appearance
+commands -- `enable-frosted-glass`, `disable-frosted-glass`,
+`toggle-frosted-glass`, `set-blur`, `set-chrome-opacity`, `set-accent-color`,
+`toggle-which-key` and `set-theme` -- change their rows through the same
+`session-install-config!` path a reload uses.  `config-overlay` now copies the
+explicit alist before replacing a row, so an overlay no longer mutates the
+configuration it was given -- the bug that made an appearance command compare a
+row against itself and send no stylesheet.  The manual's key tables and presets
+table, the generated API reference, `protocol/fixtures/keys-emacs.json` and
+`protocol/fixtures/policy.json` were regenerated; `maak docs` reads 89 commands
+and 365 public exports, and the Veritas and host suites are green.
+
 =v1.1.1= is a documentation pass: no code changed, so nothing here changed
 either.  Every document was scanned against the tree it describes -- links, ADR
 references, paths, =maak= tasks, issue numbers, numbered sections, the manual's

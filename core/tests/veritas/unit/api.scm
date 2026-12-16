@@ -119,7 +119,8 @@ the set, not the walk."
     make-session session? session-buffer session-window session-frame
     session-workspace session-open-new-tab-policy
     session-command session-dispatch call-interactively open-url open-location switch-buffer
-    history-search bookmark-jump execute-extended-command consult context-menu
+    history-search bookmark-jump execute-extended-command consult consult-open
+    consult-search context-menu
     reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
     tab-unload zoom switch-engine quit-session show-start-page
@@ -194,6 +195,8 @@ the set, not the walk."
     ;; command and the switch behind it, and the preset record a mode defines one
     ;; with.
     session-ui-presets ui-preset ui-preset-apply!
+    enable-frosted-glass disable-frosted-glass toggle-frosted-glass
+    set-blur set-chrome-opacity set-accent-color toggle-which-key set-theme
     make-ui-preset ui-preset? ui-preset-name ui-preset-documentation ui-preset-rows
     define-ui-preset ui-preset-ref ui-preset-list ui-preset-names
     ;; M3-08: the buffer's one-variable writer and reader, where a mode keeps its

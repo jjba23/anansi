@@ -5,9 +5,10 @@
 
 ;; A preset is a name, a docstring and a short alist of settings: `emacs' is
 ;; Emacs keys with the Emacs interface and no tab strip, `chrome' is CUA keys
-;; with tabs across the top and no key hints, `vi' is modal editing.  One command
-;; (`M-x ui-preset') chooses between them, and one config row (`ui-preset')
-;; starts the browser from one.
+;; with tabs across the top and no key hints, `vi' is modal editing, and the
+;; variants add the glass, a vertical strip or a minimal shape to each.  One
+;; command (`M-x ui-preset') chooses between them, and one config row
+;; (`ui-preset') starts the browser from one.
 ;;
 ;; *Why a bundle and not one more row.*  The chrome's shape is spread across a
 ;; dozen settings -- the key scheme, the interface, the strip's place and width,
@@ -63,8 +64,8 @@
 
 ;; The registry: a list of presets in definition order, keyed by name.  An alist
 ;; and not a hash table so that the prompt lists them in the order they were
-;; defined -- `emacs', `chrome', `vi' for the shipped three -- which is an order
-;; a person reads.
+;; defined -- `emacs', `emacs-glass', `emacs-vertical', `chrome' and the rest
+;; for the shipped ten -- which is an order a person reads.
 (define-record-type <ui-preset-registry>
   (%make-ui-preset-registry presets)
   %ui-preset-registry?
@@ -181,7 +182,7 @@ what a browser becomes, and this says what changes."
 A definition with a name the registry already has replaces that preset in place,
 so the prompt's order does not move; a new name is appended.  The answer is the
 preset.  This is what a mode file calls to offer a preset of its own, and what
-`make-session' calls to install the three the core ships."
+`make-session' calls to install the presets the core ships."
   (check-registry 'define-ui-preset registry)
   (let ((preset (make-ui-preset name documentation rows))
         (rest (%ui-preset-registry-presets registry)))
@@ -209,7 +210,7 @@ preset.  This is what a mode file calls to offer a preset of its own, and what
   "Return the names of the presets in @var{registry}, in definition order."
   (map ui-preset-name (ui-preset-list registry)))
 
-;; ====== The three the core ships ======
+;; ====== The presets the core ships ======
 ;;
 ;; Each row is an ordinary setting, so a person who wants the browser interface
 ;; with Emacs keys writes `ui-preset emacs' plus `key-scheme emacs' and the
@@ -217,20 +218,50 @@ preset.  This is what a mode file calls to offer a preset of its own, and what
 ;; recognisable: which keys, which interface, where the strip goes, and whether
 ;; the which-key panel and the glass are on -- the ones a person means when they
 ;; say "like Emacs" or "like Chrome".
+;;
+;; The variants multiply the three schemes by the two shapes a person asks for
+;; most often: the frosted glass, and the vertical strip down the left.  `minimal'
+;; is the shape with neither strip nor hints nor glass, for a person who wants
+;; the page and the keys to themselves.  Every variant is a plain bundle of the
+;; same inventory rows, so choosing it is as reversible as choosing the base.
 
 (define (shipped-ui-preset-registry)
   "Return a fresh registry holding the presets the core ships.
 
 @code{emacs} is Emacs keys, the Emacs interface (its minibuffer bar and inverse
-mode line) and no tab strip; @code{chrome} is CUA keys, tabs across the top and
-no which-key panel; @code{vi} is modal editing with the mode word on the mode
-line and no tab strip.  A session starts with these and a mode may add more."
+mode line) and no tab strip; @code{emacs-glass} adds frosted surfaces to that
+shape and @code{emacs-vertical} moves its tabs into a strip down the left.
+@code{chrome} is CUA keys, tabs across the top and no which-key panel, with
+@code{chrome-glass} and @code{chrome-vertical} as its variants.  @code{vi} is
+modal editing with the mode word on the mode line and no tab strip, with
+@code{vi-glass} and @code{vi-vertical} beside it.  @code{minimal} is CUA keys,
+the browser interface and neither strip, hints nor glass.  A session starts with
+these and a mode may add more."
   (let ((registry (make-ui-preset-registry)))
     (define-ui-preset registry 'emacs
                       "Emacs-shaped: Emacs keys, a minibuffer bar and no tab strip."
                       '((key-scheme . emacs)
                         (interface . emacs)
                         (strip-position . off)
+                        (which-key . #t)
+                        (which-key-delay . 600)
+                        (frosted-glass . #f)))
+    (define-ui-preset registry 'emacs-glass
+                      "Emacs-shaped with the glass: Emacs keys and frosted surfaces."
+                      '((key-scheme . emacs)
+                        (interface . emacs)
+                        (strip-position . off)
+                        (which-key . #t)
+                        (which-key-delay . 600)
+                        (frosted-glass . #t)
+                        (blur . 12)
+                        (chrome-opacity . 85)))
+    (define-ui-preset registry 'emacs-vertical
+                      "Emacs-shaped with a vertical strip: Emacs keys and tabs down the left."
+                      '((key-scheme . emacs)
+                        (interface . emacs)
+                        (strip-position . left)
+                        (strip-width . 20)
                         (which-key . #t)
                         (which-key-delay . 600)
                         (frosted-glass . #f)))
@@ -241,11 +272,54 @@ line and no tab strip.  A session starts with these and a mode may add more."
                         (strip-position . horizontal)
                         (which-key . #f)
                         (frosted-glass . #f)))
+    (define-ui-preset registry 'chrome-glass
+                      "Browser-shaped with the glass: CUA keys, tabs on top, frosted surfaces."
+                      '((key-scheme . cua)
+                        (interface . browser)
+                        (strip-position . horizontal)
+                        (which-key . #f)
+                        (frosted-glass . #t)
+                        (blur . 12)
+                        (chrome-opacity . 85)))
+    (define-ui-preset registry 'chrome-vertical
+                      "Browser-shaped with a vertical strip: CUA keys and tabs down the left."
+                      '((key-scheme . cua)
+                        (interface . browser)
+                        (strip-position . left)
+                        (strip-width . 20)
+                        (which-key . #f)
+                        (frosted-glass . #f)))
     (define-ui-preset registry 'vi
                       "Modal: vi keys with the mode word on the mode line, no tab strip."
                       '((key-scheme . vi)
                         (interface . emacs)
                         (strip-position . off)
                         (which-key . #t)
+                        (frosted-glass . #f)))
+    (define-ui-preset registry 'vi-glass
+                      "Modal with the glass: vi keys, the mode word and frosted surfaces."
+                      '((key-scheme . vi)
+                        (interface . emacs)
+                        (strip-position . off)
+                        (which-key . #t)
+                        (which-key-delay . 600)
+                        (frosted-glass . #t)
+                        (blur . 12)
+                        (chrome-opacity . 85)))
+    (define-ui-preset registry 'vi-vertical
+                      "Modal with a vertical strip: vi keys and tabs down the left."
+                      '((key-scheme . vi)
+                        (interface . emacs)
+                        (strip-position . left)
+                        (strip-width . 20)
+                        (which-key . #t)
+                        (which-key-delay . 600)
+                        (frosted-glass . #f)))
+    (define-ui-preset registry 'minimal
+                      "Minimal: CUA keys, the browser interface, no strip, no hints, no glass."
+                      '((key-scheme . cua)
+                        (interface . browser)
+                        (strip-position . off)
+                        (which-key . #f)
                         (frosted-glass . #f)))
     registry))
