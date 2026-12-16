@@ -385,8 +385,8 @@ Rules:
 | engine conformance | navigate/reload/evaluate/events/input/find/download per engine | scripted scenarios |
 | platform conformance | paths, clipboard, IME, notifications, menus, URL scheme | per-OS suite |
 | view backends | present, input, resize, scale, damage | backend harness + real engine e2e |
-| chrome backends | native/page/headless on one declarative state | golden tests + screenshot diff |
-| tabs | tab forest shape, new-tab routing, unload/restore, reopen subtree, group moves, strip layouts | core tests + chrome golden images |
+| chrome backends | native/page/headless on one declarative state; the real window's chrome states | headless state golden files + display-backed golden-image check (=host/crates/chrome/tests/golden.rs= against =host/crates/chrome/tests/golden/*.png=, run by =maak unit=/=maak ci=, named skip without Xvfb, ImageMagick or a matching monospace font) |
+| tabs | tab forest shape, new-tab routing, unload/restore, reopen subtree, group moves, strip layouts | core tests + chrome golden-image check for the vertical-left strip |
 | e2e | real Chromium (CEF), WebKit, Servo | one scenario suite, engine matrix |
 | performance | budgets and regressions | criterion + histogram gates |
 | soak | 1,000 navigations, crashes, restarts, no leaks | nightly |
@@ -467,9 +467,12 @@ window's pixels off a private Xvfb -- the window hosts the WebKit widget and the
 host drives it over the engine-control wire;
 e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
-platform conformance per tier; chrome backends against the same state; policy
-golden files and hot-swap tests; tab golden images for all four strip layouts
-and the tab-forest model tests; packaging (Guix, Nix, Debian, RPM, Arch,
+platform conformance per tier; chrome backends against the same state (the
+headless state golden files plus the display-backed golden-image check
+=host/crates/chrome/tests/golden.rs=, whose states, regions and regeneration are
+named in =host/crates/chrome/tests/golden/README.org=); policy golden files and
+hot-swap tests; tab golden images for all four strip layouts and the tab-forest
+model tests; packaging (Guix, Nix, Debian, RPM, Arch,
 Void, Flatpak; .app/Homebrew; MSIX/winget); nightly soak and benchmarks.
 
 Neither real engine is a *build* requirement of the gate.  =cef-runtime= and
