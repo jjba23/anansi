@@ -125,8 +125,8 @@ harness = false
 # process on a private Xvfb, cropped by region and compared against committed goldens
 # under `tests/golden/`.  A binary of its own for the same reason as `windowed`; it
 # skips with a named reason where `Xvfb` or ImageMagick is missing, and skips by name
-# when the display's monospace font differs from the one the goldens recorded.  See
-# `tests/golden.rs` and `tests/golden/README.org`.
+# when the pinned chrome font's identity differs from the one the goldens recorded.
+# See `tests/golden.rs` and `tests/golden/README.org`.
 [[test]]
 name = "golden"
 path = "tests/golden.rs"

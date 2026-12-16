@@ -1,1 +1,1 @@
-JuliaMono
+DejaVu Sans Mono	/usr/share/fonts/TTF/DejaVuSansMono.ttf

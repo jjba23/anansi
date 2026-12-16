@@ -373,7 +373,7 @@ Rules:
 |-------+----------------+---------|
 | unit (Scheme) | buffers, windows, modes, hooks, prompt, keymaps, config | veritas |
 | unit (Rust) | geometry, key routing, codec, storage, URL handling | cargo test |
-| docs consistency | links, ADR and Section numbers, tree paths, =maak= tasks, =ANANSI_*= variables, manual settings/key tables, Section 3.6 matrix, ADR headers | guile + =scripts/docs-consistency.scm= |
+| docs consistency | links, ADR and Section numbers, tree paths, =maak= tasks, =ANANSI_*= variables, =anansi= CLI flags, layout completeness, manual settings/key tables, Section 3.6 matrix, ADR headers | guile + =scripts/docs-consistency.scm= |
 | protocol | schema round-trip, versioning, malformed input | generated corpus + fuzz |
 | fake host | core behaviour under scripted engine events | test double over a socket |
 | policy bundle | Scheme -> bundle -> host: schema, diff, hot swap | golden tests |
@@ -385,7 +385,7 @@ Rules:
 | engine conformance | navigate/reload/evaluate/events/input/find/download per engine | scripted scenarios |
 | platform conformance | paths, clipboard, IME, notifications, menus, URL scheme | per-OS suite |
 | view backends | present, input, resize, scale, damage | backend harness + real engine e2e |
-| chrome backends | native/page/headless on one declarative state; the real window's chrome states | headless state golden files + display-backed golden-image check (=host/crates/chrome/tests/golden.rs= against =host/crates/chrome/tests/golden/*.png=, run by =maak unit=/=maak ci=, named skip without Xvfb, ImageMagick or a matching monospace font) |
+| chrome backends | native/page/headless on one declarative state; the real window's chrome states | headless state golden files + display-backed golden-image check (=host/crates/chrome/tests/golden.rs= against =host/crates/chrome/tests/golden/*.png=, run by =maak unit=/=maak ci=, named skip without Xvfb, ImageMagick or the pinned chrome font) |
 | tabs | tab forest shape, new-tab routing, unload/restore, reopen subtree, group moves, strip layouts | core tests + chrome golden-image check for the vertical-left strip |
 | e2e | real Chromium (CEF), WebKit, Servo | one scenario suite, engine matrix |
 | performance | budgets and regressions | criterion + histogram gates |
@@ -584,10 +584,12 @@ ADR numbers and numbering gaps, numbered Section refs, inline tree paths, the
 repository layout, `maak` tasks, `ANANSI_*` variables, the manual's settings and
 key tables, the Section 3.6 matrix cells against the adapters' audits, and ADR
 headings, headers and index rows -- and runs as `maak docs-consistency` inside
-`maak ci`; `core/tests/veritas/unit/docs-consistency.scm` adds 19 fixture tests
-(37 assertions) for each finding kind, the clean pass and the usage error.  The
-first run fixed the Section 3.6 cells to start with their answer, dropped a stale
-`host/cef/` layout row, and updated the gate tables.  Separately,
+`maak ci`; `core/tests/veritas/unit/docs-consistency.scm` adds fixture tests for
+each finding kind, the clean pass and the usage error (22 tests, 43 assertions
+in the current tree, after the follow-up added cases for an omitted layout
+entry, a missing settings row and an unknown CLI flag).  The first run fixed the
+Section 3.6 cells to start with their answer, dropped a stale `host/cef/` layout
+row, and updated the gate tables.  Separately,
 `host/crates/chrome/tests/golden.rs` is a display-backed check with its own
 `main`: it starts a private Xvfb, stages the real `anansi-window`, renders four
 fixed chrome states (full dark and light windows with active, pinned and crashed
@@ -596,9 +598,12 @@ with ten rows and one selected; the vertical-left strip) and compares 12 named
 region crops against committed PNGs in `host/crates/chrome/tests/golden/` with a
 per-channel tolerance of 8 and a 0.1% differing-pixel budget.  A mismatch names
 the state, region and first differing pixel; the check skips by name without
-Xvfb or ImageMagick and when the display's monospace font differs from the
-recorded `font.txt`, and `ANANSI_UPDATE_GOLDEN=1` regenerates the goldens and
-font record.  Section 9's table and the CI paragraph name both checks.
+Xvfb or ImageMagick and when the pinned chrome font (`DejaVu Sans Mono`, 11pt)
+resolves to a different Fontconfig family or file than `font.txt` records.  A
+follow-up pins that font in the states' stylesheet, records the resolved family
+and file identity in `font.txt`, and `ANANSI_UPDATE_GOLDEN=1` regenerates the
+goldens and font record.  Section 9's table and the CI paragraph name both
+checks.
 
 =v1.1.3= adds the `C-x 8` character and emoji pickers.  A new internal module
 `(anansi characters)` owns two curated tables -- 327 characters across accents,

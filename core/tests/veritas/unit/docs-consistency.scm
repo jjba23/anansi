@@ -248,6 +248,39 @@
             "which is not in the tree")
            "the finding names the stale directory"))))
 
+    (test "a top-level entry omitted from the repository layout is refused"
+      (with-gate-fixture
+        (lambda (fixture)
+          (let ((path (docs-file fixture "repository.org")))
+            (write-file-text
+             path
+             (drop-lines-with (copy-file-text path)
+                              "the configuration vocabulary"))))
+        (lambda (result)
+          (assert-equal #:expect 1 #:got (car result)
+            #:name "an omitted layout entry fails the gate")
+          (assert-mentions
+           (cdr result)
+           (string-append
+            "docs/repository.org: the layout omits top-level entry config, "
+            "which is in the tree")
+           "the finding names the omitted top-level entry"))))
+
+    (test "a CLI flag no anansi binary accepts is refused"
+      (with-gate-fixture
+        (lambda (fixture)
+          (append-to-file! (docs-file fixture "design.org")
+                           "\nRun =anansi --data-dir=.\n"))
+        (lambda (result)
+          (assert-equal #:expect 1 #:got (car result)
+            #:name "an unknown CLI flag fails the gate")
+          (assert-mentions
+           (cdr result)
+           (string-append
+            "docs/design.org: CLI flag --data-dir is named in the documents "
+            "but no anansi binary accepts it")
+           "the finding names the flag"))))
+
     (test "a maak task the task file does not export is refused"
       (with-gate-fixture
         (lambda (fixture)
@@ -278,6 +311,23 @@
               #:name "an unread variable fails the gate")
             (assert-mentions (cdr result) sentence
                              "the finding names the variable")))))
+
+    (test "a settings row missing from the manual is refused"
+      (with-gate-fixture
+        (lambda (fixture)
+          (let ((path (docs-file fixture "manual.org")))
+            (write-file-text
+             path
+             (drop-lines-with (copy-file-text path) "| =key-scheme= |"))))
+        (lambda (result)
+          (assert-equal #:expect 1 #:got (car result)
+            #:name "a missing settings row fails the gate")
+          (assert-mentions
+           (cdr result)
+           (string-append
+            "docs/manual.org: the settings table has no row for key-scheme, "
+            "which is in config/key-specs.scm")
+           "the finding names the missing setting"))))
 
     (test "a settings row whose default disagrees with the key-specs is refused"
       (with-gate-fixture

@@ -355,8 +355,9 @@ suites use, for the same reason: the core's protocol needs `(json)', and the fir
 and the ADR records, and compares them with the live modules and the files:
 it refuses a broken `[[file:...]]` link; an `ADR-NNN` with no record or no
 documented gap; a `Section N.M` with no numbered heading; a tree path,
-`maak` task or `ANANSI_*` variable the tree does not have; a manual settings
-or key table row that disagrees with `config/key-specs.scm` or
+`maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have;
+a top-level entry the repository layout omits; a manual settings or key table
+row missing or disagreeing with `config/key-specs.scm` or
 `core/anansi/keys.scm`; a Section 3.6 matrix cell that disagrees with the
 adapter's own capability audit; and an ADR missing its standard heading,
 Status/Date/Milestone header or index row.  `docs/release-notes.org` is

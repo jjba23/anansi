@@ -30,18 +30,20 @@
 //! ANANSI_UPDATE_GOLDEN=1 cargo test --locked -p anansi-chrome --test golden
 //! ```
 //!
-//! Regeneration also rewrites `tests/golden/font.txt` with the monospace family the
-//! display resolved, so a different machine's font is a named skip (see below) and not
-//! a broken comparison.
+//! The states pin the chrome's font in their stylesheet (`DejaVu Sans Mono`, 11pt), so
+//! GTK does not fall back to a desktop's configured UI font for the picture.  The
+//! rendered family and font file are recorded in `tests/golden/font.txt` with
+//! Fontconfig's answer for that pinned family; regeneration rewrites both, so a
+//! different machine's font is a named skip (see below) and not a broken comparison.
 //!
 //! # Skipping, never a flaky red job
 //!
 //! A machine with no ImageMagick (`import` and `convert`) or no `Xvfb` skips by name and
-//! exits successfully, as README.org Section 9 asks.  The font a display uses for
-//! `monospace` changes glyph widths and anti-aliasing between machines; when the
-//! current family differs from the recorded one and a region does not match, the test
-//! prints a named skip that names both families instead of failing.  A mismatch with
-//! the recorded font fails, naming the state, region, count and first differing pixel.
+//! exits successfully, as README.org Section 9 asks.  Font files change glyph metrics
+//! and anti-aliasing between machines; when the pinned font's fontconfig identity
+//! differs from the recorded one and a region does not match, the test prints a named
+//! skip that names both identities instead of failing.  A mismatch with the recorded
+//! font fails, naming the state, region, count and first differing pixel.
 //!
 //! # Why this has its own `main` (`harness = false`)
 //!
@@ -110,6 +112,11 @@ const SCREEN_SIZE: &str = "1500x1100x24";
 const PAGE_WIDTH: u32 = 1280;
 const PAGE_HEIGHT: u32 = 800;
 
+/// The font the golden states pin in their chrome stylesheet, and its size, so the
+/// rendered chrome does not depend on the desktop's GTK UI font.
+const PINNED_FONT: &str = "DejaVu Sans Mono";
+const PINNED_FONT_SIZE: &str = "11pt";
+
 /// The one view in each fixed state, and the page rectangle it fills.
 const VIEW: ViewId = ViewId::new(1);
 const PAGE_RECT: Rect = Rect::new(0, 0, Size::new(PAGE_WIDTH, PAGE_HEIGHT));
@@ -160,22 +167,22 @@ const CASES: &[Case] = &[
                 name: "which-key",
                 x: 0,
                 y: 730,
-                width: 200,
+                width: 248,
                 height: 94,
             },
             Region {
                 name: "mode-line",
                 x: 0,
-                y: 826,
+                y: 828,
                 width: 1280,
-                height: 20,
+                height: 22,
             },
             Region {
                 name: "echo",
                 x: 0,
-                y: 846,
+                y: 850,
                 width: 1280,
-                height: 20,
+                height: 22,
             },
         ],
         build: full_dark,
@@ -194,22 +201,22 @@ const CASES: &[Case] = &[
                 name: "which-key",
                 x: 0,
                 y: 730,
-                width: 200,
+                width: 248,
                 height: 94,
             },
             Region {
                 name: "mode-line",
                 x: 0,
-                y: 826,
+                y: 828,
                 width: 1280,
-                height: 20,
+                height: 22,
             },
             Region {
                 name: "echo",
                 x: 0,
-                y: 846,
+                y: 850,
                 width: 1280,
-                height: 20,
+                height: 22,
             },
         ],
         build: full_light,
@@ -221,7 +228,7 @@ const CASES: &[Case] = &[
             x: 0,
             y: 800,
             width: 1280,
-            height: 216,
+            height: 240,
         }],
         build: palette,
     },
@@ -233,21 +240,21 @@ const CASES: &[Case] = &[
                 x: 0,
                 y: 0,
                 width: 240,
-                height: 74,
+                height: 80,
             },
             Region {
                 name: "mode-line",
                 x: 160,
                 y: 800,
                 width: 1280,
-                height: 20,
+                height: 22,
             },
             Region {
                 name: "echo",
                 x: 160,
-                y: 820,
+                y: 822,
                 width: 1280,
-                height: 20,
+                height: 22,
             },
         ],
         build: vertical_left,
@@ -410,7 +417,7 @@ fn child() -> ExitCode {
 fn run() -> Result<(), RunError> {
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN_DIRECTORY);
     let update = env::var_os("ANANSI_UPDATE_GOLDEN").is_some();
-    let current_font = monospace_font().unwrap_or_else(|| "unknown".to_owned());
+    let current_font = chrome_font().unwrap_or_else(|| "unknown".to_owned());
     let expected_font = if update {
         fs::create_dir_all(&golden_dir)
             .map_err(|error| format!("{} could not be created: {error}", golden_dir.display()))?;
@@ -468,7 +475,7 @@ fn run() -> Result<(), RunError> {
                 if !fonts_agree(&expected_font, &current_font) {
                     return Err(RunError::Skip(format!(
                         "chrome golden images skipped: region {label} differs, and the \
-                         display's monospace font is `{current_font}` while the goldens \
+                         pinned chrome font resolves to `{current_font}` while the goldens \
                          were recorded with `{expected_font}` (a font-metric difference \
                          between machines); regenerate with ANANSI_UPDATE_GOLDEN=1 on \
                          this machine to compare it here"
@@ -481,21 +488,21 @@ fn run() -> Result<(), RunError> {
     Ok(())
 }
 
-/// Whether two font family strings name the same family (case-insensitively).
+/// Whether two font identities name the same font.
 fn fonts_agree(expected: &str, current: &str) -> bool {
     expected.trim().eq_ignore_ascii_case(current.trim())
 }
 
-/// The family Fontconfig resolves `monospace` to on this machine.
-fn monospace_font() -> Option<String> {
+/// The family and file Fontconfig resolves the pinned chrome font to on this machine.
+fn chrome_font() -> Option<String> {
     let mut command = Command::new("fc-match");
-    command.args(["-f", "%{family}\\n", "monospace"]);
+    command.args(["-f", "%{family}\t%{file}", PINNED_FONT]);
     let output = output_within(command, TOOL_PATIENCE).ok()?;
     if !output.status.success() {
         return None;
     }
-    let family = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (!family.is_empty()).then_some(family)
+    let identity = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!identity.is_empty()).then_some(identity)
 }
 
 /// Wait until the screen differs from `previous` and has stopped changing, then return
@@ -526,16 +533,27 @@ fn settle(screen: &Screen, previous: Option<&str>) -> Result<String, String> {
     }
 }
 
-/// The default chrome sheets as the canonical policy fixture carries them, for `theme`.
+/// The default chrome sheets as the canonical policy fixture carries them, for `theme`,
+/// with the golden test's pinned font appended so the desktop's UI font cannot change
+/// the picture.
 fn faces(theme: &str) -> Faces {
     let policy: serde_json::Value =
         serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
             .expect("the policy fixture is JSON");
     let chrome = &policy["chrome"];
+    let pinned = |sheet: &str| {
+        format!("{sheet}\n* {{ font-family: \"{PINNED_FONT}\"; font-size: {PINNED_FONT_SIZE}; }}")
+    };
+    let light = pinned(
+        chrome["light"]
+            .as_str()
+            .expect("the light sheet is a string"),
+    );
+    let dark = pinned(chrome["dark"].as_str().expect("the dark sheet is a string"));
     serde_json::from_value(json!({
         "theme": theme,
-        "light": chrome["light"],
-        "dark": chrome["dark"],
+        "light": light,
+        "dark": dark,
     }))
     .expect("the fixture's chrome section is a faces sheet")
 }

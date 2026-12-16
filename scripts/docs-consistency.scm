@@ -17,8 +17,12 @@
 ;;   * a `Section N.M' reference with no numbered heading in `docs/';
 ;;   * a tree path, a `maak <task>' or an `ANANSI_*' variable a document names
 ;;     that the tree does not have;
-;;   * the manual's settings table disagreeing with `config/key-specs.scm', or
-;;     its key tables disagreeing with the bindings in `core/anansi/keys.scm';
+;;   * a `--flag' a document names that no anansi binary accepts (another
+;;     program's flags are allow-listed by name), and a top-level entry the
+;;     repository layout omits;
+;;   * the manual's settings table disagreeing with `config/key-specs.scm' (a
+;;     wrong default, a missing row or an extra row), or its key tables
+;;     disagreeing with the bindings in `core/anansi/keys.scm';
 ;;   * a Section 3.6 matrix row whose answer differs from the adapter's own
 ;;     audit (`capabilities.rs'), or a row missing from the matrix;
 ;;   * an ADR without the standard heading and Status/Date/Milestone header, or
@@ -358,6 +362,12 @@
       (loop (+ index 1))
       index)))
 
+(define (layout-entry-name token)
+  "Return TOKEN without its trailing directory slash."
+  (if (string-suffix? "/" token)
+    (substring token 0 (- (string-length token) 1))
+    token))
+
 (define (layout-extension? token)
   (any (lambda (suffix) (string-suffix? suffix token))
        '(".org" ".md" ".scm" ".rs" ".toml" ".lock" ".nix" ".yml" ".yaml"
@@ -376,24 +386,43 @@
       (let loop ((lines (string-split text #\newline))
                  (in-block? #f)
                  (stack '())
-                 (findings '()))
+                 (findings '())
+                 (top-level '()))
         (if (null? lines)
-          (reverse findings)
+          (let* ((listed (map layout-entry-name top-level))
+                 (required
+                  (sort
+                   (filter (lambda (name)
+                             (and (not (string-prefix? "." name))
+                               (not (generated-path? (string-append name "/")))))
+                           (or (scandir (%root)) '()))
+                   string<?)))
+            (append (reverse findings)
+                    (filter-map
+                     (lambda (name)
+                       (and (not (member name listed))
+                         (finding "docs/repository.org"
+                                  "the layout omits top-level entry ~a, which is in the tree"
+                                  name)))
+                     required)))
           (let* ((line (car lines))
                  (trimmed (string-trim-both line)))
             (cond
               [(string=? trimmed "#+begin_example")
-               (loop (cdr lines) #t stack findings)]
+               (loop (cdr lines) #t stack findings top-level)]
               [(string=? trimmed "#+end_example")
-               (loop (cdr lines) #f '() findings)]
+               (loop (cdr lines) #f '() findings top-level)]
               [(or (not in-block?) (string-null? trimmed))
-               (loop (cdr lines) in-block? stack findings)]
+               (loop (cdr lines) in-block? stack findings top-level)]
               [else
                 (let* ((indent (leading-spaces line))
                        (gap (string-contains trimmed "  "))
                        (field (if gap (substring trimmed 0 gap) trimmed))
                        (tokens (filter (lambda (token) (not (string-null? token)))
                                        (string-split field #\space)))
+                       (top-level (if (= indent 0)
+                                    (append tokens top-level)
+                                    top-level))
                        (paths (filter layout-path-token? tokens))
                        (stack (let pop ((rest stack))
                                 (if (and (pair? rest) (>= (car (car rest)) indent))
@@ -444,7 +473,7 @@
                                         stack)
                                   stack)))
                     (loop (cdr lines) in-block? stack
-                          (append (reverse checked) findings))))]))))
+                          (append (reverse checked) findings) top-level)))]))))
       '())))
 
 ;; The tasks maak.scm exports, read from its module declaration.
@@ -477,6 +506,76 @@
                  (not (member task allowed))
                  (finding path "maak ~a is not a task in maak.scm" task))))
            (all-matches rx text)))))
+     documents)))
+
+;; Flags of other programs that the documents quote.  A flag no anansi binary
+;; accepts is either a documentation bug (v1.1.1 named `--data-dir', which no
+;; option parser ever read) or belongs to another tool; the second case is named
+;; here with its owner so a new flag in a document is checked.
+(define %external-flag-allow-list
+  '(;; Rust toolchain.
+    ("--bins" . "cargo")
+    ("--features" . "cargo")
+    ("--lib" . "cargo")
+    ("--locked" . "cargo")
+    ("--no-default-features" . "cargo")
+    ("--test" . "cargo")
+    ("--workspace" . "cargo")
+    ;; Guix.
+    ("--channels" . "guix")
+    ;; pkg-config.
+    ("--exists" . "pkg-config")
+    ("--modversion" . "pkg-config")
+    ;; KeePassXC's CLI adapter.
+    ("--no-password" . "keepassxc-cli")
+    ("--pw-stdin" . "keepassxc-cli")
+    ;; Chromium and the CEF probe script.
+    ("--no-sandbox" . "Chromium")
+    ("--no-zygote-sandbox" . "Chromium")
+    ("--type" . "Chromium")
+    ("--stop-only" . "the CEF probe script")
+    ;; The test and budget tools.
+    ("--only-failed" . "veritas")
+    ("--webkit" . "scripts/budget-gate.scm")))
+
+;; The Rust sources whose quoted `--flag' strings are the CLI flags anansi
+;; accepts: the host's option table and usage text, and the window process's
+;; page and engine switches.
+(define %cli-flag-sources
+  '("host/crates/anansi-host/src/cli.rs"
+    "host/crates/anansi-host/src/config_cli.rs"
+    "host/crates/chrome/src/window.rs"))
+
+(define (cli-flag-findings documents)
+  (let* ((source-rx (make-regexp "\"(--[a-z][a-z0-9-]+)"))
+         (doc-rx (make-regexp "(^|[^A-Za-z0-9_-])(--[a-z][a-z0-9-]+)"))
+         (accepted
+          (delete-duplicates
+           (append-map
+            (lambda (relative)
+              (let* ((text (or (read-text relative) ""))
+                     (test (string-contains text "#[cfg(test)]"))
+                     (production (if test (substring text 0 test) text)))
+                (map (lambda (match) (match:substring match 1))
+                     (all-matches source-rx production))))
+            %cli-flag-sources)))
+         (external (map car %external-flag-allow-list)))
+    (append-map
+     (lambda (document)
+       (let ((path (car document))
+             (text (cdr document)))
+         (delete-duplicates
+          (filter-map
+           (lambda (match)
+             (let ((flag (match:substring match 2)))
+               (and (not (member flag accepted))
+                 (not (member flag external))
+                 (finding path
+                          (string-append
+                           "CLI flag ~a is named in the documents but "
+                           "no anansi binary accepts it")
+                          flag))))
+           (all-matches doc-rx text)))))
      documents)))
 
 ;; Directories and files the ANANSI_* search skips: build output, the generated
@@ -959,6 +1058,7 @@
                         (layout-findings)
                         (maak-task-findings documents)
                         (ansi-variable-findings documents)
+                        (cli-flag-findings documents)
                         (settings-findings (or (read-text "docs/manual.org") ""))
                         (key-tables-findings (or (read-text "docs/manual.org") ""))
                         (matrix-findings)

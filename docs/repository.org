@@ -15,6 +15,7 @@ documentation map in the README says which file holds which section.
 #+begin_example
 README.org                  this entry point
 LICENSE                     MIT
+Cargo.toml Cargo.lock       the Rust workspace manifest and lockfile
 docs/
   adr/                      the decision records, one file each (docs/adr/README.org indexes them)
   design.org                what we are building, the engine portfolio, non-goals, success criteria
@@ -104,7 +105,8 @@ resources/                  the demo film and its manifest and checksum, the ima
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each
-flake.nix                   the Nix dev shell and packages.anansi, plus the smoke check
+flake.nix flake.lock        the Nix dev shell and packages.anansi, the smoke check, and the
+                            locked flake inputs
 maak.scm                    one task file for the whole gate
 manifest.scm channels.scm   the Guix environment the tasks run in, and the channel pin
 reports/                    git-ignored artifacts the tasks write (bench, soak, release,
@@ -135,11 +137,11 @@ CycloneDX SBOM, the notes and their manifest twice and requires identical bytes,
 =release= creates the tag and the notes, and =release-publish= pushes and
 creates the GitHub release; =maak api-docs= regenerates =docs/api.org= from the
 live module; =maak docs-consistency= reads the documents against the tree they
-describe -- links, ADR and Section numbers, paths, tasks, variables, the
-manual's tables, the Section 3.6 matrix and the ADR headers -- and refuses a
-record the tree no longer supports.  =maak siblings= prints the pinned
-=lenkesamler= and =araneola= tags
-and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
+describe -- links, ADR and Section numbers, paths, tasks, variables, CLI flags,
+lost layout entries, the manual's tables, the Section 3.6 matrix and the ADR
+headers -- and refuses a record the tree no longer supports.  =maak siblings=
+prints the pinned =lenkesamler= and =araneola= tags and fails when =manifest.scm=,
+=guix.scm=, =flake.nix= and =siblings/= disagree).
 Tests: =veritas= for Scheme, =cargo test= for Rust, Guile config tests in a
 single-threaded harness, the upstream sibling tests where we depend on a
 module.  Docs: =docs/design.org= for design, =docs/manual.org= for users,
