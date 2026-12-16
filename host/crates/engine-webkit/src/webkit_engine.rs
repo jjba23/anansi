@@ -371,9 +371,9 @@ struct OpenView {
     /// The view's own off-screen window, or `None` when the view is hosted in the
     /// chrome window's pane area (`PaneArea`).
     window: Option<gtk::Window>,
-    /// The container the widget sits in: the off-screen window's fixed, when the view
-    /// has one of its own.
-    _fixed: Option<gtk::Fixed>,
+    /// The fixed that holds the WebView: the off-screen window's child, or the labelled
+    /// pane wrapper in the chrome window's page area (`PaneArea`).
+    fixed: gtk::Fixed,
     /// The view's own network session: ephemeral unless a profile is set, and the
     /// owner of this view's cookies, storage, proxy and tracking prevention (ADR-069).
     session: webkit6::NetworkSession,
@@ -542,11 +542,9 @@ impl WebKitEngine {
         }
         for (view, rect) in rects {
             if let Some(known) = state.views.get(&view) {
-                panes.area.move_(
-                    &known.web_view,
-                    f64::from(x + rect.x),
-                    f64::from(y + rect.y),
-                );
+                panes
+                    .area
+                    .move_(&known.fixed, f64::from(x + rect.x), f64::from(y + rect.y));
             }
         }
     }
@@ -564,7 +562,7 @@ impl WebKitEngine {
             return;
         }
         for (view, known) in &state.views {
-            known.web_view.set_visible(views.contains(view));
+            known.fixed.set_visible(views.contains(view));
         }
     }
 
@@ -918,6 +916,10 @@ impl Engine for WebKitEngine {
         // a pane host the widget goes straight into the chrome window's page area instead,
         // and the page area is the surface that gets mapped (ADR-080).
         let panes = self.state.borrow().panes.clone();
+        let label = crate::a11y::window_title(view.get());
+        let fixed = gtk::Fixed::new();
+        fixed.set_size_request(width as i32, height as i32);
+        fixed.put(&web_view, 0.0, 0.0);
         let (window, fixed) = match &panes {
             Some(host) => {
                 // The pane's input stays on ADR-045's wire (window -> host -> engine, the
@@ -926,27 +928,30 @@ impl Engine for WebKitEngine {
                 // else, and a click on the pane reaches the controllers that report it.
                 web_view.set_can_target(false);
                 web_view.set_can_focus(false);
+                // A pane-hosted view has no window of its own, so its wrapper carries the
+                // per-view accessible name instead: a screen reader announces it, and
+                // `accessibility_tree` matches on it to find this view's page on the
+                // AT-SPI bus even in a split (ADR-080).
+                fixed.set_accessible_role(gtk::AccessibleRole::Group);
+                fixed.update_property(&[gtk::accessible::Property::Label(&label)]);
                 host.area.put(
-                    &web_view,
+                    &fixed,
                     f64::from(host.origin.0 + rect.x),
                     f64::from(host.origin.1 + rect.y),
                 );
-                (None, None)
+                (None, fixed)
             }
             None => {
-                let fixed = gtk::Fixed::new();
-                fixed.set_size_request(width as i32, height as i32);
-                fixed.put(&web_view, 0.0, 0.0);
                 let window = gtk::Window::new();
                 window.set_decorated(false);
                 window.set_resizable(false);
                 // The title is the view's name in the accessibility tree: a screen reader
                 // announces it, and `accessibility_tree` matches on it to find this view's
                 // window on the AT-SPI bus (ADR-067).
-                window.set_title(Some(&crate::a11y::window_title(view.get())));
+                window.set_title(Some(&label));
                 window.set_child(Some(&fixed));
                 window.set_default_size(width as i32, height as i32);
-                (Some(window), Some(fixed))
+                (Some(window), fixed)
             }
         };
 
@@ -1466,7 +1471,7 @@ impl Engine for WebKitEngine {
             OpenView {
                 web_view: web_view.clone(),
                 window: window.clone(),
-                _fixed: fixed,
+                fixed,
                 session,
                 user_content,
                 find_controller,
@@ -1516,7 +1521,7 @@ impl Engine for WebKitEngine {
             window.close();
         }
         if let Some(host) = &panes {
-            host.area.remove(&known.web_view);
+            host.area.remove(&known.fixed);
         }
         drop(known);
         pump_pending();
@@ -1554,18 +1559,17 @@ impl Engine for WebKitEngine {
             let width = rect.width().max(1) as i32;
             let height = rect.height().max(1) as i32;
             known.web_view.set_size_request(width, height);
+            known.fixed.set_size_request(width, height);
             match (&known.window, &panes) {
                 (Some(window), _) => {
-                    if let Some(fixed) = window.child().and_downcast::<gtk::Fixed>() {
-                        fixed.set_size_request(width, height);
-                    }
                     window.set_default_size(width, height);
                 }
                 (None, Some(host)) => {
-                    // The pane moved, so the widget moves with it: a split or a window
-                    // resize places the same page somewhere else (ADR-080).
+                    // The pane moved, so the wrapper (and its WebView) moves with it: a
+                    // split or a window resize places the same page somewhere else
+                    // (ADR-080).
                     host.area.move_(
-                        &known.web_view,
+                        &known.fixed,
                         f64::from(host.origin.0 + rect.x),
                         f64::from(host.origin.1 + rect.y),
                     );
@@ -2173,28 +2177,8 @@ impl Engine for WebKitEngine {
     }
 
     fn accessibility_tree(&mut self, view: ViewId) -> Result<String, EngineError> {
-        let (known, panes) = {
-            let state = self.state.borrow();
-            (state.views.contains_key(&view), state.panes.is_some())
-        };
-        if !known {
+        if !self.state.borrow().views.contains_key(&view) {
             return Err(EngineError::NoView { view });
-        }
-        // A pane-hosted view has no window of its own: its page is published under the
-        // browser window's accessible, and that window carries no per-view name to tell
-        // one view's page from another's, so this walk cannot answer the export.  It is
-        // refused by name rather than guessing at a page -- and the off-screen adapter
-        // (`maak webkit`, the probe) keeps the export, where the view's window is the
-        // view's own (ADR-080).
-        if panes {
-            return Err(EngineError::Refused {
-                reason: format!(
-                    "{view} is hosted in the browser window, whose accessible tree carries no \
-                     per-view name to find this page by, so the accessibility tree cannot be \
-                     exported in the native shape; the off-screen adapter answers it from the \
-                     view's own window (#45)"
-                ),
-            });
         }
         pump_pending();
         let title = crate::a11y::window_title(view.get());

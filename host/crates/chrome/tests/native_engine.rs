@@ -17,7 +17,10 @@
 //! 5. `text` reaches the page's field -- focus it, type, read the value back -- which is
 //!    the input path ADR-045 keeps crossing the window and the host;
 //! 6. `take_frame` answers `None`: no snapshot, no page surface, no pixels in a file;
-//! 7. the pane shrinks and the widget follows it: the old area outside the new rectangle
+//! 7. two views in a split export their own accessibility trees from the AT-SPI bus --
+//!    each tree carries the heading of its own page (skipped by name when the session
+//!    has no accessibility bus; a `dbus-run-session` is enough);
+//! 8. the pane shrinks and the widget follows it: the old area outside the new rectangle
 //!    is the page area's dark again.
 //!
 //! # Why this has its own `main` (`harness = false`)
@@ -42,6 +45,7 @@ use std::time::{Duration, Instant};
 
 use anansi_chrome::{ChromeState, ChromeWindow, HostedEngine, Pane, WindowState};
 use anansi_view::{Engine, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
+use serde_json::Value;
 
 /// The variable that tells a re-run of this binary that it is the window's host.
 const CHILD_MARKER: &str = "ANANSI_NATIVE_ENGINE_TEST_CHILD";
@@ -49,17 +53,27 @@ const CHILD_MARKER: &str = "ANANSI_NATIVE_ENGINE_TEST_CHILD";
 /// The view this test attaches, loads and types into.
 const VIEW: ViewId = ViewId::new(1);
 
+/// The second view in the split whose accessibility export must be its own.
+const SECOND_VIEW: ViewId = ViewId::new(2);
+
 /// The pane the page is first placed in.
 const PANE: Rect = Rect::new(0, 0, Size::new(640, 480));
+
+/// The second pane, beside the first, with room for both in the page area.
+const SECOND_PANE: Rect = Rect::new(680, 0, Size::new(500, 400));
 
 /// The pane after the resize: narrower and shorter, so a pixel can be inside one and
 /// outside the other.
 const SMALLER: Rect = Rect::new(0, 0, Size::new(320, 200));
 
-/// The page the engine loads: a red body and one field, no network.
+/// The page the engine loads: a red body, a distinct heading and one field, no network.
 const PAGE: &str = "data:text/html,<title>native</title>\
 <body style='margin:0;background:%23ff0000'>\
-<h1 style='color:white'>anansi</h1><input id=f></body>";
+<h1 style='color:white'>first heading</h1><input id=f></body>";
+
+/// The second view's page: a blue body and its own heading, no network.
+const SECOND_PAGE: &str = "data:text/html,<title>second</title>\
+<body style='margin:0;background:%230000ff'><h1>second heading</h1></body>";
 
 /// How long the child waits for one thing before failing.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -113,6 +127,10 @@ fn parent() -> Result<(), String> {
     let output = Command::new(&program)
         .env("DISPLAY", &display)
         .env_remove("WAYLAND_DISPLAY")
+        // This test asks the AT-SPI bus for the two views' trees, so the child does not
+        // inherit a parent's `NO_AT_BRIDGE=1`; a session with no accessibility bus still
+        // prints its named skip from the child.
+        .env_remove("NO_AT_BRIDGE")
         .env(CHILD_MARKER, "1")
         .stdin(Stdio::null())
         .output()
@@ -127,6 +145,10 @@ fn parent() -> Result<(), String> {
             "the windowed native engine session failed ({}):\n{stderr}",
             output.status
         ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !stdout.trim().is_empty() {
+        print!("{stdout}");
     }
     println!("native engine test: the window hosted the WebKit page in its pane and drew it");
     Ok(())
@@ -178,46 +200,7 @@ fn child() -> Result<(), String> {
         .map_err(|error| format!("the engine refused to navigate: {error}"))?;
 
     // The load's events, and the page's title, without one call to the host's tick.
-    let deadline = Instant::now() + PATIENCE;
-    let mut events: Vec<ViewEvent> = Vec::new();
-    while Instant::now() < deadline {
-        engine.drain_events(&mut events);
-        let finished = events.iter().any(|event| {
-            matches!(
-                event,
-                ViewEvent::LoadChanged {
-                    state: LoadState::Finished,
-                    ..
-                }
-            )
-        });
-        let titled = events.iter().any(
-            |event| matches!(event, ViewEvent::TitleChanged { title, .. } if title == "native"),
-        );
-        if finished && titled {
-            break;
-        }
-        sleep(Duration::from_millis(50));
-    }
-    if !events.iter().any(|event| {
-        matches!(
-            event,
-            ViewEvent::LoadChanged {
-                state: LoadState::Finished,
-                ..
-            }
-        )
-    }) {
-        return Err(format!(
-            "the page never reported a finished load; the events were {events:?}"
-        ));
-    }
-    if !events
-        .iter()
-        .any(|event| matches!(event, ViewEvent::TitleChanged { title, .. } if title == "native"))
-    {
-        return Err(format!("the page's title never arrived: {events:?}"));
-    }
+    wait_for_view(&mut engine, VIEW, "native")?;
 
     // The pane's pixels: the page's red where the pane is, the page area's own dark
     // where it is not.
@@ -280,11 +263,191 @@ fn child() -> Result<(), String> {
         ));
     }
 
+    // A split: two views, two pages with different headings, and each export carries
+    // its own page and never the other's.
+    engine
+        .attach(SECOND_VIEW, SECOND_PANE, Scale::ONE)
+        .map_err(|error| format!("the engine refused to attach the second view: {error}"))?;
+    window.show(WindowState::new(
+        ChromeState::mode_line("about:native", "native", LoadState::Finished),
+        vec![
+            Pane::new(VIEW, PANE, true),
+            Pane::new(SECOND_VIEW, SECOND_PANE, false),
+        ],
+    ));
+    sleep(Duration::from_millis(100));
+    engine
+        .navigate(SECOND_VIEW, SECOND_PAGE)
+        .map_err(|error| format!("the engine refused to navigate the second view: {error}"))?;
+    wait_for_view(&mut engine, SECOND_VIEW, "second")?;
+    if let Some(skip) = check_split_accessibility(&mut engine)? {
+        println!("{skip}");
+    }
+
     engine
         .destroy(VIEW)
         .map_err(|error| format!("the engine refused to destroy the view: {error}"))?;
+    engine
+        .destroy(SECOND_VIEW)
+        .map_err(|error| format!("the engine refused to destroy the second view: {error}"))?;
     root.keep();
     Ok(())
+}
+
+/// Wait until `view` reports a finished load and a page titled `title`.
+fn wait_for_view(engine: &mut impl Engine, view: ViewId, title: &str) -> Result<(), String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut events: Vec<ViewEvent> = Vec::new();
+    loop {
+        engine.drain_events(&mut events);
+        let finished = events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    view: event_view,
+                    state: LoadState::Finished,
+                    ..
+                } if *event_view == view
+            )
+        });
+        let titled = events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::TitleChanged { view: event_view, title: event_title }
+                    if *event_view == view && event_title.as_str() == title
+            )
+        });
+        if finished && titled {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{view} never reported a finished load titled {title:?}; the events were \
+                 {events:?}"
+            ));
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// One accessibility export, or the named skip when the session has no accessibility bus.
+enum HeadingExport {
+    /// A parsed tree carrying the heading the check asked for.
+    Tree(Value),
+    /// No accessibility bus is reachable from this session, with the reason.
+    NoAccessibilityBus(String),
+}
+
+/// Ask `view` for its accessibility tree until it carries `heading`.
+fn wait_for_heading(
+    engine: &mut impl Engine,
+    view: ViewId,
+    heading: &str,
+) -> Result<HeadingExport, String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut last = String::from("no export was asked for");
+    while Instant::now() < deadline {
+        match engine.accessibility_tree(view) {
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(tree) => {
+                    if tree_has(&tree, "heading", heading) {
+                        return Ok(HeadingExport::Tree(tree));
+                    }
+                    last = format!("the export does not carry the heading {heading:?} yet: {text}");
+                }
+                Err(error) => last = format!("the export is not JSON: {error}"),
+            },
+            Err(error) => {
+                let reason = error.to_string();
+                if accessibility_bus_unavailable(&reason) {
+                    return Ok(HeadingExport::NoAccessibilityBus(reason));
+                }
+                last = format!("the accessibility tree could not be read: {reason}");
+            }
+        }
+        sleep(Duration::from_millis(100));
+    }
+    Err(format!(
+        "{view}'s accessibility export never carried the heading {heading:?}: {last}"
+    ))
+}
+
+/// Whether the error says this session has no usable accessibility bus.
+///
+/// Only the bus's absence is a skip; a missing view name or WebKit page is the code's
+/// own failure after the bus answered.
+fn accessibility_bus_unavailable(reason: &str) -> bool {
+    reason.contains("no D-Bus session bus")
+        || reason.contains("no accessibility bus")
+        || reason.contains("has no application on the accessibility bus")
+}
+
+/// Every node of an accessibility export, depth first.
+fn flatten(tree: &Value) -> Vec<&Value> {
+    let mut nodes = vec![tree];
+    if let Some(children) = tree
+        .get("children")
+        .and_then(|children| children.as_array())
+    {
+        for child in children {
+            nodes.extend(flatten(child));
+        }
+    }
+    nodes
+}
+
+/// Whether an accessibility export has a node with this role and this name.
+fn tree_has(tree: &Value, role: &str, name: &str) -> bool {
+    flatten(tree).into_iter().any(|node| {
+        node.get("name").and_then(Value::as_str) == Some(name)
+            && node
+                .get("role")
+                .and_then(Value::as_str)
+                .is_some_and(|node_role| node_role.contains(role))
+    })
+}
+
+/// Check both split panes' accessibility exports, or return a named skip.
+fn check_split_accessibility(engine: &mut impl Engine) -> Result<Option<String>, String> {
+    let first = match wait_for_heading(engine, VIEW, "first heading")? {
+        HeadingExport::Tree(tree) => tree,
+        HeadingExport::NoAccessibilityBus(reason) => return Ok(Some(skip(&reason))),
+    };
+    let second = match wait_for_heading(engine, SECOND_VIEW, "second heading")? {
+        HeadingExport::Tree(tree) => tree,
+        HeadingExport::NoAccessibilityBus(reason) => return Ok(Some(skip(&reason))),
+    };
+    for (label, tree) in [("first", &first), ("second", &second)] {
+        if tree.get("source").and_then(Value::as_str) != Some("at-spi") {
+            return Err(format!(
+                "the {label} pane's accessibility export does not say it came from AT-SPI: {tree}"
+            ));
+        }
+        if tree.get("truncated").and_then(Value::as_bool) != Some(false) {
+            return Err(format!(
+                "the {label} pane's accessibility export is truncated: {tree}"
+            ));
+        }
+    }
+    if tree_has(&first, "heading", "second heading") {
+        return Err(format!(
+            "the first pane's accessibility export carried the second pane's heading: {first}"
+        ));
+    }
+    if tree_has(&second, "heading", "first heading") {
+        return Err(format!(
+            "the second pane's accessibility export carried the first pane's heading: {second}"
+        ));
+    }
+    Ok(None)
+}
+
+/// The named skip when the session has no accessibility bus.
+fn skip(reason: &str) -> String {
+    format!(
+        "native engine accessibility test skipped: this session has no accessibility bus \
+         ({reason}); run the test under `dbus-run-session` to check the split's exports"
+    )
 }
 
 /// One pixel, as the window drew it.

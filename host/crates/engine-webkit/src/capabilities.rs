@@ -115,7 +115,7 @@ pub fn answer(row: Section36) -> Answer {
         Section36::AccessibilityTree => Answer {
             row,
             support: Support::Yes,
-            evidence: "WebKitGTK publishes the page on the session's AT-SPI bus (its public API has no accessibility call at all), so the adapter reads it the way a screen reader does: org.a11y.atspi.Accessible objects from org.a11y.Bus's address, through our application root to the node the web content process serves for the view; the probe requires a real page's heading, link and button by role and name (ADR-067)",
+            evidence: "WebKitGTK publishes the page on the session's AT-SPI bus (its public API has no accessibility call at all), so the adapter reads it the way a screen reader does: org.a11y.atspi.Accessible objects from org.a11y.Bus's address, through our application root to the node the web content process serves for the view -- the view's own window off-screen or the labelled pane wrapper in the chrome window -- and the probe requires a real page's heading, link and button by role and name while the native split requires each view's export to carry its own heading (ADRs 067, 080)",
         },
     }
 }

@@ -333,5 +333,6 @@ session with no window -- conformance, the probe, `maak bench-webkit`, the `fram
 backend -- so the snapshot path, its page surface and its named scale and IME
 limitations are still the ones a windowless run is measured against.  What a
 windowed session no longer pays is the snapshot, the resample, the page surface
-and the minimised window per view; what it refuses by name is the accessibility
-export, whose walk needs a window of the view's own (#45).
+and the minimised window per view.  At v1.1.0 it also refused the accessibility
+export by name, whose walk needed a window of the view's own; #45 closed that by
+labelling each pane wrapper as the view's accessible group.

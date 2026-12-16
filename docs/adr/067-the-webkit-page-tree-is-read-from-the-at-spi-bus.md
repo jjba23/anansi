@@ -147,3 +147,14 @@ Chromium's accessibility row and CEF's runtime flag (#31, #10), acting on the
 tree (focus, action, events), geometry and states in the export, and a native
 WebKitGTK widget in the chrome window (#36) — which would publish the same tree
 from a widget that is on screen rather than off it.
+
+## Update 2026-12-16: the pane-hosted shape carries the view's name (#45, ADR-080)
+
+ADR-080's windowed shape hosts each `WebKitWebView` in the chrome window instead
+of a window of its own, so the walk now looks for the per-view name on the pane
+wrapper: a `gtk::Fixed` with accessible role `Group` and label
+`anansi webkit view <n>` around the view.  The name finds a window off-screen and
+the wrapper in the chrome window, and the WebKit subtree beneath it is the view's
+page; `host/crates/chrome/tests/native_engine.rs` loads two pages with different
+headings in one window and requires each export to carry its own (skipping by
+name when no accessibility bus is on the session; `dbus-run-session` is enough).

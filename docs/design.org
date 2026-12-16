@@ -259,9 +259,9 @@ implements it with =WebKitUserScript= at document start.
   ephemeral-session checks (#39) in v0.48.0 (ADR-069), the WebKit budgets (#38)
   in v0.51.0 (ADR-072), video, IME, fractional scaling and memory (#41) and the
   =webkit-webdriver= decision (#40) in v0.53.0 (ADR-075, ADR-076, ADR-078), and
-  the native widget in the chrome window (#36) in v1.1.0 (ADR-080).  What that
-  last decision leaves named is #45: a per-view accessible name, so the native
-  shape can export the page's tree (the off-screen adapter still does).
+  the native widget in the chrome window (#36) in v1.1.0 (ADR-080), and #45 gives
+  each pane wrapper a per-view accessible name so the native shape exports the
+  page's tree too (off-screen the view's own window carries the name).
 - *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
   decision path (#30), and making the Chromium conformance suite a required CI
   gate (#2, blocked by the runner image #28).  The headless =view-frame=
@@ -290,7 +290,8 @@ conformance suite.
 
 1. *Close the remaining 1.0 blockers in M6/M7/M8*, in parallel where they do not
    touch the same seam.  M9 closed in =v1.1.0= (#36, the native widget, ADR-080;
-   its one named gap is #45, a per-view accessible name in the native shape):
+   #45 closed its last named gap by labelling each pane wrapper so the native
+   shape exports the page's tree):
    - #2 M6-02 and #28: provision the byggsteg runner image so the Gates job and
      the Chromium conformance job run the pinned distribution instead of
      skipping; a planted adapter regression then fails the job as #2 asks.
@@ -298,7 +299,8 @@ conformance suite.
      and the core's decision comes back; it is the last Section 3.6 row that
      answers =no= on an engine that could answer =yes=.
    - #10 M7-03 and #11 M7-04: the page accessibility tree on Chromium too (WebKit
-     answers off-screen since v0.46.0, ADR-067), real screen-reader runs, a
+     answers since v0.46.0 off-screen and in a window since #45, ADR-067,
+     ADR-080), real screen-reader runs, a
      page-owned input method (ADR-078 measured why the window cannot own one, and
      the native widget of v1.1.0 keeps the keyboard on ADR-045's wire),
      fractional scaling, monitors and bidi.

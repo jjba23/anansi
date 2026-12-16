@@ -99,8 +99,10 @@ where one is installed and names its skip where none is.  =maak conformance-webk
 runs three checks in one task: the same suite against real WebKitGTK, a real page
 driven through the =frame= backend (M6-04), and the windowed native session
 (=host/crates/chrome/tests/native_engine.rs=, ADR-080), which opens
-=anansi-window --engine webkit= on a private Xvfb, loads a page into its pane and
-reads the pixels back.
+=anansi-window --engine webkit= on a private Xvfb, loads a page into its pane,
+reads the pixels back, and loads a second page in a split to require each view's
+accessibility export to carry its own heading (skipping by name when the session
+has no accessibility bus; =dbus-run-session= is enough).
 
 The GTK tab strip has its own display-backed check in
 =host/crates/chrome/tests/tabs.rs=.  It packs the real bar around a page, asks GTK

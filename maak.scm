@@ -988,7 +988,10 @@ The same task runs the *windowed* native session too: `anansi-window` is opened 
 `--engine webkit`, so the window process hosts the adapter and each view's
 `WebKitWebView` is the pane a person looks at (ADR-080);
 `host/crates/chrome/tests/native_engine.rs` attaches a pane, loads a `data:` page,
-types into its field and reads the pixels off a private Xvfb.
+types into its field, reads the pixels off a private Xvfb and loads a second page
+in a split to require each view's accessibility export to carry its own heading
+(skipping by name when the session has no accessibility bus; a `dbus-run-session`
+is enough).
 
 The same run drives one real page through the *frame* display backend (M6-04, #4):
 @code{host/crates/anansi-host/tests/view_frame.rs} attaches the real adapter to a

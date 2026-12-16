@@ -295,9 +295,10 @@ frames take.  In a *windowed* session (=ANANSI_ENGINE=webkit maak window=) the
 window itself hosts the adapter instead (ADR-080): the view's =WebKitWebView= is
 a child of the page area at its pane's rectangle, so the page is drawn by the
 engine's own widget at the window's scale, with no snapshot and no page surface
-in between; the host drives it over the engine-control wire, and a windowed
-session's =M-x accessibility-tree= refuses by name (the page hangs under the
-browser window, which carries no per-view name yet, #45).  The sandbox stays
+in between; the host drives it over the engine-control wire.  A windowed
+session's =M-x accessibility-tree= answers too: the pane's wrapper is a labelled
+group carrying the view's =anansi webkit view <n>= accessible name, so the
+AT-SPI walk finds each view's page even in a split (ADR-080).  The sandbox stays
 on — =WEBKIT_DISABLE_SANDBOX= is never set — and each view has its own ephemeral
 session, so a per-view proxy and per-view cookies are the engine's own.
 
@@ -1572,10 +1573,12 @@ Switch tabs from the keyboard with =C-x t o= (=tab-next=) and =C-x t O=
 releases its engine surface and keeps its row; =C-x t p= pins it.  No mouse is
 needed for any of them.
 
-The *page's* own accessibility tree is the engine's, not the core's.  On WebKit
-the adapter exports it since =v0.46.0=, read from the session's accessibility
+The *page's* own accessibility tree is the engine's, not the core's.  On WebKit the adapter exports it since =v0.46.0=, read from the session's accessibility
 (AT-SPI) bus, where WebKit publishes the page for assistive technology, so
-=M-x accessibility-tree= reports the engine's own tree (ADR-067).  This build's
+=M-x accessibility-tree= reports the engine's own tree (ADR-067).  It works in
+both shapes: off-screen a view's own window carries the view's name, and in a
+windowed session the pane wrapper carries the same per-view name so a split
+returns each view's own page (ADR-080).  This build's
 Chromium adapter exports none yet -- its column of Section 3.6 answers =no=--
 so =M-x accessibility-tree= refuses by name there, and a screen reader reaches
 the chrome's tree but not the page through it until that row is implemented.
@@ -2120,10 +2123,13 @@ needs WebKit to create an inspector view — the probe's check "the Web Inspecto
 opens and creates an inspector view" is the evidence behind the row's =yes=.
 The page's accessibility tree works on WebKit since =v0.46.0=: WebKitGTK's public
 API has no accessibility call, so the adapter reads the tree from the session's
-AT-SPI bus, where WebKit publishes the page for screen readers, and the probe's
-check "a page's accessibility tree carries the heading, the link and the button"
-is the evidence behind that row's =yes= (ADR-067).  A session with no
-accessibility bus gets a sentence saying so rather than an empty tree.
+AT-SPI bus, where WebKit publishes the page for screen readers; off-screen it
+finds the view's window by name and in the windowed shape the view's pane wrapper
+carries the same per-view name (ADR-067, ADR-080).  The probe's check "a page's
+accessibility tree carries the heading, the link and the button" and the native
+session's two-pane check in `host/crates/chrome/tests/native_engine.rs` are the
+evidence behind that row's =yes=.  A session with no accessibility bus gets a
+sentence saying so rather than an empty tree.
 
 Chromium's rows in Section 3.6 answer =no= for both commands.  An engine that does
 not answer the capability gets =capability-missing= with =devtools= or

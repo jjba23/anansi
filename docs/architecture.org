@@ -323,7 +323,7 @@ which is the last thing M9's tier row asked for.
 | cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | partial |
 | print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
 | devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no |
-| accessibility tree | no: a named refusal (#10) | yes: read from the session's AT-SPI bus, where WebKit publishes the page; a windowed native view refuses it by name (#45) | partial |
+| accessibility tree | no: a named refusal (#10) | yes: read from the session's AT-SPI bus, where WebKit publishes the page -- off-screen under the view's window, in a window under its labelled pane wrapper | partial |
 
 Each adapter column starts with its answer -- =yes=, =negotiated= or =no= --
 and =maak docs-consistency= compares that first word with the adapter's own
@@ -387,7 +387,11 @@ not a WebKit call: the library has no accessibility API at all, and WebKit
 publishes the page on the session's AT-SPI bus for assistive technology, so the
 adapter reads it from there the way a screen reader does -- the window's nodes
 from this process, the page's from the web content process, with the probe
-requiring a heading, a link and a button by role and name (ADR-067).  Request
+requiring a heading, a link and a button by role and name (ADR-067).  The
+pane-hosted shape labels each pane wrapper with the same per-view name, so a
+split exports each view's own tree; the native session test requires two pages'
+headings to stay in their own exports (`host/crates/chrome/tests/native_engine.rs`,
+ADR-080).  Request
 rules stay =negotiated= since =v0.47.0=, and for a measured reason (ADR-068): the
 adapter applies block rules through =WebKitUserContentManager=/=WebKitUserContentFilter=
 with the request's host in the =url-filter= -- a rule blocks the host it names,

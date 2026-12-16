@@ -19,8 +19,9 @@
 //! 2. its registry root (`org.a11y.atspi.Registry`, `/org/a11y/atspi/accessible/root`)
 //!    lists the applications, and `org.freedesktop.DBus.GetConnectionUnixProcessID` says
 //!    which of them is this process;
-//! 3. that application's windows are its children, and this view's window is the one
-//!    carrying [`window_title`];
+//! 3. that application's nodes are searched for the one carrying [`window_title`]: off
+//!    screen it is the view's own window, and in the chrome window it is the labelled
+//!    pane wrapper around the view's widget (ADR-080);
 //! 4. the node WebKit publishes for the view is the first descendant in WebKit's own
 //!    object namespace (`/org/a11y/webkit/accessible/`), and its subtree is the page.
 //!
@@ -61,22 +62,23 @@ const MAX_NODES: usize = 1_200;
 /// How deep one export may go, for the same reason.
 const MAX_DEPTH: usize = 40;
 
-/// The title a view's window carries, which is how its accessible is found on the bus.
+/// The accessible name a view carries on the AT-SPI bus.
 ///
-/// The title is the view's name in the accessibility tree: a screen reader announces
-/// it, and [`accessibility_tree`] matches on it to tell one view's window from
-/// another's when the engine has several.
+/// Off-screen it is the title of the view's own window; in the chrome window it is the
+/// accessible label of the pane wrapper around the view's `WebKitWebView`.  A screen
+/// reader announces it, and [`accessibility_tree`] matches on it to tell one view's
+/// page from another's when the engine has several (ADR-067, ADR-080).
 #[must_use]
 pub fn window_title(view: u64) -> String {
     format!("anansi webkit view {view}")
 }
 
-/// Export the accessibility tree of the page in the window titled `title`, as JSON.
+/// Export the accessibility tree of the page in the view named `title`, as JSON.
 ///
 /// # Errors
 ///
-/// The sentence a person can read: no session bus, no accessibility bus, no such
-/// window, or no page published for it.  A tree is the page's, so an empty export is
+/// The sentence a person can read: no session bus, no accessibility bus, no view named
+/// `title`, or no page published for it.  A tree is the page's, so an empty export is
 /// never the answer -- an empty page is a tree with a document and nothing in it.
 pub fn accessibility_tree(title: &str) -> Result<String, String> {
     let session =
@@ -97,7 +99,10 @@ pub fn accessibility_tree(title: &str) -> Result<String, String> {
         "GetAddress",
         None,
         "(s)",
-    )?
+    )
+    .map_err(|error| {
+        format!("the session has no accessibility bus service (org.a11y.Bus): {error}")
+    })?
     .get::<(String,)>()
     .map(|(address,)| address.trim().to_owned())
     .ok_or_else(|| {
@@ -115,8 +120,8 @@ pub fn accessibility_tree(title: &str) -> Result<String, String> {
     })?;
 
     let application = application_of(&bus)?;
-    let window = find_window(&bus, &application, title)?;
-    let page = find_page(&bus, &window)?;
+    let view = find_view(&bus, &application, title)?;
+    let page = find_page(&bus, &view)?;
 
     let mut walker = Walker {
         bus: &bus,
@@ -181,13 +186,16 @@ fn application_of(bus: &gio::DBusConnection) -> Result<Node, String> {
     ))
 }
 
-/// The window node in `application` whose name is `title`.
-fn find_window(bus: &gio::DBusConnection, application: &Node, title: &str) -> Result<Node, String> {
+/// The accessible node in `application` named `title`: a view's window off-screen, or
+/// its labelled pane wrapper in the chrome window.
+fn find_view(bus: &gio::DBusConnection, application: &Node, title: &str) -> Result<Node, String> {
     let mut queue = vec![(application.clone(), 0_usize)];
     let mut visited = 0_usize;
     while let Some((node, depth)) = queue.pop() {
         visited += 1;
-        if visited > MAX_NODES || depth > 8 {
+        // The chrome window's widget tree is deeper than a view's own window: the page
+        // area, the pane wrapper and the WebView sit below the window and its overlays.
+        if visited > MAX_NODES || depth > 12 {
             break;
         }
         if name_of(bus, &node).is_some_and(|name| name == title) {
@@ -200,14 +208,14 @@ fn find_window(bus: &gio::DBusConnection, application: &Node, title: &str) -> Re
         }
     }
     Err(format!(
-        "the accessibility bus has no window named {title:?}: the view's page has not been \
-         published for assistive technology yet"
+        "the accessibility bus has no view accessible named {title:?}: the view's page has \
+         not been published for assistive technology yet"
     ))
 }
 
 /// The node WebKit publishes for the view: the first descendant in its own namespace.
-fn find_page(bus: &gio::DBusConnection, window: &Node) -> Result<Node, String> {
-    let mut queue = vec![(window.clone(), 0_usize)];
+fn find_page(bus: &gio::DBusConnection, view: &Node) -> Result<Node, String> {
+    let mut queue = vec![(view.clone(), 0_usize)];
     let mut visited = 0_usize;
     while let Some((node, depth)) = queue.pop() {
         visited += 1;
@@ -224,8 +232,8 @@ fn find_page(bus: &gio::DBusConnection, window: &Node) -> Result<Node, String> {
         }
     }
     Err(
-        "the view's window has no WebKit accessible object: the page has not been published \
-         on the accessibility bus"
+        "the view's accessible has no WebKit accessible object: the page has not been \
+         published on the accessibility bus"
             .to_owned(),
     )
 }

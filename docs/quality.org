@@ -309,8 +309,8 @@ and each row says what proves it and where.
 | WebKit fractional scaling: frame size and hit test | **verified** | the probe attaches a view at 800×600 at scale 1.25 and requires a 1000×750 frame and bitmap from `device_size`, clicks a logical point and requires the button to receive it, then resizes to 640×480 at scale 1.5 and requires a 960×720 frame (ADR-075) |
 | WebKit fractional scaling is blur-free | **bug (named)**: the snapshot is rendered at the widget's logical size and resampled up to the device size | `texture_to_bitmap` resamples the `GdkTexture` to `device_size(rect, scale)`; at scale ≠ 1 that upscales the page (the same class of named bug as Chromium's row above), so a fractional scale is soft (ADR-075) |
 | WebKit video | **named skip** on this machine's WebKitGTK: `canPlayType('video/webm; codecs="vp8"')` answers empty | the pinned Guix shell has GStreamer 1.28.9's base and bad plugins but not the good plugins' `libgstmatroska.so`/`libgstvpx.so`; a page with a WebM source crashes the Web Process there, so the probe asks `canPlayType` first and names the missing codec instead, keeping `EngineCapability::Video` =negotiated= (ADR-075) |
-| The native WebKit widget in the window (M9-07) | **verified** at the window and the pixels | `host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`: `anansi-window --engine webkit` hosts the adapter, a 640×480 pane is attached and loaded, the load's events arrive pushed, typed text reaches the page's field, the page's red is read off a private Xvfb inside the pane and the page area's dark outside it, `take_frame` answers `None`, and the pane's shrink moves the widget (ADR-080) |
-| A pane-hosted view's accessibility export | **named refusal** (v1.1.0): `M-x accessibility-tree` refuses in the native shape | the page is published under the browser window's accessible, which carries no per-view name to find one view's page by in a split; the adapter refuses with a sentence naming the off-screen adapter that still answers it, and #45 tracks a per-view accessible name (ADR-080) |
+| The native WebKit widget in the window (M9-07) | **verified** at the window and the pixels | `host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`: `anansi-window --engine webkit` hosts the adapter, a 640×480 pane is attached and loaded, the load's events arrive pushed, typed text reaches the page's field, the page's red is read off a private Xvfb inside the pane and the page area's dark outside it, `take_frame` answers `None`, the pane's shrink moves the widget, and two views in a split export their own accessibility trees (ADR-080) |
+| A pane-hosted view's accessibility export | **verified** in the native split | each pane's wrapper is a labelled group `anansi webkit view <n>` around its `WebKitWebView`, and `accessibility_tree` searches the application's AT-SPI tree for that name before taking the WebKit subtree; `host/crates/chrome/tests/native_engine.rs` loads two pages with different headings in one window and requires each export to carry its own and not the other's (a session with no accessibility bus prints a named skip; `dbus-run-session` is enough), and the pane wording is in ADR-080 |
 
 Where a row says verified, the test names the layer it proves.  Where it says
 skip or bug, this is the record the issue asks for; the full screen
@@ -463,8 +463,11 @@ double's half is =view-frame/tests/backend.rs= in =maak ci=;
 the *windowed* native session (M9-07, ADR-080): =maak conformance-webkit= also
 runs =host/crates/chrome/tests/native_engine.rs=, which opens =anansi-window
 --engine webkit=, attaches a pane, loads a page, types into it and reads the
-window's pixels off a private Xvfb -- the window hosts the WebKit widget and the
-host drives it over the engine-control wire;
+window's pixels off a private Xvfb, then loads a second page in the split and
+requires each view's accessibility export to carry its own heading (a named skip
+when the session has no accessibility bus; =dbus-run-session= is enough) -- the
+window hosts the WebKit widget and the host drives it over the engine-control
+wire;
 e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
 platform conformance per tier; chrome backends against the same state (the
@@ -675,14 +678,20 @@ controllers report, the host routes the core's compiled keymap and forwards the
 rest, and the native widget is neither a pointer target nor a focus widget.  The
 off-screen adapter stays the shape for every session with no window --
 conformance, probe, `maak bench-webkit` and the `frame` backend all still measure
-it.  What the native shape refuses by name is the accessibility export: the
-page's tree sits under the browser window, which carries no per-view name in a
-split (#45).  `maak conformance-webkit` now runs the native session too:
+it.  What the native shape refused by name in =v1.1.0= was the accessibility
+export: the page's tree sat under the browser window, which carried no per-view
+name in a split (#45).  That gap is closed: each pane's wrapper is a labelled
+group (`anansi webkit view <n>`) around its `WebKitWebView`, so
+`accessibility_tree` finds the view by its own name and two views in a split
+export their own trees.  `maak conformance-webkit` runs the native session too:
 `host/crates/chrome/tests/native_engine.rs` opens the window with the engine,
 attaches a 640×480 pane, requires the load's events to arrive pushed and typed
 text to reach the page's field, reads the page's red inside the pane and the page
-area's dark outside it off a private Xvfb, requires `take_frame` to be `None` and
-shrinks the pane to prove the widget follows it.  The engine crate's new API is
+area's dark outside it off a private Xvfb, requires `take_frame` to be `None`,
+shrinks the pane to prove the widget follows it, and loads a second page in the
+split to require each view's accessibility export to carry its own heading (a
+session with no accessibility bus prints a named skip, and `dbus-run-session` is
+enough).  The engine crate's new API is
 its own (`host_in_panes`, `set_pane_origin`, `show_only`, `take_events`): the
 `Engine` contract and the core are unchanged.
 

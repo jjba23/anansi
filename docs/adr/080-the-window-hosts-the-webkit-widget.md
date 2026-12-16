@@ -151,15 +151,19 @@ of it.  Two facts about this tree bound the answer:
   journey is the window's poll, the host's 16 ms tick and the window's poll
   again — tens of milliseconds rather than the two-snapshot round trip the
   off-screen shape made.
-- **The accessibility export is refused by name in the native shape.**  Off-screen
-  a view's window carries the name `anansi webkit view <n>`, and
-  `accessibility_tree` walks the AT-SPI bus to it (ADR-067).  A pane-hosted view
-  has no window of its own: its page is published under the browser window's
-  accessible, and that window carries no per-view name to tell one page from
-  another.  Rather than guess at a page in a split, `accessibility_tree` refuses
-  in pane mode with a sentence naming the reason and the off-screen adapter that
-  still answers it.  Closing that gap — a per-view accessible name in the chrome
-  window — is issue #45.
+- **A pane-hosted view's accessibility export is found by its pane's label.**  Off
+  screen a view's window carries the name `anansi webkit view <n>`, and
+  `accessibility_tree` walks the AT-SPI bus to it (ADR-067).  In the chrome
+  window a pane-hosted view has no window of its own, so the `gtk::Fixed` wrapping
+  its `WebKitWebView` is an accessible group labelled with that same name
+  (`gtk::AccessibleRole::Group`, `Property::Label`).  The walk searches the
+  application's accessible tree for the name and then takes the WebKit subtree
+  beneath it, so two views in a split return their own pages without guessing:
+  `host/crates/chrome/tests/native_engine.rs` loads two pages with different
+  headings in one window and requires each export to carry its own heading and
+  not the other's (a session with no accessibility bus prints a named skip, and
+  `dbus-run-session` is enough).  v1.1.0 refused this shape by name until #45
+  closed that gap.
 - **IME is what ADR-075 said it is.**  The native widget does not own the
   keyboard (the core's keymap does, ADR-048), so composition is still the
   adapter's commit path and a pre-edit is still named as not drawn; the window's
@@ -186,10 +190,13 @@ of it.  Two facts about this tree bound the answer:
   `--engine webkit`, attaches a 640×480 pane, loads a `data:` page, requires the
   load's events to arrive pushed, types into the page's field and reads the value
   back, reads the window's pixels off a private Xvfb (the page's red inside the
-  pane, the page area's dark outside it), requires `take_frame` to be `None`, and
-  shrinks the pane to prove the widget follows it.  `maak conformance-webkit` runs
-  it beside the off-screen conformance and frame-backend checks; a machine with no
-  Xvfb prints a named skip.
+  pane, the page area's dark outside it), requires `take_frame` to be `None`,
+  shrinks the pane to prove the widget follows it, and loads a second page in the
+  split to require each view's `accessibility_tree` export to carry its own
+  heading and not the other's (a session with no accessibility bus prints a named
+  skip; `dbus-run-session` is enough).  `maak conformance-webkit` runs it beside
+  the off-screen conformance and frame-backend checks; a machine with no Xvfb
+  prints a named skip.
 - **The engine crate learns one thing: where its views live.**  `host_in_panes`,
   `set_pane_origin`, `show_only` and `take_events` are the adapter's own API (not
   the contract's): a pane host is a property of where the widget is put, not of

@@ -528,9 +528,10 @@ the host's tests cover both halves.
   (=take_frame= answers =None=), the page surface stays empty, and input is
   still ADR-045's: the window reports, the host routes the core's compiled
   keymap and forwards the rest, and the widget is neither a pointer target nor
-  a focus widget.  The accessibility export is refused by name in this shape --
-  the page hangs under the browser window, which carries no per-view name in a
-  split (#45).  =anansi-chrome= grows a =webkit-runtime= feature that forwards
+  a focus widget.  The accessibility export works in this shape too: each pane's
+  wrapper is a labelled accessible group (=anansi webkit view <n>=) around its
+  =WebKitWebView=, so the AT-SPI walk finds each view's page in a split (#45,
+  ADR-080).  =anansi-chrome= grows a =webkit-runtime= feature that forwards
   to the adapter's, and =anansi-host='s forwards to both.
 - *Frames*: =webkit_web_view_get_snapshot= answers a =GdkTexture= in
   =B8g8r8a8Premultiplied=; the adapter downloads it to premultiplied BGRA and

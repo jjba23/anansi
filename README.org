@@ -74,8 +74,9 @@ promises a stable API yet.
   prompt handler yet.
 - *WebKit*: request rules beyond =block= are refused by name, a pre-edit is not
   drawn in a page, video is a named skip on a WebKitGTK without GStreamer's good
-  plugins, and the page's accessibility tree is exported off-screen only -- a
-  windowed session refuses it by name (#45).
+  plugins, and the page's accessibility tree comes from the session's AT-SPI bus
+  in both shapes -- in a windowed session each pane wrapper carries the view's
+  accessible name, so a split exports each view's own page.
 - *The gate*: the Chromium conformance run is not yet a required CI job.
 
 * What is anansi?
