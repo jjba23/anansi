@@ -5863,10 +5863,12 @@ refused by name, because a grant nobody can ask about is not a grant."
       (%set-session-mode-grants! session
                                  (if row
                                    (begin
-                                     (set-cdr! row (append (cdr row)
-                                                           (remove (lambda (capability)
-                                                                     (memq capability (cdr row)))
-                                                                   known)))
+                                     (set-cdr!
+                                      row
+                                      (append (cdr row)
+                                              (remove (lambda (capability)
+                                                        (memq capability (cdr row)))
+                                                      known)))
                                      (%session-mode-grants session))
                                    (cons (cons name (delete-duplicates known))
                                          (%session-mode-grants session)))))
@@ -5920,7 +5922,10 @@ refused by name, because a grant nobody can ask about is not a grant."
          #:action (lambda (row)
                     (session-say!
                      session
-                     (format #f "the mode ~a stays off: you did not grant it ~a" name names)))))))))
+                     (format #f
+                             "the mode ~a stays off: you did not grant it ~a"
+                             name
+                             names)))))))))
 
 (define* (enable-mode session name #:key (buffer (session-buffer session)) (grant #f))
   "Enable the mode @var{name} on @var{buffer} and return the mode.
@@ -5963,42 +5968,42 @@ question for a caller that is the person's own instruction (the configuration's
       ;; rows -- and it records the grant without asking.
       (let ((ungranted (session-ungranted-capabilities session mode)))
         (if (and (not (null? ungranted)) (not grant))
-            (begin
-              ;; The prompt is open; its Allow row enables the mode, and this call
-              ;; answers that it asked rather than that it enabled.
-              (mode-capability-prompt session mode ungranted buffer)
-              #f)
-            (begin
-              (unless (null? ungranted)
-                (grant-mode-capabilities! session enabled-name ungranted))
-              (when (memq enabled-name (buffer-modes buffer))
-                (refuse-command 'enable-mode
-                                "the mode ~s is already enabled on ~s"
-                                enabled-name
-                                (buffer-id buffer)))
-              (when (mode-work-marked? session buffer enabled-name)
-                (refuse-command 'enable-mode
-                                "the mode ~s is already being enabled on ~s"
-                                enabled-name
-                                (buffer-id buffer)))
-              (let ((callback (mode-enable mode)))
-                (when callback (call-mode-callback session buffer mode callback)))
-              ;; The callback is user code and may have enabled a companion mode.
-              ;; Read the list again instead of writing one captured before it ran,
-              ;; and add this name only if the callback did not already do it.
-              (let ((current (buffer-modes buffer)))
-                (unless (memq enabled-name current)
-                  (set-buffer-modes! buffer (append current (list enabled-name)))))
-              (session-publish-keymap! session)
-              ;; A mode can compile request or content rules, so the host's copy is
-              ;; stale until the bundle is sent again (M6-01, M6-05).  A hidden
-              ;; buffer's modes are not in the focused bundle; the focus move
-              ;; publishes when it is shown.  A session with no window has nobody to
-              ;; tell.
-              (when (and (%session-send session)
-                      (eq? buffer (session-buffer session)))
-                (session-publish-policy-if-changed! session))
-              mode))))))
+          (begin
+            ;; The prompt is open; its Allow row enables the mode, and this call
+            ;; answers that it asked rather than that it enabled.
+            (mode-capability-prompt session mode ungranted buffer)
+            #f)
+          (begin
+            (unless (null? ungranted)
+              (grant-mode-capabilities! session enabled-name ungranted))
+            (when (memq enabled-name (buffer-modes buffer))
+              (refuse-command 'enable-mode
+                              "the mode ~s is already enabled on ~s"
+                              enabled-name
+                              (buffer-id buffer)))
+            (when (mode-work-marked? session buffer enabled-name)
+              (refuse-command 'enable-mode
+                              "the mode ~s is already being enabled on ~s"
+                              enabled-name
+                              (buffer-id buffer)))
+            (let ((callback (mode-enable mode)))
+              (when callback (call-mode-callback session buffer mode callback)))
+            ;; The callback is user code and may have enabled a companion mode.
+            ;; Read the list again instead of writing one captured before it ran,
+            ;; and add this name only if the callback did not already do it.
+            (let ((current (buffer-modes buffer)))
+              (unless (memq enabled-name current)
+                (set-buffer-modes! buffer (append current (list enabled-name)))))
+            (session-publish-keymap! session)
+            ;; A mode can compile request or content rules, so the host's copy is
+            ;; stale until the bundle is sent again (M6-01, M6-05).  A hidden
+            ;; buffer's modes are not in the focused bundle; the focus move
+            ;; publishes when it is shown.  A session with no window has nobody to
+            ;; tell.
+            (when (and (%session-send session)
+                    (eq? buffer (session-buffer session)))
+              (session-publish-policy-if-changed! session))
+            mode))))))
 
 (define* (disable-mode session name #:key (buffer (session-buffer session)))
   "Disable the mode @var{name} on @var{buffer} and return the mode.

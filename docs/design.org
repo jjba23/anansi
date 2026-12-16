@@ -262,13 +262,15 @@ implements it with =WebKitUserScript= at document start.
   ephemeral-session checks (#39) in v0.48.0 (ADR-069).
 - *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
   decision path (#30), and making the Chromium conformance suite a required CI
-  gate (#2, blocked by the runner image #28).
+  gate (#2, blocked by the runner image #28).  The headless =view-frame=
+  real-page check (#4) closed in =v0.54.0=.
 - *M7 (performance, accessibility, hardening):* the engine page accessibility
   export and a real screen-reader run (#10), composition in a page (the window
   cannot own an input method without taking the core's bare-letter keys -- the
   measurement is ADR-078 -- so it waits for the native widget, #36),
-  fractional scaling, multi-monitor model and bidi fixture (#11), and the
-  non-P0 security follow-ups (#42).
+  fractional scaling, multi-monitor model and bidi fixture (#11).  The non-P0
+  security follow-ups (#42) closed in =v0.54.0= (ADR-079), with R-4's
+  client-wire half in #22 (M13).
 - *M8 (packaging and 1.0):* a reproducible package for the pinned CEF
   runtime (#43), a distribution-repository package (#44), and a CI runner
   image that carries the toolchain the gate names (#28).
@@ -292,9 +294,9 @@ conformance suite.
      memory soak) — the next two: turn the exit criteria's claims into
      measurements and checks.  (#37 and #39 settled the request-rules and session
      rows in v0.47.0 and v0.48.0.)
-   - #36 M9-07 (native WebKitGTK widget in the chrome window) and #40 M9-04
-     (=webkit-webdriver= decision) — architectural decisions to be recorded in
-     ADRs after the measurements above, not guessed before them.
+   - #36 M9-07 (native WebKitGTK widget in the chrome window) — the last
+     open task of the milestone; #40 M9-04 (=webkit-webdriver=) was retired in
+     =v0.53.0= (ADR-076).
 2. *Then close the remaining 1.0 blockers in M6/M7/M8*, in parallel where they
    do not touch the same seam:
    - #2 M6-02 and #28: provision the byggsteg runner image so the Gates job and
@@ -303,8 +305,6 @@ conformance suite.
    - #10 M7-03 and #11 M7-04: the page accessibility tree (Chromium side too),
      real screen-reader runs, a page-owned input method (ADR-078 measured why the
      window cannot own one; it waits on #36), fractional scaling, monitors and bidi.
-   - #42 M7-06: capability prompts/enforcement, config-sandbox time bound and
-     allow-list, =SO_PEERCRED=, and the client-wire checks with M13.
    - #43 M8-06 and #44 M8-07: package the pinned CEF runtime reproducibly and
      add at least one distribution-repository package that passes the same
      smoke questions.

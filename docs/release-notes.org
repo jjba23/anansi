@@ -1,3 +1,106 @@
+* v0.54.0 -- M6-04 and M7-06 settle: a page through the frame backend, a socket that names its peer, a capability granted, a config bounded
+
+This is =v0.54.0=.  Four of the Linux 1.0 blockers beside M9 close: a real page
+is driven through the headless =frame= backend with its bitmap and screencast
+asserted (#4, M6-04), and the three in-tree findings of #42 (M7-06) are settled
+in ADR-079 -- the socket checks peer credentials (R-2), a mode's declared
+capabilities are a closed vocabulary asked for and granted (R-3), and the
+configuration language is a positive allow-list whose evaluation has a wall-clock
+bound (R-1).  M9-07 (#36) is still M9's one open task and is not in this release.
+
+** A real page through the frame backend (M6-04, #4)
+
+=host/crates/anansi-host/tests/view_frame.rs= is the line M6-04 left open: it
+attaches a real =WebKitEngine= to a =FrameBackend= over the =Screencast= surface,
+navigates a =data:= page, waits for the engine's frame, presents it, reads the
+downloaded bitmap and requires the contract's =device_size= *and* the page's own
+background colour in the pixels, drives a pointer press/release, a key and text
+through the backend and reads the field back, resizes through the backend and
+requires the new frame's size, and requires one screencast line per presentation
+naming the view, the frame and the rectangle.  =maak conformance-webkit= runs it
+beside the conformance suite, with the same named skip (the target is built
+without the feature, so =maak ci= still needs no WebKitGTK; a build with the
+feature and no display prints its own sentence).  The scripted double's half stays
+=view-frame/tests/backend.rs= in =maak ci=.
+
+** The socket names its peer (M7-06, R-2)
+
+=anansi-platform='s local transport gains =PeerCredentials { uid, gid, pid }= --
+three numbers and no OS type -- and =BoxedStream= carries what the accept learned
+beside the stream; =LocalListener::owner()= reports the uid and gid of the socket
+it bound.  =platform-linux= reads =SO_PEERCRED= from every accepted socket through
+tokio's =peer_cred()= (no =unsafe=, no libc -- the obstacle the old refusal named),
+so the =peer-credentials= service row is the first row of the inventory Linux
+reports available, and =--doctor= prints it.  The handshake compares the two
+*before* it reads a hello and refuses a peer from another user with
+=HandshakeError::ForeignPeer=, naming both uids; a tier that reports no
+credentials answers =None= on both sides and the mode, the directory and the token
+remain its two gates.  What it does not claim: a process already running as the
+same user can still read the token.
+
+** A mode's capability is a vocabulary, a prompt and a grant (M7-06, R-3)
+
+=mode-capability-vocabulary= is the closed list of five -- =network=,
+=filesystem=, =clipboard=, =page-write=, =process= -- and =make-mode= refuses a
+declaration outside it, naming the five.  =enable-mode= checks a mode's declared
+capabilities against the session's grants: an ungranted one opens a prompt ("The
+mode <name> asks for <capabilities>", with =Allow= and =Deny= and nothing else)
+and the call answers =#f= rather than enabling the mode.  =Allow= records the
+grant for the session and enables the mode; =Deny= leaves it off and says so in
+the echo area.  The configuration's own =modes= row passes =#:grant #t= -- the file
+is the person's instruction -- and records the grant without asking.  The session
+holds the grants in memory (=session-mode-grants=, =session-mode-granted?=,
+=grant-mode-capabilities!=), and =M-x describe-mode= prints "Granted capabilities:
+..." beside the declaration.  It is a record of consent, not an OS sandbox: a mode
+is Scheme in the core's process and the core cannot take back what the language
+gives it; module-level enforcement stays a later decision.
+
+** The configuration language is an allow-list with a clock (M7-06, R-1)
+
+The config module no longer imports the whole of =(guile)=: =%language-names= is a
+positive allow-list of the syntax and pure procedures a settings file needs
+(=define=, =lambda=, =let=, =cond=, =map=, =filter=, =string-append=, =format=,
+=number->string=, =getenv= and the rest), copied one binding at a time from
+=(guile)=, =(srfi srfi-1)=, =(srfi srfi-13)=, =(ice-9 format)= and
+=(ice-9 receive)=.  A name outside the list is an unbound variable the loader
+reports as a =failed-form= finding naming the name, so a future Guile export is
+outside by construction; the refusing procedures stay installed beside it, so
+=system=, =eval=, =load=, =open-file=, =use-modules= and =dynamic-link= still get
+the sentence that says why.  The evaluation is bounded in wall-clock time:
+=load-config-file= runs it under =SIGALRM= through a continuation for
+=#:evaluation-seconds= (5 by default) and refuses a load that runs longer with a
+=timeout= finding that is fatal like a refused form, so a loop cannot hang
+=--check-config= or a reload; the handler is restored afterwards.  Reflection into
+=(anansi config)='s own definitions, the include confinement and the dropping of
+a failed file's settings are unchanged.
+
+** What is not in this release
+
+M9-07 (#36), the native WebKitGTK widget in the chrome window, is still M9's one
+open task and #18 stays open for it.  R-4's client-wire half waits for M13 (#22);
+the host wire's fuzz smoke is unchanged.  #2 (the Chromium conformance suite as a
+required CI gate) and #30 (Chromium's permission prompt) are M6's remaining
+tasks.
+
+** Checks
+
+The tree is =0.54.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy over every target,
+  sift and the portability lint over 337 source files: nothing outside the
+  allowed crates), =maak docs= (78 commands and 343 public exports, =docs/api.org=
+  equal to the live module), =maak build=, =maak tiers=, =maak unit= and =maak
+  siblings= (=106 passed, 0 failed=); the Rust suite is 682 tests passed and 0
+  failed and the Veritas suite is 724 tests and 3,337 assertions across 45 files
+  and 56 suites;
+- =cargo clippy --locked -p anansi-host --all-targets --features webkit-runtime --
+  -D warnings= is clean, and =host/crates/anansi-host/tests/view_frame.rs= prints
+  its named skip in =maak ci= (built without the feature) and passes with it in
+  the pinned shell; =maak conformance-webkit= ran it beside the conformance suite;
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading).
+
 * v0.53.0 -- M9-10 and M9-04 settle: the churn is soaked, the window composes nothing (measured), WebDriver is retired
 
 This is =v0.53.0=.  Two of M9's last three tasks close: the WebKit bench soaks

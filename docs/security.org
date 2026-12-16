@@ -261,7 +261,7 @@ and =number->string= still load), beside the existing per-family refusal tests.
 (0700) and the per-run token were what v0 had, and =platform-linux= reported the
 missing service by name rather than emulating it.
 
-*What is true now (v0.54.0):* the gate is in place and it is asked first.
+*What is true now (v0.54.0, ADR-079):* the gate is in place and it is asked first.
 =platform-linux='s =LocalListener= reads =SO_PEERCRED= from the accepted socket
 through tokio's =peer_cred()= -- no =unsafe= and no libc dependency in that
 crate, which is what the old refusal named as the obstacle -- and the accepted

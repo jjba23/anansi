@@ -608,32 +608,32 @@ that does not exist yet, and it is made before the file system is touched."
 ;; offers exactly what this list says and nothing a future Guile release exports.
 (define %language-names
   '(;; syntax -- `define-syntax' and `syntax-rules' are here because the loader
-    ;; installs its own `@' and `@@' as syntax in this module (install-reflectors!),
-    ;; and a config defining a macro of its own grants itself nothing
-    define define-syntax syntax-rules lambda let let* letrec if cond case when unless
-    and or begin do quote quasiquote unquote unquote-splicing set! values receive
-    ;; equivalence, types, pairs
-    not eq? eqv? equal? boolean? null? pair? list? string? number? vector? symbol?
-    char? procedure?
-    list cons car cdr caar cadr cdar cddr caddr cdddr cadddr
-    append reverse length list-ref list-tail list->vector vector->list vector-ref
-    vector-length make-vector vector-set! set-car! set-cdr! last last-pair
-    ;; the list library
-    map for-each filter remove delete delete-duplicates any every find fold fold-right
-    iota append-map first second third memq memv member assq assv assoc assoc-ref apply
-    ;; numbers
-    + - * / = < > <= >= abs min max quotient remainder modulo floor ceiling round
-    truncate expt number->string string->number integer? exact? inexact? zero?
-    positive? negative? even? odd?
-    ;; strings and characters
-    string-append string-length string-ref substring string=? string<? string>?
-    string-contains string-join string-split string-upcase string-downcase string-trim
-    string-trim-both string-trim-right string-prefix? string-suffix?
-    string-set! make-string string->symbol symbol->string string-map char=? char<?
-    char->integer integer->char
-    ;; the one reader of the outside world the language keeps, the sentence a form
-    ;; can raise, and the formatter the manual's examples use
-    getenv error format))
+     ;; installs its own `@' and `@@' as syntax in this module (install-reflectors!),
+     ;; and a config defining a macro of its own grants itself nothing
+     define define-syntax syntax-rules lambda let let* letrec if cond case when unless
+     and or begin do quote quasiquote unquote unquote-splicing set! values receive
+     ;; equivalence, types, pairs
+     not eq? eqv? equal? boolean? null? pair? list? string? number? vector? symbol?
+     char? procedure?
+     list cons car cdr caar cadr cdar cddr caddr cdddr cadddr
+     append reverse length list-ref list-tail list->vector vector->list vector-ref
+     vector-length make-vector vector-set! set-car! set-cdr! last last-pair
+     ;; the list library
+     map for-each filter remove delete delete-duplicates any every find fold fold-right
+     iota append-map first second third memq memv member assq assv assoc assoc-ref apply
+     ;; numbers
+     + - * / = < > <= >= abs min max quotient remainder modulo floor ceiling round
+     truncate expt number->string string->number integer? exact? inexact? zero?
+     positive? negative? even? odd?
+     ;; strings and characters
+     string-append string-length string-ref substring string=? string<? string>?
+     string-contains string-join string-split string-upcase string-downcase string-trim
+     string-trim-both string-trim-right string-prefix? string-suffix?
+     string-set! make-string string->symbol symbol->string string-map char=? char<?
+     char->integer integer->char
+     ;; the one reader of the outside world the language keeps, the sentence a form
+     ;; can raise, and the formatter the manual's examples use
+     getenv error format))
 
 ;; The modules a name in `%language-names' is looked up in, in order.
 (define %language-modules
@@ -898,13 +898,13 @@ offers no hook to count one."
             (seconds (max 1 (inexact->exact (ceiling evaluation-seconds)))))
         (let ((timed-out
                (call-with-current-continuation
-                (lambda (return)
-                  (set! previous
-                        (sigaction SIGALRM (lambda (signal) (return #t))))
-                  (alarm seconds)
-                  (load-one-file path '())
-                  (alarm 0)
-                  #f))))
+                 (lambda (return)
+                   (set! previous
+                         (sigaction SIGALRM (lambda (signal) (return #t))))
+                   (alarm seconds)
+                   (load-one-file path '())
+                   (alarm 0)
+                   #f))))
           (alarm 0)
           ;; Put the handler back exactly as it was: the escape above belongs to
           ;; this call's continuation, so a SIGALRM after it returned must not be
@@ -916,7 +916,9 @@ offers no hook to count one."
             (add-finding!
              'timeout
              (format #f
-                     "the configuration did not finish loading in ~a second~a, so it is refused: a loop is not a setting"
+                     (string-append
+                      "the configuration did not finish loading in ~a second~a, "
+                      "so it is refused: a loop is not a setting")
                      seconds
                      (if (= seconds 1) "" "s")))))))
     (let ((state (%load-state)))

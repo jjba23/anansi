@@ -321,7 +321,7 @@ reader/IME run and the high-DPI work are open.
 | M3 | config reload, policy diff, hook budget, REPL round-trip |
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
 | M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links; a real WebKit page driven through the `frame` backend with its bitmap and screencast asserted |
-| M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, and the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written |
+| M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written, and the security follow-ups hold: the socket refuses a peer from another user, a mode's capability is asked for and granted, and the configuration language is an allow-list with a wall-clock bound |
 | M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |
@@ -546,6 +546,20 @@ the missing codec and `Video` stays `negotiated`.  The storage check now waits
 for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
+
+=v0.54.0= closes M6-04 and M7-06 (ADR-079).  =host/crates/anansi-host/tests/view_frame.rs=
+drives a real WebKit page through =FrameBackend= over the =Screencast= surface --
+attach, load, the downloaded bitmap's size and the page's own background colour,
+pointer/key/text through the backend, a resize, and one screencast line per
+present -- and =maak conformance-webkit= runs it with the same named skip, which
+is the check M6-04 left open.  The socket reads =SO_PEERCRED= through
+=anansi-platform= and the handshake refuses a peer from another user before it may
+say hello (=HandshakeError::ForeignPeer=); =platform-linux= reports
+=peer-credentials= as the one service row it answers.  A mode's capabilities are
+the closed five (=(mode-capability-vocabulary)=), asked for on first enable and
+granted for the session, with =describe-mode= printing what was granted.  And the
+configuration language is a positive allow-list (=%language-names=) whose
+evaluation is bounded in wall-clock time, a loop being a fatal =timeout= finding.
 
 =v0.53.0= settles M9-10 and M9-04 (ADR-076, ADR-078).  `webkit_bench` gains the
 attach/destroy `churn` soak of 60 cycles beside the navigation soak, judged by

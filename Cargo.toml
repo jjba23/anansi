@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.54.0 closes M6-04 (#4) and M7-06 (#42): a real WebKit page is driven through
+# the `frame` display backend with its bitmap and screencast asserted
+# (`maak conformance-webkit`); the socket reads SO_PEERCRED through
+# anansi-platform and the handshake refuses a peer from another user before the
+# hello; a mode's capabilities are the closed five with a prompt on first enable
+# and a session grant `describe-mode` prints; and the configuration language is a
+# positive allow-list whose evaluation has a wall-clock bound (ADR-079).  M9-07
+# (#36) is still M9's last open task.
 # 0.53.0 settles M9-10 and M9-04 (ADR-076, ADR-078): the WebKit bench soaks 60
 # attach/destroy churn cycles under the 15% threshold beside the navigation soak,
 # the window's input method is a named, measured limitation (a GtkIMContext on
@@ -195,7 +203,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.53.0"
+version = "0.54.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

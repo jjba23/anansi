@@ -149,7 +149,8 @@
       ;; M7-06, R-3: a capability is one of the five a person can grant, so a
       ;; word nobody can grant is refused where the mode is defined rather than
       ;; becoming a capability that is silently never asked about.
-      (assert-matches #:pattern (make-regexp "network, filesystem, clipboard, page-write, process")
+      (assert-matches #:pattern
+        (make-regexp "network, filesystem, clipboard, page-write, process")
         #:got (refusal-message
                (lambda () (make-mode 'reader "Documented."
                                      #:capabilities '(network teletransport))))

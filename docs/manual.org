@@ -1170,20 +1170,29 @@ is reported rather than fatal: a file written for a newer anansi still starts
 an older one.  An include resolves relative to the including file; a missing
 file and a cycle are findings, and the rest of the including file still loads.
 
-The file is configuration, not code that can reach the machine.  It is evaluated
-in a sandboxed module: a form that would run a process (=system=, =open-pipe=),
-change a file (=delete-file=, =rename-file=), open a file other than an include,
-read from an input port, reach the module system (=eval=, =load=,
-=resolve-module=), use the network or the dynamic linker is refused by name, and
-the refusal is a finding that =--check-config= prints and exits non-zero on.
-An include must be a relative path inside the directory of the top-level config
-you named: an absolute path, a =..= that leaves the root, and a symlink pointing
-outside it are refused with both paths named (a refused include is a finding;
-the rest of the file still loads).  =getenv= stays, because reading a variable
-the environment already handed the core changes nothing; =setenv= does not.
-docs/security.org records where the contract is narrower than a full sandbox
-(it does not bound time, and it is a list of refused names rather than an
-allow-list).
+The file is configuration, not code that can reach the machine.  Since =v0.54.0=
+the configuration language is an *allow-list* (M7-06's R-1, ADR-079): the core
+evaluates your file in a module that holds only the syntax and the pure
+procedures a settings file needs -- =define=, =lambda=, =let=, =cond=, =map=,
+=filter=, =append=, =assoc-ref=, =string-append=, =string-join=, =format=,
+=number->string=, =min=, =max=, =getenv= and the rest of the list and string
+libraries -- so a name outside that list is an unbound variable that
+=--check-config= reports as a finding naming it.  The names a file still reaches
+for are refused by name with the sentence that says why: a form that would run a
+process (=system=, =open-pipe=), change a file (=delete-file=, =rename-file=),
+open a file other than an include, read from an input port, reach the module
+system (=eval=, =load=, =resolve-module=), use the network or the dynamic linker
+is a finding that =--check-config= prints and exits non-zero on.  An include must
+be a relative path inside the directory of the top-level config you named: an
+absolute path, a =..= that leaves the root, and a symlink pointing outside it are
+refused with both paths named (a refused include is a finding; the rest of the
+file still loads).  =getenv= stays, because reading a variable the environment
+already handed the core changes nothing; =setenv= does not.  The evaluation is
+bounded in wall-clock time: a file that has not finished five seconds after it
+started -- a loop, most likely -- is refused with a =timeout= finding that is
+fatal like a refused form, so =--check-config= and a reload can never hang on a
+config.  docs/security.org records what the sandbox still is not (a language
+contract, not an OS sandbox).
 
 ** The settings
 

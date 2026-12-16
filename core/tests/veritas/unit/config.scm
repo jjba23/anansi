@@ -714,8 +714,10 @@ thread, and the process id keeps two processes apart."
            ;; makes the list a language and not a wall: arithmetic, strings, the
            ;; list library and `format' are in it.
            (write-text path
-                       (string-append "(anansi! 'which-key-delay (+ 1 2))\n"
-                                      "(anansi! 'user-css (string-append \"/tmp/\" (number->string 7) \".css\"))\n"))
+                       (string-append
+                        "(anansi! 'which-key-delay (+ 1 2))\n"
+                        "(anansi! 'user-css (string-append \"/tmp/\""
+                        " (number->string 7) \".css\"))\n"))
            (let ((config (load-config-file path)))
              (assert-true (config-ok? config)
                #:name "an ordinary config loads under the allow-list")

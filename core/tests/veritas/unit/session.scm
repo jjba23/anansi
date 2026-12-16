@@ -4876,7 +4876,7 @@
              (quiet (define-mode registry 'quiet "A mode that asks for nothing.")))
         (assert-equal #:expect #f
           #:got (enable-mode session 'reader)
-          #:name "enabling a mode with an ungranted capability answers the prompt, not the mode")
+          #:name "an ungranted capability answers the prompt, not the mode")
         (assert-equal #:expect '()
           #:got (buffer-modes (session-buffer session))
           #:name "and the mode is not on the buffer while the question is open")
@@ -4923,7 +4923,8 @@
           #:got (enable-mode session 'quiet)
           #:name "a mode with no capabilities needs no grant")
         ;; A grant outside the five is refused by name, whatever it asks.
-        (assert-matches #:pattern (make-regexp "network, filesystem, clipboard, page-write, process")
+        (assert-matches #:pattern
+          (make-regexp "network, filesystem, clipboard, page-write, process")
           #:got (caught-command
                  (lambda () (grant-mode-capabilities! session 'quiet '(teletransport))))
           #:name "granting a capability outside the vocabulary is refused naming the five")))

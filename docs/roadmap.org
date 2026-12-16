@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-15, v0.53.0)
+* The active plan (2026-12-16, v0.54.0)
 
 M9 is the active milestone; the Linux 1.0 blockers in M6/M7/M8 close beside it.
 The order below is what the tree expects next, not a promise of dates; each
@@ -58,7 +58,7 @@ criteria are the checklist to verify before the WebKit milestone's release.
 | [[https://github.com/jjba23/anansi/issues/2][#2]] + [[https://github.com/jjba23/anansi/issues/28][#28]] | M6-02: required Chromium conformance gate | The byggsteg runner image carries the toolchain and the pinned CEF distribution; a planted adapter regression fails the job |
 | [[https://github.com/jjba23/anansi/issues/10][#10]] | M7-03: accessibility | Page engine accessibility export on Chromium too, and a real screen-reader run on Wayland/X11 |
 | [[https://github.com/jjba23/anansi/issues/11][#11]] | M7-04: IME, scaling, monitors, bidi | Composition in a page (the window cannot own an input method without taking the core's bare-letter keys; ADR-078 measured it, and it waits on #36), fractional-scale page path, monitor model and bidi fixture |
-| [[https://github.com/jjba23/anansi/issues/42][#42]] | M7-06: security follow-ups | Capability prompts/enforcement, config-sandbox time bound/allow-list, =SO_PEERCRED=, client wire with M13 |
+| [[https://github.com/jjba23/anansi/issues/42][#42]] | M7-06: security follow-ups | Settled in =v0.54.0= (ADR-079): the socket reads =SO_PEERCRED= through =anansi-platform= and refuses a peer from another user before the hello (R-2); a mode's capabilities are the closed five, a prompt on first enable and a session grant =describe-mode= prints (R-3); the configuration language is a positive allow-list and its evaluation has a wall-clock bound (R-1). R-4's client-wire half is tracked in #22 (M13); module-level capability enforcement stays a later decision |
 | [[https://github.com/jjba23/anansi/issues/43][#43]] | M8-06: package the pinned CEF runtime | A reproducible package carries the runtime and helper binaries; installed =--engines= finds Chromium without a cache fetch |
 | [[https://github.com/jjba23/anansi/issues/44][#44]] | M8-07: distribution repository package | At least one of Debian/RPM/Arch/Void/Flatpak installs the same layout and passes the same smoke questions |
 
@@ -71,6 +71,7 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.54.0= | M6-04 and M7-06 settle: a real WebKit page is driven through the `frame` backend with its bitmap and screencast asserted (`maak conformance-webkit`), the socket reads `SO_PEERCRED` and refuses a peer from another user before the hello, a mode's capabilities are the closed five with a prompt on first enable and a session grant `describe-mode` prints, and the configuration language is a positive allow-list with a wall-clock bound (ADR-079) | yes |
 | =0.53.0= | M9-10 and M9-04 settle: the WebKit bench soaks 60 attach/destroy churn cycles under M7-02's 15% threshold, the window's input method is a named, measured limitation (a `GtkIMContext` on the key controller has GTK 4.22 consume printable keys as commits, taking the core's bare-letter bindings with it, so the window attaches none and composition waits for #36), and `webkit-webdriver` is retired after a spike measured that it needs a display and has no endpoint for any row M9 was measured on (ADR-076, ADR-078); #36 (the native widget) is M9's last open task | yes |
 | =0.52.0= | M9-10 starts: the WebKit probe checks an IME commit (pre-edit accepted, named limitation), fractional scaling at 1.25/1.5 (frame size and hit test proved; upscaled snapshot blur named) and video after =canPlayType= with a named skip for this machine's missing GStreamer plugins, and =maak webkit-probe= generates the VP8 fixture; the window's =GtkIMContext= producer, pre-edit rendering, the churn soak and the #36/#40 decisions are parked (ADR-075) | yes |
 | =0.51.0= | M9-09: the WebKit adapter's budgets on Linux -- `maak bench-webkit` measures its first frame, steady snapshot, input-to-frame on the host frame clock, attach/destroy and a memory soak into `reports/bench/webkit.json`, `config/budgets.scm` gains `webkit-scenarios`, `scripts/budget-gate.scm` gains `--webkit`, the CI job skips by name without WebKitGTK, and `maak release-check` reads `default.nix`'s version (ADR-072) | yes |
@@ -126,12 +127,13 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 | =1.4.0= | M12: Servo, experimental | experimental |
 | =1.5.0= | M13: the Emacs Lisp client | yes |
 
-M0–M5 are done and their issues are closed or never opened.  M6 has two open
-tasks (#2 and #4, plus #30 for Chromium's permission handler), M7 has #10 and
-#11 open with #42 as its security follow-up, M8 has #13 open with its
-remaining work split into #43 and #44, and M9 is the active milestone (#18:
-#36 is its last open task; #34 closed in =v0.45.0=, #35 in =v0.46.0=, #37 in
-=v0.47.0=, #39 in =v0.48.0=, #38 in =v0.51.0=, and #41 and #40 in =v0.53.0=).  The full release history is
+M0–M5 are done and their issues are closed or never opened.  M6 has #2 open
+(with #28 for the runner image) and #30 for Chromium's permission handler; M7
+has #10 and #11 open, with #42 closed in =v0.54.0= (its client-wire half
+tracked in #22); M8 has #13 open with its remaining work split into #43 and
+#44; and M9 is the active milestone (#18: #36 is its last open task; #34 closed
+in =v0.45.0=, #35 in =v0.46.0=, #37 in =v0.47.0=, #39 in =v0.48.0=, #38 in
+=v0.51.0=, and #41 and #40 in =v0.53.0=).  The full release history is
 in the [[https://github.com/jjba23/anansi/releases][GitHub releases]].
 
 * Taking a task
