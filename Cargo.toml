@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.5 adds two gates: `scripts/docs-consistency.scm` checks the documents
+# against the live modules and the tree in `maak docs-consistency` (`maak ci`),
+# and `host/crates/chrome/tests/golden.rs` renders fixed chrome states through
+# the real `anansi-window` on a private Xvfb and compares region crops against
+# committed golden images under `host/crates/chrome/tests/golden/`.
+#
 # 1.1.4 makes tabs and buffers independent: a `split-buffer` row chooses whether
 # a split shares the focused pane's buffer or gives the new pane an independent
 # clone, navigating away from a shared buffer forks a new buffer for the focused
@@ -251,7 +257,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.4"
+version = "1.1.5"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

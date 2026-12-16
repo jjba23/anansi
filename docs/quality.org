@@ -577,6 +577,29 @@ manifest lists every scene.  The manual, core, design and port-contract docs are
 updated, the key and policy fixtures are regenerated, and `maak docs` reads 94
 commands and 371 public exports.
 
+=v1.1.5= adds two gates for risks #27 listed.  `scripts/docs-consistency.scm`
+reads README.org, the docs chapters and the 38 ADR records against the live
+`(config key-specs)` and `(anansi keys)` modules and the tree -- Org file links,
+ADR numbers and numbering gaps, numbered Section refs, inline tree paths, the
+repository layout, `maak` tasks, `ANANSI_*` variables, the manual's settings and
+key tables, the Section 3.6 matrix cells against the adapters' audits, and ADR
+headings, headers and index rows -- and runs as `maak docs-consistency` inside
+`maak ci`; `core/tests/veritas/unit/docs-consistency.scm` adds 19 fixture tests
+(37 assertions) for each finding kind, the clean pass and the usage error.  The
+first run fixed the Section 3.6 cells to start with their answer, dropped a stale
+`host/cef/` layout row, and updated the gate tables.  Separately,
+`host/crates/chrome/tests/golden.rs` is a display-backed check with its own
+`main`: it starts a private Xvfb, stages the real `anansi-window`, renders four
+fixed chrome states (full dark and light windows with active, pinned and crashed
+tabs, every mode-line span, an echo row and the which-key panel; the M-x palette
+with ten rows and one selected; the vertical-left strip) and compares 12 named
+region crops against committed PNGs in `host/crates/chrome/tests/golden/` with a
+per-channel tolerance of 8 and a 0.1% differing-pixel budget.  A mismatch names
+the state, region and first differing pixel; the check skips by name without
+Xvfb or ImageMagick and when the display's monospace font differs from the
+recorded `font.txt`, and `ANANSI_UPDATE_GOLDEN=1` regenerates the goldens and
+font record.  Section 9's table and the CI paragraph name both checks.
+
 =v1.1.3= adds the `C-x 8` character and emoji pickers.  A new internal module
 `(anansi characters)` owns two curated tables -- 327 characters across accents,
 dashes, quotations, spaces, combining marks, currency, mathematics, arrows,
