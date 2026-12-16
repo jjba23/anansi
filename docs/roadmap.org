@@ -63,6 +63,24 @@ criteria are verified; the milestone's release is 1.1.0.
 | [[https://github.com/jjba23/anansi/issues/43][#43]] | M8-06: package the pinned CEF runtime | A reproducible package carries the runtime and helper binaries; installed =--engines= finds Chromium without a cache fetch |
 | [[https://github.com/jjba23/anansi/issues/44][#44]] | M8-07: distribution repository package | At least one of Debian/RPM/Arch/Void/Flatpak installs the same layout and passes the same smoke questions |
 
+** Follow-ups filed after v1.1.1
+
+The v1.1.0 and v1.1.1 cycles left five issues of their own, grouped under the
+*WebKit follow-ups (post-1.1.0)* milestone and M7/M8 where they belong; none of
+them is a 1.0 blocker:
+
+- [[https://github.com/jjba23/anansi/issues/45][#45]]: a per-view accessible name in the window, so the native shape can export a
+  page's tree instead of refusing by name (ADR-080's one named gap);
+- [[https://github.com/jjba23/anansi/issues/46][#46]]: a docs-consistency gate -- links, ADR numbers, section references, the
+  setting and key tables, and the §3.6 matrix against the adapters' audits -- so
+  the drift v1.1.1 fixed by hand cannot come back;
+- [[https://github.com/jjba23/anansi/issues/47][#47]]: the pane-hosted shape's test coverage beyond attach and pixels --
+  splits, a hidden view, save-page, find, zoom and downloads;
+- [[https://github.com/jjba23/anansi/issues/48][#48]]: measure the windowed native session's latency (input to paint, first
+  frame, a call's round trip) and decide whether it gets a budget row;
+- [[https://github.com/jjba23/anansi/issues/49][#49]]: a golden-image check for the chrome, so a layout or theme change cannot
+  pass the gate unseen.
+
 ** Then the post-1.0 line
 
 macOS (#19), Windows (#20), Servo (#21, experimental and never a gate), and the
