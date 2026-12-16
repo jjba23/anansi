@@ -24,10 +24,15 @@ its four counts.  =invalid-m5.jsonl= is those commands refused three ways: a
 proxy with no =kind=, a clear whose origin carries a path, and a clear with no
 origin.  =valid-m6.jsonl= is the save-page command in both formats, the two
 Section 3.6 operations this build refuses by name (=devtools= and
-=accessibility-tree=), and a permission decision applied to one origin; the host
-writes the file, so save-page answers with the same empty object a stop answers
-with.  =invalid-m6.jsonl= refuses a format outside the two, a save with no path,
-a path that is empty, and two commands whose arguments are not an object.
+=accessibility-tree=), a permission decision applied to one origin, and the two
+permission events a page's request travels through: =view.permission-request=
+from the host to the core and =view.permission-decision= back, in both verdicts;
+the host writes the file, so save-page answers with the same empty object a stop
+answers with.  =invalid-m6.jsonl= refuses a format outside the two, a save with
+no path, a path that is empty, two commands whose arguments are not an object, a
+permission request whose origin carries a path or whose kind is outside the
+core's vocabulary, a decision whose verdict is neither allow nor deny, and a
+decision with no view.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message

@@ -262,6 +262,16 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
                 "the print row names the real check: {entry}"
             );
         }
+        if row == anansi_view::Section36::Permissions {
+            // M6-01c: the stored-decision and real-browser checks close the row.
+            assert_eq!(entry["support"], "yes");
+            assert!(
+                entry["evidence"]
+                    .as_str()
+                    .is_some_and(|evidence| evidence.contains("permission")),
+                "the permissions row names the real check: {entry}"
+            );
+        }
         let support = entry["support"].as_str().expect("one word");
         assert!(
             matches!(support, "yes" | "negotiated" | "no"),

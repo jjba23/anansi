@@ -319,7 +319,7 @@ which is the last thing M9's tier row asked for.
 | zoom / viewport / device scale | yes | yes | partial |
 | request blocking / header rewrite | yes: request interception, all four actions | negotiated: content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | network hooks |
 | downloads | yes: a download handler | yes: native | partial |
-| permissions | no: no permission handler yet (#30) | yes: a queued request resolved by =apply_permission= | partial |
+| permissions | yes: a permission handler holds CEF's callback and resolves it through =apply_permission= | yes: a queued request resolved by =apply_permission= | partial |
 | cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | partial |
 | print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
 | devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no |
@@ -422,6 +422,19 @@ the block and the header rewrite against local listeners -- the header rule sets
 its pair on a navigation and replaces the value the page set exactly once.
 WebKit's is =negotiated= for the reason its row gives: block rules through a
 content filter, and the other three actions refused by name.
+
+Chromium's permissions row is =yes= since =v1.1.7= (M6-01c): the adapter installs
+CEF's =PermissionHandler=, holds the prompt or media callback, sends
+=view.permission-request= with the canonical origin and each protocol kind, and
+resolves the matching pending request through =apply_permission= when the core's
+=view.permission-decision= arrives.  A multi-kind prompt waits for every kind and
+denies if any answer denies; an unknown mask or non-http origin is denied rather
+than handed to CEF's default UI, and CEF's own content setting is reset before
+the next visit or reload so the core's store answers every visit.  The =m6_01=
+real-browser check denies and then grants geolocation on a real page and the same
+origin asks again on the second visit; the host's =cef_permission= check seeds a
+privacy file with an =always= denial and proves two real visits get the stored
+decision with no prompt.
 
 =anansi --doctor=
 (the host's report, forwarded by the launcher) names the CEF release this build

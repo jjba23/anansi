@@ -71,6 +71,16 @@ path = "tests/cef_popup.rs"
 harness = false
 
 [[test]]
+# M6-01c's full permission path: a page asks for geolocation in real CEF, the
+# request crosses the host to the real Guile core, and the core's stored
+# privacy decision answers two visits without a prompt.  `harness = false`
+# because the test supervises a process tree; built without the feature so
+# `maak ci` still compiles it.
+name = "cef-permission"
+path = "tests/cef_permission.rs"
+harness = false
+
+[[test]]
 # M6-01's packaged content script: `find.js` is compiled into the host, and a
 # real Chromium page runs it.  `harness = false` because CEF owns the thread
 # that bootstrapped it; the required feature keeps `maak ci` from building a

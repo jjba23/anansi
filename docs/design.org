@@ -236,9 +236,9 @@ artifacts and an SBOM; and the tree installs from Guix and Nix.
 
 *The engine story is real, and honest.*  Chromium through CEF is the required
 engine on Linux and answers Section 3.6's matrix row by row with tests and
-evidence, including the two rows that are honest gaps on that adapter (its
-own permission prompt has no handler yet, #30; devtools and accessibility
-export are named refusals).  WebKitGTK 6.0 is the supported second engine on
+evidence, including the two rows that remain honest gaps on that adapter
+(devtools and accessibility export are named refusals); its permission request
+path is =yes= since =v1.1.7= (M6-01c, #30).  WebKitGTK 6.0 is the supported second engine on
 Linux: an in-process GTK 4 view whose frames reach the window on the page surface
 (ADR-064) when there is no window, and a `WebKitWebView` in the chrome window's
 own page area when there is one (ADR-080); per-view sessions; and a Section 3.6
@@ -262,10 +262,10 @@ implements it with =WebKitUserScript= at document start.
   the native widget in the chrome window (#36) in v1.1.0 (ADR-080), and #45 gives
   each pane wrapper a per-view accessible name so the native shape exports the
   page's tree too (off-screen the view's own window carries the name).
-- *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
-  decision path (#30), and making the Chromium conformance suite a required CI
-  gate (#2, blocked by the runner image #28).  The headless =view-frame=
-  real-page check (#4) closed in =v0.54.0=.
+- *M6 (Chromium parity):* making the Chromium conformance suite a required CI
+  gate (#2, blocked by the runner image #28); Chromium's own permission prompt
+  and decision path (#30, M6-01c) settled in =v1.1.7=.  The headless
+  =view-frame= real-page check (#4) closed in =v0.54.0=.
 - *M7 (performance, accessibility, hardening):* the engine page accessibility
   export and a real screen-reader run (#10), composition in a page (the window
   cannot own an input method without taking the core's bare-letter keys, which
@@ -295,9 +295,9 @@ conformance suite.
    - #2 M6-02 and #28: provision the byggsteg runner image so the Gates job and
      the Chromium conformance job run the pinned distribution instead of
      skipping; a planted adapter regression then fails the job as #2 asks.
-   - #30 M6-01c: Chromium's permission request crosses to the core as an event
-     and the core's decision comes back; it is the last Section 3.6 row that
-     answers =no= on an engine that could answer =yes=.
+   - #30 M6-01c: settled in =v1.1.7= -- Chromium's permission request crosses to
+     the core as =view.permission-request= and the core's
+     =view.permission-decision= comes back through =apply_permission=.
    - #10 M7-03 and #11 M7-04: the page accessibility tree on Chromium too (WebKit
      answers since v0.46.0 off-screen and in a window since #45, ADR-067,
      ADR-080), real screen-reader runs, a

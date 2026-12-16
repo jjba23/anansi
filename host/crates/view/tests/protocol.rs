@@ -47,6 +47,11 @@ fn events() -> Vec<ViewEvent> {
             url: "https://example.org/child".to_owned(),
             disposition: TabDisposition::Foreground,
         },
+        ViewEvent::PermissionRequest {
+            view,
+            origin: "https://example.org".to_owned(),
+            kind: "notifications".to_owned(),
+        },
     ]
 }
 

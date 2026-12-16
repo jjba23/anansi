@@ -123,12 +123,17 @@ same rules as Chromium's:
   A page cannot ask for one, and an engine without the =Preload= capability --
   Chromium -- refuses the rule by name rather than running it late.
 - *The inspector is the user's, and permission answers are the core's.*  Since
-  =v0.44.0= the adapter enables WebKit's developer extras and =open_devtools=
+  =v0.44.0= the WebKit adapter enables developer extras and =open_devtools=
   shows =WebKitWebInspector=, which is a local tool the user asked for and not an
   interface a page can reach; and a page's =permission-request= is queued as a
   =WebKitPermissionRequest= and resolved by =apply_permission=, so the answer
   comes from the core's privacy store (=docs/manual.org, permissions) and not
-  from the page.
+  from the page.  Since =v1.1.7= Chromium's CEF =PermissionHandler= follows the
+  same rule (M6-01c, #30): it holds the prompt or media callback, sends
+  =view.permission-request= to the core and applies =view.permission-decision=
+  through =apply_permission= only for the named view and origin; unknown masks
+  and non-http origins are denied, and CEF's own content setting is reset before
+  the next visit so the browser profile cannot answer in place of the core.
 
 Servo is still not in the tree; its unprivileged, no-sandbox-claim rule below is a
 post-1.0 design statement, not a description of code.
@@ -392,4 +397,5 @@ one.
 | 2026-12-14 | =v0.31.0= | Initial review: R-1 to R-6; no P0. |
 | 2026-12-15 | =v0.43.0= | Amendment: the WebKit adapter is in the tree (ADR-064). The sandbox, session and feature rules it is held to are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, and the note adds no finding of its own. |
 | 2026-12-15 | =v0.44.0= | Amendment: the WebKit adapter opens an inspector, resolves permission requests and runs document-start preloads (ADR-065). The three are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, no sandbox, session or feature rule changed, and the note adds no finding of its own. |
+| 2026-12-16 | =v1.1.7= | Amendment: the Chromium adapter routes permission requests and decisions through the core's privacy store (M6-01c, #30), as noted under *The WebKit adapter*. R-1 to R-6 are unchanged, no sandbox, session or feature rule changed, and the note adds no finding of its own. |
 | 2026-12-16 | =v0.54.0= | R-2 closed: the socket reads =SO_PEERCRED= through =anansi-platform= and the handshake refuses a peer from another user before hello. R-3 closed: mode capabilities are a closed vocabulary, a prompt on first enable and a session grant that =describe-mode= prints. R-1 closed: the configuration language is a positive allow-list and its evaluation has a wall-clock bound. R-4's client half waits for M13; R-5 and R-6 are unchanged. |

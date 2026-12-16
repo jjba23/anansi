@@ -152,6 +152,7 @@ fn loaded(events: &[ViewEvent], view: ViewId, url: &str, title: Option<&str>) ->
             | ViewEvent::TitleChanged { .. }
             | ViewEvent::Crashed { .. }
             | ViewEvent::NewTabRequest { .. }
+            | ViewEvent::PermissionRequest { .. }
             | ViewEvent::FindChanged { .. } => {}
         }
     }

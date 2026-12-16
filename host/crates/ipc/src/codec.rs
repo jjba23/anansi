@@ -221,6 +221,10 @@ pub enum EventName {
     ChromeRows,
     /// `view.new-tab-request`: the engine asked for a new tab.
     ViewNewTabRequest,
+    /// `view.permission-request`: the engine is holding a page's permission request.
+    ViewPermissionRequest,
+    /// `view.permission-decision`: the core's answer to a page's permission request.
+    ViewPermissionDecision,
     /// `view.context-menu`: the person asked for a context menu at a point.
     ViewContextMenu,
     /// `tab.click`: the person clicked a tab in the strip: activate it or close it.
@@ -293,7 +297,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -309,6 +313,8 @@ impl EventName {
         Self::ChromeModeLine,
         Self::ChromeRows,
         Self::ViewNewTabRequest,
+        Self::ViewPermissionRequest,
+        Self::ViewPermissionDecision,
         Self::ViewContextMenu,
         Self::TabClick,
         Self::ViewHide,
@@ -343,6 +349,8 @@ impl EventName {
             Self::ChromeModeLine => "chrome.mode-line",
             Self::ChromeRows => "chrome.rows",
             Self::ViewNewTabRequest => "view.new-tab-request",
+            Self::ViewPermissionRequest => "view.permission-request",
+            Self::ViewPermissionDecision => "view.permission-decision",
             Self::ViewContextMenu => "view.context-menu",
             Self::TabClick => "tab.click",
             Self::ViewHide => "view.hide",
@@ -371,6 +379,7 @@ impl EventName {
             | Self::Command
             | Self::PromptInput
             | Self::ViewNewTabRequest
+            | Self::ViewPermissionRequest
             | Self::ViewContextMenu
             | Self::TabClick
             | Self::JobProgress
@@ -384,6 +393,7 @@ impl EventName {
             | Self::ChromeLayout
             | Self::ChromeModeLine
             | Self::ChromeRows
+            | Self::ViewPermissionDecision
             | Self::ViewHide
             | Self::ViewSuspend
             | Self::ViewResume

@@ -97,10 +97,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::Permissions => Answer {
             row,
-            support: Support::No {
-                reason: "the adapter installs no permission handler, so media, geolocation and notification requests are neither shown nor decided",
-            },
-            evidence: "no permission handler exists; `M-x permission-decision` still stores the decision and reports the engine's sentence, and the permission command's capability-missing refusal is tested by the_three_operations_this_engine_lacks_refuse_by_name",
+            support: Support::Yes,
+            evidence: "the M6-01 real Chromium check denies and grants notifications on a page and asks again on a later visit, and the host's cef-permission check proves a stored core decision answers two visits without a prompt",
         },
         Section36::CookiesStorageProxy => Answer {
             row,
@@ -155,10 +153,7 @@ pub fn engine_capabilities() -> EngineCapabilities {
         EngineCapability::AccessibilityTree => Support::No {
             reason: "this adapter does not export the page's accessibility tree yet",
         },
-        EngineCapability::Permissions => Support::No {
-            reason: "the adapter installs no permission handler yet, so a page's request is \
-                     neither shown nor decided",
-        },
+        EngineCapability::Permissions => Support::Yes,
         EngineCapability::Devtools => Support::No {
             reason: "the adapter opens no DevTools window and exposes no inspector endpoint",
         },
@@ -239,7 +234,7 @@ mod tests {
         zoom_viewport_scale_is_implemented => ZoomViewportScale, "yes";
         request_blocking_header_rewrite_is_implemented => RequestBlockingHeaderRewrite, "yes";
         downloads_is_implemented => Downloads, "yes";
-        permissions_is_named => Permissions, "no";
+        permissions_is_implemented => Permissions, "yes";
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
         print_pdf_screenshot_is_implemented => PrintPdfScreenshot, "yes";
         devtools_is_named => Devtools, "no";

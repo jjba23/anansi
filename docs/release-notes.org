@@ -1,3 +1,55 @@
+* v1.1.7 -- Chromium's permission requests reach the core (M6-01c, #30)
+
+This is =v1.1.7=.  It closes M6-01c (#30): Chromium's permission handler now
+asks the core instead of silently denying, and the core's stored decision or
+fresh prompt answer goes back to the requesting view and origin.
+
+** The protocol and core path
+
+=view.permission-request= (host to core, reliable) carries =view=, =origin= and
+=kind=; =view.permission-decision= (core to host, reliable) carries =view=,
+=origin=, =kind= and =verdict=.  The schema, valid and invalid fixtures and the
+policy fixture were updated first, and IPC, view, mock, chrome wire and host
+translate both events without an engine branch.  The core canonicalises the
+origin, checks the privacy store, answers a remembered =once=, =session= or
+=always= decision directly, or opens the duration prompt for that view.  A
+pending-prompt marker means closing or replacing the prompt sends a deny instead
+of leaving the page's callback waiting, and choosing a row clears the marker
+before sending its verdict.  A stored decision is answered without a new prompt.
+
+** Chromium and the host
+
+The CEF adapter installs =PermissionHandler=: =on_show_permission_prompt= and
+=on_request_media_access_permission= hold CEF's callback, map the mask to the
+protocol kinds, canonicalise the origin and queue =ViewEvent::PermissionRequest=;
+=apply_permission= resolves every kind of a multi-kind prompt (one deny denies
+the request) and answers the matching callback.  Unknown masks and non-http
+origins are denied deterministically, pending callbacks are denied or cancelled
+on destroy and drop, and CEF's own content setting is reset before the next
+visit or reload so every visit goes through the core's store.  Section 3.6's
+permissions row and =EngineCapability::Permissions= are =yes=, with evidence and
+a unit test, and =anansi --capabilities= prints the row.
+
+** Real-browser and process-tree checks
+
+=host/crates/engine-chromium-cef/tests/m6_01.rs= drives a real page asking for
+geolocation through a real Chromium: the first visit is denied and a second
+visit to the same origin is granted and prompts again.  The new
+=host/crates/anansi-host/tests/cef_permission.rs= starts two real launcher, host,
+CEF and Guile sessions against a seeded =privacy.scm= with an =always= denial:
+both visits report denial to the local server, both transcripts show
+=view.permission-request ... (deny)= with no prompt, and =cef_capture= now
+accepts the permission command.  =maak conformance-chromium= runs the new check
+beside the existing ones.
+
+** Docs and checks
+
+The manual's Privacy section says what the browser asks, what is remembered and
+where the record lives; architecture, host, design, quality, roadmap, README and
+ADR-053 state the closed gap and the handoff.  The core's M-6-01 tests, the
+=cef_capture=, =cef_permission= and =m6_01= real-browser checks, and the
+capabilities audit pass; =maak ci= and =maak conformance-chromium= are green.
+
 * v1.1.6 -- a pane-hosted WebKit view exports its own accessibility tree
 
 This is =v1.1.6=.  It closes ADR-080's last named gap (#45): in a windowed

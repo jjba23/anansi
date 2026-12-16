@@ -3111,9 +3111,8 @@ Record a grant of KIND for ORIGIN with DURATION and return the permission.
 
 ORIGIN is canonicalised by `(anansi privacy)`.  `always` is written to the
 session's privacy file when it has one; `once` and `session` stay in memory, and
-`once` is consumed by `permission-answer!` when the page asks again.  The
-engine adapter does not yet ask this store, so the save is policy recorded for
-the bridge rather than a page that has already been allowed.
+`once` is consumed by `permission-answer!` when the page asks again.  A page's
+request reaches this store through `session-permission-request!` (M6-01c).
 
 ** =session-permission-revoke!=
 

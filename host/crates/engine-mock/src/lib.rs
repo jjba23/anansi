@@ -324,6 +324,24 @@ impl MockEngine {
         }
     }
 
+    /// A double that claims the permission handler and records each decision.
+    ///
+    /// The default double refuses `apply_permission` by name, which is what a
+    /// degradation test wants; a test that drives the core's decision through the
+    /// host asks for this instead, so the decision is observed on the requesting
+    /// view alone (M6-01c).
+    #[must_use]
+    pub fn with_permission_handler(self) -> Self {
+        self.state.borrow_mut().capabilities = EngineCapabilities::declare(|each| {
+            if each == EngineCapability::Permissions {
+                Support::Yes
+            } else {
+                capability(each)
+            }
+        });
+        self
+    }
+
     /// A double whose views start with `site_data` for every origin.
     ///
     /// It is the scripted stand-in for an engine profile that has something to clear:
@@ -874,6 +892,25 @@ impl Engine for MockEngine {
             cleared,
         });
         Ok(cleared)
+    }
+
+    fn apply_permission(
+        &mut self,
+        view: ViewId,
+        origin: &str,
+        kind: &str,
+        allow: bool,
+    ) -> Result<(), EngineError> {
+        let mut state = self.state.borrow_mut();
+        state.require_capability(EngineCapability::Permissions)?;
+        state.require(view)?;
+        state.record.push(Received::PermissionApplied {
+            view,
+            origin: origin.to_owned(),
+            kind: kind.to_owned(),
+            allow,
+        });
+        Ok(())
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {

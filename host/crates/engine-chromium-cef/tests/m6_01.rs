@@ -970,6 +970,121 @@ fn print_check(engine: &mut ChromiumEngine) -> Result<(), String> {
     Ok(())
 }
 
+/// A page that asks for geolocation and writes whether the browser prompt
+/// allowed it into its title.  A denied prompt is error 1 (PERMISSION_DENIED);
+/// an allowed request reaches the location service and ends with a position or
+/// a non-permission error, which the title records as allowed.
+fn permission_origin() -> io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let first = String::from_utf8_lossy(&request[..read]);
+            let path = first.split_whitespace().nth(1).unwrap_or("/").to_owned();
+            let body = format!(
+                "<!doctype html><title>permission {path}</title>\
+                 <script>navigator.geolocation.getCurrentPosition(function(){{document.title='geo:granted';}},\
+                 function(error){{document.title=error.code===1?'geo:denied':'geo:granted';}},\
+                 {{timeout:2000,maximumAge:0}});</script>\
+                 <p>asking {path}</p>"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    Ok(port)
+}
+
+/// M6-01c: a real page is denied, then granted on a later visit to the same
+/// origin, with the core's decision applied to the pending request each time.
+fn permission_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    let port = permission_origin().map_err(|error| format!("permission listener: {error}"))?;
+    let origin = format!("http://127.0.0.1:{port}");
+    let view = ViewId::new(9);
+    engine
+        .attach(view, RECT, Scale::ONE)
+        .map_err(|error| format!("attaching {view} for permissions failed: {error}"))?;
+    let mut events = Vec::new();
+    for (path, allow, expected) in [
+        ("deny", false, "geo:denied"),
+        ("grant", true, "geo:granted"),
+    ] {
+        let url = format!("{origin}/{path}");
+        engine
+            .navigate(view, &url)
+            .map_err(|error| format!("navigating {view} to {url} failed: {error}"))?;
+        let deadline = Instant::now() + DEADLINE;
+        let mut answered = false;
+        let mut answered_once = false;
+        loop {
+            let start = events.len();
+            engine.drain_events(&mut events);
+            for event in &events[start..] {
+                let ViewEvent::PermissionRequest {
+                    view: reported,
+                    origin: reported_origin,
+                    kind,
+                } = event
+                else {
+                    continue;
+                };
+                if *reported != view {
+                    continue;
+                }
+                if reported_origin != &origin {
+                    return Err(format!(
+                        "the page requested permission for {reported_origin}, not {origin}"
+                    ));
+                }
+                if kind != "geolocation" {
+                    return Err(format!("the page requested {kind}, not geolocation"));
+                }
+                if answered_once {
+                    return Err(format!("the {path} visit asked for permission twice"));
+                }
+                engine
+                    .apply_permission(view, reported_origin, kind, allow)
+                    .map_err(|error| format!("applying the {path} decision failed: {error}"))?;
+                answered_once = true;
+                answered = true;
+            }
+            if answered {
+                match engine.evaluate(view, "document.title") {
+                    Ok(title) if title == expected => break,
+                    Ok(title) if title.starts_with("geo:") => {
+                        let _ = engine.destroy(view);
+                        return Err(format!(
+                            "the {path} visit ended with {title:?}, not {expected:?}"
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if Instant::now() >= deadline {
+                let _ = engine.destroy(view);
+                return Err(format!(
+                    "the {path} visit did not finish its permission request within {DEADLINE:?} (events: {events:?})"
+                ));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    engine
+        .destroy(view)
+        .map_err(|error| format!("destroying {view} after permissions failed: {error}"))?;
+    println!(
+        "a real page's geolocation request was denied, then granted on the next visit to the same origin"
+    );
+    Ok(())
+}
+
 fn main() {
     if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
@@ -1007,6 +1122,13 @@ fn main() {
         eprintln!("FAIL: the Chromium engine does not claim the storage capability");
         std::process::exit(1);
     }
+    if !engine
+        .capabilities()
+        .supports(EngineCapability::Permissions)
+    {
+        eprintln!("FAIL: the Chromium engine does not claim the permissions capability");
+        std::process::exit(1);
+    }
     let mut failed = 0;
     if let Err(reason) = proxy_check(&mut engine) {
         eprintln!("FAIL: {reason}");
@@ -1036,11 +1158,15 @@ fn main() {
         eprintln!("FAIL: {reason}");
         failed += 1;
     }
+    if let Err(reason) = permission_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
     if failed > 0 {
         eprintln!("{failed} M6-01 check(s) did not pass");
         std::process::exit(1);
     }
     println!(
-        "the Chromium M6-01 proxy, blocklist, headers, storage, download, cancel, print and screenshot checks passed"
+        "the Chromium M6-01 proxy, blocklist, headers, storage, download, cancel, print, screenshot and permission checks passed"
     );
 }

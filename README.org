@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v1.1.6=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.7=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -70,8 +70,8 @@ promises a stable API yet.
 - *1.0*: Linux is the tier-1 platform.  macOS and Windows have a platform crate
   each and no port yet, Servo has no adapter, and the Emacs Lisp client is
   post-1.0.
-- *Chromium*: no accessibility export, no document-start preloads, no permission
-  prompt handler yet.
+- *Chromium*: no accessibility export, no document-start preloads and no
+  DevTools yet.
 - *WebKit*: request rules beyond =block= are refused by name, a pre-edit is not
   drawn in a page, video is a named skip on a WebKitGTK without GStreamer's good
   plugins, and the page's accessibility tree comes from the session's AT-SPI bus
@@ -134,7 +134,10 @@ accessibility tree, read from the session's AT-SPI bus (ADR-067), =v0.47.0=
 made the block rule match the host it names and refused the three actions
 WebKitGTK cannot apply (ADR-068), and =v0.48.0= turned tracking prevention on for
 every view's session, made the saved filter content-addressed and loaded before
-it is compiled (ADR-069).  The rest are named rather than implied.
+it is compiled (ADR-069).  Chromium's permission requests now cross to the core
+as =view.permission-request= and come back as =view.permission-decision= since
+=v1.1.7= (M6-01c, #30), with real-browser checks for deny/grant and a stored
+decision.  The rest are named rather than implied.
 
 * Install
 :PROPERTIES:

@@ -122,6 +122,7 @@
   #:use-module ((anansi session)
                 #:select (make-session call-interactively session-dispatch session-buffer
                                        context-menu-for-view
+                                       session-permission-request!
                                        session-history
                                        session-buffer-for-view
                                        session-view-tab-unloaded?
@@ -458,6 +459,12 @@
 ;; query is echoed so a report for text the person has typed past can be dropped.
 (define %find-changed-event
   "view.find-changed")
+
+;; The event the host sends when a page asks for a permission (M6-01c).  The
+;; engine is holding the page's callback until the core answers with
+;; `view.permission-decision', so this event is reliable and never coalesced.
+(define %permission-request-event
+  "view.permission-request")
 
 ;; The events a supervised job reports (M3-09): its progress while it runs, and its
 ;; one end.  They are the protocol's `job.progress` and `job.finished`, spelled once
@@ -852,6 +859,29 @@
               (if (assoc-ref event "final") " (final)" ""))
        #f]
       [(not buffer) #f]
+      ;; A page's permission request (M6-01c).  The engine holds the request's
+      ;; callback until the core answers; the session consults the privacy store
+      ;; and either sends the stored verdict or opens the duration prompt for the
+      ;; requesting view.  A refusal from a malformed request is traced rather
+      ;; than ending the core.
+      [(equal? name %permission-request-event)
+       (catch 'command-error
+              (lambda ()
+                (let ((result (session-permission-request!
+                               session
+                               view
+                               (assoc-ref event "origin")
+                               (assoc-ref event "kind"))))
+                  (trace "view.permission-request ~a ~a ~a (~a)"
+                         view
+                         (assoc-ref event "origin")
+                         (assoc-ref event "kind")
+                         (if (symbol? result) result "prompt"))))
+              (lambda (key procedure message arguments data)
+                (trace "view.permission-request ~a was refused: ~a"
+                       view
+                       (apply format #f message arguments))))
+       #f]
       [(equal? name "view.url-changed")
        (let ((url (assoc-ref event "url")))
          ;; The protocol's URL is non-empty.  CEF used to report a blank one

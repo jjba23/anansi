@@ -536,6 +536,7 @@ fn attach_rectangle_changes_and_focus_are_recorded() {
             Received::Zoomed { .. } => "zoomed".to_owned(),
             Received::Proxied { .. } => "proxied".to_owned(),
             Received::ClearedStorage { .. } => "cleared-storage".to_owned(),
+            Received::PermissionApplied { .. } => "permission-applied".to_owned(),
             Received::Evaluated { .. } => "evaluated".to_owned(),
             Received::PreloadScripts { .. } => "preload".to_owned(),
             Received::Found { .. } => "found".to_owned(),

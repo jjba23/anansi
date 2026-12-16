@@ -253,15 +253,6 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
             serde_json::json!({}),
             "accessibility-tree",
         ),
-        (
-            "permission",
-            serde_json::json!({
-                "origin": "https://example.org",
-                "kind": "notifications",
-                "verdict": "allow"
-            }),
-            "permissions",
-        ),
     ] {
         let error = browser
             .command(
@@ -293,11 +284,29 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         }
     }
 
+    // M6-01c: the permission command is implemented now; a decision with no
+    // pending prompt is accepted (the core owns remembered decisions).
+    let mut decisions = Vec::new();
+    browser
+        .command(
+            &serde_json::json!({
+                "view": view,
+                "command": "permission",
+                "arguments": {
+                    "origin": "https://example.org",
+                    "kind": "notifications",
+                    "verdict": "allow"
+                }
+            }),
+            &mut decisions,
+        )
+        .map_err(|error| format!("permission command failed: {error:?}"))?;
+
     browser
         .destroy(&serde_json::json!({ "view": view }))
         .map_err(|error| format!("destroying {view}: {error:?}"))?;
     println!(
-        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, and devtools, accessibility-tree and permission refused by name",
+        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, devtools and accessibility-tree refused by name, and permission was accepted",
         pdf_bytes.len(),
         width,
         height

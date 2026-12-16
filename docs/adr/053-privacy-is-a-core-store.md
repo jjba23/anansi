@@ -19,11 +19,12 @@ they allowed. The core already owns browser policy, and M5-01 and M5-02 ask for
 per-origin decisions with revoke and expiry, made through one engine-neutral
 surface.
 
-The engine adapters do not yet report a permission request or a certificate
-error. Chromium's CEF handlers exist, but the bridge that would turn them into
-protocol requests is M6's capability work. The store, its file, its commands
-and its API can be built and tested now, and the adapter can call them without
-a second model when it arrives.
+The engine adapters did not yet report a permission request or a certificate
+error when this record was written. Chromium's CEF handlers existed, but the
+bridge that would turn them into protocol requests was M6's capability work.
+The store, its file, its commands and its API could be built and tested then,
+and the adapters call them without a second model: WebKit's permission route
+arrived in v0.44.0 and Chromium's in v1.1.7 (M6-01c, #30).
 
 ## Options
 
@@ -103,10 +104,11 @@ origin refuses by name; the certificate add command refuses an http page.
 
 **What is deliberately not here.** The password backend and autofill (M5-03),
 proxy and Tor contexts (M5-04), the blocklist UI, storage clearing and download
-safety rules (M5-05) remain open. The engine adapter does not yet turn a
-Chromium permission request or certificate error into these calls; the store is
-ready for it, and M6-01 owns the bridge. The core has no engine branch: it never
-names Chromium, CEF or a profile path.
+safety rules (M5-05) remain open. Chromium's permission bridge landed in
+v1.1.7 (M6-01c, #30) and WebKit's in v0.44.0; the adapters still do not report a
+certificate error into these calls, so certificate exceptions remain the store's
+ready half. The core has no engine branch: it never names Chromium, CEF or a
+profile path.
 
 ## Consequences
 
@@ -123,6 +125,10 @@ and holds origins and verdicts, not passwords. A certificate exception is a
 deliberate security decision with a deadline, and the UI says the expiry rather
 than hiding it.
 
-Until the adapter bridge lands, a Chromium page's own prompt is still Chromium's.
-That is the honest limit of this snapshot, and it is stated in the release notes
-and the milestone status rather than implied by the commands' existence.
+Since v1.1.7 Chromium's CEF `PermissionHandler` holds the page's callback, sends
+`view.permission-request` to the core and applies `view.permission-decision`
+through `Engine::apply_permission`; Chromium's own content setting is reset before
+the next visit or reload so the core's store, not the profile, answers every
+visit. WebKit follows the same route since v0.44.0. Certificate error reporting
+remains the honest limit of this record, stated in the release notes rather than
+implied by the commands' existence.

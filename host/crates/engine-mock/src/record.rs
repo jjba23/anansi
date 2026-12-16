@@ -135,6 +135,17 @@ pub enum Received {
         /// What the clear removed.
         cleared: StorageReport,
     },
+    /// The engine was told the core's answer to a page's permission request.
+    PermissionApplied {
+        /// The view whose page asked.
+        view: ViewId,
+        /// The canonical origin that asked.
+        origin: String,
+        /// The permission kind the request named.
+        kind: String,
+        /// Whether the page may use it.
+        allow: bool,
+    },
     /// The engine was asked to evaluate a script.
     Evaluated {
         /// The view.
@@ -188,6 +199,7 @@ impl Received {
             | Self::Zoomed { view, .. }
             | Self::Proxied { view, .. }
             | Self::ClearedStorage { view, .. }
+            | Self::PermissionApplied { view, .. }
             | Self::Evaluated { view, .. }
             | Self::PreloadScripts { view, .. }
             | Self::Found { view, .. }
@@ -238,6 +250,7 @@ impl Record {
             | Received::Zoomed { .. }
             | Received::Proxied { .. }
             | Received::ClearedStorage { .. }
+            | Received::PermissionApplied { .. }
             | Received::Evaluated { .. }
             | Received::PreloadScripts { .. }
             | Received::Found { .. } => None,

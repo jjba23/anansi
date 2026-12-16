@@ -199,6 +199,7 @@ fn run(stop_only: bool) -> i32 {
                 | ViewEvent::TitleChanged { .. }
                 | ViewEvent::Crashed { .. }
                 | ViewEvent::NewTabRequest { .. }
+                | ViewEvent::PermissionRequest { .. }
                 | ViewEvent::FindChanged { .. } => true,
             })
             .then_some(())
@@ -575,6 +576,7 @@ fn terminal_load(event: &ViewEvent) -> Option<LoadState> {
         | ViewEvent::TitleChanged { .. }
         | ViewEvent::Crashed { .. }
         | ViewEvent::NewTabRequest { .. }
+        | ViewEvent::PermissionRequest { .. }
         | ViewEvent::FindChanged { .. } => None,
     }
 }

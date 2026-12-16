@@ -802,6 +802,21 @@ pub enum ViewEvent {
         /// Whether the engine wanted the tab in front of the page.
         disposition: TabDisposition,
     },
+    /// The engine is holding a page's permission request and asks the core to decide it.
+    ///
+    /// The request is not a fact the engine can answer itself: the core owns the
+    /// per-origin record and the prompt, and the engine keeps the callback until
+    /// [`Engine::apply_permission`] resolves it.  The origin is the canonical
+    /// `scheme://host[:port]` the core keys its record by, and the kind is one of
+    /// the core's permission names.
+    PermissionRequest {
+        /// The view whose page asked for the permission.
+        view: ViewId,
+        /// The canonical origin that asked.
+        origin: String,
+        /// The permission kind in the core's vocabulary.
+        kind: String,
+    },
 }
 
 impl ViewEvent {
@@ -815,6 +830,7 @@ impl ViewEvent {
             Self::Crashed { .. } => "view.crashed",
             Self::FindChanged { .. } => "view.find-changed",
             Self::NewTabRequest { .. } => "view.new-tab-request",
+            Self::PermissionRequest { .. } => "view.permission-request",
         }
     }
 
@@ -827,7 +843,8 @@ impl ViewEvent {
             | Self::LoadChanged { view, .. }
             | Self::Crashed { view, .. }
             | Self::FindChanged { view, .. }
-            | Self::NewTabRequest { view, .. } => *view,
+            | Self::NewTabRequest { view, .. }
+            | Self::PermissionRequest { view, .. } => *view,
         }
     }
 }
@@ -837,13 +854,14 @@ impl ViewEvent {
 /// The host puts these strings in a `view.*` message, so they are part of the contract
 /// and not an implementation detail; `tests/protocol.rs` asserts that this list and
 /// `protocol/schema.json`'s host-to-core view events are the same strings.
-pub const EVENT_NAMES: [&str; 6] = [
+pub const EVENT_NAMES: [&str; 7] = [
     "view.load-changed",
     "view.title-changed",
     "view.url-changed",
     "view.crashed",
     "view.find-changed",
     "view.new-tab-request",
+    "view.permission-request",
 ];
 
 /// Why an engine refused a call.

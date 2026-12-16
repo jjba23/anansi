@@ -94,10 +94,10 @@
 ;; ====== What the forwarding set is, and what a mode can add ======
 
 ;; The protocol's host-to-core events, sorted.  They are the events the host
-;; forwards to the core no matter what is loaded: a command, a prompt keystroke
-;; and the six engine reports the protocol gives the core.  The list is written
-;; here rather than read from a socket because the bundle is compiled before a
-;; host exists and must not depend on one.
+;; forwards to the core no matter what is loaded: a command, a prompt keystroke,
+;; the permission request and the view reports the protocol gives the core.  The
+;; list is written here rather than read from a socket because the bundle is
+;; compiled before a host exists and must not depend on one.
 (define %forwarded-events
   '("command"
     "prompt.input"
@@ -106,6 +106,7 @@
     "view.find-changed"
     "view.load-changed"
     "view.new-tab-request"
+    "view.permission-request"
     "view.title-changed"
     "view.url-changed"))
 
@@ -122,7 +123,7 @@ The result is the protocol's host-to-core set.  The enabled @var{modes}'
 `#:events' declarations are checked against it: a mode may only name an event
 the protocol forwards, because a name the host has no route for would be a
 promise this section cannot keep.  A declaration does not grow the set today --
-the eight are the whole forwarding vocabulary -- and it can never shrink it: a
+the ten are the whole forwarding vocabulary -- and it can never shrink it: a
 mode that quietly stopped a report would be a browser where another mode's hook
 never fires."
   (unless (and (list? modes) (every mode? modes))

@@ -158,6 +158,21 @@ fn window_scale() -> Scale {
 /// reads the schema and compares it with this list, so the two cannot drift.
 const ENGINE_NAMES: &[&str] = &["chromium", "webkit", "servo", "mock"];
 
+/// The permission kinds the core records and the engine asks about.
+///
+/// This is the schema's `kind` enum and the core's vocabulary in one list: a
+/// decision naming anything else is malformed, not a permission to store.
+const PERMISSION_KINDS: [&str; 8] = [
+    "camera",
+    "microphone",
+    "geolocation",
+    "notifications",
+    "clipboard-read",
+    "fullscreen",
+    "pointer-lock",
+    "downloads",
+];
+
 /// Which engine this host was asked to drive.
 #[derive(Clone, Debug)]
 pub enum Engines {
@@ -2334,14 +2349,59 @@ impl Browser {
             EventName::Prompt => self.set_prompt(payload),
             EventName::PromptClose => self.close_prompt(),
             EventName::ViewFocus => self.focus_view(payload),
+            EventName::ViewPermissionDecision => self.apply_permission_decision(payload),
             other => Err(refusal(
                 other,
                 "event",
                 format!(
-                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, installs its palette with faces.changed, states its mode line with chrome.mode-line, its tab strip with tab.strip, its echo area with chrome.rows, its open prompt with prompt and its closed prompt with prompt.close, and {other} is one the host reports"
+                    "is not an event the host applies: the core states a view's rectangle with view.show, takes it out of the window with view.hide, releases its surface with view.suspend, rebuilds it with view.resume, moves focus with view.focus, replaces its grammar with keymap.changed, installs its palette with faces.changed, states its mode line with chrome.mode-line, its tab strip with tab.strip, its echo area with chrome.rows, its open prompt with prompt and its closed prompt with prompt.close, answers a page's permission request with view.permission-decision, and {other} is one the host reports"
                 ),
             )),
         }
+    }
+
+    /// Answer a page's permission request on the view and origin the core named.
+    ///
+    /// The decision is applied through [`anansi_view::Engine::apply_permission`] and
+    /// nowhere else: the engine keeps the callback CEF or WebKit is holding, and the
+    /// host must not resolve some other view or another origin's request.  A stored
+    /// decision arrives here on a later visit just like a fresh prompt's answer, with
+    /// no way for the host to tell the two apart -- which is what makes the core the
+    /// one owner of whether a page is asked (M6-01c).
+    fn apply_permission_decision(&mut self, payload: &Value) -> Result<(), ErrorBody> {
+        let event = EventName::ViewPermissionDecision;
+        let handle = event_text(event, payload, "view")?;
+        let origin = event_origin(event, payload, "origin")?;
+        let kind = event_text(event, payload, "kind")?;
+        if !PERMISSION_KINDS.contains(&kind.as_str()) {
+            return Err(refusal(
+                event,
+                "kind",
+                format!(
+                    "needs a permission kind the core knows ({}), not {kind:?}",
+                    PERMISSION_KINDS.join(", ")
+                ),
+            ));
+        }
+        let verdict = event_text(event, payload, "verdict")?;
+        let allow = match verdict.as_str() {
+            "allow" => true,
+            "deny" => false,
+            other => {
+                return Err(refusal(
+                    event,
+                    "verdict",
+                    format!("needs verdict to be allow or deny, not {other:?}"),
+                ));
+            }
+        };
+        let index = self.open_index(event, &handle)?;
+        let view = &mut self.views[index];
+        let (id, engine) = (view.id, &mut view.engine);
+        engine
+            .apply_permission(id, &origin, &kind, allow)
+            .map_err(|error| refused_command(&handle, &error))?;
+        Ok(())
     }
 
     /// Replace the routing grammar with the snapshot the core compiled.
@@ -3216,6 +3276,10 @@ impl Browser {
                 // asked stays where it is, and the request travels to the core,
                 // which owns whether a tab appears and which tab is its parent.
                 ViewEvent::NewTabRequest { .. } => {}
+                // A permission request is not a fact the window draws either: the
+                // page keeps waiting on its callback while the request travels to the
+                // core, which owns the stored decision and the prompt (M6-01c).
+                ViewEvent::PermissionRequest { .. } => {}
                 // A find's count is not a fact the window draws: the mode line has
                 // three facts (address, title, state) and none of them is a match
                 // count, so the report travels to the core, which decides where a
@@ -3447,6 +3511,14 @@ fn outgoing(event: &ViewEvent) -> Outgoing {
                 "view": view_handle(*view),
                 "url": url,
                 "disposition": disposition.name(),
+            }),
+        ),
+        ViewEvent::PermissionRequest { view, origin, kind } => (
+            EventName::ViewPermissionRequest,
+            json!({
+                "view": view_handle(*view),
+                "origin": origin,
+                "kind": kind,
             }),
         ),
         ViewEvent::FindChanged {
@@ -3695,24 +3767,31 @@ fn refused_command(handle: &str, error: &anansi_view::EngineError) -> ErrorBody 
     }
 }
 
-/// The origin a `view.command clear-storage` names.
+/// A canonical origin: an http or https scheme and an authority and nothing else.
 ///
-/// A canonical origin is a scheme and an authority and nothing else.  The core sends
-/// one from its own URL canonicaliser, and the host checks it again because a clear is
-/// destructive and must hit exactly the site the person saw: a path, query, fragment or
-/// user name would make the sentence name a URL where the engine expects an origin.
-fn origin_argument(arguments: &Value) -> Result<String, ErrorBody> {
-    let origin = text(arguments, "origin", "clear-storage")?;
+/// The protocol's origin pattern is `^https?://[^/?#@\s]+$`, and this is its Rust
+/// spelling: no path, query, fragment, user name or whitespace after the scheme.
+fn canonical_origin(origin: &str) -> bool {
     let authority = origin
         .strip_prefix("https://")
         .or_else(|| origin.strip_prefix("http://"));
-    let canonical = authority.is_some_and(|authority| {
+    authority.is_some_and(|authority| {
         !authority.is_empty()
             && !authority.chars().any(|character| {
                 character.is_whitespace() || matches!(character, '/' | '?' | '#' | '@')
             })
-    });
-    if !canonical {
+    })
+}
+
+/// The origin a `view.command clear-storage` names.
+///
+/// The core sends one from its own URL canonicaliser, and the host checks it again
+/// because a clear is destructive and must hit exactly the site the person saw: a
+/// path, query, fragment or user name would make the sentence name a URL where the
+/// engine expects an origin.
+fn origin_argument(arguments: &Value) -> Result<String, ErrorBody> {
+    let origin = text(arguments, "origin", "clear-storage")?;
+    if !canonical_origin(&origin) {
         return Err(ErrorBody::new(
             ErrorKind::Malformed,
             format!(
@@ -3720,6 +3799,21 @@ fn origin_argument(arguments: &Value) -> Result<String, ErrorBody> {
             ),
         )
         .with_reason("origin"));
+    }
+    Ok(origin)
+}
+
+/// A canonical origin field of an event's payload, or the refusal naming the event.
+fn event_origin(event: EventName, payload: &Value, field: &str) -> Result<String, ErrorBody> {
+    let origin = event_text(event, payload, field)?;
+    if !canonical_origin(&origin) {
+        return Err(refusal(
+            event,
+            field,
+            format!(
+                "needs a canonical origin -- http:// or https:// and a host, with no path, query, fragment or user name -- not {origin:?}"
+            ),
+        ));
     }
     Ok(origin)
 }

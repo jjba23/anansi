@@ -21,12 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 1.1.6 closes ADR-080's last named gap (#45): each pane-hosted WebKit view's
-# `gtk::Fixed` wrapper is an accessible group labelled `anansi webkit view <n>`,
-# so `accessibility_tree` finds the view by its own name on the AT-SPI bus and
-# two views in a split export their own page trees; the native session test
-# loads two pages with distinct headings and skips by name without an
-# accessibility bus.
+# 1.1.7 closes M6-01c (#30): Chromium's CEF PermissionHandler holds a page's
+# permission callback, reports `view.permission-request` to the core, and applies
+# the core's `view.permission-decision` only to the requesting view and origin;
+# CEF's own content setting is reset before the next visit so the core's privacy
+# store answers every request.  Section 3.6's permissions row is yes and real
+# checks prove deny/grant on a page and a stored denial across two sessions.
 #
 # 1.1.5 adds two gates: `scripts/docs-consistency.scm` checks the documents
 # against the live modules and the tree in `maak docs-consistency` (`maak ci`),
@@ -264,7 +264,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.6"
+version = "1.1.7"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

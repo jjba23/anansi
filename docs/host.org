@@ -460,6 +460,19 @@ v0.43.0; the scripted double answers =yes= by default, records the call as
 built with =anansi_engine_mock::without(EngineCapability::Preload)=, which is how
 the host's tests cover both halves.
 
+Permissions belong to the core, and both real adapters route a page's request
+through it (M6-01c).  The engine holds the page's callback and queues
+=ViewEvent::PermissionRequest=; the host carries it to the core as the reliable
+=view.permission-request= with the view, canonical origin and kind, and the
+core's =view.permission-decision= reaches =Engine::apply_permission= for that
+view, origin and kind only.  A stored decision and a fresh prompt's answer take
+the same host path, so the host cannot tell them apart and the core is the one
+owner of whether a page is asked.  Chromium's =PermissionHandler= holds CEF's
+prompt or media callback, sends one request per kind, waits for every kind of a
+multi-kind prompt and resets CEF's content setting before the next visit or
+reload so a profile answer cannot bypass the core; WebKit queues a
+=WebKitPermissionRequest= and resolves it through =apply_permission=.
+
 ** 6.2 Chromium (required, M0)
 
 - *Embedding*: CEF on Linux, macOS and Windows; WebView2 is an optional
@@ -470,7 +483,11 @@ the host's tests cover both halves.
   visual on Windows.  The sandbox is never disabled.
 - *Control*: =CefBrowser=/=CefFrame= for load, history, JavaScript, find,
   zoom, print, download, permissions, request interception, cookies and
-  DevTools; CDP for automation and tests.
+  DevTools; CDP for automation and tests.  Permissions is =yes= since =v1.1.7=:
+  =PermissionHandler= holds CEF's callbacks, reports =view.permission-request=
+  and applies =view.permission-decision= on the requesting view and origin; CEF's
+  own content setting is reset before the next visit so the core's privacy store
+  answers every request.
 - *Process model*: CEF's browser, renderer, GPU and utility processes; one
   browser per profile with request contexts for isolation.
 - *Packaging*: pinned CEF distribution, helper binaries and resources,

@@ -756,6 +756,15 @@ pub enum WireEvent {
         /// `foreground` or `background`.
         disposition: String,
     },
+    /// The engine is holding a page's permission request.
+    PermissionRequest {
+        /// The view whose page asked.
+        view: u64,
+        /// The canonical origin that asked.
+        origin: String,
+        /// The permission kind in the core's vocabulary.
+        kind: String,
+    },
 }
 
 /// The load state named `name`, when it is one of the three.
@@ -824,6 +833,11 @@ impl From<&ViewEvent> for WireEvent {
                 url: url.clone(),
                 disposition: disposition.name().to_owned(),
             },
+            ViewEvent::PermissionRequest { view, origin, kind } => Self::PermissionRequest {
+                view: view.get(),
+                origin: origin.clone(),
+                kind: kind.clone(),
+            },
         }
     }
 }
@@ -883,6 +897,11 @@ impl WireEvent {
                 disposition: tab_disposition_from_name(disposition).ok_or_else(|| {
                     format!("{disposition} is not a tab disposition this wire knows")
                 })?,
+            },
+            Self::PermissionRequest { view, origin, kind } => ViewEvent::PermissionRequest {
+                view: ViewId::new(*view),
+                origin: origin.clone(),
+                kind: kind.clone(),
             },
         })
     }
@@ -1370,6 +1389,11 @@ mod tests {
                 view: ViewId::new(7),
                 url: "https://example.net/".to_owned(),
                 disposition: TabDisposition::Foreground,
+            },
+            ViewEvent::PermissionRequest {
+                view: ViewId::new(7),
+                origin: "https://example.org".to_owned(),
+                kind: "notifications".to_owned(),
             },
         ];
         for event in events {

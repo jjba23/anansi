@@ -809,6 +809,11 @@ clicks a real @code{target=_blank} link, the host carries
 @code{view.new-tab-request} to the core, and the core's default @code{child} policy
 hides the parent, shows and focuses the child, and settles its mode line.
 
+@code{host/crates/anansi-host/tests/cef_permission.rs} drives a page asking for
+geolocation through the same tree: a seeded @code{privacy.scm} holds an
+@code{always} denial, two visits get that stored denial without a prompt, and
+the core's transcript names @code{view.permission-request} for each.
+
 @env{ANANSI_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset,
 because @code{cef-root} falls back to it (a cache @code{cef-fetch} can fill).
@@ -851,6 +856,24 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                            (string-append "ANANSI_GUILE=" (core-interpreter))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
+               #:verbose? #t)
+          ;; M6-01c: the permission path through the whole process tree.  A page
+          ;; asks for geolocation; Chromium's permission handler sends it to the
+          ;; host and core, and a stored denial answers two visits without a
+          ;; prompt.
+          (run (list "cargo" "clippy" "--locked" "--features" "cef-runtime"
+                     "--test" "cef-permission" "-p" "anansi-host" "--" "-D" "warnings")
+               #:env (list (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug"))
+               #:verbose? #t)
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "cef-permission" "-p" "anansi-host"))
+               #:env (list (string-append "ANANSI_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "ANANSI_GUILE=" (core-interpreter))
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-permission/cache"))
                #:verbose? #t)
           ;; M6-01: proxy, block, storage, download, cancel, print and screenshot
           ;; checks in a real browser, with local listeners the test owns, so the

@@ -2202,6 +2202,48 @@
                        (cons "action" "activate")))
           #:name "an unknown id changes nothing")))
 
+    (test "M-6-01c a permission request answers with the stored decision"
+      (let* ((sent (vector '()))
+             (session (make-session
+                       #:request (lambda (method parameters)
+                                   (if (equal? "view.create" method)
+                                     (list (cons "view" "v1"))
+                                     '()))
+                       #:close (lambda () #t)
+                       #:send (lambda (message)
+                                (vector-set! sent 0
+                                             (cons message (vector-ref sent 0)))))))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (session-permission-grant! session "https://example.org" 'notifications 'always)
+        (vector-set! sent 0 '())
+        (let ((settled #f))
+          (with-output-to-string
+            (lambda ()
+              (set! settled
+                    ((@@ (anansi core) apply-event!)
+                     session
+                     '(("event" . "view.permission-request")
+                       ("view" . "v1")
+                       ("origin" . "https://example.org")
+                       ("kind" . "notifications"))))))
+          (assert-equal #:expect #f
+            #:got settled
+            #:name "a permission request is not a load report")
+          (let ((decisions
+                 (filter (lambda (message)
+                           (equal? "view.permission-decision"
+                                   (assoc-ref message "event")))
+                         (reverse (vector-ref sent 0)))))
+            (assert-length #:expect 1
+              #:got decisions
+              #:name "the core sent one decision event")
+            (assert-equal #:expect "allow"
+              #:got (assoc-ref (car decisions) "verdict")
+              #:name "with the stored verdict")
+            (assert-equal #:expect "v1"
+              #:got (assoc-ref (car decisions) "view")
+              #:name "to the view that asked")))))
+
     (test "M-3-02 settle-title! prints a report the late title hook leaves"
       (let* ((session (make-session #:request (lambda (method parameters) '())
                                     #:close (lambda () #t)))

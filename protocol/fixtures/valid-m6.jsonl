@@ -8,3 +8,6 @@
 {"id":99,"ok":true,"value":{"tree":"{}"}}
 {"id":100,"method":"view.command","params":{"view":"v9","command":"permission","arguments":{"origin":"https://example.org","kind":"notifications","verdict":"allow"}}}
 {"id":100,"ok":true,"value":{}}
+{"event":"view.permission-request","view":"v9","origin":"https://example.org","kind":"notifications"}
+{"event":"view.permission-decision","view":"v9","origin":"https://example.org","kind":"notifications","verdict":"allow"}
+{"event":"view.permission-decision","view":"v9","origin":"https://example.org","kind":"notifications","verdict":"deny"}

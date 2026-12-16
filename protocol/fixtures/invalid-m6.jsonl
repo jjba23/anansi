@@ -3,3 +3,7 @@
 {"id":97,"method":"view.command","params":{"view":"v9","command":"save-page","arguments":{"kind":"screenshot","path":""}}}
 {"id":98,"method":"view.command","params":{"view":"v9","command":"devtools","arguments":null}}
 {"id":99,"method":"view.command","params":{"view":"v9","command":"permission","arguments":"allow"}}
+{"event":"view.permission-request","view":"v9","origin":"https://example.org/path","kind":"notifications"}
+{"event":"view.permission-request","view":"v9","origin":"https://example.org","kind":"media"}
+{"event":"view.permission-decision","view":"v9","origin":"https://example.org","kind":"notifications","verdict":"maybe"}
+{"event":"view.permission-decision","origin":"https://example.org","kind":"notifications","verdict":"allow"}

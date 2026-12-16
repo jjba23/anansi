@@ -348,6 +348,7 @@
             session-permission-grant!
             session-permission-deny!
             session-permission-revoke!
+            session-permission-request!
             permission-decision
             permissions
             permission-revoke
@@ -632,7 +633,14 @@
                  ;; it, so navigating one pane never moves the other).  It is
                  ;; policy, like `open-new-tab-policy': a config row and a reload
                  ;; write it, and no command changes it.
-                 split-buffer)
+                 split-buffer
+                 ;; The page's permission prompt currently waiting for a person,
+                 ;; as `(prompt view origin kind)', or `#f` when none is open.
+                 ;; Closing or replacing that prompt without choosing a row sends
+                 ;; the page a denial, because the engine is holding its callback
+                 ;; and a prompt that vanished without an answer would leave the
+                 ;; page waiting forever (M6-01c).
+                 pending-permission)
   %session?
   (request %session-request)
   (close %session-close)
@@ -763,7 +771,9 @@
   (ui-presets %session-ui-presets %set-session-ui-presets!)
   ;; What a split gives its new pane: `same' or `independent'.  See the note on
   ;; the record field.
-  (split-buffer %session-split-buffer %set-session-split-buffer!))
+  (split-buffer %session-split-buffer %set-session-split-buffer!)
+  ;; The page's permission prompt waiting for an answer, or `#f` (M6-01c).
+  (pending-permission %session-pending-permission %set-session-pending-permission!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -1045,7 +1055,9 @@ is reachable through `session-workspace' and the policy through
                                  ;; The UI presets: the registry the caller handed
                                  ;; over, the shipped presets by default.
                                  ui-presets
-                                 split-buffer)))
+                                 split-buffer
+                                 ;; No page permission prompt is waiting yet.
+                                 #f)))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1431,14 +1443,13 @@ something.  The write is atomic and the file is mode 0600."
 
 ORIGIN is canonicalised by `(anansi privacy)`.  `always` is written to the
 session's privacy file when it has one; `once` and `session` stay in memory, and
-`once` is consumed by `permission-answer!` when the page asks again.  The
-engine adapter does not yet ask this store, so the save is policy recorded for
-the bridge rather than a page that has already been allowed."
+`once` is consumed by `permission-answer!` when the page asks again.  A page's
+request reaches this store through `session-permission-request!` (M6-01c)."
   (let ((permission (permission-grant! (session-privacy-for-writing session)
                                        origin kind duration)))
     (session-save-privacy! session)
     (session-say! session
-                  (format #f "~a allowed for ~a (~a; engine prompt bridge pending)"
+                  (format #f "~a allowed for ~a (~a)"
                           (symbol->string kind) origin duration))
     permission))
 
@@ -1448,7 +1459,7 @@ the bridge rather than a page that has already been allowed."
                                       origin kind duration)))
     (session-save-privacy! session)
     (session-say! session
-                  (format #f "~a denied for ~a (~a; engine prompt bridge pending)"
+                  (format #f "~a denied for ~a (~a)"
                           (symbol->string kind) origin duration))
     permission))
 
@@ -1505,7 +1516,14 @@ bridge rather than a certificate Chromium has already accepted."
     ("deny-session" "Deny for this session" "until anansi quits" deny session)
     ("deny-always" "Always deny" "saved in the privacy file" deny always)))
 
-(define (permission-duration-prompt session origin kind)
+(define* (permission-duration-prompt session origin kind #:key (view #f))
+  "Ask how long a decision for KIND at ORIGIN lasts.
+
+With VIEW, the prompt belongs to a page's permission request: the six answers
+are offered without the revoke row, and the chosen verdict goes back to that
+view as `view.permission-decision`.  With no VIEW, `permission-decision` opened
+the prompt for the focused page, so the revoke row stays and the answer goes
+to the focused view as `view.command permission`."
   (show-command-prompt!
    session
    (format #f "~a permission for ~a" kind origin)
@@ -1521,27 +1539,45 @@ bridge rather than a certificate Chromium has already accepted."
                          (session-permission-choose!
                           session origin kind
                           (list-ref entry 3)
-                          (list-ref entry 4)))))
+                          (list-ref entry 4)
+                          #:view view))))
            %permission-choices)
-      (list (make-prompt-row
-             #:id "revoke"
-             #:title "Revoke this decision"
-             #:detail "remove every answer for this origin and kind"
-             #:action (lambda (row)
-                        (session-permission-revoke! session origin kind))))))))
+      (if view
+        '()
+        (list (make-prompt-row
+               #:id "revoke"
+               #:title "Revoke this decision"
+               #:detail "remove every answer for this origin and kind"
+               #:action (lambda (row)
+                          (session-permission-revoke! session origin kind)))))))))
 
-(define (session-permission-choose! session origin kind verdict duration)
+(define* (session-permission-choose! session origin kind verdict duration
+                                     #:key (view #f))
   "Apply VERDICT for KIND at ORIGIN with DURATION and return the decision.
 
 The prompt's six rows call this one procedure, so a command cannot grant while
-the model says deny, or forget to save.  The decision is also offered to the
-focused page's engine, which applies it to the origin's next request; the record
+the model says deny, or forget to save.  With VIEW the decision answers that
+page's request and is sent as `view.permission-decision`; with no VIEW it is
+offered to the focused page's engine as `view.command permission`.  The record
 is saved either way, so an engine that cannot apply one costs a person the
 sentence and not the decision (M6-01)."
-  (let ((permission (if (eq? verdict 'allow)
-                      (session-permission-grant! session origin kind duration)
-                      (session-permission-deny! session origin kind duration))))
-    (session-permission-applied! session origin kind verdict)
+  (let* ((canonical (or (url-origin origin) origin))
+         (permission (if (eq? verdict 'allow)
+                       (session-permission-grant! session origin kind duration)
+                       (session-permission-deny! session origin kind duration))))
+    (if view
+      (begin
+        ;; Choosing a row answers the request: clear the waiting marker before
+        ;; the prompt closes so closing it does not send a second, denying
+        ;; decision after this one.
+        (let ((pending (%session-pending-permission session)))
+          (when (and pending
+                  (equal? (list-ref pending 1) view)
+                  (equal? (list-ref pending 2) canonical)
+                  (eq? (list-ref pending 3) kind))
+            (%set-session-pending-permission! session #f)))
+        (session-permission-deliver! session view canonical kind verdict))
+      (session-permission-applied! session origin kind verdict))
     permission))
 
 ;; ====== Section 3.6's named refusals (M6-01) ======
@@ -1611,6 +1647,90 @@ sentence and not the decision (M6-01)."
                  (session-say!
                   session
                   (permission-refusal-sentence kind canonical (ipc-error-message error)))))))))
+
+;; Send one `view.permission-decision' to the host for the view that asked.
+(define (session-permission-decide! session view origin kind verdict)
+  (send-event! session 'command-error 'session-permission-decide!
+               "view.permission-decision"
+               (list (cons "event" "view.permission-decision")
+                     (cons "view" view)
+                     (cons "origin" origin)
+                     (cons "kind" (symbol->string kind))
+                     (cons "verdict"
+                           (if (eq? verdict 'allow) "allow" "deny")))))
+
+;; Send a page's permission decision, keeping the store's record when the host
+;; is still there.  A closed socket is the host leaving and is re-raised; any
+;; other transport refusal leaves the sentence in the echo area.
+(define (session-permission-deliver! session view origin kind verdict)
+  (catch 'ipc-error
+         (lambda ()
+           (session-permission-decide! session view origin kind verdict))
+         (lambda (key error)
+           (if (eq? (ipc-error-kind error) 'closed)
+             (throw key error)
+             (session-say!
+              session
+              (format #f
+                      "the ~a decision for ~a is remembered, but the host could not be told: ~a"
+                      kind origin (ipc-error-message error)))))))
+
+;; Cancel the pending page permission prompt, if any, by denying the request.
+;; Closing or replacing the prompt sends the denial; a session with no sender
+;; ignores that command-error, because a test's quiet session has no host to
+;; tell and the pending marker has still been cleared.
+(define (session-cancel-pending-permission! session)
+  (let ((pending (%session-pending-permission session)))
+    (when pending
+      (%set-session-pending-permission! session #f)
+      (catch 'command-error
+             (lambda ()
+               (session-permission-decide! session
+                                           (list-ref pending 1)
+                                           (list-ref pending 2)
+                                           (list-ref pending 3)
+                                           'deny))
+             (lambda (key . arguments) #f)))))
+
+(define (session-permission-request! session view origin kind)
+  "Answer a page's permission request for VIEW, ORIGIN and KIND (M6-01c).
+
+ORIGIN is canonicalised by `(anansi privacy)' and KIND is checked against the
+core's vocabulary before the store is consulted.  A stored `allow' or `deny' is
+sent back to VIEW without opening a prompt, and a `once' decision is consumed by
+that answer.  With no stored decision the six-answer duration prompt opens for
+VIEW; the pending marker makes ESC or a replacing prompt send a denial so the
+engine never keeps a callback nobody answers."
+  (unless (and (string? view) (not (string-null? view)))
+    (refuse-command 'session-permission-request!
+                    "a permission request needs a view handle, not ~s" view))
+  (unless (string? origin)
+    (refuse-command 'session-permission-request!
+                    "a permission request needs an origin, not ~s" origin))
+  (let ((canonical (url-origin origin)))
+    (unless canonical
+      (refuse-command 'session-permission-request!
+                      "~s is not an http or https origin a site can be asked about"
+                      origin))
+    (unless (string? kind)
+      (refuse-command 'session-permission-request!
+                      "a permission request needs a kind, not ~s" kind))
+    (let ((symbol (string->symbol kind)))
+      (unless (permission-kind? symbol)
+        (refuse-command 'session-permission-request!
+                        "a permission kind is one of ~s, not ~s"
+                        (permission-kinds) kind))
+      (let ((answer (permission-answer! (session-privacy-for-writing session)
+                                        canonical symbol)))
+        (if answer
+          (begin
+            (session-permission-deliver! session view canonical symbol answer)
+            answer)
+          (let ((prompt (permission-duration-prompt
+                         session canonical symbol #:view view)))
+            (%set-session-pending-permission! session
+                                              (list prompt view canonical symbol))
+            prompt))))))
 
 (define (devtools session)
   "Open the focused page's inspector, or say why this engine has none.
@@ -6933,6 +7053,11 @@ sends nothing, which is what a headless test needs."
                     buffer))
   (let ((replaced (%session-prompt-buffer session)))
     (when (and replaced (not (eq? replaced buffer)))
+      ;; A page's permission prompt is being replaced before the person chose a
+      ;; row: the engine is holding the page's callback, so deny it now.
+      (let ((pending (%session-pending-permission session)))
+        (when (and pending (eq? (car pending) replaced))
+          (session-cancel-pending-permission! session)))
       (prompt-close! replaced)
       ;; A replaced find prompt is no longer open, so the session must stop
       ;; calling it the find prompt: `session-prompt-input!' compares against this
@@ -6965,6 +7090,11 @@ the event is sent, so a source delivery that arrives afterwards cannot reopen
 it."
   (let ((buffer (%session-prompt-buffer session)))
     (when buffer
+      ;; Closing a page's permission prompt without choosing a row (ESC, a
+      ;; command, any close) must answer the held callback with a denial.
+      (let ((pending (%session-pending-permission session)))
+        (when (and pending (eq? (car pending) buffer))
+          (session-cancel-pending-permission! session)))
       (prompt-close! buffer)
       (when (%session-send session)
         (send-event! session 'command-error 'close-prompt "prompt.close"

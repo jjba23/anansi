@@ -7098,6 +7098,159 @@
               #t)
             #:name "and nothing is said about an engine nobody asked"))))
 
+    (test "M-6-01c a stored decision answers a page's request without a prompt"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((view (window-view (session-window session)))
+              (origin "https://example.org"))
+          (session-permission-grant! session origin 'notifications 'session)
+          (forget-sent! conversation)
+          (let ((answer (session-permission-request!
+                         session view "https://Example.ORG:443/path" "notifications")))
+            (assert-equal #:expect 'allow
+              #:got answer
+              #:name "the stored session verdict answers the request")
+            (assert-false (session-prompt-buffer session)
+              #:name "no prompt is opened for a stored decision")
+            (let ((decisions (conversation-events conversation "view.permission-decision")))
+              (assert-length #:expect 1
+                #:got decisions
+                #:name "one decision event is sent")
+              (assert-equal #:expect (list view origin "notifications" "allow")
+                #:got (list (assoc-ref (car decisions) "view")
+                            (assoc-ref (car decisions) "origin")
+                            (assoc-ref (car decisions) "kind")
+                            (assoc-ref (car decisions) "verdict"))
+                #:name "with the canonical origin, kind and verdict for the requesting view")))
+          (forget-sent! conversation)
+          (session-permission-request! session view origin "notifications")
+          (assert-false (session-prompt-buffer session)
+            #:name "the second request uses the stored decision without a prompt again")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "view.permission-decision")
+            #:name "and sends it once more")
+          (session-permission-grant! session origin 'camera 'always)
+          (session-permission-grant! session origin 'microphone 'always)
+          (session-permission-deny! session origin 'notifications 'always)
+          (forget-sent! conversation)
+          (session-permission-request! session view origin "geolocation")
+          (assert-true (prompt? (session-prompt-buffer session))
+            #:name "a kind with no decision opens the prompt")
+          (assert-length #:expect 6
+            #:got (prompt-rows (session-prompt-buffer session))
+            #:name "with the six duration rows only")
+          (assert-false
+            (and (find (lambda (row) (equal? (prompt-row-id row) "revoke"))
+                       (prompt-rows (session-prompt-buffer session)))
+              #t)
+            #:name "and no revoke row")
+          (session-close-prompt! session)
+          (session-permission-grant! session origin 'geolocation 'once)
+          (forget-sent! conversation)
+          (session-permission-request! session view origin "geolocation")
+          (assert-false (session-prompt-buffer session)
+            #:name "a once decision answers without a prompt")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "view.permission-decision")
+            #:name "the once decision was sent once")
+          (session-permission-request! session view origin "geolocation")
+          (assert-true (prompt? (session-prompt-buffer session))
+            #:name "and is consumed, so the next request asks again"))))
+
+    (test "M-6-01c a page's prompt sends its choice to the requesting view"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((view (window-view (session-window session))))
+          (forget-sent! conversation)
+          (let ((prompt (session-permission-request!
+                         session view "https://example.org/" "camera")))
+            (assert-eq #:expect prompt
+              #:got (session-prompt-buffer session)
+              #:name "the request opened the duration prompt")
+            (prompt-select-id! prompt "allow-session")
+            (session-submit-prompt! session)
+            (assert-false (session-prompt-buffer session)
+              #:name "choosing a row closes the prompt")
+            (let ((decisions (conversation-events conversation "view.permission-decision")))
+              (assert-length #:expect 1
+                #:got decisions
+                #:name "exactly one decision event is sent, not a second denial on close")
+              (assert-equal #:expect (list view "https://example.org" "camera" "allow")
+                #:got (list (assoc-ref (car decisions) "view")
+                            (assoc-ref (car decisions) "origin")
+                            (assoc-ref (car decisions) "kind")
+                            (assoc-ref (car decisions) "verdict"))
+                #:name "the page's view receives the chosen allow"))
+            (assert-equal #:expect 'allow
+              #:got (permission-answer! (session-privacy-for-writing session)
+                                        "https://example.org" 'camera)
+              #:name "and the session decision is stored"))
+          (forget-sent! conversation)
+          (session-permission-request! session view "https://example.org" "camera")
+          (assert-false (session-prompt-buffer session)
+            #:name "the second request is answered from the session store without a prompt")
+          (assert-length #:expect 1
+            #:got (conversation-events conversation "view.permission-decision")
+            #:name "and gets the stored allow"))))
+
+    (test "M-6-01c closing or replacing a page prompt denies the held request"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((view (window-view (session-window session))))
+          (forget-sent! conversation)
+          (session-permission-request! session view "https://example.org" "microphone")
+          (session-prompt-input! session "key" "ESC")
+          (assert-false (session-prompt-buffer session)
+            #:name "ESC closes the permission prompt")
+          (let ((decisions (conversation-events conversation "view.permission-decision")))
+            (assert-length #:expect 1
+              #:got decisions
+              #:name "and sends one denial")
+            (assert-equal #:expect (list view "https://example.org" "microphone" "deny")
+              #:got (list (assoc-ref (car decisions) "view")
+                          (assoc-ref (car decisions) "origin")
+                          (assoc-ref (car decisions) "kind")
+                          (assoc-ref (car decisions) "verdict"))
+              #:name "for the view, origin and kind that asked"))
+          (forget-sent! conversation)
+          (session-permission-request! session view "https://example.org" "geolocation")
+          (session-dispatch session 'permission-decision '())
+          (let ((decisions (conversation-events conversation "view.permission-decision")))
+            (assert-length #:expect 1
+              #:got decisions
+              #:name "replacing the prompt denies the old request")
+            (assert-equal #:expect (list view "https://example.org" "geolocation" "deny")
+              #:got (list (assoc-ref (car decisions) "view")
+                          (assoc-ref (car decisions) "origin")
+                          (assoc-ref (car decisions) "kind")
+                          (assoc-ref (car decisions) "verdict"))
+              #:name "with the replaced request's details")))))
+
+    (test "M-6-01c a malformed permission request is refused and sends nothing"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((view (window-view (session-window session))))
+          (forget-sent! conversation)
+          (assert-raises
+            (lambda ()
+              (session-permission-request! session view "https://example.org" "media"))
+            #:on 'command-error
+            #:name "a kind outside the core's vocabulary is refused")
+          (assert-raises
+            (lambda ()
+              (session-permission-request! session view "ftp://example.org" "camera"))
+            #:on 'command-error
+            #:name "an origin outside http and https is refused")
+          (assert-false (session-prompt-buffer session)
+            #:name "no prompt is opened for a malformed request")
+          (assert-length #:expect 0
+            #:got (conversation-events conversation "view.permission-decision")
+            #:name "and nothing is sent to the host"))))
+
     (test "M-6-01 the three commands are registered, take no argument and are documented"
       (let* ((session (quiet-session))
              (registered (map command-name

@@ -10,6 +10,9 @@
 //! caller waits for a load, an evaluation or a frame, and returns when the engine
 //! has answered or the deadline has passed (invariant 5).
 
+// The `wrap_client!` macro generates one constructor taking every handler.
+#![allow(clippy::too_many_arguments)]
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -151,6 +154,42 @@ struct State {
     /// report and the callback is used there.  A transfer that stops reporting takes
     /// its cancellation with its next report; the schema says so (M4-09).
     download_cancel: HashSet<String>,
+    /// Permission prompts CEF is holding open while the core decides (M6-01c).
+    permissions: Vec<PendingPermission>,
+}
+
+/// The callback a held permission request must answer when the core decides.
+enum PermissionCallback {
+    Prompt(PermissionPromptCallback),
+    Media {
+        callback: MediaAccessCallback,
+        requested: u32,
+    },
+}
+
+/// One permission prompt waiting for the core's decision.
+///
+/// CEF can ask for several kinds in one prompt (for example camera and
+/// microphone together), while the protocol carries one kind per event.  The
+/// entry keeps the callback until every kind has a decision; any deny makes the
+/// whole request deny, so a multi-kind grant cannot partly succeed.
+struct PendingPermission {
+    view: ViewId,
+    prompt_id: Option<u64>,
+    origin: String,
+    remaining: Vec<String>,
+    allowed: bool,
+    callback: PermissionCallback,
+}
+
+/// Deny a permission CEF is holding open, for a destroyed view or engine drop.
+fn deny_pending_permission(pending: PendingPermission) {
+    match pending.callback {
+        PermissionCallback::Prompt(callback) => {
+            callback.cont(PermissionRequestResult::DENY);
+        }
+        PermissionCallback::Media { callback, .. } => callback.cancel(),
+    }
 }
 
 thread_local! {
@@ -501,6 +540,271 @@ wrap_download_handler! {
                 if status.is_terminal() {
                     state.download_running.remove(&id);
                     state.download_cancel.remove(&id);
+                }
+            });
+        }
+    }
+}
+
+/// The CEF prompt bits this adapter understands, and the protocol kind each names.
+const PROMPT_PERMISSION_BITS: &[(u32, &str)] = &[
+    (1 << 15, "notifications"),
+    (1 << 8, "geolocation"),
+    (1 << 2, "camera"),
+    (1 << 1, "camera"),
+    (1 << 12, "microphone"),
+    (1 << 4, "clipboard-read"),
+    (1 << 17, "pointer-lock"),
+    (1 << 14, "downloads"),
+];
+
+/// Map a CEF permission-prompt bitmask to the protocol's kinds.
+///
+/// Unknown or unsupported bits return `None` so the caller denies them: a
+/// request this adapter cannot name must never fall through to CEF's own prompt
+/// or answer.  Two CEF bits can name one kind (camera stream and pan-tilt-zoom),
+/// so the result is de-duplicated.
+fn prompt_permission_kinds(mask: u32) -> Option<Vec<&'static str>> {
+    if mask == 0 {
+        return None;
+    }
+    let mut covered = 0u32;
+    let mut kinds = Vec::new();
+    for &(bit, kind) in PROMPT_PERMISSION_BITS {
+        if mask & bit != 0 {
+            covered |= bit;
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    }
+    (covered == mask).then_some(kinds)
+}
+
+/// Map a CEF media-access bitmask to the protocol's kinds.
+fn media_permission_kinds(mask: u32) -> Option<Vec<&'static str>> {
+    if mask == 0 {
+        return None;
+    }
+    let mut covered = 0u32;
+    let mut kinds = Vec::new();
+    if mask & (1 << 0) != 0 {
+        covered |= 1 << 0;
+        kinds.push("microphone");
+    }
+    if mask & (1 << 1) != 0 {
+        covered |= 1 << 1;
+        kinds.push("camera");
+    }
+    (covered == mask).then_some(kinds)
+}
+
+/// The canonical origin of an http(s) URL, matching the core's `url-origin`.
+///
+/// Scheme and host are lower-cased, only http and https are origins, an explicit
+/// default port is dropped, user information and path, query and fragment are
+/// left out, and an IPv6 host is bracketed.
+fn canonical_origin(value: &str) -> Option<String> {
+    let (scheme, rest) = value.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    if host_port.is_empty() {
+        return None;
+    }
+    let (host, port) = if let Some(after_bracket) = host_port.strip_prefix('[') {
+        let end = after_bracket.find(']')?;
+        let literal = &after_bracket[..end];
+        if literal.is_empty() {
+            return None;
+        }
+        let suffix = &after_bracket[end + 1..];
+        let port = if suffix.is_empty() {
+            None
+        } else {
+            Some(suffix.strip_prefix(':')?)
+        };
+        (format!("[{}]", literal.to_ascii_lowercase()), port)
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+                (host.to_ascii_lowercase(), Some(port))
+            }
+            Some((host, "")) => (host.to_ascii_lowercase(), None),
+            Some(_) => return None,
+            None => (host_port.to_ascii_lowercase(), None),
+        }
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    let port = match port {
+        Some(port) => {
+            let number = port.parse::<u16>().ok()?;
+            if number == default_port {
+                None
+            } else {
+                Some(number)
+            }
+        }
+        None => None,
+    };
+    Some(match port {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
+}
+
+/// The Chromium content-setting type for a protocol kind, when one exists.
+fn content_setting_type(kind: &str) -> Option<ContentSettingTypes> {
+    Some(match kind {
+        "camera" => ContentSettingTypes::MEDIASTREAM_CAMERA,
+        "microphone" => ContentSettingTypes::MEDIASTREAM_MIC,
+        "geolocation" => ContentSettingTypes::GEOLOCATION,
+        "notifications" => ContentSettingTypes::NOTIFICATIONS,
+        "clipboard-read" => ContentSettingTypes::CLIPBOARD_READ_WRITE,
+        "pointer-lock" => ContentSettingTypes::POINTER_LOCK,
+        "downloads" => ContentSettingTypes::AUTOMATIC_DOWNLOADS,
+        "fullscreen" => ContentSettingTypes::AUTOMATIC_FULLSCREEN,
+        _ => return None,
+    })
+}
+
+wrap_permission_handler! {
+    struct NavigatorPermission {
+        view: ViewId,
+    }
+
+    impl PermissionHandler {
+        /// A page asked for one or more permissions through the ordinary prompt.
+        ///
+        /// The adapter holds CEF's callback, sends one request per protocol kind
+        /// to the core, and answers only when every kind has a decision (M6-01c).
+        /// An origin it cannot canonicalise or a mask it cannot name is denied
+        /// at once rather than falling through to CEF's own UI.
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(callback) = callback.cloned() else {
+                return 1;
+            };
+            let origin = requesting_origin
+                .map(ToString::to_string)
+                .as_deref()
+                .and_then(canonical_origin);
+            let kinds = prompt_permission_kinds(requested_permissions);
+            let (Some(origin), Some(kinds)) = (origin, kinds) else {
+                callback.cont(PermissionRequestResult::DENY);
+                return 1;
+            };
+            let view = self.view;
+            let accepted = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if !state.views.contains_key(&view) {
+                    return false;
+                }
+                for kind in &kinds {
+                    state.events.push(ViewEvent::PermissionRequest {
+                        view,
+                        origin: origin.clone(),
+                        kind: (*kind).to_owned(),
+                    });
+                }
+                state.permissions.push(PendingPermission {
+                    view,
+                    prompt_id: Some(prompt_id),
+                    origin,
+                    remaining: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+                    allowed: true,
+                    callback: PermissionCallback::Prompt(callback.clone()),
+                });
+                true
+            });
+            if !accepted {
+                callback.cont(PermissionRequestResult::DENY);
+            }
+            // Claim the prompt: this adapter answers through the held callback.
+            1
+        }
+
+        /// A page asked for camera and/or microphone access.
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(callback) = callback.cloned() else {
+                return 1;
+            };
+            let origin = requesting_origin
+                .map(ToString::to_string)
+                .as_deref()
+                .and_then(canonical_origin);
+            let kinds = media_permission_kinds(requested_permissions);
+            let (Some(origin), Some(kinds)) = (origin, kinds) else {
+                callback.cont(0);
+                return 1;
+            };
+            let view = self.view;
+            let accepted = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if !state.views.contains_key(&view) {
+                    return false;
+                }
+                for kind in &kinds {
+                    state.events.push(ViewEvent::PermissionRequest {
+                        view,
+                        origin: origin.clone(),
+                        kind: (*kind).to_owned(),
+                    });
+                }
+                state.permissions.push(PendingPermission {
+                    view,
+                    prompt_id: None,
+                    origin,
+                    remaining: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+                    allowed: true,
+                    callback: PermissionCallback::Media {
+                        callback: callback.clone(),
+                        requested: requested_permissions,
+                    },
+                });
+                true
+            });
+            if !accepted {
+                callback.cancel();
+            }
+            1
+        }
+
+        /// CEF dismissed a prompt itself (navigation, window close).  The held
+        /// callback is no longer answerable, so the pending entry is dropped.
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if let Some(index) = state
+                    .permissions
+                    .iter()
+                    .position(|pending| pending.prompt_id == Some(prompt_id))
+                {
+                    state.permissions.remove(index);
                 }
             });
         }
@@ -915,6 +1219,7 @@ wrap_client! {
         request: RequestHandler,
         find: FindHandler,
         download: DownloadHandler,
+        permission: PermissionHandler,
     }
 
     impl Client {
@@ -944,6 +1249,10 @@ wrap_client! {
 
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(self.download.clone())
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(self.permission.clone())
         }
     }
 }
@@ -1061,6 +1370,48 @@ impl ChromiumEngine {
 
     fn host(&self, view: ViewId) -> Result<BrowserHost, EngineError> {
         self.view(view)?.host().ok_or(EngineError::NoView { view })
+    }
+
+    /// Forget Chromium's own answer for a URL's origin before a new visit.
+    ///
+    /// A permission continuation can persist an allow or deny content setting,
+    /// which would let the next navigation skip the core and ignore a changed or
+    /// revoked decision.  Asking again on every visit keeps the core's store
+    /// authoritative (M6-01c).  The reset happens before the load starts, never
+    /// after an accept, so the request already being answered can finish.
+    fn reset_permission_settings_on_visit(&self, view: ViewId, url: &str) {
+        let Some(origin) = canonical_origin(url) else {
+            return;
+        };
+        let context = self
+            .state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known._context.clone());
+        let Some(context) = context else {
+            return;
+        };
+        let url = CefString::from(origin.as_str());
+        for kind in [
+            "camera",
+            "microphone",
+            "geolocation",
+            "notifications",
+            "clipboard-read",
+            "pointer-lock",
+            "downloads",
+            "fullscreen",
+        ] {
+            if let Some(setting) = content_setting_type(kind) {
+                context.set_content_setting(
+                    Some(&url),
+                    Some(&url),
+                    setting,
+                    ContentSettingValues::ASK,
+                );
+            }
+        }
     }
 
     /// The pixels of frame `serial` of `view`, when this engine still holds them.
@@ -1576,6 +1927,7 @@ impl Engine for ChromiumEngine {
             NavigatorRequest::new(view),
             NavigatorFind::new(view),
             NavigatorDownload::new(),
+            NavigatorPermission::new(view),
         );
         let window_info = WindowInfo::default().set_as_windowless(0);
         let browser_settings = BrowserSettings {
@@ -1649,13 +2001,29 @@ impl Engine for ChromiumEngine {
     }
 
     fn destroy(&mut self, view: ViewId) -> Result<(), EngineError> {
-        let known = {
+        let (known, pending) = {
             let mut state = self.state.borrow_mut();
-            state
+            if !state.views.contains_key(&view) {
+                return Err(EngineError::NoView { view });
+            }
+            let mut pending = Vec::new();
+            let mut index = 0;
+            while index < state.permissions.len() {
+                if state.permissions[index].view == view {
+                    pending.push(state.permissions.remove(index));
+                } else {
+                    index += 1;
+                }
+            }
+            let known = state
                 .views
                 .remove(&view)
-                .ok_or(EngineError::NoView { view })?
+                .ok_or(EngineError::NoView { view })?;
+            (known, pending)
         };
+        for pending in pending {
+            deny_pending_permission(pending);
+        }
         if let Some(host) = known.browser.host() {
             host.close_browser(1);
         }
@@ -1708,20 +2076,26 @@ impl Engine for ChromiumEngine {
                 error: None,
             });
         }
+        self.reset_permission_settings_on_visit(view, url);
         frame.load_url(Some(&CefString::from(url)));
         Ok(())
     }
 
     fn reload(&mut self, view: ViewId) -> Result<(), EngineError> {
         let browser = self.view(view)?;
-        {
+        let current = {
             let mut state = self.state.borrow_mut();
+            let url = state.views.get(&view).map(|known| known.url.clone());
             if let Some(known) = state.views.get_mut(&view) {
                 // A reload is how a crashed renderer is replaced, so it starts a
                 // new load and clears the terminal report like a navigation does.
                 known.failed = false;
                 known.crashed = false;
             }
+            url
+        };
+        if let Some(url) = current {
+            self.reset_permission_settings_on_visit(view, &url);
         }
         browser.reload();
         Ok(())
@@ -1931,6 +2305,62 @@ impl Engine for ChromiumEngine {
         *request_rules()
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = rules.to_vec();
+        Ok(())
+    }
+
+    fn apply_permission(
+        &mut self,
+        view: ViewId,
+        origin: &str,
+        kind: &str,
+        allow: bool,
+    ) -> Result<(), EngineError> {
+        let resolved = {
+            let mut state = self.state.borrow_mut();
+            if !state.views.contains_key(&view) {
+                return Err(EngineError::NoView { view });
+            }
+            let index = state.permissions.iter().position(|pending| {
+                pending.view == view
+                    && pending.origin == origin
+                    && pending.remaining.iter().any(|waiting| waiting == kind)
+            });
+            let Some(index) = index else {
+                // The core owns remembered decisions; a decision with no pending
+                // prompt is an answer it may already have applied or a prompt
+                // CEF dismissed.  There is nothing left to resolve here.
+                return Ok(());
+            };
+            let pending = &mut state.permissions[index];
+            pending.remaining.retain(|waiting| waiting != kind);
+            pending.allowed &= allow;
+            pending
+                .remaining
+                .is_empty()
+                .then(|| state.permissions.remove(index))
+        };
+        let Some(pending) = resolved else {
+            return Ok(());
+        };
+        match pending.callback {
+            PermissionCallback::Prompt(callback) => {
+                callback.cont(if pending.allowed {
+                    PermissionRequestResult::ACCEPT
+                } else {
+                    PermissionRequestResult::DENY
+                });
+            }
+            PermissionCallback::Media {
+                callback,
+                requested,
+            } => {
+                callback.cont(if pending.allowed { requested } else { 0 });
+            }
+        }
+        // CEF's permission continuation can persist an allow/deny setting.  It is
+        // reset when the view next navigates, not here: the accepted request may
+        // still be reading the setting, and asking again on every visit is what
+        // makes the core's store authoritative (M6-01c).
         Ok(())
     }
 
@@ -2154,13 +2584,19 @@ impl Drop for ChromiumEngine {
         if Rc::strong_count(&self.state) > 1 {
             return;
         }
-        let browsers: Vec<Browser> = self
-            .state
-            .borrow_mut()
-            .views
-            .drain()
-            .map(|(_, known)| known.browser)
-            .collect();
+        let (browsers, pending): (Vec<Browser>, Vec<PendingPermission>) = {
+            let mut state = self.state.borrow_mut();
+            let browsers = state
+                .views
+                .drain()
+                .map(|(_, known)| known.browser)
+                .collect();
+            let pending = std::mem::take(&mut state.permissions);
+            (browsers, pending)
+        };
+        for pending in pending {
+            deny_pending_permission(pending);
+        }
         for browser in browsers {
             if let Some(host) = browser.host() {
                 host.close_browser(1);
@@ -2307,9 +2743,66 @@ mod tests {
 
     use super::{
         NOTCH_PIXELS, PopupAction, TabDisposition, WindowOpenDisposition, button_flags,
-        gesture_pixels, key_code, modifiers, native_key_code, popup_action, wheel_pixels,
-        zoom_level_for,
+        canonical_origin, gesture_pixels, key_code, media_permission_kinds, modifiers,
+        native_key_code, popup_action, prompt_permission_kinds, wheel_pixels, zoom_level_for,
     };
+
+    #[test]
+    fn a_permission_mask_becomes_the_cores_kinds_and_refuses_unknown_bits() {
+        assert_eq!(
+            prompt_permission_kinds(1 << 15),
+            Some(vec!["notifications"])
+        );
+        assert_eq!(prompt_permission_kinds(1 << 8), Some(vec!["geolocation"]));
+        assert_eq!(
+            prompt_permission_kinds((1 << 2) | (1 << 1)),
+            Some(vec!["camera"]),
+            "two camera bits are one kind"
+        );
+        assert_eq!(
+            prompt_permission_kinds((1 << 2) | (1 << 12)),
+            Some(vec!["camera", "microphone"])
+        );
+        assert_eq!(prompt_permission_kinds(0), None);
+        assert_eq!(
+            prompt_permission_kinds(1 << 30),
+            None,
+            "unknown bits are denied"
+        );
+        assert_eq!(media_permission_kinds(1 << 0), Some(vec!["microphone"]));
+        assert_eq!(
+            media_permission_kinds((1 << 0) | (1 << 1)),
+            Some(vec!["microphone", "camera"])
+        );
+        assert_eq!(
+            media_permission_kinds(1 << 4),
+            None,
+            "desktop capture is unsupported"
+        );
+    }
+
+    #[test]
+    fn an_origin_is_canonicalised_the_way_the_core_does_it() {
+        assert_eq!(
+            canonical_origin("HTTPS://Example.COM:443/a?q=1#frag").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            canonical_origin("http://127.0.0.1:8080/page").as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(
+            canonical_origin("http://user:pass@Example.org:80/").as_deref(),
+            Some("http://example.org")
+        );
+        assert_eq!(
+            canonical_origin("http://[::1]:8000/x").as_deref(),
+            Some("http://[::1]:8000")
+        );
+        assert_eq!(canonical_origin("file:///tmp/x"), None);
+        assert_eq!(canonical_origin("about:blank"), None);
+        assert_eq!(canonical_origin("http:///missing"), None);
+    }
 
     #[test]
     fn a_tab_disposition_becomes_the_cores_tab_disposition() {

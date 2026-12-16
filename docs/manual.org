@@ -1957,21 +1957,41 @@ hand edit or a torn file is refused by name, and a browser starts with an empty
 store and one sentence in =*Messages*= rather than failing.  A session made with
 no file keeps its decisions in memory and touches no disk.
 
-These commands are the engine-neutral policy.  A decision is offered to the
-focused view's engine after it is stored: an engine with a permission handler
-applies it to that origin's next request.  This build's Chromium installs none,
-so the host answers =capability-missing= with =permissions= as the reason and
-the echo area says the decision is remembered but cannot be applied -- the
-record is never lost to a refusal.  The WebKit adapter has such a handler since
-=v0.44.0=: a page's =permission-request= queues a =WebKitPermissionRequest= and
-=apply_permission= resolves that queue — including a decision stored before the
-request arrived — so =M-x permission-decision= reaches a real WebKit page (the
-probe proves both answers on two local origins: denying the microphone makes a
-=getUserMedia= page reject with =NotAllowedError=, and allowing it lets the
-request past the permission step, where it may then fail for missing hardware).
-Routing Chromium's own permission prompt
-into these commands is M6-01c, and until it lands a page's Chromium prompt is
-still Chromium's.  The
+These commands are the engine-neutral policy, and the browser asks the core for
+an answer when a page requests a permission.  The engine's permission handler
+holds the page's callback and reports the request as =view.permission-request=
+with the view, canonical origin and kind.  The core looks up that origin and
+kind in the privacy store; a remembered =once=, =session= or =always= answer is
+sent back as =view.permission-decision= and applied to the requesting view and
+origin without a prompt.  When nothing is remembered, the core opens a prompt
+naming the origin and kind, with allow and deny rows for =once=, =session= and
+=always=.  Choosing a row stores the answer and sends the verdict to the page;
+closing or replacing the prompt without choosing sends a denial so the page's
+waiting callback is never left hanging.  A decision made with =M-x
+permission-decision= is likewise offered to the focused view's engine after it
+is stored, so the record is never lost even when no request is waiting.
+
+Both real engines report page requests this way.  Chromium since =v1.1.7=
+(M6-01c) installs a CEF =PermissionHandler=: an ordinary prompt or a media
+request holds CEF's callback, sends one =view.permission-request= per kind (a
+combined camera/microphone prompt is answered only when every kind has a verdict,
+and a deny wins), and applies the core's =view.permission-decision= to the
+matching pending request.  Chromium's own content setting for the origin is
+reset before the next visit or reload, so later visits consult the core's store
+instead of silently reusing the browser profile's answer; the =m6_01=
+real-browser check denies and then grants geolocation on the same origin, and
+the host's =cef_permission= check proves a stored denial answers two visits
+without a prompt.  WebKit has had the same route since =v0.44.0=: a page's
+=permission-request= queues a =WebKitPermissionRequest= and =apply_permission=
+resolves it — including a decision stored before the request arrived — so =M-x
+permission-decision= reaches a real WebKit page (the probe proves both answers on
+two local origins: denying the microphone makes a =getUserMedia= page reject
+with =NotAllowedError=, and allowing it lets the request past the permission
+step, where it may then fail for missing hardware).  The record lives in the
+privacy file above, so a decision survives a restart and is shared by every
+engine and view.
+
+The
 blocklist mode's rules reach the policy bundle and its prompt lists the
 configured patterns; the core sends that decoded bundle to the host after the
 handshake, and again when a config reload, mode change or focus move changes the

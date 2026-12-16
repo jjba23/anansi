@@ -444,6 +444,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         | EventName::Command
         | EventName::PromptInput
         | EventName::TabClick
+        | EventName::ViewPermissionDecision
         | EventName::ViewShow
         | EventName::ViewHide
         | EventName::ViewSuspend
@@ -459,10 +460,14 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         | EventName::PromptClose => None,
         // A page may ask for two tabs faster than the core reads them, so a
         // request is its own entry: replacing the first with the second would
-        // silently drop a tab the person clicked.  `view.hide` is the core's to
-        // send and never reaches this outbox, but the name is still in the
-        // schema's list and the match is exhaustive.
+        // silently drop a tab the person clicked.  A permission request is reliable
+        // for the same reason: replacing one waiting prompt with another would leave
+        // a page holding a callback nobody answers (M6-01c).  `view.hide` and
+        // `view.permission-decision` are the core's to send and never reach this
+        // outbox, but the names are still in the schema's list and the match is
+        // exhaustive.
         EventName::ViewNewTabRequest | EventName::ViewContextMenu => None,
+        EventName::ViewPermissionRequest => None,
         // A find's report echoes the query it belongs to, so the core can drop the
         // one it has typed past itself: coalescing here by view would replace a
         // report for one query with a report for another, and two integers are

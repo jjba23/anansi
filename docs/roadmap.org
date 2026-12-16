@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-16, v1.1.6)
+* The active plan (2026-12-16, v1.1.7)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -91,6 +91,7 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.7= | M6-01c (#30): Chromium's permission handler sends =view.permission-request= to the core and applies =view.permission-decision= through =Engine::apply_permission=; the core answers a stored decision or the duration prompt without leaving a page waiting, CEF's own content setting is reset on the next visit, Section 3.6's permissions row and =--capabilities= are =yes=, and real-browser checks prove deny/grant on geolocation and a stored denial across two sessions | yes |
 | =1.1.6= | ADR-080's last named gap (#45): each pane-hosted WebKit view's wrapper is a labelled accessible group (=anansi webkit view <n>=), so =accessibility_tree= finds the view by name on the AT-SPI bus, =M-x accessibility-tree= answers in a windowed session, and two views in a split export their own pages; =host/crates/chrome/tests/native_engine.rs= loads two pages with distinct headings and requires each export to carry its own (named skip without an accessibility bus; =dbus-run-session= is enough) | yes |
 | =1.1.5= | two gates: =maak docs-consistency= checks README.org, the docs chapters and the ADR records against the live config/key modules and the tree (file links, ADR and Section numbers, paths, =maak= tasks, =ANANSI_*= variables, manual settings and key tables, the Section 3.6 matrix, ADR headers and index rows), and the display-backed check =host/crates/chrome/tests/golden.rs= renders fixed chrome states through =anansi-window= on a private Xvfb and compares named region crops against committed golden images under =host/crates/chrome/tests/golden/= (both run in =maak ci=) | yes |
 | =1.1.4= | independent tabs and buffers: a =split-buffer= row (=same= or =independent=), a navigation away from a shared buffer forks a new buffer for the focused pane, =new-buffer= / =open-url-new-buffer= / =switch-buffer-here= under the new =C-x 4= prefix, a gold accent on a split whose panes show different pages, and a twenty-scene demo film | yes |
@@ -158,11 +159,12 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 M0–M5 are done and their issues are closed or never opened, and M9 is done
 (#36 closed in =v1.1.0=, ADR-080).  What is left before 1.0.0 is the Linux
-blockers beside it: M6 has #2 open (with #28 for the runner image) and #30 for
-Chromium's permission handler; M7 has #10 and #11 open, with #42 closed in
-=v0.54.0= (its client-wire half tracked in #22); M8 has #13 open with its
-remaining work split into #43 and #44; ADR-080's one named gap, #45 (a per-view
-accessible name so the native shape exports the page tree), is closed.  The full
+blockers beside it: M6 has #2 open (with #28 for the runner image); Chromium's
+permission handler (#30, M6-01c) settled in =v1.1.7=; M7 has #10 and #11 open,
+with #42 closed in =v0.54.0= (its client-wire half tracked in #22); M8 has #13
+open with its remaining work split into #43 and #44; ADR-080's one named gap,
+#45 (a per-view accessible name so the native shape exports the page tree), is
+closed.  The full
 release history is
 in the [[https://github.com/jjba23/anansi/releases][GitHub releases]].
 
