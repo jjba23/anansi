@@ -1,3 +1,111 @@
+* v1.1.0 -- M9: WebKit on Linux -- the window hosts the WebKit widget, and the host drives it over an engine-control wire
+
+This is =v1.1.0=, and it closes M9: the second engine is not only behind the same
+contract as Chromium, it is now the pane a person looks at.  A *windowed* WebKit
+session hosts the adapter in the chrome window itself -- `ANANSI_ENGINE=webkit
+maak window` -- so each view's `WebKitWebView` is a child of the page area at its
+pane's rectangle: no snapshot per frame, no resample at a fractional scale, no
+page surface written and read back four megabytes at a time, and no minimised
+window per view.  The off-screen adapter stays exactly what it was for every
+session with no window, and it is what the conformance suite, the probe, the
+budget bench and the headless `frame` backend still measure.
+
+** M9-07: the widget is the pane
+
+ADR-080 records the decision M9's last task asked for, with the numbers the
+milestone measured first (first frame p95 228.6 ms, steady snapshot p95 49.0 ms,
+input-to-frame p95 66.1 ms, a fractional scale whose snapshot is resampled soft,
+and a window that cannot own an input method without taking the core's bare-letter
+bindings).  Every one of those costs belongs to the snapshot path or to a toolkit
+that draws the page somewhere else than the person looks, so the decision is
+option 2 of ADR-064's list:
+
+- **The window hosts the engine.**  `anansi-host` opens `anansi-window --engine
+  webkit` when the session's engine is WebKit and a window was asked for
+  (`ANANSI_WINDOW=1`); the window builds the `WebKitEngine` and hands it the page
+  area's `gtk::Fixed` (`host_in_panes`).  A window that cannot build the engine --
+  no display, a build without `webkit-runtime` -- refuses the session before
+  `ready` with the engine's own sentence.
+- **The view's widget is the pane.**  `attach` puts the `WebKitWebView` in the
+  page area at the pane's rectangle plus the frame's origin, `set_view_rect` moves
+  and resizes it, `set_pane_origin` follows a window resize, `show_only` shows the
+  views the core's frame shows and hides the rest, `destroy` removes it.  The
+  window lays the pane area over the page under its which-key panel, with a ring
+  layer above it that strokes the pane borders the drawing area would otherwise
+  draw -- one `stroke_pane` for both shapes.
+- **The engine-control wire is the window's own pipe.**  `anansi-chrome`'s
+  `engine_wire` owns the encoding (the contract's types are not serializable and
+  should not be: the module converts at each end, as `page_input` does in the
+  other direction).  The host writes `engine {"version":1,"id":N,"call":…}` lines
+  beside the state lines and reads answers by id and pushed `engine-event` /
+  `engine-download` lines back; one shared write end holds its lock across a whole
+  line and its flush, so a state and a call never interleave; an unanswered call
+  is a sentence after 30 s, and a window that ends wakes every call in flight with
+  the disconnection.  `WindowEngine` is the host's `Engine` over it and
+  `Engines::Hosted` is the arm a windowed session drives.
+- **No frames cross in this shape.**  `take_frame` answers `None` for a
+  pane-hosted view and the page surface stays empty: the widget paints itself.
+- **Input keeps ADR-045's path.**  The window's controllers report, the host
+  routes the core's compiled keymap and forwards the rest (ADR-048), and the
+  widget is neither a pointer target nor a focus widget
+  (`can_target(false)`, `can_focus(false)`) -- so a key never reaches the widget
+  before the core's keymap and a click reaches the controllers that report it.
+- **Named limitation: the accessibility export.**  Off-screen a view's window is
+  named `anansi webkit view <n>` and the AT-SPI walk finds the page by it; a
+  pane-hosted view has no window of its own, and the browser window carries no
+  per-view name to tell two pages apart in a split.  `accessibility-tree` refuses
+  by name in the native shape and names the off-screen adapter that answers it;
+  #45 tracks a per-view accessible name.
+- **The feature gates what needs WebKit.**  `anansi-chrome` grows a
+  `webkit-runtime` feature that forwards to the adapter's, and `anansi-host`'s
+  forwards to both.  Without it the window still compiles the wire, the poll (4 ms
+  while hosting, 16 ms otherwise), the pane visibility and the refusal, and
+  `maak ci` still needs no WebKitGTK.  `anansi_view::Engine` and the core are
+  unchanged; the adapter's new API (`host_in_panes`, `set_pane_origin`,
+  `show_only`, `take_events`) is its own.
+
+** The rest of the milestone, as it stands
+
+M9's ten task lines are closed: the in-process adapter (#34 closed in v0.43.0,
+ADR-064), lifecycle and the capabilities (#34–#39), the quality bar (#37, #39,
+#40), and the last two decisions that needed measurements first (#41 and #40 in
+v0.53.0, #36 here).  `maak conformance-webkit` now runs three checks in one task:
+the conformance suite against real WebKitGTK (13 checks and one named skip), the
+real page driven through the `frame` backend (M6-04), and the windowed native
+session.
+
+** Checks
+
+The tree is =1.1.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy over every target,
+  sift and the portability lint over 343 source files), =maak docs= (79 commands
+  and 355 public exports, =docs/api.org= equal to the live module), =maak build=,
+  =maak tiers=, =maak unit= (700 Rust tests and Veritas's 737 tests and 3,428
+  assertions over 46 files and 57 suites, the display-backed chrome tests
+  included) and =maak siblings= (=106 passed, 0 failed=);
+- =maak conformance-webkit= is green on this machine (WebKitGTK 2.50.3 behind the
+  pinned profile's headers, GTK 4.22.5): the conformance suite passed 13 checks
+  with one named skip, the `frame` backend's real-page check passed, and the new
+  `host/crates/chrome/tests/native_engine.rs` passed -- the window hosted the
+  WebKit page in its pane and drew it;
+- =maak webkit-probe= passed its 32 checks under a session bus (the accessibility
+  check needs the AT-SPI bus; without one it is the one check that fails, which
+  is the environment's and not the adapter's);
+- `cargo clippy --workspace --all-targets --features anansi-host/webkit-runtime --
+  -D warnings` is clean, so the feature-gated half is linted too;
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading).
+
+** What 1.0.0 still waits for
+
+The Linux 1.0 blockers beside M9 are open and named: #2 and #28 (the Chromium
+conformance suite on a runner image with a toolchain and the pinned CEF
+distribution), #30 (Chromium's permission prompt handler), #10 (a screen-reader
+run on Wayland/X11), #11 (the IME, bidi, scaling and multi-monitor matrix), #13,
+#43 and #44 (the packaged CEF runtime and a distribution-repository package).
+
 * v0.56.0 -- UI presets: switch the browser's shape at once with M-x ui-preset, or start from one in the config
 
 This is =v0.56.0=, a release about the browser's shape.  A UI preset is a name, a

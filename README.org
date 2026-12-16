@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v0.56.0=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.0=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -72,9 +72,10 @@ promises a stable API yet.
   post-1.0.
 - *Chromium*: no accessibility export, no document-start preloads, no permission
   prompt handler yet.
-- *WebKit*: request rules beyond =block= are refused by name, the native widget is
-  not in the chrome window yet, a pre-edit is not drawn in a page, and video is a
-  named skip on a WebKitGTK without GStreamer's good plugins.
+- *WebKit*: request rules beyond =block= are refused by name, a pre-edit is not
+  drawn in a page, video is a named skip on a WebKitGTK without GStreamer's good
+  plugins, and the page's accessibility tree is exported off-screen only -- a
+  windowed session refuses it by name (#45).
 - *The gate*: the Chromium conformance run is not yet a required CI job.
 
 * What is anansi?
