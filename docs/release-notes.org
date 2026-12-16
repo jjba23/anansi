@@ -1,3 +1,74 @@
+* v0.56.0 -- UI presets: switch the browser's shape at once with M-x ui-preset, or start from one in the config
+
+This is =v0.56.0=, a release about the browser's shape.  A UI preset is a name, a
+docstring and a short list of the chrome's ordinary settings; three ship (emacs,
+chrome, vi), one prompt (=M-x ui-preset=) switches between them without a restart,
+and a =ui-preset= row starts a session from one.  A mode can define a preset of
+its own.
+
+** A UI preset is a checked bundle of the chrome's rows
+
+The chrome's shape is spread across a dozen settings -- the key scheme, the
+interface, where the strip goes, which-key and the glass -- so wanting "the
+browser way" meant knowing six row names.  `(anansi preset)' names a shape once:
+a preset is a name, a docstring and an alist of the configuration inventory's
+rows.  It is a *base layer of ordinary settings* and not a mode -- every row it
+sets is a row the configuration has, so a preset can be overridden row by row --
+and the registry is the session's, as the mode and face registries are.  A row is
+checked where it is written: a setting the inventory has not got, a value its row
+refuses or a setting named twice is refused by name, and the string spellings a
+config file accepts ("key-scheme", "cua") are normalised to the symbols the table
+holds.  The three the core ships:
+
+- =emacs= -- Emacs keys, the Emacs interface, no tab strip, which-key on;
+- =chrome= -- CUA keys, the browser interface, tabs across the top, no key hints;
+- =vi= -- modal keys, the Emacs interface, the mode word on the mode line.
+
+** One command, M-x ui-preset, switches the shape now
+
+=M-x ui-preset= opens a prompt listing every preset the session has: each row
+carries the settings it would set in its detail line and its documentation as the
+preview, the preset in force is marked =current= and offered last, so Return on an
+empty query flips to another shape and the same command flips back.  Choosing one
+applies the rows at once -- keys, interface, tab strip, which-key and glass --
+through the same writer a reload uses, so the keymap, faces, layout and policy are
+republished the way a reload publishes them, and the session's buffers, tabs,
+visit tree and an open prompt stay where they were.  The rows win over the
+settings in force until the next reload or preset.  A name the session has no
+preset for is refused by name.
+
+** ui-preset in the configuration, and a mode's own preset
+
+=(anansi! 'ui-preset 'chrome)= starts the session from a preset as a base layer
+under the rest of the file: a row the file names itself wins, so
+=(anansi! 'ui-preset 'chrome 'strip-width 33)= is Chrome with a wider strip, and
+the default =custom= keeps the rows as written.  A preset name the session does
+not have is a row in =*Messages*= and the session starts on the table's own
+shape.  =M-x reload-config= reads the row again with the rest of the file -- a
+preset chosen by =M-x ui-preset= lasts until the next reload, which puts the
+file's shape back.  A mode file adds a preset of its own with =define-ui-preset= on
+=(session-ui-presets session)=; it joins =M-x ui-preset= after the shipped three.
+The =ui-preset= row is a closed set (custom, emacs, chrome, vi), and the manual
+gains a *UI presets* section and the settings table row.
+
+** Checks
+
+The tree is =0.56.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy over every target,
+  sift and the portability lint over 339 source files: nothing outside the
+  allowed crates), =maak docs= (79 commands and 355 public exports, =docs/api.org=
+  equal to the live module), =maak build=, =maak tiers=, =maak unit= and =maak
+  siblings= (=106 passed, 0 failed=); the Rust suite is 682 tests passed and 0
+  failed and the Veritas suite is 737 tests and 3,438 assertions across 46 files
+  and 57 suites;
+- the display-backed chrome tests ran in the gate: =tests/native.rs= printed
+  "native backend: ok", =tests/tabs.rs= "tab strip layout: the strip is above the
+  page and the active row is visible", and =tests/windowed.rs= its input paths ok;
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading).
+
 * v0.55.0 -- the chrome shows more: a close mark on every tab, zoom and find on the mode line, a search engine setting
 
 This is =v0.55.0=, a small release about the browser's face.  Every tab now

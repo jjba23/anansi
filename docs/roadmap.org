@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-16, v0.55.0)
+* The active plan (2026-12-16, v0.56.0)
 
 M9 is the active milestone; the Linux 1.0 blockers in M6/M7/M8 close beside it.
 The order below is what the tree expects next, not a promise of dates; each
@@ -71,6 +71,7 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =0.56.0= | UI presets: `(anansi preset)` names a shape once (a checkable alist of the chrome's ordinary rows), three ship (`emacs`, `chrome`, `vi`), `M-x ui-preset` opens one prompt that switches the browser's shape at once with the current preset marked `current` and offered last, a `ui-preset` config row starts a session from one as a base layer under the file's own rows (which a reload reads again), and a mode can define a preset of its own with `define-ui-preset` | yes |
 | =0.55.0= | the chrome shows more: every tab carries a close mark (a Button named for the tab it closes) beside its title, the mode line gains a `zoom` span (`1.5x`) and a `find` span (`3/17`) that appear only when they have something to say, the prompt's annotation and the close mark have faces of their own and hover tints a tab or a prompt row, and `open`'s searches go to the engine a new `search-engine` setting names | yes |
 | =0.54.0= | M6-04 and M7-06 settle: a real WebKit page is driven through the `frame` backend with its bitmap and screencast asserted (`maak conformance-webkit`), the socket reads `SO_PEERCRED` and refuses a peer from another user before the hello, a mode's capabilities are the closed five with a prompt on first enable and a session grant `describe-mode` prints, and the configuration language is a positive allow-list with a wall-clock bound (ADR-079) | yes |
 | =0.53.0= | M9-10 and M9-04 settle: the WebKit bench soaks 60 attach/destroy churn cycles under M7-02's 15% threshold, the window's input method is a named, measured limitation (a `GtkIMContext` on the key controller has GTK 4.22 consume printable keys as commits, taking the core's bare-letter bindings with it, so the window attaches none and composition waits for #36), and `webkit-webdriver` is retired after a spike measured that it needs a display and has no endpoint for any row M9 was measured on (ADR-076, ADR-078); #36 (the native widget) is M9's last open task | yes |

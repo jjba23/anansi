@@ -547,6 +547,21 @@ for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
 
+=v0.56.0= is UI presets.  `(anansi preset)` makes the chrome's shape a value: a
+preset is a name, a docstring and an alist of the configuration inventory's rows,
+checked where it is written against that inventory (a setting the table has not
+got, a value its row refuses or a setting named twice is refused by name, and the
+string spellings a config file accepts are normalised), and the registry is the
+session's, as the mode and face registries are -- three ship (`emacs`, `chrome`,
+`vi`) and a mode may add one with `define-ui-preset`.  `M-x ui-preset` is the
+prompt: a row per preset with its rows as detail and its docstring as preview,
+the preset in force marked `current` and offered last so Return flips the shape,
+and choosing one republishes the keymap, faces, layout and policy through the same
+writer a reload uses while the buffers, tabs, visit tree and an open prompt stay.
+The `ui-preset` config row is a base layer under the file's own rows (which a
+reload reads again, so a switched shape lasts until the next reload), and a name
+the session has not got is a row in `*Messages*` rather than a failed start.
+
 =v0.55.0= is the chrome's UI.  A tab row is a box of its title and a close mark
 (a `Button` named for the tab, its own gesture, one per tab asserted by the
 strip's bounds test and the accessible tree check); the mode line gains `zoom` and
