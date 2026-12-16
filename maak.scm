@@ -953,6 +953,12 @@ WebKit ran, and a green run *without* the skip means WebKit did.  Nothing is fet
 and no cache root is named: WebKitGTK is a distribution's library and not a pinned
 download (ADR-064; ADR-041 is the one that is).
 
+The same task runs the *windowed* native session too: `anansi-window` is opened with
+`--engine webkit`, so the window process hosts the adapter and each view's
+`WebKitWebView` is the pane a person looks at (ADR-080);
+`host/crates/chrome/tests/native_engine.rs` attaches a pane, loads a `data:` page,
+types into its field and reads the pixels off a private Xvfb.
+
 The same run drives one real page through the *frame* display backend (M6-04, #4):
 @code{host/crates/anansi-host/tests/view_frame.rs} attaches the real adapter to a
 @code{FrameBackend} over the serialised-screen surface, waits for its frame, asserts the
@@ -978,6 +984,15 @@ built without the feature or when GTK cannot open a display."
                            "--test" "view_frame" "-p" "anansi-host"
                            "--" "--nocapture"))
              #:env (list (string-append "ANANSI_GUILE=" (core-interpreter)))
+             #:verbose? #t)
+        ;; And one windowed session, where the *window* hosts the engine: the page is a
+        ;; `WebKitWebView` in its pane and the pixels are read off a private display
+        ;; (ADR-080).  The test owns its display choice -- a private Xvfb -- and skips by
+        ;; name without one, so a runner with WebKitGTK and no Xvfb still passes.
+        (run (list "cargo" "test" "--locked" "--features"
+                   "anansi-chrome/webkit-runtime"
+                   "--test" "native_engine" "-p" "anansi-chrome"
+                   "--" "--nocapture")
              #:verbose? #t))))
 
 (define (webkit-probe)

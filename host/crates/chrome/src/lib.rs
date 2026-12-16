@@ -110,6 +110,8 @@
 
 pub mod backend;
 pub mod capabilities;
+mod engine_host;
+pub mod engine_wire;
 pub mod headless;
 mod inbox;
 mod input;
@@ -121,6 +123,7 @@ pub mod state;
 mod state_pipe;
 mod textures;
 pub mod window;
+pub mod window_engine;
 
 pub use backend::{ChromeBackend, ChromeError};
 pub use capabilities::{ChromeCapabilities, ChromeCapability};
@@ -137,6 +140,7 @@ pub use window::{
     ChromeWindow, Pane, TabAction, WINDOW_STATE_VERSION, WindowInput, WindowState,
     run_window_process,
 };
+pub use window_engine::{HOSTED_ENGINE_NAME, HostedEngine, WindowEngine};
 
 /// The name this crate answers to, in a report and in a sentence.
 ///

@@ -98,8 +98,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitCode, Stdio};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use gtk::prelude::*;
@@ -109,6 +109,8 @@ use serde::{Deserialize, Serialize};
 use anansi_view::{FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
+use crate::engine_host::{EngineHost, EngineQueue};
+use crate::engine_wire::ENGINE_PREFIX;
 use crate::inbox::{Inbox, Message};
 use crate::input::{INPUT_PREFIX, Outbox, PROMPT_PREFIX, TAB_PREFIX, connect_controllers};
 use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
@@ -117,7 +119,10 @@ use crate::page_input::PageInput;
 use crate::repaint::Chrome;
 use crate::state::ChromeState;
 use crate::state_pipe::StatePipe;
-use crate::textures::{Textures, draw_page};
+use crate::textures::{Textures, draw_page, stroke_panes};
+use crate::window_engine::{
+    EngineWire, HOSTED_ENGINE_NAME, HostedEngine, SharedStdin, WindowEngine,
+};
 
 /// The window's title: the chrome's own, never the page's.
 ///
@@ -168,6 +173,14 @@ struct TabLine {
     tab: u64,
     action: TabAction,
 }
+
+/// The argument that names the engine the window is asked to host (ADR-080).
+///
+/// It travels as an argument and not as an environment variable because it is one fact
+/// for the whole session, decided by the host that starts the window, and a window that
+/// read the environment would be a second place that decided which engine the session
+/// runs.
+const ENGINE_ARGUMENT: &str = "--engine";
 
 /// The argument that names the directory the host's page surfaces live in.
 ///
@@ -263,6 +276,14 @@ fn which_key_margins(width: i32, height: i32, pane: Rect) -> (i32, i32) {
 fn page_needs_redraw(previous: &[Pane], next: &[Pane]) -> bool {
     previous != next
 }
+
+/// How often a window that hosts an engine looks for a call and a state, in milliseconds.
+///
+/// Every call the host makes into the engine the window hosts waits for this loop to pick
+/// it up (ADR-080), and a call is what a keypress turns into, so this is shorter than
+/// [`POLL`]: four milliseconds is under a frame at sixty hertz and costs a timer wake on a
+/// process that is drawing a page anyway.
+const ENGINE_POLL: Duration = Duration::from_millis(4);
 
 /// How often the window looks for a new state, in milliseconds.
 ///
@@ -492,6 +513,8 @@ pub struct ChromeWindow {
     states: StatePipe,
     last: RefCell<Option<WindowState>>,
     pages: PageSurface,
+    /// The engine this window hosts, when the session asked it to (ADR-080).
+    engine: Option<WindowEngine>,
 }
 
 impl ChromeWindow {
@@ -514,6 +537,7 @@ impl ChromeWindow {
     /// instead of serving one nobody can see.
     pub fn open(
         pages_root: &Path,
+        engine: Option<HostedEngine>,
         on_close: impl FnOnce() + Send + 'static,
         on_input: impl Fn(WindowInput) + Send + 'static,
     ) -> Result<Self, ChromeError> {
@@ -526,18 +550,24 @@ impl ChromeWindow {
                 "the page surface the window draws from could not be created: {error}"
             ))
         })?;
-        let mut child = Command::new(&program)
+        let mut command = Command::new(&program);
+        command
             .arg(PAGE_ARGUMENT)
             .arg(pages.directory())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                ChromeError::toolkit_unavailable(format!(
-                    "the window program {} could not be started: {error}",
-                    program.display()
-                ))
-            })?;
+            .stdout(Stdio::piped());
+        if let Some(hosted) = engine {
+            // The engine the window hosts, by the name the session asked for: the window
+            // builds the adapter and answers the host's calls on its own GTK main loop
+            // (ADR-080).
+            command.arg(ENGINE_ARGUMENT).arg(hosted.name);
+        }
+        let mut child = command.spawn().map_err(|error| {
+            ChromeError::toolkit_unavailable(format!(
+                "the window program {} could not be started: {error}",
+                program.display()
+            ))
+        })?;
         // A program started without the two pipes is a program this handle cannot talk
         // to: it is killed before the error leaves here, so no window outlives the
         // failure to own it.
@@ -565,17 +595,26 @@ impl ChromeWindow {
         // window that never answers is one the host already owns the pipe of and can
         // close.  The writer is what makes showing a state an offer and not a wait: a
         // window that stopped reading fills the slot, never the session (ADR-046).
-        let states = StatePipe::spawn(input).map_err(|error| {
-            let _ = child.kill();
-            let _ = child.wait();
-            ChromeError::toolkit_unavailable(format!(
-                "the window program's state writer could not be started: {error}"
-            ))
-        })?;
+        //
+        // The pipe now carries two kinds of line -- the states and, when the window
+        // hosts the engine, its calls -- so both go through one shared write end and one
+        // lock: a line is a line (ADR-080).
+        let pipe = SharedStdin::new(input);
+        let state_writer = Arc::clone(&pipe);
+        let states =
+            StatePipe::spawn(move |line| state_writer.write_line(line)).map_err(|error| {
+                let _ = child.kill();
+                let _ = child.wait();
+                ChromeError::toolkit_unavailable(format!(
+                    "the window program's state writer could not be started: {error}"
+                ))
+            })?;
+        let wire = EngineWire::default();
+        let reader_wire = wire.clone();
         let (ready, outcome) = mpsc::sync_channel(1);
         let reader = std::thread::Builder::new()
             .name("anansi-window-reader".to_owned())
-            .spawn(move || watch(output, ready, on_close, on_input));
+            .spawn(move || watch(output, ready, on_close, on_input, reader_wire));
         if let Err(error) = reader {
             let _ = child.kill();
             let _ = child.wait();
@@ -589,6 +628,7 @@ impl ChromeWindow {
                 states,
                 last: RefCell::new(None),
                 pages,
+                engine: engine.map(|engine| WindowEngine::new(engine, pipe, wire)),
             },
             Ok(Err(reason)) => {
                 let _ = child.kill();
@@ -613,6 +653,16 @@ impl ChromeWindow {
             }
         };
         Ok(handle)
+    }
+
+    /// The engine this window hosts, when the session asked it to (ADR-080).
+    ///
+    /// `None` is a window that draws what the host sends and nothing else: a session
+    /// whose engine lives in the host -- Chromium through CEF, the scripted double, or
+    /// WebKit off-screen because there is no window at all.
+    #[must_use]
+    pub fn engine(&self) -> Option<WindowEngine> {
+        self.engine.clone()
     }
 
     /// The page surface this window draws from, for the host that writes it.
@@ -758,6 +808,7 @@ fn watch(
     ready: SyncSender<Result<(), String>>,
     on_close: impl FnOnce(),
     on_input: impl Fn(WindowInput),
+    wire: EngineWire,
 ) {
     let mut lines = BufReader::new(output).lines();
     match lines.next() {
@@ -786,17 +837,29 @@ fn watch(
     }
     for line in lines {
         match line {
-            Ok(line) => match parse_line(&line) {
-                Some(WindowLine::Closed) => break,
-                Some(WindowLine::Input(input)) => on_input(input),
-                Some(WindowLine::Malformed(problem)) => {
-                    eprintln!("anansi-host: dropped a page input line it could not read: {problem}")
+            Ok(line) => {
+                // The engine's traffic first: an answer routes by its call's id and an
+                // event joins the queue the host's tick drains (ADR-080).
+                if wire.route(&line) {
+                    continue;
                 }
-                Some(WindowLine::Ready) | None => {}
-            },
+                match parse_line(&line) {
+                    Some(WindowLine::Closed) => break,
+                    Some(WindowLine::Input(input)) => on_input(input),
+                    Some(WindowLine::Malformed(problem)) => {
+                        eprintln!(
+                            "anansi-host: dropped a page input line it could not read: {problem}"
+                        )
+                    }
+                    Some(WindowLine::Ready) | None => {}
+                }
+            }
             Err(_) => break,
         }
     }
+    // Whatever ended the reading, the window is gone: a call in flight wakes with the
+    // disconnection instead of waiting for its deadline.
+    wire.gone();
     on_close();
 }
 
@@ -820,15 +883,28 @@ pub fn run_window_process() -> ExitCode {
     let main_loop = gtk::glib::MainLoop::new(None, false);
     let closed = Rc::new(Cell::new(false));
     let failure: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let Some((window, mut chrome, panes, area, textures)) =
-        build(&closed, &main_loop, pages.as_deref(), Rc::clone(&outbox))
-    else {
-        let _ = outbox.line("error the toolkit could not build the window");
-        return ExitCode::FAILURE;
+    let engine = hosted_engine(std::env::args().skip(1));
+    let engineering = engine.is_some();
+    let (window, mut chrome, panes, area, textures, hosted) = match build(
+        &closed,
+        &main_loop,
+        pages.as_deref(),
+        Rc::clone(&outbox),
+        engine.as_deref(),
+    ) {
+        Ok(built) => built,
+        Err(reason) => {
+            // A window that cannot be built or cannot host the engine it was asked for
+            // is refused before `ready`: the host waits for a window on screen, and a
+            // window with no engine behind it would be a page that never draws.
+            let _ = outbox.line(&format!("error {reason}"));
+            return ExitCode::FAILURE;
+        }
     };
 
     let inbox = Arc::new(Inbox::new());
     let reader_inbox = Arc::clone(&inbox);
+    let reader_queue = hosted.as_ref().map(|hosted| Arc::clone(&hosted.queue));
     let reader = std::thread::Builder::new()
         .name("anansi-window-input".to_owned())
         .spawn(move || {
@@ -837,7 +913,7 @@ pub fn run_window_process() -> ExitCode {
             // go on drawing a stale picture because its only reader died.
             let _gone = ReportGone(Arc::clone(&reader_inbox));
             let stdin = std::io::stdin();
-            read_states(stdin.lock(), &reader_inbox);
+            read_states(stdin.lock(), &reader_inbox, reader_queue.as_ref());
         });
     if let Err(error) = reader {
         let _ = outbox.line(&format!(
@@ -855,10 +931,27 @@ pub fn run_window_process() -> ExitCode {
     }
 
     let mut last: Option<Box<WindowState>> = None;
+    // A window that hosts an engine polls faster than one that only draws: every call the
+    // host makes waits for this loop to pick it up, and a call is what a keypress turns
+    // into (ADR-080).
+    let poll = if engineering { ENGINE_POLL } else { POLL };
     {
         let failure = Rc::clone(&failure);
         let main_loop = main_loop.clone();
-        gtk::glib::timeout_add_local(POLL, move || {
+        let area = area.clone();
+        gtk::glib::timeout_add_local(poll, move || {
+            if let Some(hosted) = hosted.as_ref() {
+                let busy = hosted.host.borrow().is_busy();
+                if !busy {
+                    // Where the frame sits in the page area, so every pane's widget lands
+                    // where the drawing area would draw that pane.
+                    let placement = Placement::new(area.width(), area.height());
+                    let (x, y) = placement.origin();
+                    let mut host = hosted.host.borrow_mut();
+                    host.set_origin(x as i32, y as i32);
+                    host.serve(&hosted.queue);
+                }
+            }
             if let Some(message) = inbox.take() {
                 match message {
                     Message::State(state) => {
@@ -866,6 +959,13 @@ pub fn run_window_process() -> ExitCode {
                             // The chrome has its own diff; this one keeps the panes from
                             // causing a redraw of a page nothing moved on.
                             let _ = chrome.update(state.chrome.clone());
+                            // A pane the core hid is not drawn over the one it shows: the
+                            // engine's widgets follow the panes the window was sent.
+                            if let Some(hosted) = hosted.as_ref() {
+                                let views: Vec<ViewId> =
+                                    state.panes.iter().map(Pane::view).collect();
+                                hosted.host.borrow_mut().show_only(&views);
+                            }
                             // A state that only changed the chrome -- a mode line, an
                             // echo, the tab strip, a prompt -- leaves the page's pixels
                             // as they are, so the engine's frames are not re-checked and
@@ -939,10 +1039,13 @@ impl Drop for ReportGone {
 /// end of the input here: the window quits with the parser's reason rather than reading
 /// past a protocol it does not understand.  The end of the pipe follows the last state,
 /// which the window draws before it ends.
-fn read_states<R: BufRead>(lines: R, inbox: &Inbox) {
+fn read_states<R: BufRead>(lines: R, inbox: &Inbox, queue: Option<&EngineQueue>) {
     for line in lines.lines() {
         match line {
             Ok(line) if line.trim().is_empty() => {}
+            // A call into the engine the window hosts is not a state: it is queued for
+            // the GTK loop, which answers it on its own thread (ADR-080).
+            Ok(line) if engine_request(&line, queue) => {}
             Ok(line) => match serde_json::from_str::<WireState>(&line) {
                 Ok(state) if state.version == WINDOW_STATE_VERSION => {
                     inbox.offer(Message::State(Box::new(state.into_state())));
@@ -969,15 +1072,24 @@ fn read_states<R: BufRead>(lines: R, inbox: &Inbox) {
     inbox.offer(Message::HostGone);
 }
 
-/// What [`build`] answers: the window, its chrome, its panes, the drawing area and the
-/// imported page frames.
+/// What [`build`] answers: the window, its chrome, its panes, the drawing area, the
+/// imported page frames, and the engine the window hosts when it was asked to host one.
 type Built = (
     gtk::Window,
     Chrome<NativeChrome>,
     Rc<RefCell<Vec<Pane>>>,
     gtk::DrawingArea,
     Rc<RefCell<Textures>>,
+    Option<Hosted>,
 );
+
+/// The engine the window hosts, and the queue the reader thread leaves its calls in.
+struct Hosted {
+    /// The engine, on the thread that owns GTK.
+    host: Rc<RefCell<EngineHost>>,
+    /// The calls the reader thread took off the pipe and the loop has not answered.
+    queue: EngineQueue,
+}
 
 /// Build the window and its widgets on the thread that initialised GTK.
 ///
@@ -991,7 +1103,8 @@ fn build(
     main_loop: &gtk::glib::MainLoop,
     pages: Option<&Path>,
     outbox: Rc<Outbox>,
-) -> Option<Built> {
+    engine: Option<&str>,
+) -> Result<Built, String> {
     let area = gtk::DrawingArea::new();
     // The frame's size, asked for and not a fixed-size window: the request is what the
     // window opens at and what a compositor that honours it will not shrink the page area
@@ -1008,7 +1121,8 @@ fn build(
     // Top chrome, page, bottom chrome: the bar owns the one window assembly, so
     // the strip cannot drift below the page in one caller and stay above it in
     // another.  The page is the one widget this window adds.
-    let (mut bar, window) = NativeChrome::page_window(&area).ok()?;
+    let (mut bar, window) = NativeChrome::page_window(&area)
+        .map_err(|error| format!("the toolkit could not build the window: {error}"))?;
     let which_key = bar.which_key_label();
     {
         let panes = Rc::clone(&panes);
@@ -1053,6 +1167,19 @@ fn build(
         TabChoice::Close(id) => tab_outbox.tab_click(id, "close"),
     });
 
+    // The engine the host asked this window to host (ADR-080).  Its views' widgets are
+    // children of a fixed laid over the page area, under the which-key panel and the
+    // pane borders, so the page a person sees is the widget and not a snapshot of one.
+    let hosted = match engine {
+        Some(name) if name == HOSTED_ENGINE_NAME => Some(host_engine(&bar, &panes, &outbox)?),
+        Some(other) => {
+            return Err(format!(
+                "{other} is not an engine this window can host; it hosts {HOSTED_ENGINE_NAME}                  alone, because the WebKitGTK adapter is a GTK 4 view and this process is the                  one that owns GTK"
+            ));
+        }
+        None => None,
+    };
+
     connect_controllers(&window, &area, &panes, &outbox, closed, main_loop);
 
     {
@@ -1065,7 +1192,49 @@ fn build(
         });
     }
 
-    Some((window, Chrome::new(bar), panes, area, textures))
+    Ok((window, Chrome::new(bar), panes, area, textures, hosted))
+}
+
+/// Lay the engine's pane area over the page, with the pane borders above it.
+///
+/// The pane area is a `gtk::Fixed` the adapter puts every view's widget into; it sits
+/// under the which-key panel (the panel is an overlay child the window added first) and
+/// under a ring layer that strokes the panes' borders, because a native widget covers the
+/// page the drawing area painted and would hide the focus ring with it.
+fn host_engine(
+    bar: &NativeChrome,
+    panes: &Rc<RefCell<Vec<Pane>>>,
+    outbox: &Rc<Outbox>,
+) -> Result<Hosted, String> {
+    let layer = bar
+        .page_layer()
+        .ok_or_else(|| "the window has no page layer to host an engine in".to_owned())?;
+    let area = gtk::Fixed::new();
+    area.set_hexpand(true);
+    area.set_vexpand(true);
+    // The panel is an overlay child the window added first, so the two layers go in
+    // underneath it: taken out and put back on top, because GTK 4's Rust bindings have no
+    // reorder and the panel must stay above the page it describes.
+    let panel = bar.which_key_label();
+    layer.remove_overlay(&panel);
+    layer.add_overlay(&area);
+    let host = EngineHost::new(&area, Rc::clone(outbox))?;
+    // The pane borders keep the look the snapshot path has: a 1-point faint ring on a
+    // pane with no keyboard and a 2-point one on the focused pane.
+    let rings = gtk::DrawingArea::new();
+    rings.set_can_target(false);
+    rings.set_hexpand(true);
+    rings.set_vexpand(true);
+    let ring_panes = Rc::clone(panes);
+    rings.set_draw_func(move |_area, context, width, height| {
+        stroke_panes(context, width, height, &ring_panes.borrow());
+    });
+    layer.add_overlay(&rings);
+    layer.add_overlay(&panel);
+    Ok(Hosted {
+        host: Rc::new(RefCell::new(host)),
+        queue: EngineQueue::default(),
+    })
 }
 
 /// The page directory named on the window program's command line, if one was.
@@ -1082,6 +1251,40 @@ fn page_directory(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The engine named on the window program's command line, if one was (ADR-080).
+///
+/// The host passes `--engine <name>` when the session's engine is one the window can
+/// host; anything else, including a `--engine` with nothing after it, leaves the window
+/// drawing what it is sent and hosting nothing.
+fn hosted_engine(arguments: impl Iterator<Item = String>) -> Option<String> {
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
+        if argument == ENGINE_ARGUMENT {
+            return arguments.next();
+        }
+    }
+    None
+}
+
+/// Queue one engine request line, and answer whether it was one.
+///
+/// A window that hosts no engine has no queue and no line of this kind comes from the
+/// host, so the answer is `false` and the line is read as a state: a window told to host
+/// an engine is the only one the host sends calls to.
+fn engine_request(line: &str, queue: Option<&EngineQueue>) -> bool {
+    let Some(queue) = queue else {
+        return false;
+    };
+    if !line.starts_with(ENGINE_PREFIX) {
+        return false;
+    }
+    queue
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push_back(line.to_owned());
+    true
 }
 
 #[cfg(test)]
@@ -1149,7 +1352,7 @@ mod tests {
             input.push_str(&state_line(serial));
             input.push('\n');
         }
-        read_states(std::io::Cursor::new(input), &inbox);
+        read_states(std::io::Cursor::new(input), &inbox, None);
         let Some(Message::State(state)) = inbox.take() else {
             panic!("the reader must leave the newest state");
         };
@@ -1190,7 +1393,7 @@ mod tests {
     fn the_reader_stops_at_the_line_it_cannot_read() {
         let inbox = Inbox::new();
         let input = format!("{}\nnot a state\n{}\n", state_line(3), state_line(4));
-        read_states(std::io::Cursor::new(input), &inbox);
+        read_states(std::io::Cursor::new(input), &inbox, None);
         let Some(Message::State(state)) = inbox.take() else {
             panic!("the valid line before the invalid one must be kept");
         };
@@ -1362,7 +1565,7 @@ mod tests {
         let mut wire = WireState::new(&state_at(1));
         wire.version = WINDOW_STATE_VERSION + 1;
         let line = serde_json::to_string(&wire).expect("a state is JSON");
-        read_states(std::io::Cursor::new(format!("{line}\n")), &inbox);
+        read_states(std::io::Cursor::new(format!("{line}\n")), &inbox, None);
         let Some(Message::Invalid(reason)) = inbox.take() else {
             panic!("a state of another version must be refused");
         };
@@ -1383,7 +1586,7 @@ mod tests {
         let line = state_line(1);
         let without = line.replacen(&format!("\"version\":{WINDOW_STATE_VERSION},"), "", 1);
         assert_ne!(line, without, "the line carried a version to remove");
-        read_states(std::io::Cursor::new(format!("{without}\n")), &inbox);
+        read_states(std::io::Cursor::new(format!("{without}\n")), &inbox, None);
         let Some(Message::Invalid(reason)) = inbox.take() else {
             panic!("a state with no version must be refused");
         };
@@ -1398,7 +1601,7 @@ mod tests {
         let inbox = Inbox::new();
         let line = state_line(2);
         let extended = line.replacen('{', "{\"from_a_later_window\":true,", 1);
-        read_states(std::io::Cursor::new(format!("{extended}\n")), &inbox);
+        read_states(std::io::Cursor::new(format!("{extended}\n")), &inbox, None);
         let Some(Message::State(state)) = inbox.take() else {
             panic!("an unknown field must not stop the state");
         };

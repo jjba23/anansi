@@ -326,6 +326,7 @@ fn run() -> Result<(), String> {
     let (input_tx, inputs) = mpsc::channel();
     let window = ChromeWindow::open(
         root.path(),
+        None,
         || {},
         move |input| {
             let _ = input_tx.send(input);

@@ -248,10 +248,47 @@ pub(crate) fn draw_page(
                 }
             }
         }
-        context.set_line_width(if pane.focused() { 2.0 } else { 1.0 });
-        context.set_source_rgba(1.0, 1.0, 1.0, if pane.focused() { 0.32 } else { 0.12 });
-        context.rectangle(x + 0.5, y + 0.5, w - 1.0, h - 1.0);
-        let _ = context.stroke();
+        stroke_pane(context, x, y, w, h, pane.focused());
+    }
+}
+
+/// Stroke one pane's border: the ring that says where the page is and which pane has the
+/// keyboard.
+///
+/// It is one function because it is drawn in two places: by [`draw_page`] over the frames
+/// a snapshot produced, and by the window's ring layer over the native widgets that cover
+/// the page area when the window hosts an engine (ADR-080).  Two copies of the numbers
+/// would be two pictures a person could tell apart.
+pub(crate) fn stroke_pane(context: &Context, x: f64, y: f64, w: f64, h: f64, focused: bool) {
+    context.set_line_width(if focused { 2.0 } else { 1.0 });
+    context.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.32 } else { 0.12 });
+    context.rectangle(x + 0.5, y + 0.5, w - 1.0, h - 1.0);
+    let _ = context.stroke();
+}
+
+/// Stroke every pane's border in `panes` over the page area, as [`draw_page`] does.
+///
+/// The ring layer the window lays over a hosted engine draws the same picture the
+/// snapshot path draws over its frames: the page area is covered by the engine's widgets,
+/// so the borders need a layer of their own to stay visible (ADR-080).
+pub(crate) fn stroke_panes(context: &Context, width: i32, height: i32, panes: &[Pane]) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let (origin_x, origin_y) = Placement::new(width, height).origin();
+    for pane in panes {
+        let (x, y) = (
+            origin_x + f64::from(pane.rect().x),
+            origin_y + f64::from(pane.rect().y),
+        );
+        let (w, h) = (
+            f64::from(pane.rect().width()),
+            f64::from(pane.rect().height()),
+        );
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        stroke_pane(context, x, y, w, h, pane.focused());
     }
 }
 

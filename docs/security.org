@@ -69,12 +69,16 @@ same rules as Chromium's:
   processes are never disabled, and =WEBKIT_DISABLE_SANDBOX= is not set by this
   tree anywhere.  A distribution whose sandbox cannot run is reported unavailable
   rather than papered over, exactly as for CEF.
-- *The view has a surface, and only a surface.*  Each view is a WebView in a
-  fixed-size, undecorated, *minimized* GTK window, because a snapshot needs a
-  mapped surface; the window is a host-side off-screen detail and never the
+- *The view has a surface, and only a surface.*  Off-screen each view is a WebView
+  in a fixed-size, undecorated, *minimized* GTK window, because a snapshot needs
+  a mapped surface; the window is a host-side off-screen detail and never the
   browser window.  The frames it produces take the same route every engine's
   frames take: the page surface in the session's owner-only runtime directory
-  (ADR-044), which is as private as the socket that sits beside it.
+  (ADR-044), which is as private as the socket that sits beside it.  In a
+  *windowed* session (ADR-080) the widget is in the browser window's own page
+  area instead: no page surface is written, and the engine-control wire is the
+  window's existing pipe, which the launcher's owner-only runtime directory
+  holds.  The sandbox is the same in both shapes.
 - *Each view has its own session.*  A per-view ephemeral =NetworkSession= is what
   makes the per-view proxy (=WebKitNetworkProxySettings=) and per-view cookies and
   storage the engine's own facilities, not a shared jar with a filter in front.

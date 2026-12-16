@@ -321,3 +321,17 @@ format and a `file://` output URI, and requires the written file to begin with
 probe's "a headless print writes a PDF" check proves it, and the accessibility
 tree, request rules beyond block, the native widget and WebKit's budgets remain
 the gaps above.
+
+## Update 2026-12-16: v1.1.0 decides option 3 (ADR-080)
+
+The native widget this record deferred is M9-07's decision, and v1.1.0 settles it
+in ADR-080: a *windowed* WebKit session hosts the adapter in the window, where
+each view's `WebKitWebView` is a child of the page area at the pane's rectangle,
+and the host drives it over an engine-control wire on the window's own pipe.  The
+off-screen adapter described here is unchanged and stays the shape for every
+session with no window -- conformance, the probe, `maak bench-webkit`, the `frame`
+backend -- so the snapshot path, its page surface and its named scale and IME
+limitations are still the ones a windowless run is measured against.  What a
+windowed session no longer pays is the snapshot, the resample, the page surface
+and the minimised window per view; what it refuses by name is the accessibility
+export, whose walk needs a window of the view's own (#45).

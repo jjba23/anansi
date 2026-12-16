@@ -356,6 +356,7 @@ async fn window_session() -> Outcome {
     let (inputs, inputs_rx) = mpsc::unbounded_channel::<WindowInput>();
     let window = match ChromeWindow::open(
         &directory,
+        None,
         move || {
             let _ = closed.send(());
         },

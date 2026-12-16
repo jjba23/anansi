@@ -759,6 +759,16 @@ impl NativeChrome {
         })
     }
 
+    /// The overlay the page is drawn in.
+    ///
+    /// The which-key panel is its first overlay child; the window that hosts an engine
+    /// adds the engine's pane area and a ring layer under the panel, so the page a person
+    /// sees is the engine's own widget (ADR-080).
+    #[must_use]
+    pub(crate) fn page_layer(&self) -> Option<gtk::Overlay> {
+        self.page_layer.clone()
+    }
+
     /// A browser window with `page` between this bar's strip and bottom bar.
     ///
     /// It is the one window assembly the real browser window uses, so the strip is

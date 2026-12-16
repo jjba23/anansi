@@ -23,9 +23,10 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-16, v0.56.0)
+* The active plan (2026-12-16, v1.1.0)
 
-M9 is the active milestone; the Linux 1.0 blockers in M6/M7/M8 close beside it.
+M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
+tree and 1.0.0.
 The order below is what the tree expects next, not a promise of dates; each
 issue is the authority on its own scope and "done when".
 
@@ -39,16 +40,16 @@ issue is the authority on its own scope and "done when".
 | -- | [[https://github.com/jjba23/anansi/issues/38][#38]] | M9-09: add WebKit budgets on Linux | Settled in =v0.51.0= (ADR-072): =maak bench-webkit= measures the real adapter's first frame, steady snapshot, input-to-frame on the host frame clock, attach/destroy and a memory soak into =reports/bench/webkit.json=; =config/budgets.scm='s =webkit-scenarios= holds a ceiling per path, the gate's =--webkit= suite compares them (seeded and =UNMEASURED= behaviour proved in =maak ci=), the CI job skips by name without WebKitGTK, and the numbers are in =docs/quality.org= |
 | -- | [[https://github.com/jjba23/anansi/issues/41][#41]] | M9-10: verify WebKit video, IME, fractional scaling and memory | Settled in =v0.53.0= (ADR-075, ADR-078): the probe checks an IME commit, frames/input at scale 1.25/1.5 and video after =canPlayType= (a named skip naming the missing GStreamer plugins), and the WebKit bench soaks 60 attach/destroy churn cycles under M7-02's 15% threshold; the window's input method is a named, measured limitation -- a =GtkIMContext= on the key controller has GTK 4.22 consume printable keys as commits, which would take the core's bare-letter bindings (=g=, =R=, =H=, =L=) with it, so the window attaches none and composition waits for the page to own the method (#36) |
 | -- | [[https://github.com/jjba23/anansi/issues/40][#40]] | M9-04: decide =webkit-webdriver= for CI/headless | Settled in =v0.53.0= (ADR-076): a spike against WebKitWebDriver 2.50.3 shows it can navigate, evaluate, find, type, click and screenshot and answers =unknown command= to every row M9 was measured on, and that it needs a display anyway; the fallback is retired and =maak conformance-webkit=, =maak webkit-probe= and =maak bench-webkit= with their named skips are the CI and headless contract |
-| 1 | [[https://github.com/jjba23/anansi/issues/36][#36]] | M9-07: embed a native WebKitGTK widget in the chrome window | An ADR after the measurements above decides native widget versus off-screen plus page surface; native input/IME/focus if native.  This is M9's last open task and the next decision: the widget and its =Engine= live in the host, the chrome window is another process (ADR-043), so the native path needs an engine-control wire between them |
+| -- | [[https://github.com/jjba23/anansi/issues/36][#36]] | M9-07: embed a native WebKitGTK widget in the chrome window | Settled in =v1.1.0= (ADR-080): a windowed WebKit session hosts the adapter in the window -- =anansi-window --engine webkit= -- and each view's =WebKitWebView= is a child of the page area at its pane's rectangle, driven by the host over an engine-control wire on the window's own pipe (request and answer by id, events and download reports pushed, no frames at all); the off-screen adapter stays the shape for every session with no window, and the accessibility export is refused by name in the native shape (#45) |
 
 #34 (M9-05, the headless PDF writer) closed in =v0.45.0= (ADR-066), #35
 (M9-06, the page's accessibility tree) in =v0.46.0= (ADR-067), #37 (M9-08,
 request rules beyond block) in =v0.47.0= (ADR-068), #39 (M9-03, the content
 blocker's store, sessions and ITP) in =v0.48.0= (ADR-069), #38 (M9-09, the
-WebKit budgets) in =v0.51.0= (ADR-072) and #41 (M9-10) and #40 (M9-04) in
-=v0.53.0= (ADR-075, ADR-076, ADR-078).  What is left is the one decision #36
-holds, and it should follow those measurements.  When it closes, #18's exit
-criteria are the checklist to verify before the WebKit milestone's release.
+WebKit budgets) in =v0.51.0= (ADR-072), #41 (M9-10) and #40 (M9-04) in
+=v0.53.0= (ADR-075, ADR-076, ADR-078), and #36 (M9-07, the native widget) in
+=v1.1.0= (ADR-080).  Every one of M9's ten task lines is closed and #18's exit
+criteria are verified; the milestone's release is 1.1.0.
 
 ** Close the Linux 1.0 blockers beside M9 (M6/M7/M8)
 
@@ -71,6 +72,7 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.0= | M9: WebKit on Linux -- the last task settles (M9-07, #36, ADR-080): a windowed WebKit session hosts the adapter in the window, each view's =WebKitWebView= is a child of the page area at its pane's rectangle, the host drives it over an engine-control wire on the window's own pipe (request and answer by id, events and download reports pushed, no frames), input stays ADR-045's, the off-screen adapter stays the shape for every session with no window, and the accessibility export is refused by name in the native shape (#45); =maak conformance-webkit= runs the native session beside the off-screen suite | yes |
 | =0.56.0= | UI presets: `(anansi preset)` names a shape once (a checkable alist of the chrome's ordinary rows), three ship (`emacs`, `chrome`, `vi`), `M-x ui-preset` opens one prompt that switches the browser's shape at once with the current preset marked `current` and offered last, a `ui-preset` config row starts a session from one as a base layer under the file's own rows (which a reload reads again), and a mode can define a preset of its own with `define-ui-preset` | yes |
 | =0.55.0= | the chrome shows more: every tab carries a close mark (a Button named for the tab it closes) beside its title, the mode line gains a `zoom` span (`1.5x`) and a `find` span (`3/17`) that appear only when they have something to say, the prompt's annotation and the close mark have faces of their own and hover tints a tab or a prompt row, and `open`'s searches go to the engine a new `search-engine` setting names | yes |
 | =0.54.0= | M6-04 and M7-06 settle: a real WebKit page is driven through the `frame` backend with its bitmap and screencast asserted (`maak conformance-webkit`), the socket reads `SO_PEERCRED` and refuses a peer from another user before the hello, a mode's capabilities are the closed five with a prompt on first enable and a session grant `describe-mode` prints, and the configuration language is a positive allow-list with a wall-clock bound (ADR-079) | yes |
@@ -129,13 +131,14 @@ Emacs Lisp client (#22, a remote control rather than a renderer).
 | =1.4.0= | M12: Servo, experimental | experimental |
 | =1.5.0= | M13: the Emacs Lisp client | yes |
 
-M0–M5 are done and their issues are closed or never opened.  M6 has #2 open
-(with #28 for the runner image) and #30 for Chromium's permission handler; M7
-has #10 and #11 open, with #42 closed in =v0.54.0= (its client-wire half
-tracked in #22); M8 has #13 open with its remaining work split into #43 and
-#44; and M9 is the active milestone (#18: #36 is its last open task; #34 closed
-in =v0.45.0=, #35 in =v0.46.0=, #37 in =v0.47.0=, #39 in =v0.48.0=, #38 in
-=v0.51.0=, and #41 and #40 in =v0.53.0=).  The full release history is
+M0–M5 are done and their issues are closed or never opened, and M9 is done
+(#36 closed in =v1.1.0=, ADR-080).  What is left before 1.0.0 is the Linux
+blockers beside it: M6 has #2 open (with #28 for the runner image) and #30 for
+Chromium's permission handler; M7 has #10 and #11 open, with #42 closed in
+=v0.54.0= (its client-wire half tracked in #22); M8 has #13 open with its
+remaining work split into #43 and #44; and #45 (a per-view accessible name in
+the window, so the native shape can export the page tree) is the one gap
+ADR-080 leaves named.  The full release history is
 in the [[https://github.com/jjba23/anansi/releases][GitHub releases]].
 
 * Taking a task

@@ -251,23 +251,24 @@ document-start rule by name, the mock supports it for host tests, WebKit
 implements it with =WebKitUserScript= at document start.
 
 *What is still missing, named rather than implied.*
-- *M9 (WebKit on Linux), the remaining follow-ups and half-finished task lines:*
-  a native WebKitGTK widget in the
-  chrome window (#36), WebKit budgets on
-  Linux (#38), a decision on
-  =webkit-webdriver= (#40), and checks for video, IME, fractional scaling and
-  memory (#41).  The headless PDF writer (#34) landed in v0.45.0, the page's
-  accessibility tree (#35) in v0.46.0, request rules beyond block (#37) were
-  settled in v0.47.0 (ADR-068), and content-blocker store reuse, ITP and the
-  ephemeral-session checks (#39) in v0.48.0 (ADR-069).
+- *M9 (WebKit on Linux)* is closed: the headless PDF writer (#34) landed in
+  v0.45.0, the page's accessibility tree (#35) in v0.46.0, request rules beyond
+  block (#37) in v0.47.0 (ADR-068), the content-blocker store, ITP and the
+  ephemeral-session checks (#39) in v0.48.0 (ADR-069), the WebKit budgets (#38)
+  in v0.51.0 (ADR-072), video, IME, fractional scaling and memory (#41) and the
+  =webkit-webdriver= decision (#40) in v0.53.0 (ADR-075, ADR-076, ADR-078), and
+  the native widget in the chrome window (#36) in v1.1.0 (ADR-080).  What that
+  last decision leaves named is #45: a per-view accessible name, so the native
+  shape can export the page's tree (the off-screen adapter still does).
 - *M6 (Chromium parity), two tasks:* Chromium's own permission prompt and
   decision path (#30), and making the Chromium conformance suite a required CI
   gate (#2, blocked by the runner image #28).  The headless =view-frame=
   real-page check (#4) closed in =v0.54.0=.
 - *M7 (performance, accessibility, hardening):* the engine page accessibility
   export and a real screen-reader run (#10), composition in a page (the window
-  cannot own an input method without taking the core's bare-letter keys -- the
-  measurement is ADR-078 -- so it waits for the native widget, #36),
+  cannot own an input method without taking the core's bare-letter keys, which
+  ADR-078 measured -- and the native widget of v1.1.0 keeps the keyboard on
+  ADR-045's wire, so composition still waits for a page-owned method),
   fractional scaling, multi-monitor model and bidi fixture (#11).  The non-P0
   security follow-ups (#42) closed in =v0.54.0= (ADR-079), with R-4's
   client-wire half in #22 (M13).
@@ -290,13 +291,10 @@ conformance suite.
    - #10's screen-reader run, whose page-tree half WebKit now answers (the
      engine's own accessibility tree landed in v0.46.0, ADR-067; Chromium's
      column is still =no=).
-   - #38 M9-09 (WebKit budgets) and #41 M9-10 (video, IME, fractional scaling,
-     memory soak) — the next two: turn the exit criteria's claims into
-     measurements and checks.  (#37 and #39 settled the request-rules and session
-     rows in v0.47.0 and v0.48.0.)
-   - #36 M9-07 (native WebKitGTK widget in the chrome window) — the last
-     open task of the milestone; #40 M9-04 (=webkit-webdriver=) was retired in
-     =v0.53.0= (ADR-076).
+   - #36 M9-07 (native WebKitGTK widget in the chrome window) settled in
+     =v1.1.0= (ADR-080): a windowed WebKit session hosts the widget in its pane
+     and the host drives it over the engine-control wire; #38, #41 and #40
+     settled in =v0.51.0= and =v0.53.0=.
 2. *Then close the remaining 1.0 blockers in M6/M7/M8*, in parallel where they
    do not touch the same seam:
    - #2 M6-02 and #28: provision the byggsteg runner image so the Gates job and

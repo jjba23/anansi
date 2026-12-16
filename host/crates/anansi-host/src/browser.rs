@@ -176,8 +176,24 @@ pub enum Engines {
     /// WebKit through WebKitGTK 6.0, when this build carries the adapter (ADR-064).
     /// GTK owns its thread the way CEF owns Chromium's, so a host that drives it
     /// runs a current-thread runtime on the thread that initialised GTK.
+    ///
+    /// This is the off-screen adapter: each view is a widget in a minimised window of
+    /// its own and its pixels reach the window through the page surface (ADR-064,
+    /// ADR-044).  A session with a window hosts WebKit *in* the window instead
+    /// (`Engines::Hosted`), and this arm is what a windowless session -- `maak webkit`,
+    /// the conformance suite, the probe, the budget bench and the `frame` backend --
+    /// drives.
     #[cfg(feature = "webkit-runtime")]
     WebKit(anansi_engine_webkit::WebKitEngine),
+    /// WebKit hosted in the chrome window's own process (ADR-080).
+    ///
+    /// The window owns GTK 4 and its main thread, so a native `WebKitWebView` can be
+    /// the pane a person looks at only there.  Every call the host makes into this
+    /// engine crosses the window's pipe ([`anansi_chrome::WindowEngine`]): page
+    /// control stays on the control plane, and frames never cross at all because the
+    /// widget paints itself.
+    #[cfg(feature = "webkit-runtime")]
+    Hosted(Box<anansi_chrome::WindowEngine>),
     /// An engine this build cannot attach, with the reason a user reads.
     Absent {
         /// The engine that was asked for, as the variable spelled it.
@@ -200,6 +216,8 @@ impl PartialEq for Engines {
             (Self::Chromium(_), Self::Chromium(_)) => true,
             #[cfg(feature = "webkit-runtime")]
             (Self::WebKit(_), Self::WebKit(_)) => true,
+            #[cfg(feature = "webkit-runtime")]
+            (Self::Hosted(_), Self::Hosted(_)) => true,
             (Self::Absent { name: one, .. }, Self::Absent { name: other, .. }) => one == other,
             _ => false,
         }
@@ -234,7 +252,9 @@ impl Engines {
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(engine) => engine.capabilities(),
             #[cfg(feature = "webkit-runtime")]
-            Self::WebKit(engine) => engine.capabilities(),
+            Self::WebKit(engine) => anansi_view::Engine::capabilities(engine),
+            #[cfg(feature = "webkit-runtime")]
+            Self::Hosted(engine) => anansi_view::Engine::capabilities(engine.as_ref()),
             Self::Absent { .. } => anansi_view::Engine::capabilities(&NoEngine),
         }
     }
@@ -257,6 +277,10 @@ impl Engines {
             Self::Chromium(engine) => engine.set_intercept_rules(rules),
             #[cfg(feature = "webkit-runtime")]
             Self::WebKit(engine) => engine.set_intercept_rules(rules),
+            #[cfg(feature = "webkit-runtime")]
+            Self::Hosted(engine) => {
+                anansi_view::Engine::set_intercept_rules(engine.as_mut(), rules)
+            }
             Self::Absent { .. } => Ok(()),
         }
     }
@@ -373,7 +397,7 @@ impl Engines {
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => "chromium",
             #[cfg(feature = "webkit-runtime")]
-            Self::WebKit(_) => "webkit",
+            Self::WebKit(_) | Self::Hosted(_) => "webkit",
             Self::Absent { name, .. } => name,
         }
     }
@@ -386,7 +410,7 @@ impl Engines {
             #[cfg(feature = "cef-runtime")]
             Self::Chromium(_) => None,
             #[cfg(feature = "webkit-runtime")]
-            Self::WebKit(_) => None,
+            Self::WebKit(_) | Self::Hosted(_) => None,
             Self::Absent { reason, .. } => Some(reason),
         }
     }
@@ -405,6 +429,8 @@ impl Engines {
             Self::Chromium(engine) => engine.take_downloads(),
             #[cfg(feature = "webkit-runtime")]
             Self::WebKit(engine) => engine.take_downloads(),
+            #[cfg(feature = "webkit-runtime")]
+            Self::Hosted(engine) => engine.take_downloads(),
             Self::Absent { .. } => Vec::new(),
         }
     }
@@ -424,6 +450,8 @@ impl Engines {
             Self::Chromium(engine) => engine.cancel_download(id),
             #[cfg(feature = "webkit-runtime")]
             Self::WebKit(engine) => engine.cancel_download(id),
+            #[cfg(feature = "webkit-runtime")]
+            Self::Hosted(engine) => engine.cancel_download(id),
             Self::Absent { name, reason } => Err(anansi_view::EngineError::Refused {
                 reason: format!("{name} has no engine process to cancel a download: {reason}"),
             }),
@@ -471,6 +499,19 @@ impl Engines {
             Self::WebKit(engine) => match kind {
                 "pdf" => engine.print_pdf(view, path).map_err(SavePageError::Engine),
                 "screenshot" => engine.save_screenshot(view, path).map_err(SavePageError::Engine),
+                other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
+                    reason: format!(
+                        "the WebKit adapter has no save format called {other}; use pdf or screenshot"
+                    ),
+                })),
+            },
+            // The window-hosted engine answers the same two formats and refuses the
+            // rest by the same sentence: one host, one vocabulary (ADR-080).
+            #[cfg(feature = "webkit-runtime")]
+            Self::Hosted(engine) => match kind {
+                "pdf" | "screenshot" => engine
+                    .save_page(view, kind, path)
+                    .map_err(SavePageError::Engine),
                 other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
                     reason: format!(
                         "the WebKit adapter has no save format called {other}; use pdf or screenshot"
@@ -850,8 +891,20 @@ impl Browser {
     #[must_use]
     pub fn windowed(window: ChromeWindow) -> Self {
         let pages = window.pages();
+        // A window that hosts the engine is the engine: the session asked for WebKit and
+        // the window is the process that can put a native widget in the pane, so the host
+        // drives the window's adapter rather than a second one of its own (ADR-080).  A
+        // window that hosts nothing leaves the engine where it has always been -- in the
+        // host's own process, off-screen, with its frames crossing the page surface.
+        #[cfg(feature = "webkit-runtime")]
+        let engine = match window.engine() {
+            Some(hosted) => Engines::Hosted(Box::new(hosted)),
+            None => Engines::from_environment(),
+        };
+        #[cfg(not(feature = "webkit-runtime"))]
+        let engine = Engines::from_environment();
         Self::with_sink(
-            Engines::from_environment(),
+            engine,
             Some(Box::new(move |state| window.show(state))),
             Some(pages),
         )
@@ -1512,6 +1565,11 @@ impl Browser {
             Engines::Chromium(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
             #[cfg(feature = "webkit-runtime")]
             Engines::WebKit(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
+            #[cfg(feature = "webkit-runtime")]
+            Engines::Hosted(engine) => {
+                let engine = engine.as_ref().clone();
+                (Box::new(engine.clone()), Box::new(engine))
+            }
             // `create` refuses before it gets here when there is no engine; this arm
             // exists so that the match stays exhaustively checked.
             Engines::Absent { .. } => (Box::new(NoEngine), Box::new(NoEngine)),

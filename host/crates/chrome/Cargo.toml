@@ -42,8 +42,23 @@ path = "src/lib.rs"
 # What is deliberately not here: no engine or view backend (chrome draws chrome,
 # README.org, Section 5.1), no async runtime (nothing here waits for anything), no
 # socket, and no crate that would let this one reach a core or a file.
+[features]
+default = []
+# WebKitGTK 6.0 is a system library, not every machine has it, and the adapter is
+# compiled only with this feature (ADR-064) -- exactly as `cef-runtime` gates the
+# chromium adapter.  It is what lets the *window* host the WebKit engine natively
+# (ADR-080): a windowed session's WebKit views are `WebKitWebView` widgets in the
+# page area, and the off-screen adapter in the host stays the shape for a session
+# with no window.  `maak ci` needs none of it.
+webkit-runtime = ["anansi-engine-webkit/webkit-runtime"]
+
 [dependencies]
 anansi-view = { path = "../view" }
+# The window's engine host (ADR-080) is a WebKitGTK adapter held in the window
+# process.  The crate is a dependency with or without the feature so that the
+# hosting code -- the overlay, the poll, the pane visibility -- is compiled and
+# linted by `maak ci`; only the adapter itself is behind `webkit-runtime`.
+anansi-engine-webkit = { path = "../engine-webkit" }
 gtk4 = { version = "0.11", features = ["v4_18"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -81,6 +96,18 @@ harness = false
 name = "tabs"
 path = "tests/tabs.rs"
 harness = false
+
+# The native WebKit session (ADR-080): the window hosts the engine, the page is a
+# `WebKitWebView` in the pane, and the pixels the window drew are read back off a
+# private display.  `required-features` keeps `maak ci` (which has no WebKitGTK)
+# from building it; `maak conformance-webkit` runs it with the feature on.  A
+# binary of its own for the same reason as `windowed`: the display and the window
+# process are the test's subject.
+[[test]]
+name = "native_engine"
+path = "tests/native_engine.rs"
+harness = false
+required-features = ["webkit-runtime"]
 
 # The windowed proof: a private Xvfb, the real `anansi-window` process, the pixels
 # it drew and the input lines it wrote.  The resize race, two-pane pointer movement,

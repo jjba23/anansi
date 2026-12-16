@@ -144,7 +144,15 @@ cef-runtime = ["anansi-engine-chromium-cef/cef-runtime"]
 # build that drives WebKit needs the same current-thread runtime shape Chromium does.
 # Off by default, exactly as `cef-runtime` is, so `maak ci` needs neither WebKit nor a
 # display.
-webkit-runtime = ["anansi-engine-webkit/webkit-runtime"]
+#
+# It carries `anansi-chrome/webkit-runtime` too, because a windowed WebKit session
+# hosts the adapter *in* the window process (ADR-080): the forward is what builds
+# `anansi-window` with its engine host, and a build without it would be a host that
+# asks the window for an engine the window cannot host.
+webkit-runtime = [
+    "anansi-engine-webkit/webkit-runtime",
+    "anansi-chrome/webkit-runtime",
+]
 
 [dependencies]
 # The scripted double.  It is a *runtime* dependency since `maak demo`: the host is

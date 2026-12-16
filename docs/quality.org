@@ -308,6 +308,8 @@ stands at `v0.31.0`; each row says what proves it and where.
 | WebKit fractional scaling: frame size and hit test | **verified** | the probe attaches a view at 800×600 at scale 1.25 and requires a 1000×750 frame and bitmap from `device_size`, clicks a logical point and requires the button to receive it, then resizes to 640×480 at scale 1.5 and requires a 960×720 frame (ADR-075) |
 | WebKit fractional scaling is blur-free | **bug (named)**: the snapshot is rendered at the widget's logical size and resampled up to the device size | `texture_to_bitmap` resamples the `GdkTexture` to `device_size(rect, scale)`; at scale ≠ 1 that upscales the page (the same class of named bug as Chromium's row above), so a fractional scale is soft (ADR-075) |
 | WebKit video | **named skip** on this machine's WebKitGTK: `canPlayType('video/webm; codecs="vp8"')` answers empty | the pinned Guix shell has GStreamer 1.28.9's base and bad plugins but not the good plugins' `libgstmatroska.so`/`libgstvpx.so`; a page with a WebM source crashes the Web Process there, so the probe asks `canPlayType` first and names the missing codec instead, keeping `EngineCapability::Video` =negotiated= (ADR-075) |
+| The native WebKit widget in the window (M9-07) | **verified** at the window and the pixels | `host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`: `anansi-window --engine webkit` hosts the adapter, a 640×480 pane is attached and loaded, the load's events arrive pushed, typed text reaches the page's field, the page's red is read off a private Xvfb inside the pane and the page area's dark outside it, `take_frame` answers `None`, and the pane's shrink moves the widget (ADR-080) |
+| A pane-hosted view's accessibility export | **named refusal** (v1.1.0): `M-x accessibility-tree` refuses in the native shape | the page is published under the browser window's accessible, which carries no per-view name to find one view's page by in a split; the adapter refuses with a sentence naming the off-screen adapter that still answers it, and #45 tracks a per-view accessible name (ADR-080) |
 
 Where a row says verified, the test names the layer it proves.  Where it says
 skip or bug, this is the record the issue asks for; the full screen
@@ -322,7 +324,7 @@ reader/IME run and the high-DPI work are open.
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
 | M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links; a real WebKit page driven through the `frame` backend with its bitmap and screencast asserted |
 | M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written, and the security follow-ups hold: the socket refuses a peer from another user, a mode's capability is asked for and granted, and the configuration language is an allow-list with a wall-clock bound |
-| M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip |
+| M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip; and the windowed native session: `ANANSI_ENGINE=webkit maak window` hosts the WebKit widget in the pane, proved by `host/crates/chrome/tests/native_engine.rs` (ADR-080) |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |
 | M13 | the client socket delays nothing: a state publication to ten attached clients inside the chrome budget, and a client that stops reading provably free (no keypress, command or load waits on it) |
@@ -453,6 +455,11 @@ downloaded bitmap's size and the page's own background colour, drive pointer,
 key and text through the backend and read the field back, resize and assert the
 new frame's size, and require one screencast line per presentation.  The scripted
 double's half is =view-frame/tests/backend.rs= in =maak ci=;
+the *windowed* native session (M9-07, ADR-080): =maak conformance-webkit= also
+runs =host/crates/chrome/tests/native_engine.rs=, which opens =anansi-window
+--engine webkit=, attaches a pane, loads a page, types into it and reads the
+window's pixels off a private Xvfb -- the window hosts the WebKit widget and the
+host drives it over the engine-control wire;
 e2e WebKit from M9;
 e2e Servo from M12 as a non-blocking job;
 platform conformance per tier; chrome backends against the same state; policy
@@ -546,6 +553,33 @@ the missing codec and `Video` stays `negotiated`.  The storage check now waits
 for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
+
+=v1.1.0= settles M9's last task, the native WebKit widget (M9-07, #36, ADR-080).
+A windowed WebKit session now hosts the adapter *in the window*: `anansi-host`
+opens `anansi-window --engine webkit`, the window builds the `WebKitEngine` and
+hands it the page area's `gtk::Fixed`, and every view's `WebKitWebView` is a
+child of it at the pane's rectangle -- the page a person looks at, at the
+window's own scale, with no snapshot, no resample, no page surface and no
+minimised window per view.  Page control stays on the control plane, so
+`anansi-chrome::engine_wire` carries every engine call across the window's pipe
+(one request line, one answer by id, `engine-event` and `engine-download` lines
+pushed back, a 30 s deadline on the answer, a shared write end so a state and a
+call never interleave) and `anansi_chrome::WindowEngine` is the host's
+`Engine` over it.  Input is unchanged and still ADR-045's: the window's
+controllers report, the host routes the core's compiled keymap and forwards the
+rest, and the native widget is neither a pointer target nor a focus widget.  The
+off-screen adapter stays the shape for every session with no window --
+conformance, probe, `maak bench-webkit` and the `frame` backend all still measure
+it.  What the native shape refuses by name is the accessibility export: the
+page's tree sits under the browser window, which carries no per-view name in a
+split (#45).  `maak conformance-webkit` now runs the native session too:
+`host/crates/chrome/tests/native_engine.rs` opens the window with the engine,
+attaches a 640×480 pane, requires the load's events to arrive pushed and typed
+text to reach the page's field, reads the page's red inside the pane and the page
+area's dark outside it off a private Xvfb, requires `take_frame` to be `None` and
+shrinks the pane to prove the widget follows it.  The engine crate's new API is
+its own (`host_in_panes`, `set_pane_origin`, `show_only`, `take_events`): the
+`Engine` contract and the core are unchanged.
 
 =v0.56.0= is UI presets.  `(anansi preset)` makes the chrome's shape a value: a
 preset is a name, a docstring and an alist of the configuration inventory's rows,

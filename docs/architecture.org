@@ -133,8 +133,15 @@ surface and the surface must not be in the user's face; frames come from
 engine's.  The =webkit-runtime= feature gates the real adapter, exactly as
 =cef-runtime= gates Chromium's, so the gate needs neither engine.  The two
 adapters share =anansi_view::Bitmap= (premultiplied BGRA, which is the layout of
-a frame) and nothing else.  Embedding a native WebKit widget in the chrome window
-process is follow-up work, and so is the WKWebView half (M10).
+a frame) and nothing else.  Since =v1.1.0= a *windowed* WebKit session puts the
+widget in the chrome window instead (ADR-080): the window process hosts the
+adapter, each view's =WebKitWebView= is a child of the page area at its pane's
+rectangle, and the host drives it over an engine-control wire on the window's own
+pipe (=anansi-chrome::engine_wire=, =WindowEngine=/=EngineHost=) -- so the page a
+person looks at is the engine's widget, with no snapshot, no page surface and no
+minimised window.  The off-screen shape above stays the one every windowless run
+-- conformance, the probe, the budget bench, the =frame= backend -- measures.  The
+WKWebView half is still M10's.
 
 A client is not a branch in the core either.  An editor connects to the core's
 client socket, is fed a projection of the state the chrome already computes, and
@@ -288,9 +295,10 @@ row still asks for.  =v0.44.0= continues the same slice: devtools, permissions,
 document-start preloads, download cancellation and a WebKitGTK version report are
 in.  =v0.45.0= adds a headless PDF writer (ADR-066), so the print row is =yes=;
 =v0.46.0= reads the page's accessibility tree from the session's AT-SPI bus
-(ADR-067), so that row is =yes= too.  Request rules beyond block, the native
-widget and
-WebKit's budgets are still asked for.
+(ADR-067), so that row is =yes= too.  =v0.47.0= to =v0.53.0= close the rest of
+the adapter's gaps (ADR-068, ADR-069, ADR-072, ADR-075, ADR-076, ADR-078), and
+=v1.1.0= puts the widget in the chrome window for a windowed session (ADR-080),
+which is the last thing M9's tier row asked for.
 
 ** 3.6 Engine capability matrix
 

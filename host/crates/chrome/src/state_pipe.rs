@@ -18,7 +18,6 @@
 //! session's thread.  The wake channel holds one token, so a stalled window accumulates
 //! one line and one wake, not a queue.
 
-use std::io::Write;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -38,13 +37,20 @@ pub(crate) struct StatePipe {
 }
 
 impl StatePipe {
-    /// A pipe writing to `sink` on its own thread.
+    /// A pipe writing whole lines through `write_line` on its own thread.
+    ///
+    /// The sink is a function and not a [`std::io::Write`] because the window's stdin is
+    /// shared with the engine-control wire (ADR-080): a line has to be written and
+    /// flushed under one lock, or a state and a call would eventually put one line's
+    /// bytes inside another's.
     ///
     /// # Errors
     ///
     /// The operating system's sentence when the thread cannot be started.
-    pub(crate) fn spawn(mut sink: impl Write + Send + 'static) -> std::io::Result<Self> {
-        let pending = Arc::new(Mutex::new(None));
+    pub(crate) fn spawn(
+        mut write_line: impl FnMut(&str) -> std::io::Result<()> + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let pending: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&pending);
         let (wake, woken) = mpsc::sync_channel::<()>(1);
         let writer = std::thread::Builder::new()
@@ -58,10 +64,7 @@ impl StatePipe {
                     // A failed write is a window that is gone; the reader thread has
                     // already said `closed`, and there is nothing to retry on a pipe
                     // nobody holds the other end of.
-                    if writeln!(sink, "{line}")
-                        .and_then(|()| sink.flush())
-                        .is_err()
-                    {
+                    if write_line(line.as_str()).is_err() {
                         return;
                     }
                 }
@@ -109,7 +112,6 @@ mod tests {
     //! never waits, a window that stopped reading gets the newest state when it comes
     //! back, and dropping a pipe whose window is gone does not wait for it.
 
-    use std::io::Write;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -121,24 +123,19 @@ mod tests {
         allowed: std::sync::mpsc::Receiver<()>,
         blocked: bool,
         written: Arc<Mutex<Vec<String>>>,
-        buffer: String,
     }
 
-    impl Write for BlockedSink {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    impl BlockedSink {
+        /// Write one line, blocking on the first until the test lets it go.
+        fn write_line(&mut self, line: &str) -> std::io::Result<()> {
             if !self.blocked {
                 self.blocked = true;
                 let _ = self.allowed.recv();
             }
-            self.buffer.push_str(&String::from_utf8_lossy(bytes));
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
             self.written
                 .lock()
                 .expect("the test's record is not poisoned")
-                .push(std::mem::take(&mut self.buffer));
+                .push(format!("{line}\n"));
             Ok(())
         }
     }
@@ -148,12 +145,14 @@ mod tests {
         let (allowed, permit) = std::sync::mpsc::channel();
         let written = Arc::new(Mutex::new(Vec::new()));
         let pipe = Arc::new(
-            StatePipe::spawn(BlockedSink {
-                allowed: permit,
-                blocked: false,
-                written: Arc::clone(&written),
-                buffer: String::new(),
-            })
+            {
+                let mut sink = BlockedSink {
+                    allowed: permit,
+                    blocked: false,
+                    written: Arc::clone(&written),
+                };
+                StatePipe::spawn(move |line| sink.write_line(line))
+            }
             .expect("the writer thread starts"),
         );
         let (finished, observed) = std::sync::mpsc::channel();
@@ -228,29 +227,26 @@ mod tests {
             gone: std::sync::mpsc::Receiver<()>,
         }
 
-        impl Write for KilledMidWrite {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        impl KilledMidWrite {
+            /// Report that the writer is blocked, wait for the kill, then refuse.
+            fn write_line(&mut self, _line: &str) -> std::io::Result<()> {
                 let _ = self.reached.send(());
                 let _ = self.gone.recv();
                 Err(std::io::Error::new(
                     std::io::ErrorKind::BrokenPipe,
                     "the window is gone",
                 ))
-                .map(|()| bytes.len())
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
             }
         }
 
         let (reached, writer_blocked) = std::sync::mpsc::channel();
         let (gone, window_gone) = std::sync::mpsc::channel();
-        let pipe = StatePipe::spawn(KilledMidWrite {
+        let mut sink = KilledMidWrite {
             reached,
             gone: window_gone,
-        })
-        .expect("the writer thread starts");
+        };
+        let pipe =
+            StatePipe::spawn(move |line| sink.write_line(line)).expect("the writer thread starts");
         pipe.send("state".to_owned());
         writer_blocked
             .recv_timeout(Duration::from_secs(2))
@@ -271,20 +267,19 @@ mod tests {
         /// A sink that refuses every write, as a pipe with no reader does.
         struct Gone;
 
-        impl Write for Gone {
-            fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        impl Gone {
+            /// Refuse every line, as a pipe with no reader does.
+            fn write_line(&mut self, _line: &str) -> std::io::Result<()> {
                 Err(std::io::Error::new(
                     std::io::ErrorKind::BrokenPipe,
                     "the window is gone",
                 ))
             }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
         }
 
-        let pipe = StatePipe::spawn(Gone).expect("the writer thread starts");
+        let mut sink = Gone;
+        let pipe =
+            StatePipe::spawn(move |line| sink.write_line(line)).expect("the writer thread starts");
         for index in 0..10 {
             pipe.send(format!("state {index}"));
         }

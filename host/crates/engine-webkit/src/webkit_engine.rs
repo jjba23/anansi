@@ -350,12 +350,30 @@ struct DownloadState {
     terminal: bool,
 }
 
+/// Where the views' widgets are hosted when the chrome window owns them.
+///
+/// Off-screen, every view is its own minimised GTK window (ADR-064); in a windowed
+/// session the window hands the adapter the `gtk::Fixed` its page area lays out and a
+/// view's widget is a child of that instead, at the pane's rectangle plus `origin`
+/// -- the place the frame sits inside the page area (ADR-080).
+#[derive(Clone)]
+struct PaneArea {
+    /// The area the views' widgets are children of, inside the chrome window.
+    area: gtk::Fixed,
+    /// Where the frame's origin sits in the area's points.
+    origin: (i32, i32),
+}
+
 /// One view's WebKit side: the widget, the surface it renders into and what the
 /// adapter remembers about it.
 struct OpenView {
     web_view: webkit6::WebView,
-    window: gtk::Window,
-    _fixed: gtk::Fixed,
+    /// The view's own off-screen window, or `None` when the view is hosted in the
+    /// chrome window's pane area (`PaneArea`).
+    window: Option<gtk::Window>,
+    /// The container the widget sits in: the off-screen window's fixed, when the view
+    /// has one of its own.
+    _fixed: Option<gtk::Fixed>,
     /// The view's own network session: ephemeral unless a profile is set, and the
     /// owner of this view's cookies, storage, proxy and tracking prevention (ADR-069).
     session: webkit6::NetworkSession,
@@ -385,6 +403,9 @@ struct OpenView {
 #[derive(Default)]
 struct State {
     views: HashMap<ViewId, OpenView>,
+    /// The chrome window's pane area, when this engine was asked to host its views
+    /// there rather than in windows of their own (ADR-080).
+    panes: Option<PaneArea>,
     events: Vec<ViewEvent>,
     decisions: HashMap<(ViewId, String, String), bool>,
     downloads: HashMap<String, DownloadState>,
@@ -432,7 +453,9 @@ impl Drop for WebKitEngine {
                 std::mem::take(&mut state.views)
             };
             for (_, view) in views {
-                view.window.close();
+                if let Some(window) = view.window {
+                    window.close();
+                }
             }
             // Let GTK tear the windows down; an unpumped context leaves WebKit's
             // helper processes complaining at exit.
@@ -466,6 +489,97 @@ impl WebKitEngine {
     #[must_use]
     pub const fn available() -> bool {
         true
+    }
+
+    /// Host every view's widget in `area` instead of in an off-screen window of its own.
+    ///
+    /// The chrome window is a process of its own (ADR-043) and the WebKit adapter is a
+    /// GTK 4 adapter, so the one place a native `WebKitWebView` can be the pane a person
+    /// looks at is the window's own process (ADR-080).  An engine told to host its views
+    /// in `area` therefore never creates a window: `attach` puts the view's widget in
+    /// `area` at the pane's rectangle plus the origin, `set_view_rect` moves it,
+    /// `destroy` removes it, and `take_frame` produces no snapshot because the widget
+    /// paints itself.  The off-screen shape is unchanged for a session with no window
+    /// (`maak webkit`, `maak conformance-webkit`, the probe, the budget bench and the
+    /// headless `frame` backend).
+    ///
+    /// Views already attached keep the shape they were attached with: this is called
+    /// before the first view exists, which is what the window does.
+    pub fn host_in_panes(&mut self, area: &gtk::Fixed) {
+        self.state.borrow_mut().panes = Some(PaneArea {
+            area: area.clone(),
+            origin: (0, 0),
+        });
+    }
+
+    /// Whether this engine hosts its views in a pane area rather than off-screen.
+    #[must_use]
+    pub fn hosts_panes(&self) -> bool {
+        self.state.borrow().panes.is_some()
+    }
+
+    /// Where the frame's origin sits inside the pane area, in the area's points.
+    ///
+    /// The frame is the core's, laid out at its own size, and the page area draws it
+    /// centred when it has room around it (`Placement`, ADR-050); a view's widget has
+    /// to land where the frame's pane is, so the origin is the window's answer and this
+    /// is where the adapter hears it.  Every view already in the area moves.
+    pub fn set_pane_origin(&mut self, x: i32, y: i32) {
+        let mut state = self.state.borrow_mut();
+        let Some(panes) = state.panes.clone() else {
+            return;
+        };
+        if panes.origin == (x, y) {
+            return;
+        }
+        let rects: Vec<(ViewId, Rect)> = state
+            .views
+            .iter()
+            .map(|(view, known)| (*view, known.rect))
+            .collect();
+        if let Some(panes) = state.panes.as_mut() {
+            panes.origin = (x, y);
+        }
+        for (view, rect) in rects {
+            if let Some(known) = state.views.get(&view) {
+                panes.area.move_(
+                    &known.web_view,
+                    f64::from(x + rect.x),
+                    f64::from(y + rect.y),
+                );
+            }
+        }
+    }
+
+    /// Show the pane-hosted views in `views` and hide every other one.
+    ///
+    /// A pane host is one page area holding every view's widget, so which of them a
+    /// person can see is the host's answer (`view.show` and `view.hide` in the core's
+    /// frame) and not the widget's: a tab the core hid must not keep painting over the
+    /// one it shows.  Off-screen every view has a window of its own and this changes
+    /// nothing.
+    pub fn show_only(&mut self, views: &[ViewId]) {
+        let state = self.state.borrow();
+        if state.panes.is_none() {
+            return;
+        }
+        for (view, known) in &state.views {
+            known.web_view.set_visible(views.contains(view));
+        }
+    }
+
+    /// Every event the adapter has queued, oldest first, without pumping the context.
+    ///
+    /// [`Engine::drain_events`] pumps the default context first, because off-screen the
+    /// host's frame clock is the only thing that turns it.  In a window the GTK main
+    /// loop is already running and a nested iteration from inside one of its callbacks
+    /// is not the loop's job, so the window takes the events as they are (ADR-080).
+    pub fn take_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {
+        let mut state = self.state.borrow_mut();
+        let mut events = std::mem::take(&mut state.events);
+        let count = events.len();
+        out.append(&mut events);
+        count
     }
 
     /// Whether `view`'s network session has Intelligent Tracking Prevention on.
@@ -799,18 +913,42 @@ impl Engine for WebKitEngine {
         let web_view = builder.build();
         web_view.set_size_request(width as i32, height as i32);
 
-        let fixed = gtk::Fixed::new();
-        fixed.set_size_request(width as i32, height as i32);
-        fixed.put(&web_view, 0.0, 0.0);
-        let window = gtk::Window::new();
-        window.set_decorated(false);
-        window.set_resizable(false);
-        // The title is the view's name in the accessibility tree: a screen reader
-        // announces it, and `accessibility_tree` matches on it to find this view's
-        // window on the AT-SPI bus (ADR-067).
-        window.set_title(Some(&crate::a11y::window_title(view.get())));
-        window.set_child(Some(&fixed));
-        window.set_default_size(width as i32, height as i32);
+        // Off-screen, each view is its own fixed-size undecorated window whose surface
+        // exists only so the snapshot has something mapped to render into (ADR-064).  In
+        // a pane host the widget goes straight into the chrome window's page area instead,
+        // and the page area is the surface that gets mapped (ADR-080).
+        let panes = self.state.borrow().panes.clone();
+        let (window, fixed) = match &panes {
+            Some(host) => {
+                // The pane's input stays on ADR-045's wire (window -> host -> engine, the
+                // adapter's own pointer/key/text calls), so the widget is neither a
+                // pointer target nor a focus widget: it renders the page and nothing
+                // else, and a click on the pane reaches the controllers that report it.
+                web_view.set_can_target(false);
+                web_view.set_can_focus(false);
+                host.area.put(
+                    &web_view,
+                    f64::from(host.origin.0 + rect.x),
+                    f64::from(host.origin.1 + rect.y),
+                );
+                (None, None)
+            }
+            None => {
+                let fixed = gtk::Fixed::new();
+                fixed.set_size_request(width as i32, height as i32);
+                fixed.put(&web_view, 0.0, 0.0);
+                let window = gtk::Window::new();
+                window.set_decorated(false);
+                window.set_resizable(false);
+                // The title is the view's name in the accessibility tree: a screen reader
+                // announces it, and `accessibility_tree` matches on it to find this view's
+                // window on the AT-SPI bus (ADR-067).
+                window.set_title(Some(&crate::a11y::window_title(view.get())));
+                window.set_child(Some(&fixed));
+                window.set_default_size(width as i32, height as i32);
+                (Some(window), Some(fixed))
+            }
+        };
 
         let find_controller = web_view
             .find_controller()
@@ -1354,19 +1492,32 @@ impl Engine for WebKitEngine {
         );
 
         // The surface has to be mapped for WebKit to render into it; minimising it
-        // immediately keeps it out of the user's way while the snapshot still works.
-        window.present();
-        window.minimize();
+        // immediately keeps it out of the user's way while the snapshot still works.  A
+        // view in a pane host needs none of this: the chrome window's page area is
+        // already mapped and is where the person looks.
+        if let Some(window) = &window {
+            window.present();
+            window.minimize();
+        }
         pump_pending();
         Ok(())
     }
 
     fn destroy(&mut self, view: ViewId) -> Result<(), EngineError> {
-        let removed = self.state.borrow_mut().views.remove(&view);
+        let (removed, panes) = {
+            let mut state = self.state.borrow_mut();
+            let removed = state.views.remove(&view);
+            (removed, state.panes.clone())
+        };
         let Some(known) = removed else {
             return Err(EngineError::NoView { view });
         };
-        known.window.close();
+        if let Some(window) = &known.window {
+            window.close();
+        }
+        if let Some(host) = &panes {
+            host.area.remove(&known.web_view);
+        }
         drop(known);
         pump_pending();
         Ok(())
@@ -1392,6 +1543,7 @@ impl Engine for WebKitEngine {
     fn set_view_rect(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {
         {
             let mut state = self.state.borrow_mut();
+            let panes = state.panes.clone();
             let known = state
                 .views
                 .get_mut(&view)
@@ -1401,11 +1553,25 @@ impl Engine for WebKitEngine {
             known.frame_dirty = true;
             let width = rect.width().max(1) as i32;
             let height = rect.height().max(1) as i32;
-            if let Some(fixed) = known.window.child().and_downcast::<gtk::Fixed>() {
-                fixed.set_size_request(width, height);
-            }
             known.web_view.set_size_request(width, height);
-            known.window.set_default_size(width, height);
+            match (&known.window, &panes) {
+                (Some(window), _) => {
+                    if let Some(fixed) = window.child().and_downcast::<gtk::Fixed>() {
+                        fixed.set_size_request(width, height);
+                    }
+                    window.set_default_size(width, height);
+                }
+                (None, Some(host)) => {
+                    // The pane moved, so the widget moves with it: a split or a window
+                    // resize places the same page somewhere else (ADR-080).
+                    host.area.move_(
+                        &known.web_view,
+                        f64::from(host.origin.0 + rect.x),
+                        f64::from(host.origin.1 + rect.y),
+                    );
+                }
+                (None, None) => {}
+            }
         }
         pump_pending();
         Ok(())
@@ -1814,6 +1980,16 @@ impl Engine for WebKitEngine {
     }
 
     fn take_frame(&mut self, view: ViewId) -> Result<Option<Frame>, EngineError> {
+        // A pane-hosted view is drawn by its own widget in the chrome window, so there
+        // is no snapshot to take and no frame to carry: the pixels never cross a file
+        // (ADR-080).  The view still has to exist, because the contract's answer is
+        // `NoView` for one that does not.
+        if self.state.borrow().panes.is_some() {
+            if !self.state.borrow().views.contains_key(&view) {
+                return Err(EngineError::NoView { view });
+            }
+            return Ok(None);
+        }
         pump_pending();
         let (target, should_start) = {
             let mut state = self.state.borrow_mut();
@@ -1997,8 +2173,28 @@ impl Engine for WebKitEngine {
     }
 
     fn accessibility_tree(&mut self, view: ViewId) -> Result<String, EngineError> {
-        if !self.state.borrow().views.contains_key(&view) {
+        let (known, panes) = {
+            let state = self.state.borrow();
+            (state.views.contains_key(&view), state.panes.is_some())
+        };
+        if !known {
             return Err(EngineError::NoView { view });
+        }
+        // A pane-hosted view has no window of its own: its page is published under the
+        // browser window's accessible, and that window carries no per-view name to tell
+        // one view's page from another's, so this walk cannot answer the export.  It is
+        // refused by name rather than guessing at a page -- and the off-screen adapter
+        // (`maak webkit`, the probe) keeps the export, where the view's window is the
+        // view's own (ADR-080).
+        if panes {
+            return Err(EngineError::Refused {
+                reason: format!(
+                    "{view} is hosted in the browser window, whose accessible tree carries no \
+                     per-view name to find this page by, so the accessibility tree cannot be \
+                     exported in the native shape; the off-screen adapter answers it from the \
+                     view's own window (#45)"
+                ),
+            });
         }
         pump_pending();
         let title = crate::a11y::window_title(view.get());

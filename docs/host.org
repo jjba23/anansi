@@ -515,6 +515,23 @@ the host's tests cover both halves.
   =--capabilities=: availability is the build feature plus the library, and the
   rows are the adapter's always-compiled capability audit (the shape Chromium's
   rows have, so a build with no WebKitGTK still prints them).
+- *In the window, since =v1.1.0= (ADR-080)*: a *windowed* session whose engine is
+  WebKit hosts the adapter in =anansi-window= instead.  The host opens it with
+  =--engine webkit=, the window builds the =WebKitEngine= and hands it the page
+  area's =gtk::Fixed= (=host_in_panes=), and each view's =WebKitWebView= is a
+  child of it at the pane's rectangle plus the frame's origin.  Page control
+  stays the host's, so =anansi-chrome::engine_wire= carries every engine call
+  across the window's pipe (one =engine= request line, an answer by id,
+  =engine-event= and =engine-download= lines pushed back, a 30 s deadline) and
+  =anansi_chrome::WindowEngine= is the host's =Engine= over it; =anansi-host=
+  gains =Engines::Hosted= for that arm.  No frames cross in this shape
+  (=take_frame= answers =None=), the page surface stays empty, and input is
+  still ADR-045's: the window reports, the host routes the core's compiled
+  keymap and forwards the rest, and the widget is neither a pointer target nor
+  a focus widget.  The accessibility export is refused by name in this shape --
+  the page hangs under the browser window, which carries no per-view name in a
+  split (#45).  =anansi-chrome= grows a =webkit-runtime= feature that forwards
+  to the adapter's, and =anansi-host='s forwards to both.
 - *Frames*: =webkit_web_view_get_snapshot= answers a =GdkTexture= in
   =B8g8r8a8Premultiplied=; the adapter downloads it to premultiplied BGRA and
   resamples it to the contract's =device_size(rect, scale)=.  It is then the
@@ -608,11 +625,11 @@ the host's tests cover both halves.
   the content blocker's =make-https= and =modify-headers= actions, which
   WebKitGTK 2.50.3 parses and does not apply, and there is no redirect action,
   so the three are refused by name and a set holding one is refused whole.
-- *What this slice does not do*: no native widget embedded in the chrome
-  window process (a widget would have to cross the window's process boundary,
-  ADR-043; follow-up).  The
-  preload only reaches a document the view loads after it is set; a rule's file
-  is read at policy-set time.
+- *What the off-screen shape does not do*: no widget embedded in the chrome
+  window process -- that is the *windowed* shape's job, and since =v1.1.0= it is
+  what a windowed WebKit session is (ADR-080, the bullet above).  The preload
+  only reaches a document the view loads after it is set; a rule's file is read
+  at policy-set time.
 - *Fallback*: if WebKit cannot be built or packaged, =--engines= says so and
   nothing else changes.  WebKit is never a build requirement.
 

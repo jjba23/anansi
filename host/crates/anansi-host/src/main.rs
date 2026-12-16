@@ -205,6 +205,7 @@ fn open_window(pages_root: &Path) -> Result<Option<OpenedWindow>, anansi_chrome:
     let (inputs, receiver_inputs) = tokio::sync::mpsc::unbounded_channel();
     match ChromeWindow::open(
         pages_root,
+        hosted_engine(),
         move || {
             // The receiver may be gone if the session ended first; a closed window with
             // nobody listening is not an error, it is a window that was closed.
@@ -219,6 +220,30 @@ fn open_window(pages_root: &Path) -> Result<Option<OpenedWindow>, anansi_chrome:
         Ok(window) => Ok(Some((window, receiver, receiver_inputs))),
         Err(error) => Err(error),
     }
+}
+
+/// The engine the window is asked to host, when the session's engine is one it can host.
+///
+/// A windowed WebKit session hosts WebKit in the window (ADR-080): the window is the
+/// process that owns GTK 4, so its page area is where a native `WebKitWebView` can be the
+/// pane a person looks at.  Every other engine -- and a build without the adapter -- asks
+/// the window for nothing and keeps the engine in the host, exactly as before.  What the
+/// engine declares about itself is the adapter's own table, the one `--capabilities`
+/// prints: the host hands it over rather than the window keeping a second copy.
+#[cfg(feature = "webkit-runtime")]
+fn hosted_engine() -> Option<anansi_chrome::HostedEngine> {
+    if !asks_for_webkit() {
+        return None;
+    }
+    Some(anansi_chrome::HostedEngine::webkit(
+        anansi_engine_webkit::capabilities::engine_capabilities(),
+    ))
+}
+
+/// The engine the window is asked to host: none, in a build that has no adapter to host.
+#[cfg(not(feature = "webkit-runtime"))]
+fn hosted_engine() -> Option<anansi_chrome::HostedEngine> {
+    None
 }
 
 /// Whether the environment asks for the engine that owns its own thread.

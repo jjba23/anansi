@@ -32,7 +32,12 @@ mode line on screen.  Since =v0.43.0= a page also loads in WebKitGTK 6.0 on Linu
 and since =v0.44.0= =ANANSI_ENGINE= selects the engine =maak browse= and =maak
 window= drive.  That release also gave the WebKit adapter devtools, permissions,
 document-start preloads, download cancellation and a report of the WebKitGTK
-version the machine holds.
+version the machine holds.  Since =v1.1.0= a *windowed* WebKit session hosts the
+adapter in the window itself (ADR-080): =ANANSI_ENGINE=webkit maak window= puts
+each page's own =WebKitWebView= in its pane, so the page is drawn by the engine's
+widget at the window's scale with no snapshot or page surface in between.  A
+session with no window -- =maak webkit=, the conformance suite, the probe and the
+budget bench -- keeps the off-screen adapter.
 
 * Install
 
@@ -193,11 +198,11 @@ which is a packaging fact and not a report.
 | =maak webkit-probe= | the WebKit adapter's own probe against real WebKitGTK 6.0 | WebKitGTK (optional) | yes (or =xvfb-run=) |
 | =maak webkit= | the whole pipeline with real WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=) | WebKitGTK (optional) | yes (or =xvfb-run=) |
 | =maak browse= | visits =ANANSI_URL= (default Hacker News) in the engine =ANANSI_ENGINE= names (default =chromium=) | CEF, or WebKitGTK under =ANANSI_ENGINE=webkit= | yes (or =xvfb-run=) |
-| =maak window= | the same visit, with the browser window, until you close it | the same engine choice | yes |
+| =maak window= | the same visit, with the browser window, until you close it; a WebKit session hosts the engine in the window (ADR-080) | the same engine choice | yes |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
 | =maak conformance-chromium= | the same suite against real Chromium | CEF (skips) | yes (or =xvfb-run=) |
-| =maak conformance-webkit= | the same suite against real WebKitGTK 6.0 | WebKitGTK (skips) | yes (or =xvfb-run=) |
+| =maak conformance-webkit= | the same suite against real WebKitGTK 6.0, the frame backend and the windowed native session | WebKitGTK (skips) | yes (or =xvfb-run=) |
 | =maak fmt= | writes the formatting the gate checks for | no | no |
 | =maak lint= | clippy, sift, and the portability lint | no | no |
 | =maak docs= | the docs gate: every command, every public export | no | no |
