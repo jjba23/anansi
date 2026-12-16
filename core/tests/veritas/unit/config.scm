@@ -691,6 +691,71 @@ thread, and the process id keeps two processes apart."
                #:got (length (config-findings config))
                #:name "the compatibility flag itself is not a finding"))))))
 
+    (test "M7-06 R-1 the configuration language is an allow-list, not the interpreter"
+      ;; A name that is not in the configuration language is a finding naming the
+      ;; name, and a name the sandbox refuses still gets the sentence that says why.
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path "(anansi! 'theme (gensym))\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(failed-form)
+               #:got (finding-kinds config)
+               #:name "a procedure outside the language is a failed form")
+             (assert-true (config-fatal? config)
+               #:name "and it is fatal")
+             (assert-matches #:pattern (make-regexp "gensym")
+               #:got (finding-text config 'failed-form)
+               #:name "the finding names the name the file used")
+             (assert-equal #:expect 'system
+               #:got (config-value config 'theme)
+               #:name "no setting of the file is kept"))
+           ;; A name the configuration language offers still works, which is what
+           ;; makes the list a language and not a wall: arithmetic, strings, the
+           ;; list library and `format' are in it.
+           (write-text path
+                       (string-append "(anansi! 'which-key-delay (+ 1 2))\n"
+                                      "(anansi! 'user-css (string-append \"/tmp/\" (number->string 7) \".css\"))\n"))
+           (let ((config (load-config-file path)))
+             (assert-true (config-ok? config)
+               #:name "an ordinary config loads under the allow-list")
+             (assert-equal #:expect 3
+               #:got (config-value config 'which-key-delay)
+               #:name "and its arithmetic is evaluated"))))))
+
+    (test "M7-06 R-1 a config that never finishes is refused by the time bound"
+      ;; The language has no step counter, so the bound is a wall clock: a loop in
+      ;; a config is refused with a `timeout' finding that is fatal like a refused
+      ;; form, and the settings before the loop are dropped with it.
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append "(anansi! 'theme 'dark)\n"
+                                      "(let loop () (loop))\n"
+                                      "(anansi! 'theme 'light)\n"))
+           (let ((config (load-config-file path #:evaluation-seconds 1)))
+             (assert-equal #:expect '(timeout)
+               #:got (finding-kinds config)
+               #:name "the bound is a timeout finding")
+             (assert-true (config-fatal? config)
+               #:name "and it is fatal, like a refused form")
+             (assert-matches #:pattern (make-regexp "did not finish loading in 1 second")
+               #:got (finding-text config 'timeout)
+               #:name "the finding names the bound it passed")
+             (assert-equal #:expect 'system
+               #:got (config-value config 'theme)
+               #:name "the settings before the loop are not kept")
+             ;; The alarm is put back, so a later load in the same process is
+             ;; bounded by its own clock and nothing else.
+             (write-text path "(anansi! 'theme 'dark)\n")
+             (let ((next (load-config-file path #:evaluation-seconds 1)))
+               (assert-true (config-ok? next)
+                 #:name "a file that finishes is not refused by a leftover alarm")
+               (assert-equal #:expect 'dark
+                 #:got (config-value next 'theme)
+                 #:name "and its settings are kept")))))))
+
     (test "a value outside its bounds is refused with the bound"
       (call-with-config-directory
        (lambda (directory)

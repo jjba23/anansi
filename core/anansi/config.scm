@@ -590,15 +590,90 @@ that does not exist yet, and it is made before the file system is touched."
                                         wanted)))]
       [else (values wanted #f)])))
 
+;; The names a configuration file may use (M7-06's R-1).
+;;
+;; A positive allow-list rather than the whole interpreter behind a deny-list: a
+;; settings file is `anansi!' rows and the Scheme a person needs to build their
+;; arguments, and a name that is not here is an unbound variable the loader reports
+;; as a finding instead of a capability nobody thought to refuse.  The list is
+;; Section 9's rule made mechanical -- "the config file is data, not code" -- and
+;; what it deliberately leaves out is as much the point: no ports, no `eval', no
+;; module system, no processes, no `dynamic-link'.  `%refusals' stays installed
+;; beside it so that the dangerous names a person still reaches for get the
+;; sentence that says *why* rather than "unbound variable".
+;;
+;; Every name is copied from the module that provides it (`(guile)' for the core
+;; syntax and procedures, `(srfi srfi-1)' and `(srfi srfi-13)' for the list and
+;; string libraries, `(ice-9 format)' for `format'), so the configuration language
+;; offers exactly what this list says and nothing a future Guile release exports.
+(define %language-names
+  '(;; syntax -- `define-syntax' and `syntax-rules' are here because the loader
+    ;; installs its own `@' and `@@' as syntax in this module (install-reflectors!),
+    ;; and a config defining a macro of its own grants itself nothing
+    define define-syntax syntax-rules lambda let let* letrec if cond case when unless
+    and or begin do quote quasiquote unquote unquote-splicing set! values receive
+    ;; equivalence, types, pairs
+    not eq? eqv? equal? boolean? null? pair? list? string? number? vector? symbol?
+    char? procedure?
+    list cons car cdr caar cadr cdar cddr caddr cdddr cadddr
+    append reverse length list-ref list-tail list->vector vector->list vector-ref
+    vector-length make-vector vector-set! set-car! set-cdr! last last-pair
+    ;; the list library
+    map for-each filter remove delete delete-duplicates any every find fold fold-right
+    iota append-map first second third memq memv member assq assv assoc assoc-ref apply
+    ;; numbers
+    + - * / = < > <= >= abs min max quotient remainder modulo floor ceiling round
+    truncate expt number->string string->number integer? exact? inexact? zero?
+    positive? negative? even? odd?
+    ;; strings and characters
+    string-append string-length string-ref substring string=? string<? string>?
+    string-contains string-join string-split string-upcase string-downcase string-trim
+    string-trim-both string-trim-right string-prefix? string-suffix?
+    string-set! make-string string->symbol symbol->string string-map char=? char<?
+    char->integer integer->char
+    ;; the one reader of the outside world the language keeps, the sentence a form
+    ;; can raise, and the formatter the manual's examples use
+    getenv error format))
+
+;; The modules a name in `%language-names' is looked up in, in order.
+(define %language-modules
+  '((guile) (srfi srfi-1) (srfi srfi-13) (ice-9 format) (ice-9 receive)))
+
+;; Copy the allow-listed bindings into MODULE, syntax included.
+;;
+;; A binding is copied with its own value (`variable-ref'), which is how a syntax
+;; transformer travels to another module as well as a procedure: the alternative,
+;; `module-use!', would hand the module all of `(guile)' and the allow-list with it.
+;; A name the list holds and no module provides is a bug in the list and is raised
+;; where the configuration is loaded, not silently missing from a person's file.
+(define (install-language! module)
+  (for-each
+   (lambda (name)
+     (let loop ((modules %language-modules))
+       (cond
+         [(null? modules)
+          (error 'install-language!
+                 "the configuration language names ~a, and no module provides it"
+                 name)]
+         [else
+           (let ((variable (module-variable (resolve-module (car modules)) name)))
+             (if variable
+               (module-define! module name (variable-ref variable))
+               (loop (cdr modules))))])))
+   %language-names)
+  module)
+
 (define (config-user-module)
   "A fresh module with the two configuration forms, the language and refusals.
 
-`(guile)' supplies the syntax and the pure procedures; every name `%refusals'
-lists is then shadowed by a refusing procedure, and `@' and `@@' by checking
-syntax.  A module per file keeps one include's definitions and its rebindings out
-of the next file's."
+The language is the allow-list `%language-names' imports, not the whole of
+`(guile)' (M7-06's R-1): the syntax and the pure procedures a settings file needs,
+and nothing else.  Every name `%refusals' lists is then shadowed by a refusing
+procedure, so a name a person reaches for anyway gets the sentence that says why,
+and `@' and `@@' by checking syntax.  A module per file keeps one include's
+definitions and its rebindings out of the next file's."
   (let ((module (make-module)))
-    (module-use! module (resolve-module '(guile)))
+    (install-language! module)
     (module-define! module 'anansi! anansi!)
     (module-define! module 'anansi-include anansi-include)
     (module-define! module '%anansi-module-ref config-module-ref)
@@ -783,7 +858,14 @@ still loads."
                  (load-one-file resolved (%include-stack))))])
   #t)
 
-(define (load-config-file path)
+;; How long a configuration file may take to evaluate before the load is refused,
+;; in seconds (M7-06's R-1).  A person's settings are a page of `anansi!' rows, so
+;; a load that runs longer than this is a loop and not a setting; the bound is a
+;; wall clock because the language has no step counter and Guile's interpreter has
+;; no hook to give one.
+(define %evaluation-seconds 5)
+
+(define* (load-config-file path #:key (evaluation-seconds %evaluation-seconds))
   "Read the configuration file PATH and return a @code{<config>}.
 
 PATH may be @code{#f} for the defaults.  A missing or broken file is itself a
@@ -798,14 +880,45 @@ reload, M3-05) keeps it instead of starting on a half-read file.
 The load owns its settings, findings, file list, root and outcome for its dynamic
 extent.  A second load started inside this one -- by a form, or by another fiber
 while this one was suspended -- gets its own state and cannot change this
-answer."
+answer.
+
+The evaluation is bounded in wall-clock time (M7-06's R-1, ADR-079): a load that
+runs longer than @var{evaluation-seconds} is refused with a @code{timeout}
+finding that is fatal like a refused form, so a loop in a config cannot hang
+@code{--check-config} or a reload.  The bound is a real alarm -- SIGALRM, through
+a continuation -- because the language has no step counter and the interpreter
+offers no hook to count one."
   (parameterize ((%load-state (make-load-state '() '() '() #f))
                  (%current-file #f)
                  (%current-line #f)
                  (%include-stack '())
                  (%configuration-root (configuration-root-of path)))
     (when path
-      (load-one-file path '()))
+      (let ((previous #f)
+            (seconds (max 1 (inexact->exact (ceiling evaluation-seconds)))))
+        (let ((timed-out
+               (call-with-current-continuation
+                (lambda (return)
+                  (set! previous
+                        (sigaction SIGALRM (lambda (signal) (return #t))))
+                  (alarm seconds)
+                  (load-one-file path '())
+                  (alarm 0)
+                  #f))))
+          (alarm 0)
+          ;; Put the handler back exactly as it was: the escape above belongs to
+          ;; this call's continuation, so a SIGALRM after it returned must not be
+          ;; answered with a jump into a continuation that is gone.
+          (when (pair? previous)
+            (sigaction SIGALRM (car previous) (cdr previous)))
+          (when timed-out
+            (mark-load-state-fatal! (%load-state))
+            (add-finding!
+             'timeout
+             (format #f
+                     "the configuration did not finish loading in ~a second~a, so it is refused: a loop is not a setting"
+                     seconds
+                     (if (= seconds 1) "" "s")))))))
     (let ((state (%load-state)))
       (make-config (if (load-state-fatal? state)
                      '()

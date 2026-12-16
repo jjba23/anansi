@@ -167,25 +167,40 @@ finding R-2 (closed in =v0.54.0=).
 ** Config file to core (user-installed to browser)
 
 The config file is Scheme, and until M7-05 it was evaluated with the whole
-Guile language: =(system "...")= could run a process from a config.  The core
-now evaluates it in a module whose names are sandboxed
-(=core/anansi/config.scm=): process creation, file mutation, file opening other
-than =anansi-include=, reading from input ports, the module system, dynamic
-loading, networking and process-exit procedures are refused by name, and a
-refusal is a =refused-form= finding that =--check-config= prints and exits
-non-zero on.  An include must be a relative path inside the configuration root;
+Guile language: =(system "...")= could run a process from a config.  Since
+=v0.54.0= the language is a *positive allow-list* rather than a deny-list in
+front of the whole interpreter (M7-06's R-1, ADR-079): the core evaluates a
+config in a module into which only the syntax and the pure procedures
+=core/anansi/config.scm='s =%language-names= lists are imported (=define=,
+=lambda=, =let=, =cond=, =map=, =filter=, =string-append=, =format=,
+=number->string=, =getenv= and the rest of the list library), so a name nobody
+listed is an unbound variable the loader reports as a finding rather than a
+capability nobody thought to refuse.  The dangerous names a person still reaches
+for -- process creation, file mutation, file opening other than =anansi-include=,
+reading from input ports, the module system, dynamic loading, networking and
+process exit -- stay shadowed by refusing procedures as well, so they get the
+sentence that says *why* (=refused-form=, which =--check-config= prints and exits
+non-zero on).  An include must be a relative path inside the configuration root;
 an absolute path, a =..= escape and a symlink that leaves the root are refused
-with both paths named.  =core/tests/veritas/unit/config.scm= proves each family
-and that the shipped config (=resources/demo/config.scm=, the emitted default)
-still loads.  See finding R-1 for what the sandbox is not.
+with both paths named.  The evaluation is bounded in wall-clock time: a load
+that runs longer than its bound (5 s by default; =load-config-file= takes
+=#:evaluation-seconds=) is refused with a =timeout= finding that is fatal like a
+refused form, so a loop cannot hang =--check-config= or a reload.
+=core/tests/veritas/unit/config.scm= proves each family, the bound, the
+allow-list and that the shipped config (=resources/demo/config.scm=, the emitted
+default) still loads.  See finding R-1 for what the sandbox still is not.
 
 ** Modes to core (user-installed to browser)
 
 A mode is Scheme that runs in the core's process.  It declares its capabilities
-(=network=, =filesystem=, =clipboard=, =page-write=, =process=), the bundle
-carries them as data (=core/anansi/policy.scm=), =describe-mode= shows them,
-and =--dump-policy= prints them.  The core does *not* prompt on first use or
-record a grant yet.  See finding R-3.
+(=network=, =filesystem=, =clipboard=, =page-write=, =process=, a closed
+vocabulary =make-mode= checks), the bundle carries them as data
+(=core/anansi/policy.scm=), =describe-mode= shows what was declared and what was
+granted, and =--dump-policy= prints them.  Since =v0.54.0= the core prompts the
+first time a mode that declares a capability the session has not been granted is
+enabled, and the answer is recorded for the session.  See finding R-3 (closed in
+=v0.54.0=), which also says what a grant does not pretend to be: a record of
+consent, not an OS sandbox.
 
 ** Background jobs (trusted code, untrusted network)
 
@@ -203,28 +218,42 @@ the previous file and never a torn one.  The page tree's file is the newest
 
 * Findings
 
-** R-1 (P1) — the config sandbox is a deny-list in front of an interpreter
+** R-1 (P1) — closed in =v0.54.0=: the config sandbox is an allow-list with a wall-clock bound
 
-*What is true:* the names listed in =core/anansi/config.scm= are refused with a
-sentence, includes are confined to the root, and a refused form is a fatal
-finding.  The list is a family-per-line table so a name can be added in one
-place.  *What is not:* Guile's reflection is broad; a name the table does not
-list, or a future Guile export with a new name, is not refused.  Reflecting into
-=(anansi config)='s own definitions is reachable (that is how a nested load
-starts), so a config can rewrite its own findings or start another load (which
-is rooted at the same root and carries the same refusals).  The sandbox does
-not bound time or steps: a config with a loop hangs the load, and =--check-config=
-has no bound of its own.  It is a language contract, not an OS sandbox; the core
-is still trusted browser logic.
+*What was true:* a deny-list in front of the whole interpreter (a name the table
+did not list, or a future Guile export with a new name, was not refused), no
+bound on time or steps.
 
-*Why it is not P0:* a config file is installed by the user, in the user's own
-account, and the refusal families are checked by tests; a page cannot reach the
-config language.
+*What is true now (v0.54.0, ADR-079):*
 
-*What would close it:* an allow-list module (syntax plus the pure procedures the
-configuration language needs) rather than a deny-list, and a step/time bound on
-evaluation.  Both are changes to the configuration language's contract and want
-a decision first.
+- *A positive allow-list.*  =config-user-module= imports only the names
+  =%language-names= lists -- the syntax and the pure procedures a settings file
+  needs, copied one binding at a time from =(guile)=, =(srfi srfi-1)=,
+  =(srfi srfi-13)=, =(ice-9 format)= and =(ice-9 receive)= -- instead of
+  =module-use!= on the whole of =(guile)=.  A name outside the list is an unbound
+  variable, which the loader reports as a =failed-form= finding naming the name;
+  a future Guile export is outside the list by construction.
+- *The refusing procedures stay*, so the names a person still reaches for
+  (=system=, =eval=, =load=, =open-file=, =use-modules=, =dynamic-link= ...) get
+  the sentence that says why and not a bare unbound variable.
+- *A wall-clock bound.*  =load-config-file= runs the evaluation under =SIGALRM=
+  (a real alarm: the language has no step counter and Guile offers no hook to
+  count one) for =#:evaluation-seconds= (5 by default) and refuses a load that
+  runs longer with a =timeout= finding that is fatal like a refused form.  The
+  handler is put back afterwards, so a later load in the same process is bounded
+  only by its own clock.
+- What did *not* change: reflecting into =(anansi config)='s own definitions is
+  still reachable (that is how a nested load starts); an include is still confined
+  to the configuration root and its depth; a refused or failed form still drops
+  every setting the file made.  The sandbox is still a language contract and not
+  an OS sandbox: the core is trusted browser logic.
+
+*Tests:* =core/tests/veritas/unit/config.scm= -- "M7-06 R-1 a config that never
+finishes is refused by the time bound" (a loop is refused in about a second, the
+finding names the bound, the file's settings are dropped and a later load is
+unaffected) and "M7-06 R-1 the configuration language is an allow-list, not the
+interpreter" (=(gensym)= is a failed form naming the name; arithmetic, strings
+and =number->string= still load), beside the existing per-family refusal tests.
 
 ** R-2 (P2) — closed in =v0.54.0=: the socket checks peer credentials
 
@@ -263,16 +292,45 @@ read the token from the runtime directory, so this closes the same-user
 confusion between two sessions' sockets and not a same-user attacker; the
 directory (0700), the mode (0600) and the token remain the other gates.
 
-** R-3 (P1) — a mode's declared capabilities are not enforced
+** R-3 (P1) — closed in =v0.54.0=: a mode's capabilities are a closed vocabulary, a prompt and a grant
 
-The capability list is declaration, compilation and report, not a gate: a mode
-is arbitrary Scheme in the core and the core cannot take away what the language
-gives it.  =docs/quality.org= Section 8 asks for capability prompts and a
-recorded grant, and neither exists yet.  Until they do, installing a mode is
-trusting it the way installing a config is.  The fix is a design decision (a
-module that only exposes declared capabilities, or a prompt and a grant store)
-recorded as a task; the bundle already carries the declared names, so the
-report is not wrong, it is only not enforced.
+*What was true:* the capability list was declaration, compilation and report and
+not a gate, and there was no prompt and no grant store.
+
+*What is true now (v0.54.0, ADR-079):*
+
+- *A closed vocabulary.*  =mode-capability-vocabulary= is the five of
+  =docs/quality.org= Section 8 (=network=, =filesystem=, =clipboard=,
+  =page-write=, =process=) and =make-mode= refuses a declaration outside it,
+  naming the five.  A word nobody can grant is refused where the mode is defined
+  instead of becoming a capability that is silently never asked about.
+- *A prompt on first use.*  =enable-mode= checks the mode's declared capabilities
+  against the session's grants; when one is not granted it opens a prompt --
+  "The mode <name> asks for <capabilities>" with =Allow= and =Deny= -- and
+  answers =#f= rather than enabling the mode.  =Allow= records the grant for the
+  session and enables the mode; =Deny= leaves the mode off and says so in the
+  echo area.  The configuration's own =modes= row passes =#:grant #t= -- it is
+  the person's instruction -- and records the grant without asking.
+- *A recorded grant.*  The session holds the grants as an alist of mode name to
+  granted capabilities (=session-mode-grants=, =grant-mode-capabilities!=,
+  =session-mode-granted?=).  It is for the session only and never written to
+  disk, so a later run asks again; a grant outside the vocabulary is refused by
+  name.
+- *A report.*  =M-x describe-mode= prints "Declares capabilities: network, clipboard"
+  and, once granted, "Granted capabilities: network, clipboard" beside it.
+
+*What it still is not:* a mode is arbitrary Scheme in the core's own process, and
+the core cannot take away what the language gives it.  The grant is a record of
+consent -- asked for, remembered and shown -- and not an OS sandbox.  A mode that
+can do something the language allows still can; the capability list is what it
+declared and what a person allowed, which is what =docs/quality.org= Section 8
+asks for, and the module-level enforcement it also mentions is a later decision.
+
+*Tests:* =core/tests/veritas/unit/mode.scm= (a capability outside the five is
+refused naming the vocabulary; =mode-capability-vocabulary= is the five) and
+=core/tests/veritas/unit/session.scm= ("M7-06 R-3 a mode's capability is asked
+for, granted and described" and "M7-06 R-3 denying a capability leaves the mode
+off and says so").
 
 ** R-4 (P2) — no coverage-guided fuzzer, and no client wire to fuzz
 
@@ -330,4 +388,4 @@ one.
 | 2026-12-14 | =v0.31.0= | Initial review: R-1 to R-6; no P0. |
 | 2026-12-15 | =v0.43.0= | Amendment: the WebKit adapter is in the tree (ADR-064). The sandbox, session and feature rules it is held to are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, and the note adds no finding of its own. |
 | 2026-12-15 | =v0.44.0= | Amendment: the WebKit adapter opens an inspector, resolves permission requests and runs document-start preloads (ADR-065). The three are noted under *The WebKit adapter*; R-1 to R-6 are unchanged, no sandbox, session or feature rule changed, and the note adds no finding of its own. |
-| 2026-12-16 | =v0.54.0= | R-2 closed: the socket reads =SO_PEERCRED= through =anansi-platform= and the handshake refuses a peer from another user before hello. No other finding changed in this release. |
+| 2026-12-16 | =v0.54.0= | R-2 closed: the socket reads =SO_PEERCRED= through =anansi-platform= and the handshake refuses a peer from another user before hello. R-3 closed: mode capabilities are a closed vocabulary, a prompt on first enable and a session grant that =describe-mode= prints. R-1 closed: the configuration language is a positive allow-list and its evaluation has a wall-clock bound. R-4's client half waits for M13; R-5 and R-6 are unchanged. |
