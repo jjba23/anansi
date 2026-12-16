@@ -62,6 +62,7 @@
   #:declarative? #t
   #:export (api-docs bakeoff bench bench-memory bench-webkit browse budget budget-seed build cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
+           docs-consistency
            fmt fmt-check gif guix-package lint nix-package release release-check
            release-dry-run release-publish soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
@@ -88,8 +89,9 @@
 ;; after which sift reports the literal as mis-formatted and offers a "fix" that
 ;; would replace it with two question marks.  A gate that rewrites a test into
 ;; nonsense and calls the tree unformatted is a gate nobody can trust, so the
-;; locale is set for the sift calls and nowhere else: it is a property of that
-;; one reader, and nothing else in the tree depends on it.
+;; locale is set for the readers that need it -- sift and the docs consistency
+;; gate -- and nowhere else: Guile's POSIX regexps also read multibyte
+;; documents wrongly without a UTF-8 locale.
 (define %sift-env
   (list "LC_ALL=C.UTF-8"))
 
@@ -106,6 +108,13 @@
 ;; source text, which is why it is a step of the gate and not a linter.
 (define %docs-gate
   "scripts/docs-gate.scm")
+
+;; The docs consistency gate: the program that reads the documents against the
+;; tree they describe (issue #46) -- links, ADR and Section numbers, paths,
+;; tasks, variables, the manual's tables, the Section 3.6 matrix and the ADR
+;; headers.
+(define %docs-consistency
+  "scripts/docs-consistency.scm")
 
 ;; How a Veritas suite in this tree is found.  The runner walks
 ;; `SCAN_DIR/TEST_TOP_DIR/TEST_MODULE/TEST_TYPE' and loads each file it finds as
@@ -337,6 +346,27 @@ suites use, for the same reason: the core's protocol needs `(json)', and the fir
 `guile' on PATH is not always the one that has it."
   (run (list (core-interpreter) %docs-gate)
        #:env (list "GUILE_LOAD_PATH=./core:.")
+       #:verbose? #t))
+
+(define (docs-consistency)
+  "Fail when a document disagrees with the tree it describes (issue #46).
+
+`scripts/docs-consistency.scm` reads README.org, the chapters under `docs/`
+and the ADR records, and compares them with the live modules and the files:
+it refuses a broken `[[file:...]]` link; an `ADR-NNN` with no record or no
+documented gap; a `Section N.M` with no numbered heading; a tree path,
+`maak` task or `ANANSI_*` variable the tree does not have; a manual settings
+or key table row that disagrees with `config/key-specs.scm` or
+`core/anansi/keys.scm`; a Section 3.6 matrix cell that disagrees with the
+adapter's own capability audit; and an ADR missing its standard heading,
+Status/Date/Milestone header or index row.  `docs/release-notes.org` is
+history and is not scanned for current-tree claims.
+
+The locale is named for the same reason it is named for sift: this tree's
+records carry multibyte characters, and Guile's POSIX regexps read them
+wrongly without a UTF-8 locale."
+  (run (list (core-interpreter) %docs-consistency)
+       #:env (append %sift-env (list "GUILE_LOAD_PATH=./core:."))
        #:verbose? #t))
 
 (define (build)
@@ -1921,6 +1951,7 @@ expectation."
   (lint)
   (siblings)
   (docs)
+  (docs-consistency)
   (build)
   (tiers)
   (unit)

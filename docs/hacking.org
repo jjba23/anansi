@@ -53,10 +53,11 @@ of its own, so you can run one while iterating.
 | 2 | =maak lint= | clippy warnings, sift warnings/errors, an OS conditional outside =platform/=, =view/= or an engine adapter |
 | 3 | =maak siblings= | a pinned sibling whose three toolchain files disagree |
 | 4 | =maak docs= | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale =docs/api.org=; checkdoc rules on the *live* registry (=maak api-docs= rewrites the reference) |
-| 5 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
-| 6 | =maak tiers= | a host that stops compiling against either of the two stub platform crates (=--no-default-features --features platform-macos= / =platform-windows=, =--lib --bins=) |
-| 7 | =maak unit= | the Rust suite and the Veritas suite |
-| 8 | =maak siblings-test= | the pinned siblings' own suites |
+| 5 | =maak docs-consistency= | a document that disagrees with the tree: a broken link, an ADR or Section with no record, a path, =maak= task or =ANANSI_*= variable the tree does not have, a settings or key table row that disagrees with =config/key-specs.scm= or =core/anansi/keys.scm=, a Section 3.6 cell that disagrees with the adapter's audit, or an ADR missing its standard header or its index row |
+| 6 | =maak build= | a lockfile that does not match the manifests (=--locked=) |
+| 7 | =maak tiers= | a host that stops compiling against either of the two stub platform crates (=--no-default-features --features platform-macos= / =platform-windows=, =--lib --bins=) |
+| 8 | =maak unit= | the Rust suite and the Veritas suite |
+| 9 | =maak siblings-test= | the pinned siblings' own suites |
 
 The Veritas run in =maak unit= is bounded (issue #33): it runs under coreutils'
 =timeout= (1200 s by default; =ANANSI_VERITAS_TIMEOUT=<seconds>= overrides it),

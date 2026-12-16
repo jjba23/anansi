@@ -373,6 +373,7 @@ Rules:
 |-------+----------------+---------|
 | unit (Scheme) | buffers, windows, modes, hooks, prompt, keymaps, config | veritas |
 | unit (Rust) | geometry, key routing, codec, storage, URL handling | cargo test |
+| docs consistency | links, ADR and Section numbers, tree paths, =maak= tasks, =ANANSI_*= variables, manual settings/key tables, Section 3.6 matrix, ADR headers | guile + =scripts/docs-consistency.scm= |
 | protocol | schema round-trip, versioning, malformed input | generated corpus + fuzz |
 | fake host | core behaviour under scripted engine events | test double over a socket |
 | policy bundle | Scheme -> bundle -> host: schema, diff, hot swap | golden tests |
@@ -434,7 +435,10 @@ threat model with its findings is `docs/security.org` (no P0).
 CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); the
 toolchain preflight; the docs gate (every command documented, reachable and
 named in the manual, every public export documented, =docs/api.org= compared
-with the live module); unit
+with the live module); the docs consistency gate (=maak docs-consistency=: the
+documents against the tree -- links, ADR and Section numbers, paths, =maak=
+tasks, =ANANSI_*= variables, the manual's settings and key tables, the Section
+3.6 matrix and the ADR headers); unit
 tests; protocol fuzz smoke; =guile-safe= ABI checks; config round-trip
 (=--check-config=, =--dump-default-config=, =--print-config=); the tree round
 trip and index rebuild; the job fixture suite (crawl, robots, link check)

@@ -315,15 +315,20 @@ which is the last thing M9's tier row asked for.
 | URL/title/load events | yes | yes | yes |
 | evaluate script, preload scripts | no: =evaluate= works, a document-start preload is refused by name | yes: =evaluate=, and a document-start preload through =WebKitUserScript= at =Start= | yes |
 | inject CSS | yes | yes | yes |
-| find with match count | yes | native (=WebKitFindController=) | partial |
+| find with match count | yes | yes: native (=WebKitFindController=) | partial |
 | zoom / viewport / device scale | yes | yes | partial |
-| request blocking / header rewrite | request interception: all four actions | content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | network hooks |
-| downloads | handler | native | partial |
+| request blocking / header rewrite | yes: request interception, all four actions | negotiated: content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | network hooks |
+| downloads | yes: a download handler | yes: native | partial |
 | permissions | no: no permission handler yet (#30) | yes: a queued request resolved by =apply_permission= | partial |
-| cookies / clear storage / proxy | request contexts, cookie manager, page stores | data manager, per-view session with Intelligent Tracking Prevention on | partial |
+| cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | partial |
 | print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
 | devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no |
 | accessibility tree | no: a named refusal (#10) | yes: read from the session's AT-SPI bus, where WebKit publishes the page; a windowed native view refuses it by name (#45) | partial |
+
+Each adapter column starts with its answer -- =yes=, =negotiated= or =no= --
+and =maak docs-consistency= compares that first word with the adapter's own
+capability audit in =capabilities.rs=; a row whose cell or audit disagree, or a
+row missing here, fails the gate.  The Servo column waits for that adapter.
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per

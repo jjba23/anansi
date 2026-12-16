@@ -90,8 +90,6 @@ host/                       Rust workspace (anansi-host)
     platform-linux/ platform-macos/ platform-windows/   one crate per tier
     guile-safe/             the audited libguile boundary
     prompt-rank/            the fuzzy scorer (hittir port), debounce, top-N
-  cef/                      what the bindings need beside them: the pinned distribution
-                            is fetched into a cache root (ADR-041), never vendored
 protocol/                   one schema (schema.json) and the fixture corpus it is tested with
 siblings/                   the pinned =lenkesamler= and =araneola= tags: SHA pins, the
                             licences, and the record =manifest.scm=, =guix.scm= and the
@@ -99,8 +97,8 @@ siblings/                   the pinned =lenkesamler= and =araneola= tags: SHA pi
 config/                     the configuration vocabulary as data: budgets.scm (the
                             budget ceilings) and key-specs.scm (the key table)
 scripts/                    the tree's own tooling, run by =maak=: portability-lint.scm,
-                            docs-gate.scm, budget-gate.scm, release.scm, siblings.scm,
-                            policy-bundle.scm, policy-snapshot.scm, demo-gif.scm
+                            docs-gate.scm, docs-consistency.scm, budget-gate.scm, release.scm,
+                            siblings.scm, policy-bundle.scm, policy-snapshot.scm, demo-gif.scm
 resources/                  the demo film and its manifest and checksum, the images and
                             badges the README shows, anansi.desktop
 guix.scm default.nix        the package, one recipe for each of the two package
@@ -136,7 +134,10 @@ guix.scm, the notes, the tag), =release-dry-run= writes the tarball, the
 CycloneDX SBOM, the notes and their manifest twice and requires identical bytes,
 =release= creates the tag and the notes, and =release-publish= pushes and
 creates the GitHub release; =maak api-docs= regenerates =docs/api.org= from the
-live module.  =maak siblings= prints the pinned
+live module; =maak docs-consistency= reads the documents against the tree they
+describe -- links, ADR and Section numbers, paths, tasks, variables, the
+manual's tables, the Section 3.6 matrix and the ADR headers -- and refuses a
+record the tree no longer supports.  =maak siblings= prints the pinned
 =lenkesamler= and =araneola= tags
 and fails when =manifest.scm=, =guix.scm=, =flake.nix= and =siblings/= disagree).
 Tests: =veritas= for Scheme, =cargo test= for Rust, Guile config tests in a
