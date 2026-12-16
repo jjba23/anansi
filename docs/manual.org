@@ -396,7 +396,10 @@ engine underneath.  An unknown name is refused by name.
 The same page, in a window: the frame the core laid out -- the pane it placed and
 the focus it stated -- and the chrome bar under it, whose mode line is the core's
 own row: the buffer's name, the modes enabled on it, the load state, the title and
-the address, styled one span per role (ADR-051).  A mode-line value or a tab
+the address, styled one span per role (ADR-051).  Two more spans are there only
+when they have something to say: =1.5x= when the page is zoomed away from its own
+size (nothing at 100%) and =3/17= while a page search is open, which is the match
+the engine is on over how many it found.  A mode-line value or a tab
 title longer than its room is cut with an ellipsis (the mode line shows about 120
 characters, a tab about 32) rather than sizing the window to the text; the full
 text is still the accessible name a screen reader reads, and the echo area wraps
@@ -440,7 +443,9 @@ host consumes both halves of the click and the core opens a prompt with the
 page's actions.  The same menu is =M-x context-menu=, so a keyboard user can open
 it without a mouse.  The mouse's back and forward buttons walk the visit tree, the same
 commands =H= and =L= run.  A click on a tab in the strip switches to that tab and a
-middle click closes it -- the tab strip is a mouse target as well as =C-x t=.  The
+middle click closes it; every tab also carries a close mark (=×=, a =Button= named
+for the tab it closes) beside its title, so closing a tab is one click a person
+can see -- the tab strip is a mouse target as well as =C-x t=.  The
 keyboard is the core's too: the window sends every key to the host,
 and the host routes it through the compiled keymap the core pushed, so =g= and =F5=
 run =reload= in the focused pane, =C-g= runs =stop=, =H= and =L= walk the visit
@@ -497,7 +502,9 @@ an insert mode still uses =ESC= to leave the page.
 variables, so every pane showing that buffer shows it at the same size, and it is
 applied again to each document the buffer loads, so a navigation does not reset
 the page to 100%.  The core refuses a factor outside the range rather than
-clamping a request nobody made.  Zoom is how the page is drawn, not what the page is: it changes no URL and
+clamping a request nobody made.  A page that is not at its own size says so in the
+mode line (=1.5x=, or =2x= for a whole factor); a page at 100% has no zoom span at
+all.  Zoom is how the page is drawn, not what the page is: it changes no URL and
 no load state.
 
 =switch-engine= takes an engine name and recreates every pane showing the
@@ -978,7 +985,9 @@ query the echo area says what the options now are.
 The count is the engine's, never the browser's.  A page is a document the engine
 laid out -- only it knows whether a match is in a hidden element or a shadow root
 -- so the engine reports "3 of 17" and the core stores that answer beside the URL
-and the zoom factor.  A scroll does not change it: the engine keeps its match
+and the zoom factor.  While the search is open the mode line carries it as its
+own =find= span (=3/17=: the match the engine is on over how many it found), so
+the count is on screen whether or not the echo area has moved on.  A scroll does not change it: the engine keeps its match
 state for the page, so scrolling to read the match you are on leaves the number
 where it was.  The sentence is printed once the engine says the count is settled,
 which for Chromium is after it has finished counting rather than on the first
@@ -1203,6 +1212,7 @@ contract, not an OS sandbox).
 | =which-key-delay= | integer 0-5000 | =600= | milliseconds before which-key shows them |
 | =tab-unload-idle= | whole seconds or =off= | =1800= | idle time before a hidden tab is unloaded |
 | =open-new-tab-policy= | =child=, =sibling=, =window= | =child= | where a page's new-tab request puts the tab |
+| =search-engine= | =duckduckgo=, =startpage=, =wikipedia=, =google= | =duckduckgo= | the engine =open= sends plain text to |
 | =strip-position= | =horizontal=, =left=, =right=, =off= | =horizontal= | where the tab strip is drawn |
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
 | =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
@@ -1283,8 +1293,13 @@ attribute lists: one for the light theme and one for the dark theme.  The core
 owns the palette.  The window installs the stylesheet the faces render to, so
 two backends draw the same colours instead of each deciding its own.
 
-The default faces cover the window, the mode line's roles, the URL, the title,
-the load state, the echo area, the tab strip and its states, and the prompt.
+The default faces cover the window, the mode line's roles (the buffer and its
+modes, the URL, the title, the load state, the zoom factor and the find count),
+the echo area, the tab strip and its states, the tab's close mark, and the
+prompt and its annotation.  Hovering a tab, its close mark or a prompt row is
+feedback the window adds itself: a rule after the theme's sheet tints whatever
+the theme drew, so hover is the same in light and dark and is not a second
+palette to keep in step.
 Two commands describe them:
 
 | Command | What it does |

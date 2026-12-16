@@ -21,6 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 0.55.0 is the chrome's UI: each tab carries a close mark (a Button named for the
+# tab it closes) beside its title, the mode line gains two spans that appear only
+# when they have something to say (`1.5x` for a zoomed page, `3/17` for an open
+# page search), the prompt's annotation and the tab's close mark have faces of
+# their own, hover tints a tab or a prompt row, and `open`'s searches go to the
+# engine a new `search-engine` setting names (DuckDuckGo by default; startpage,
+# wikipedia or google as alternatives).
 # 0.54.0 closes M6-04 (#4) and M7-06 (#42): a real WebKit page is driven through
 # the `frame` display backend with its bitmap and screencast asserted
 # (`maak conformance-webkit`); the socket reads SO_PEERCRED through
@@ -203,7 +210,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "0.54.0"
+version = "0.55.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

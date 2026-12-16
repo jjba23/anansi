@@ -1,3 +1,75 @@
+* v0.55.0 -- the chrome shows more: a close mark on every tab, zoom and find on the mode line, a search engine setting
+
+This is =v0.55.0=, a small release about the browser's face.  Every tab now
+carries a close mark beside its title, the mode line carries the page's zoom
+factor and the match a find is on, the prompt's annotation and the close mark
+have faces of their own and the pointer gets an answer, and =open='s searches go
+to the engine a new =search-engine= setting names.
+
+** A close mark on every tab
+
+Closing a tab was a middle click or =C-x t 0=.  Each tab row is now a box holding
+its title and a close mark (=×=) beside it, with its own gesture: a primary click
+on the mark closes the tab, and a primary click on the title still selects it and a
+middle click still closes it.  The mark is decoration and its accessible name is
+the sentence a reader hears ("Close Documentation"), with the =Button= role set
+when the label is built -- GTK fixes a widget's role once its accessible context
+is realised, which is the rule every role in the window follows.  The chrome's
+bounds test asserts one close mark per row, visible the row is visible, and the
+accessibility check asserts one named button per tab.
+
+** Zoom and the find count on the mode line
+
+The mode line is the core's row, and two spans join it that appear only when they
+have something to say: =zoom= (such as =1.5x=, or =2x= for a whole factor, rounded
+to two decimals and printed without them when whole) for a page that is not at its
+own size, and =find= (=3/17=: the match the engine is on over how many it found)
+while a page search is open.  A page at 100% and a buffer nobody is searching add
+nothing to the row.  The span roles are the protocol's closed vocabulary, so the
+schema widens it (=zoom=, =find=) as v0.50.0 widened it for other facts, and both
+are styled by faces of their own (=anansi-zoom=, =anansi-find=).
+
+** The prompt's annotation and the tab's close mark have faces; hover answers the pointer
+
+=anansi-prompt-annotation= was a class the window applied and the default faces
+never defined, so the prompt's right-hand note (a command's key, a row's count)
+was unstyled.  It has a face now, and the close mark has one too.  A span of
+=Echo= role in the mode line was styled with the echo *area*'s class -- it maps to
+the message face now.  And the window installs a small interaction sheet after the
+theme's: hovering a tab, its close mark or a prompt row tints whatever the theme
+drew, the same in light and dark, because hover is not a colour any one face owns.
+
+** The search engine is a setting
+
+=open= sent plain text to one hard-coded DuckDuckGo prefix -- the wrapper's own
+comment said a settings file could replace it in M3.  There is a =search-engine=
+row now (closed set: =duckduckgo=, =startpage=, =wikipedia=, =google=; DuckDuckGo by
+default) and the session resolves the endpoint from it: the classification is
+unchanged (a known scheme or a host-shaped token is a URL, anything else is a
+search) and the encoding is still this browser's, so a space is =%20= whatever the
+engine.  The wrapper gained =search-url-with= and =url-or-search-with=, and the
+existing =search-url= / =url-or-search= delegate to them with the default prefix.
+
+** Checks
+
+The tree is =0.55.0=.  What ran, and what it said:
+
+- =maak ci= is green: =maak fmt-check=, =maak lint= (clippy over every target,
+  sift and the portability lint over 337 source files: nothing outside the
+  allowed crates), =maak docs= (78 commands and 343 public exports, =docs/api.org=
+  equal to the live module), =maak build=, =maak tiers=, =maak unit= and =maak
+  siblings= (=106 passed, 0 failed=); the Rust suite is 682 tests passed and 0
+  failed and the Veritas suite is 726 tests and 3,356 assertions across 45 files
+  and 56 suites;
+- the display-backed chrome tests ran in the gate: =tests/native.rs= printed
+  "native backend: ok" (the accessible tree with one named close button per tab),
+  =tests/tabs.rs= "tab strip layout: the strip is above the page and the active
+  row is visible" with one close mark per row, and =tests/windowed.rs= its input
+  paths ok;
+- =maak release-check= passed with the version in five copies (=Cargo.toml=,
+  =core/anansi/api.scm=, =guix.scm=, =default.nix= and the release-notes
+  heading).
+
 * v0.54.0 -- M6-04 and M7-06 settle: a page through the frame backend, a socket that names its peer, a capability granted, a config bounded
 
 This is =v0.54.0=.  Four of the Linux 1.0 blockers beside M9 close: a real page

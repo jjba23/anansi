@@ -547,6 +547,15 @@ for its page's Cache API write before clearing, so a reused profile cannot leave
 a second clear looking non-empty.  The window's `GtkIMContext` producer, pre-edit
 rendering, the churn soak and the two decisions (#36, #40) stay parked in #41.
 
+=v0.55.0= is the chrome's UI.  A tab row is a box of its title and a close mark
+(a `Button` named for the tab, its own gesture, one per tab asserted by the
+strip's bounds test and the accessible tree check); the mode line gains `zoom` and
+`find` spans (protocol roles, faces, core spans that appear only when they have
+something to say); the prompt's annotation and the close mark get faces and the
+window installs an interaction sheet for hover; and `open` searches the engine a
+new `search-engine` config row names (duckduckgo by default, startpage, wikipedia
+or google).
+
 =v0.54.0= closes M6-04 and M7-06 (ADR-079).  =host/crates/anansi-host/tests/view_frame.rs=
 drives a real WebKit page through =FrameBackend= over the =Screencast= surface --
 attach, load, the downloaded bitmap's size and the page's own background colour,
