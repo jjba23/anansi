@@ -44,7 +44,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anansi_chrome::{ChromeState, ChromeWindow, HostedEngine, Pane, WindowState};
-use anansi_view::{Engine, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
+use anansi_view::{Engine, EngineError, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
 use serde_json::Value;
 
 /// The variable that tells a re-run of this binary that it is the window's host.
@@ -99,6 +99,7 @@ fn main() -> ExitCode {
 
 /// Run this same binary on a private display, with the child's marker set.
 fn parent() -> Result<(), String> {
+    check_skip_classification()?;
     let Some(xvfb) = xvfb_program() else {
         println!(
             "native engine test skipped: `Xvfb` is not on PATH (set ANANSI_XVFB to an Xvfb \
@@ -205,13 +206,13 @@ fn child() -> Result<(), String> {
     // The pane's pixels: the page's red where the pane is, the page area's own dark
     // where it is not.
     let screen = Screen::new(&root);
-    let inside = screen.wait_for(100, 100, true)?;
+    let inside = screen.wait_for(100, 100, Expected::Red)?;
     if !inside.is_page_red() {
         return Err(format!(
             "the page's red did not reach the pane: the pixel at (100, 100) is {inside:?}"
         ));
     }
-    let outside = screen.wait_for(1000, 700, false)?;
+    let outside = screen.wait_for(1000, 700, Expected::Dark)?;
     if outside.is_page_red() {
         return Err(format!(
             "the page painted outside its pane: the pixel at (1000, 700) is {outside:?}"
@@ -249,14 +250,14 @@ fn child() -> Result<(), String> {
         .set_view_rect(VIEW, SMALLER, Scale::ONE)
         .map_err(|error| format!("the engine refused the new rectangle: {error}"))?;
     window.show(state(SMALLER));
-    let still_inside = screen.wait_for(100, 100, true)?;
+    let still_inside = screen.wait_for(100, 100, Expected::Red)?;
     if !still_inside.is_page_red() {
         return Err(format!(
             "the page left its smaller pane: the pixel at (100, 100) is {still_inside:?}"
         ));
     }
-    let now_outside = screen.wait_for(500, 400, false)?;
-    if now_outside.is_page_red() {
+    let now_outside = screen.wait_for(500, 400, Expected::Dark)?;
+    if now_outside.is_page_red() || now_outside.is_page_blue() {
         return Err(format!(
             "the widget did not follow the smaller pane: the pixel at (500, 400) is \
              {now_outside:?}"
@@ -280,8 +281,29 @@ fn child() -> Result<(), String> {
         .navigate(SECOND_VIEW, SECOND_PAGE)
         .map_err(|error| format!("the engine refused to navigate the second view: {error}"))?;
     wait_for_view(&mut engine, SECOND_VIEW, "second")?;
+    let second_inside = screen.wait_for(800, 100, Expected::Blue)?;
+    if !second_inside.is_page_blue() {
+        return Err(format!(
+            "the second page's blue did not reach its pane: the pixel at (800, 100) is \
+             {second_inside:?}"
+        ));
+    }
     if let Some(skip) = check_split_accessibility(&mut engine)? {
         println!("{skip}");
+    }
+
+    // Showing only the first view again hides the second view's wrapper, not just its
+    // WebView: the pane it occupied is the page area's dark again.
+    engine
+        .set_view_rect(VIEW, SMALLER, Scale::ONE)
+        .map_err(|error| format!("the engine refused the new rectangle: {error}"))?;
+    window.show(state(SMALLER));
+    let hidden_second = screen.wait_for(800, 100, Expected::Dark)?;
+    if hidden_second.is_page_red() || hidden_second.is_page_blue() {
+        return Err(format!(
+            "hiding the second view left its page painted: the pixel at (800, 100) is \
+             {hidden_second:?}"
+        ));
     }
 
     engine
@@ -344,10 +366,26 @@ fn wait_for_heading(
     view: ViewId,
     heading: &str,
 ) -> Result<HeadingExport, String> {
-    let deadline = Instant::now() + PATIENCE;
+    wait_for_heading_with(
+        |view| engine.accessibility_tree(view),
+        view,
+        heading,
+        PATIENCE,
+    )
+}
+
+/// The polling half of [`wait_for_heading`], with the export call injected for the
+/// skip-classification check.
+fn wait_for_heading_with(
+    mut export: impl FnMut(ViewId) -> Result<String, EngineError>,
+    view: ViewId,
+    heading: &str,
+    patience: Duration,
+) -> Result<HeadingExport, String> {
+    let deadline = Instant::now() + patience;
     let mut last = String::from("no export was asked for");
     while Instant::now() < deadline {
-        match engine.accessibility_tree(view) {
+        match export(view) {
             Ok(text) => match serde_json::from_str::<Value>(&text) {
                 Ok(tree) => {
                     if tree_has(&tree, "heading", heading) {
@@ -374,12 +412,66 @@ fn wait_for_heading(
 
 /// Whether the error says this session has no usable accessibility bus.
 ///
-/// Only the bus's absence is a skip; a missing view name or WebKit page is the code's
-/// own failure after the bus answered.
+/// Only the bus's absence is a skip; a missing application, missing view name, missing
+/// WebKit page or a timeout on a present bus is the code's own failure.
 fn accessibility_bus_unavailable(reason: &str) -> bool {
-    reason.contains("no D-Bus session bus")
-        || reason.contains("no accessibility bus")
-        || reason.contains("has no application on the accessibility bus")
+    reason.contains("no D-Bus session bus") || reason.contains("no accessibility bus service")
+}
+
+/// Check that only an absent session/accessibility bus is classified as a skip.
+fn check_skip_classification() -> Result<(), String> {
+    let no_session_bus = "the engine refused: this session has no D-Bus session bus, so the accessibility bus \
+         cannot be reached: Could not connect";
+    let no_a11y_service = "the engine refused: the session has no accessibility bus service \
+         (org.a11y.Bus): The name org.a11y.Bus was not provided by any .service files";
+    let no_application = "the engine refused: this process (pid 1) has no application on the \
+         accessibility bus: the GTK accessibility bridge is not registered yet or is not \
+         active";
+    let no_view = "the engine refused: the accessibility bus has no view accessible named \
+         \"anansi webkit view 1\": the view's page has not been published for assistive \
+         technology yet";
+    let get_address_timeout =
+        "the engine refused: org.a11y.Bus.GetAddress on /org/a11y/bus failed: Timeout was reached";
+    for (reason, expected) in [
+        (no_session_bus, true),
+        (no_a11y_service, true),
+        (no_application, false),
+        (no_view, false),
+        (get_address_timeout, false),
+    ] {
+        if accessibility_bus_unavailable(reason) != expected {
+            return Err(format!(
+                "the skip classification disagrees about {reason:?}: expected skip={expected}"
+            ));
+        }
+    }
+    // A present accessibility bus whose application is missing must fail after its
+    // patience runs out, never return the named skip.
+    let failed = wait_for_heading_with(
+        |_| {
+            Err(EngineError::Refused {
+                reason: no_application
+                    .strip_prefix("the engine refused: ")
+                    .unwrap_or(no_application)
+                    .to_owned(),
+            })
+        },
+        VIEW,
+        "first heading",
+        Duration::from_millis(30),
+    );
+    match failed {
+        Err(reason) if reason.contains("has no application on the accessibility bus") => Ok(()),
+        Err(reason) => Err(format!(
+            "a present bus with no registered application failed for the wrong reason: {reason}"
+        )),
+        Ok(HeadingExport::NoAccessibilityBus(reason)) => Err(format!(
+            "a present bus with no registered application was skipped: {reason}"
+        )),
+        Ok(HeadingExport::Tree(_)) => {
+            Err("a failing export unexpectedly returned a tree".to_owned())
+        }
+    }
 }
 
 /// Every node of an accessibility export, depth first.
@@ -466,6 +558,33 @@ impl Pixel {
     fn is_page_red(self) -> bool {
         self.red > 180 && self.green < 80 && self.blue < 80
     }
+
+    /// Whether this is the second test page's blue, with room for the toolkit's shading.
+    fn is_page_blue(self) -> bool {
+        self.blue > 180 && self.red < 80 && self.green < 80
+    }
+}
+
+/// The colour a pixel is expected to settle on.
+#[derive(Clone, Copy, Debug)]
+enum Expected {
+    /// One of the test pages' red.
+    Red,
+    /// The second test page's blue.
+    Blue,
+    /// The page area's dark: neither page colour.
+    Dark,
+}
+
+impl Expected {
+    /// Whether `pixel` is this colour.
+    fn matches(self, pixel: Pixel) -> bool {
+        match self {
+            Self::Red => pixel.is_page_red(),
+            Self::Blue => pixel.is_page_blue(),
+            Self::Dark => !pixel.is_page_red() && !pixel.is_page_blue(),
+        }
+    }
 }
 
 /// The one screenshot this run reads, and the crops it takes from it.
@@ -488,11 +607,11 @@ impl Screen {
     /// A page is painted on the toolkit's frame clock, so a frame that was loaded is not
     /// always a frame that is on screen yet: polling is what tells the two apart without
     /// guessing a sleep.
-    fn wait_for(&self, x: u32, y: u32, red: bool) -> Result<Pixel, String> {
+    fn wait_for(&self, x: u32, y: u32, expected: Expected) -> Result<Pixel, String> {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let pixel = self.pixel(x, y)?;
-            if pixel.is_page_red() == red || Instant::now() >= deadline {
+            if expected.matches(pixel) || Instant::now() >= deadline {
                 return Ok(pixel);
             }
             sleep(Duration::from_millis(100));

@@ -62,6 +62,13 @@ const MAX_NODES: usize = 1_200;
 /// How deep one export may go, for the same reason.
 const MAX_DEPTH: usize = 40;
 
+/// How deep the lookup for a view's own accessible node may go: the chrome window's
+/// widget tree is deeper than an off-screen view's window.
+const MAX_VIEW_DEPTH: usize = 12;
+
+/// How deep the lookup for the WebKit node under the view's accessible may go.
+const MAX_PAGE_DEPTH: usize = 16;
+
 /// The accessible name a view carries on the AT-SPI bus.
 ///
 /// Off-screen it is the title of the view's own window; in the chrome window it is the
@@ -88,26 +95,7 @@ pub fn accessibility_tree(title: &str) -> Result<String, String> {
              reached: {error}"
             )
         })?;
-    let service = Node {
-        bus_name: "org.a11y.Bus".to_owned(),
-        path: "/org/a11y/bus".to_owned(),
-    };
-    let address = call(
-        &session,
-        "org.a11y.Bus",
-        &service,
-        "GetAddress",
-        None,
-        "(s)",
-    )
-    .map_err(|error| {
-        format!("the session has no accessibility bus service (org.a11y.Bus): {error}")
-    })?
-    .get::<(String,)>()
-    .map(|(address,)| address.trim().to_owned())
-    .ok_or_else(|| {
-        "the accessibility bus service answered something that is not an address".to_owned()
-    })?;
+    let address = accessibility_bus_address(&session)?;
     let bus = gio::DBusConnection::for_address_sync(
         &address,
         gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
@@ -150,6 +138,48 @@ struct Node {
     path: String,
 }
 
+/// Ask the session bus's accessibility-bus service (`org.a11y.Bus`) for its address.
+///
+/// Only a missing service is reported as no accessibility bus; any other failure (a
+/// timeout, a refused call) stays its own sentence so a broken bus is not mistaken for
+/// an absent one, and the caller can tell a skip from a failure.
+fn accessibility_bus_address(session: &gio::DBusConnection) -> Result<String, String> {
+    let reply_type =
+        glib::VariantTy::new("(s)").map_err(|error| format!("(s) is not a D-Bus type: {error}"))?;
+    let reply = session
+        .call_sync(
+            Some("org.a11y.Bus"),
+            "/org/a11y/bus",
+            "org.a11y.Bus",
+            "GetAddress",
+            None,
+            Some(reply_type),
+            gio::DBusCallFlags::NONE,
+            TIMEOUT_MS,
+            gio::Cancellable::NONE,
+        )
+        .map_err(|error| {
+            let remote = gio::DBusError::remote_error(&error);
+            let missing_service = remote.as_ref().is_some_and(|name| {
+                let name = name.as_str();
+                name == "org.freedesktop.DBus.Error.ServiceUnknown"
+                    || name == "org.freedesktop.DBus.Error.NameHasNoOwner"
+                    || name.starts_with("org.freedesktop.DBus.Error.Spawn.")
+            });
+            if missing_service {
+                format!("the session has no accessibility bus service (org.a11y.Bus): {error}")
+            } else {
+                format!("org.a11y.Bus.GetAddress on /org/a11y/bus failed: {error}")
+            }
+        })?;
+    reply
+        .get::<(String,)>()
+        .map(|(address,)| address.trim().to_owned())
+        .ok_or_else(|| {
+            "the accessibility bus service answered something that is not an address".to_owned()
+        })
+}
+
 /// This process's application root on the accessibility bus.
 fn application_of(bus: &gio::DBusConnection) -> Result<Node, String> {
     let children = children_of(
@@ -180,50 +210,53 @@ fn application_of(bus: &gio::DBusConnection) -> Result<Node, String> {
         }
     }
     Err(format!(
-        "this process (pid {pid}) has no application on the accessibility bus: the session \
-         has no accessibility bus, or the engine started before one was available, so WebKit \
-         published nothing to read"
+        "this process (pid {pid}) has no application on the accessibility bus: the GTK \
+         accessibility bridge is not registered yet or is not active"
     ))
 }
 
 /// The accessible node in `application` named `title`: a view's window off-screen, or
 /// its labelled pane wrapper in the chrome window.
 fn find_view(bus: &gio::DBusConnection, application: &Node, title: &str) -> Result<Node, String> {
-    let mut queue = vec![(application.clone(), 0_usize)];
-    let mut visited = 0_usize;
-    while let Some((node, depth)) = queue.pop() {
-        visited += 1;
-        // The chrome window's widget tree is deeper than a view's own window: the page
-        // area, the pane wrapper and the WebView sit below the window and its overlays.
-        if visited > MAX_NODES || depth > 12 {
-            break;
-        }
-        if name_of(bus, &node).is_some_and(|name| name == title) {
-            return Ok(node);
-        }
-        if let Ok(children) = children_of(bus, &node) {
-            for child in children {
-                queue.push((child, depth + 1));
-            }
-        }
-    }
-    Err(format!(
-        "the accessibility bus has no view accessible named {title:?}: the view's page has \
-         not been published for assistive technology yet"
-    ))
+    find_descendant(bus, application, MAX_VIEW_DEPTH, |node| {
+        name_of(bus, node).is_some_and(|name| name == title)
+    })
+    .ok_or_else(|| {
+        format!(
+            "the accessibility bus has no view accessible named {title:?}: the view's page \
+             has not been published for assistive technology yet"
+        )
+    })
 }
 
 /// The node WebKit publishes for the view: the first descendant in its own namespace.
 fn find_page(bus: &gio::DBusConnection, view: &Node) -> Result<Node, String> {
-    let mut queue = vec![(view.clone(), 0_usize)];
+    find_descendant(bus, view, MAX_PAGE_DEPTH, |node| {
+        node.path.starts_with(WEBKIT_NS)
+    })
+    .ok_or_else(|| {
+        "the view's accessible has no WebKit accessible object: the page has not been \
+         published on the accessibility bus"
+            .to_owned()
+    })
+}
+
+/// The first descendant of `start`, up to `max_depth`, that `accept` selects.
+fn find_descendant(
+    bus: &gio::DBusConnection,
+    start: &Node,
+    max_depth: usize,
+    accept: impl Fn(&Node) -> bool,
+) -> Option<Node> {
+    let mut queue = vec![(start.clone(), 0_usize)];
     let mut visited = 0_usize;
     while let Some((node, depth)) = queue.pop() {
         visited += 1;
-        if visited > MAX_NODES || depth > 16 {
+        if visited > MAX_NODES || depth > max_depth {
             break;
         }
-        if node.path.starts_with(WEBKIT_NS) {
-            return Ok(node);
+        if accept(&node) {
+            return Some(node);
         }
         if let Ok(children) = children_of(bus, &node) {
             for child in children {
@@ -231,11 +264,7 @@ fn find_page(bus: &gio::DBusConnection, view: &Node) -> Result<Node, String> {
             }
         }
     }
-    Err(
-        "the view's accessible has no WebKit accessible object: the page has not been \
-         published on the accessibility bus"
-            .to_owned(),
-    )
+    None
 }
 
 /// One export's walk, with the caps that keep it from blocking a frame.
