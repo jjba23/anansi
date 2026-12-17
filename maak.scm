@@ -29,6 +29,7 @@
 ;;   maak webkit-probe the WebKit adapter's own probe, or a refusal naming what is missing
 ;;   maak conformance-webkit  the same suite against real WebKitGTK, or a named skip
 ;;   maak bench-webkit  the WebKit adapter's paths measured and gated, or a named skip
+;;   maak bench-webkit-native  the windowed WebKit session's latency, measured and gated (#48)
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
 ;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
@@ -60,7 +61,7 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (api-docs bakeoff bench bench-memory bench-webkit browse budget budget-seed build
+  #:export (api-docs bakeoff bench bench-memory bench-webkit bench-webkit-native browse budget budget-seed build
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
            docs-consistency emacs
@@ -1056,6 +1057,67 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content"))
                #:verbose? #t)))))
 
+;; `maak bench-webkit-native' is issue #48's follow-up to `maak bench-webkit': it
+;; builds the windowed WebKit latency harness (host/crates/chrome/examples/
+;; webkit_native_bench.rs) and anansi-window in release with `webkit-runtime`, runs
+;; the harness over a private Xvfb (the harness owns the Xvfb, so a machine with no
+;; display still prints a named skip), and compares the three rows of
+;; reports/bench/webkit-native.json -- first frame, input to paint and one evaluate's
+;; round trip across the engine-control wire -- against config/budgets.scm's
+;; `webkit-native-scenarios` with `scripts/budget-gate.scm --webkit-native`.
+;;
+;; The skip rule is the off-screen bench's: no webkitgtk-6.0.pc or no display means
+;; a named skip and no artifact, and the task then compares no budget.
+(define (bench-webkit-native)
+  "Measure the windowed WebKit session's latency and fail when a row is over budget.
+
+This is issue #48's follow-up to M9-09.  @code{maak bench-webkit} measures the
+real WebKitGTK adapter off-screen in the host's own process; this task measures
+the shape a windowed session uses (ADR-080): the real @code{anansi-window}
+opened with @code{--engine webkit}, the page in a hosted @code{WebKitWebView},
+and every engine call crossing the engine-control wire.  The example
+@code{host/crates/chrome/examples/webkit_native_bench.rs} is built in release
+with @code{anansi-chrome/webkit-runtime} and measures, at 1280x720 and scale
+1.0: a fresh view's first frame (attach, navigate and the first painted pixel);
+typed text through the wire to the page's repaint (input to paint, p50/p95 over
+20 samples); and one @code{evaluate} call's round trip across the wire (p50/p95
+over 30 samples).  It writes @code{reports/bench/webkit-native.json}, then
+@code{scripts/budget-gate.scm --webkit-native} compares every
+@code{webkit-native.<path>} row against @code{config/budgets.scm}'s
+@code{webkit-native-scenarios} separately, with the same 10% tolerance,
+@code{UNMEASURED} rule and seeded 1.11x proof the other suites use.
+
+The harness starts a private Xvfb and reads pixels from it with Xlib loaded at
+run time, so it needs no network and no desktop.  A machine without
+@code{webkitgtk-6.0.pc} on pkg-config's path, without a display and
+@code{xvfb-run}, or without @code{Xvfb} or Xlib prints a named skip and writes no
+artifact; this task then compares no budget and says so.  It is not part of
+@code{ci}, for the same reasons @code{maak bench-webkit} is not."
+  (cond
+    [(not (webkit-dev-available?))
+     (log-info "skipped: no WebKitGTK 6.0 development files are on pkg-config's path (webkitgtk-6.0.pc is missing), so the windowed WebKit budgets cannot be measured (#48; install the webkitgtk-6.0 development files or use the pinned Guix shell)~%")]
+    [(not (webkit-view-display))
+     (log-info "skipped: no display (DISPLAY or WAYLAND_DISPLAY) and no xvfb-run, so the windowed WebKit session cannot open its window and its budgets cannot be measured (ADR-080)~%")]
+    [else
+     (let ((artifact (string-append (getcwd) "/" %webkit-native-bench-artifact)))
+       ;; A stale artifact from an earlier run must not be read as this run's
+       ;; measurement: the harness writes the file only when it measured.
+       (when (file-exists? artifact)
+         (delete-file artifact))
+       (run (list "cargo" "build" "--release" "--locked"
+                  "--features" "anansi-chrome/webkit-runtime"
+                  "--bin" "anansi-window"
+                  "--example" "webkit_native_bench" "-p" "anansi-chrome")
+            #:verbose? #t)
+       (run (append (webkit-view-display)
+                    (list "target/release/examples/webkit_native_bench"))
+            #:verbose? #t)
+       (if (file-exists? artifact)
+           (run (list (core-interpreter) %budget-gate "--webkit-native")
+                #:env (list "GUILE_LOAD_PATH=./core:.")
+                #:verbose? #t)
+           (log-info "the native WebKit bench printed a named skip and wrote no artifact; no windowed WebKit budget was compared~%")))]))
+
 ;; ====== The WebKitGTK adapter (M9) ======
 
 ;; The second real engine, and the first that is a *system* library rather than a
@@ -1621,13 +1683,17 @@ passes).  The task succeeds only when the gate fails every scenario: a gate that
 accepted the seeded artifact would be a gate that accepts a real regression, and
 this task is written to fail in exactly that case.  It needs no benchmark.
 
-Two suites are seeded: the walking-skeleton rows and, with @code{--webkit}, the
-WebKit budget rows of M9-09.  A seeded WebKit regression that the gate accepted
-would be a WebKit ceiling nobody was checking."
+Three suites are seeded: the walking-skeleton rows, the WebKit budget rows of
+M9-09 (@code{--webkit}) and the windowed WebKit rows (#48, @code{--webkit-native}).
+A seeded WebKit regression that the gate accepted would be a WebKit ceiling
+nobody was checking."
   (run (list (core-interpreter) %budget-gate "--seed" "1.11" "--expect-failure")
        #:env (list "GUILE_LOAD_PATH=./core:.")
        #:verbose? #t)
   (run (list (core-interpreter) %budget-gate "--webkit" "--seed" "1.11" "--expect-failure")
+       #:env (list "GUILE_LOAD_PATH=./core:.")
+       #:verbose? #t)
+  (run (list (core-interpreter) %budget-gate "--webkit-native" "--seed" "1.11" "--expect-failure")
        #:env (list "GUILE_LOAD_PATH=./core:.")
        #:verbose? #t))
 
@@ -1635,6 +1701,11 @@ would be a WebKit ceiling nobody was checking."
 ;; so the gate's `--webkit' mode reads it with no path argument.
 (define %webkit-bench-artifact
   "reports/bench/webkit.json")
+
+;; Where `maak bench-webkit-native' writes the windowed session's artifact (#48),
+;; so the gate's `--webkit-native' mode reads it with no path argument.
+(define %webkit-native-bench-artifact
+  "reports/bench/webkit-native.json")
 
 (define (bench-webkit)
   "Measure the WebKit adapter's paths and fail when a scenario is over its budget.

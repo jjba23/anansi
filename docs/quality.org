@@ -143,8 +143,9 @@ record (the `view-frame` crate, M6-04's first slice), not a screencast, and it
 measures the seam the way the other two do.  A scenario the artifact skipped
 fails as `UNMEASURED`: a skip is not a pass.  `maak budget-seed` runs the gate
 over a synthetic artifact at 1.11x the baseline and succeeds only when the gate
-refuses every scenario -- for the walking skeleton's `scenarios` list and, with
-`--webkit`, for M9-09's `webkit-scenarios` list in the same file.
+refuses every scenario -- for the walking skeleton's `scenarios` list, with
+`--webkit` for M9-09's `webkit-scenarios` list and with `--webkit-native` for
+#48's `webkit-native-scenarios` list in the same file.
 
 M9-09's gate is the same rule on the other engine: `maak bench-webkit` builds
 `host/crates/anansi-host/examples/webkit_bench.rs` in release with
@@ -153,6 +154,15 @@ M9-09's gate is the same rule on the other engine: `maak bench-webkit` builds
 compares every `webkit.<path>.p95_ms` row against `webkit-scenarios`.  The
 harness's paths, its memory soak and this machine's numbers are recorded under
 *The WebKit budgets (M9-09)* below and in ADR-072.
+
+#48's gate is the windowed shape's side of the same rule: `maak
+bench-webkit-native` builds `host/crates/chrome/examples/webkit_native_bench.rs`
+and `anansi-window` in release with `anansi-chrome/webkit-runtime`, opens the
+real `anansi-window --engine webkit` over a private Xvfb, measures first frame,
+input to paint and one `evaluate` round trip into
+`reports/bench/webkit-native.json`, and runs `scripts/budget-gate.scm
+--webkit-native` against `webkit-native-scenarios`.  Its numbers and named gaps
+are under *The windowed WebKit session's latency (#48)* below and in ADR-080.
 
 The artifact is attached to a run by the *Frame and input budgets* job in
 `.github/workflows/ci.yml`: it runs `maak-budget` and names
@@ -286,6 +296,62 @@ path or when there is neither a display nor `xvfb-run`; the harness prints
 then compares no budget.  The CI job (`maak-bench-webkit`) runs with the same
 skip rule, so a green run without a skip line means WebKit ran.
 
+** The windowed WebKit session's latency (#48)
+
+`maak bench-webkit-native` is issue #48's follow-up to M9-09: where `maak
+bench-webkit` measures the off-screen adapter (each view in a minimized GTK
+window, every frame a resampled snapshot), this task measures the windowed native
+shape ADR-080 ships -- `anansi-window --engine webkit` hosting the `WebKitWebView`
+in the pane, with every engine call crossing the engine-control wire.  The
+harness is `host/crates/chrome/examples/webkit_native_bench.rs`, built in release
+with `anansi-chrome/webkit-runtime`; it opens a private Xvfb (re-executing itself
+under it, as `native_engine.rs` does), reads pixels with Xlib's `XGetImage` and
+`XGetPixel` loaded at run time, and writes `reports/bench/webkit-native.json`:
+
+| Scenario | One sample | Samples |
+|----------+------------+---------|
+| `webkit-native.first-frame` | a fresh view attached, shown in a 1280×720 pane and navigated to a `data:` page, the first red pixel painted | 20 |
+| `webkit-native.input-to-paint` | typed text through the wire's `text` call to the page's `input` handler flipping its body from red to blue, observed as the painted pixel | 20 |
+| `webkit-native.call-round-trip` | one `evaluate` across the wire and back, including the window's 4 ms poll | 30 |
+
+The harness requires every typed input to reach the page (an `input` counter and
+the field's value), so a fast number cannot come from a page that ignored the
+text.  The pixel poll is a sub-millisecond `XGetImage` round trip; the artifact's
+gap list names what is outside each sample: GTK's own frame-clock timestamp, the
+core's keymap and command routing (the text call is sent straight to the engine),
+fractional scale and multiple monitors, and network access (every page is a
+`data:` URL).
+
+`scripts/budget-gate.scm --webkit-native` compares the three rows against
+`config/budgets.scm`'s `webkit-native-scenarios` with the same 10% tolerance,
+`UNMEASURED` rule and seeded proof; `maak budget-seed` seeds all three suites and
+`host/crates/anansi-host/tests/budget.rs` proves the comparisons on every `maak
+ci`.  The ceilings sit beside a measured release run of the 1.1.10 tree on
+2026-12-17 (Void Linux, x86_64, WebKitGTK 2.50.3, in the pinned Guix shell):
+
+| Scenario | p50 ms | p95 ms | p99 ms | ceiling ms |
+|----------+--------+--------+--------+------------|
+| `webkit-native.first-frame` | 218.9 | 251.3 | 270.4 | 1000 |
+| `webkit-native.input-to-paint` | 30.4 | 32.4 | 32.5 | 160 |
+| `webkit-native.call-round-trip` | 6.2 | 6.4 | 6.5 | 40 |
+
+Seven release runs on the same tree measured p95 first-frame 251.3–578.0 ms (six
+under 282 ms and one at 578.0 ms while the machine was busy), input-to-paint
+32.4–37.3 ms and call round trip 6.4–7.2 ms.  The claim #48 set out to test holds:
+typed input reaches the page's paint at p95 32.4 ms in the windowed shape.  That
+sample starts at the wire's `text` call; the off-screen shape's
+`webkit.input-to-frame` p95 66.1 ms (ceiling 220 ms) also includes the host's
+16 ms frame clock, so the like-for-like comparison is about 48 ms against
+66.1 ms and the windowed shape is still faster.  The windowed first frame's p95
+251.3 ms includes the window's own paint rather than a snapshot's delivery and
+keeps the same 1000 ms ceiling with room for the slow run.  One `evaluate` across
+the wire costs p95 6.4 ms -- the window's 4 ms poll plus the pipe and GTK answer
+-- so ADR-080's "tens of milliseconds" for a keystroke's journey stands, and the
+measured input-to-paint number supports it.  A machine without WebKitGTK
+development files, without a display and `xvfb-run`, or without `Xvfb` or Xlib
+prints a named skip and writes no artifact, and the task compares no budget.  The CI WebKit budgets job runs `maak bench-webkit-native` beside
+`maak bench-webkit` with the same skip rule.
+
 ** The M7-04 matrix (IME, bidi, scaling, monitors)
 
 M7-04 asks for verification, and its own rule is that a failing case is a
@@ -328,7 +394,7 @@ Chromium pixel check — and the screen-reader run remains ADR-081’s.
 | M4 | visit append and subtree at 1M, s-exp/SQLite round trip, session restore, downloads |
 | M6 | crawl of a 5k-page fixture site inside its rate budget; bookmark check of 1k links; a real WebKit page driven through the `frame` backend with its bitmap and screencast asserted |
 | M7 | the baseline gate (`maak budget`) passes, a seeded 1.11x artifact fails every row, M-x opens under 20 ms with a keystroke under 1 ms, the chrome's accessible tree names the tab strip, mode line, echo and prompt, the 1,000-navigation soak (`maak soak`) stays inside 15% growth with its artifact written, and the security follow-ups hold: the socket refuses a peer from another user, a mode's capability is asked for and granted, and the configuration language is an allow-list with a wall-clock bound |
-| M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip; and the windowed native session: `ANANSI_ENGINE=webkit maak window` hosts the WebKit widget in the pane, proved by `host/crates/chrome/tests/native_engine.rs` (ADR-080) |
+| M9 | WebKit budgets on Linux: `maak bench-webkit` measures the real WebKitGTK adapter into `reports/bench/webkit.json` and passes its `webkit.<path>` rows against `config/budgets.scm`'s ceilings, a seeded 1.11x WebKit artifact fails every row, its memory soak stays inside M7-02's 15%, and a browserless runner takes a named skip; the windowed native session: `ANANSI_ENGINE=webkit maak window` hosts the WebKit widget in the pane, proved by `host/crates/chrome/tests/native_engine.rs` (ADR-080); and its latency is measured and gated by `maak bench-webkit-native` into `reports/bench/webkit-native.json` (first frame, input to paint, call round trip; #48) |
 | M10 / M11 | =native=/=texture= budgets and page-chrome latency on macOS / Windows |
 | M12 | Servo budgets reported separately, never promised |
 | M13 | the client socket delays nothing: a state publication to ten attached clients inside the chrome budget, and a client that stops reading provably free (no keypress, command or load waits on it) |
@@ -661,6 +727,16 @@ Servo job is =continue-on-error: true=, and =maak ci= links no libservo.
 =build-all-engines=; the default build still carries no engine.  One SQLite for
 the workspace: =anansi-store= moves to =rusqlite= 0.38 so =servo-net= and the
 index share one =libsqlite3-sys=.
+
+=v1.1.10= is issue #48's measurement of the windowed WebKit session (ADR-080).
+`maak bench-webkit-native` builds `host/crates/chrome/examples/webkit_native_bench.rs`
+and `anansi-window` in release with `anansi-chrome/webkit-runtime`, opens the real
+window over a private Xvfb and measures first frame, input to paint and one
+`evaluate` round trip across the engine-control wire into
+`reports/bench/webkit-native.json`; the release run measured p95 251.3 ms, 32.4 ms
+and 6.4 ms, and `config/budgets.scm` gains `webkit-native-scenarios` with ceilings
+1000/160/40 ms that `scripts/budget-gate.scm --webkit-native` (seeded by `maak
+budget-seed` too) enforces.  The full table is in Section 7.5.
 
 =v1.1.9= pulls forward the first slice of the Emacs client (M13, #22, ADR-049,
 ADR-083).  The core serves an opt-in editor client endpoint on =client.sock= beside

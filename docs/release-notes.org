@@ -1,3 +1,87 @@
+* v1.1.10 -- the windowed WebKit session measured: first frame, input to paint and one call's round trip (#48)
+
+This is =v1.1.10=.  It settles issue #48, the follow-up ADR-080 left: the
+windowed native shape (the WebKit widget hosted in the chrome window and driven
+over the engine-control wire) now has its own measurement, artifact and budget
+suite beside the off-screen adapter's.
+
+** What is measured
+
+=host/crates/chrome/examples/webkit_native_bench.rs= hosts the real
+=ChromeWindow= -- the same window =anansi-window --engine webkit= opens -- with a
+1280×720 page pane and a private Xvfb display it re-executes itself under.  It
+loads =data:= pages (no network) and reads pixels with Xlib's =XGetImage= and
+=XGetPixel= loaded at run time, then writes =reports/bench/webkit-native.json=:
+
+- =webkit-native.first-frame= (20 samples): a fresh view attached, shown in the
+  pane and navigated, to the first painted red pixel.
+- =webkit-native.input-to-paint= (20 samples): typed text sent through the
+  engine-control wire's =text= call to a page whose =input= handler flips the body
+  from red to blue, to the painted blue pixel.  Every typed input must reach the
+  page (the field's value and an input counter are checked), so a fast number
+  cannot come from a page that ignored the text.
+- =webkit-native.call-round-trip= (30 samples): one =evaluate= across the wire and
+  back, including the window's 4 ms poll.
+
+The run on 2026-12-17 (Void Linux, x86_64, WebKitGTK 2.50.3, release build in the
+pinned Guix shell):
+
+| Scenario | p50 ms | p95 ms | p99 ms | ceiling ms |
+|----------+--------+--------+--------+------------|
+| =webkit-native.first-frame= | 218.9 | 251.3 | 270.4 | 1000 |
+| =webkit-native.input-to-paint= | 30.4 | 32.4 | 32.5 | 160 |
+| =webkit-native.call-round-trip= | 6.2 | 6.4 | 6.5 | 40 |
+
+Across seven release runs on the same tree, p95 stayed within 32.4–37.3 ms for
+input to paint and 6.4–7.2 ms for one call's round trip; the first frame's p95
+was 251.3–281.5 ms in six runs and 578.0 ms in one run while the host was busy,
+which is why its ceiling is 1000 ms rather than a tighter number.  The question
+#48 asked -- whether the windowed shape's latency is measurable and stays in the
+same range ADR-080 claimed -- is answered yes: input to paint is p95 32.4 ms.
+That sample starts at the wire's =text= call; the off-screen
+=webkit.input-to-frame= p95 of 66.1 ms also includes the host's 16 ms frame
+clock, so the like-for-like comparison is about 48 ms against 66.1 ms and the
+windowed shape is still faster.  One call across the wire is p95 6.4 ms (the 4 ms
+poll plus the pipe and GTK answer).
+
+** The gate, and where it runs
+
+=config/budgets.scm= gains =webkit-native-scenarios=, a separate list with one
+ceiling per path (1000 / 160 / 40 ms): the native shape is measured through a
+different artifact and gets its own rows rather than hiding in the off-screen
+suite.  =scripts/budget-gate.scm= gains =--webkit-native= (defaults to
+=reports/bench/webkit-native.json=, maps =webkit-native.<path>= to the artifact
+with hyphens as underscores, and keeps the same 10% tolerance and =UNMEASURED=
+failure rule); =maak budget-seed= seeds the third suite too;
+=host/crates/anansi-host/tests/budget.rs= proves the pass, the 1.11x regression
+naming the scenario, the =UNMEASURED= failure and the seeded coverage on every
+=maak ci=.
+
+=maak bench-webkit-native= builds =anansi-window= and the example in release with
+=anansi-chrome/webkit-runtime=, runs the harness and then the gate.  The CI WebKit
+budgets job now runs =maak-bench-webkit= and =maak-bench-webkit-native=; a machine
+without WebKitGTK development files, with no display and no =xvfb-run=, or without
+=Xvfb= or Xlib prints a named skip, writes no artifact and compares no budget (the
+task itself prints a named skip when the development files are absent).
+
+** Named limits
+
+The artifact's gap list keeps what the numbers do not cover: GTK's own
+frame-clock timestamp (the bench polls pixels with a sub-millisecond =XGetImage=
+round trip instead), the core's keymap and command routing (the bench sends
+=text= straight to the engine), fractional scale and multiple monitors, and
+network access (every page is a =data:= URL).  The input-to-paint sample starts
+at the wire call, so the core's routing is not in that number; adding the host's
+16 ms tick gives the host-to-paint part.
+
+** Documentation and gates
+
+=docs/quality.org= Section 7.5 has the scenario table, the measured numbers and
+the skip rule; ADR-080's latency paragraph records the measurement (confirming
+"tens of milliseconds"), ADR-072 notes the second WebKit suite; the manual,
+README and roadmap describe the task.  =maak ci=, =maak docs-consistency=,
+=maak bench-webkit-native= and the budget tests pass on this tree.
+
 * v1.1.9 -- the editor client's first slice and M7-04: a two-pass input method, scaled pages, monitors and bidi
 
 This is =v1.1.9=.  It pulls forward the first slice of M13 (#22, ADR-049): the

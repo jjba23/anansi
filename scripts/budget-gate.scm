@@ -1,23 +1,25 @@
-;; anansi -- the budget gate M7-01 asks for, and M9-09's WebKit half.
+;; anansi -- the budget gate M7-01 asks for, and the WebKit halves (M9-09, #48).
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The artifact is a measurement (`maak bench`, M0-10, or `maak bench-webkit`,
-;; M9-09); this program is the rule that turns it into a gate.  It reads the
-;; artifact and the baseline in =config/budgets.scm=, compares every scenario
-;; *separately*, and fails when one of them is more than the baseline plus its
-;; tolerance -- 10% by default, the number README.org Section 7.5 sets.  A
-;; regression names the scenario, the number it measured, the number the baseline
-;; allows and the factor.
+;; The artifact is a measurement (`maak bench`, M0-10, `maak bench-webkit`,
+;; M9-09, or `maak bench-webkit-native`, #48); this program is the rule that
+;; turns it into a gate.  It reads the artifact and the baseline in
+;; =config/budgets.scm=, compares every scenario *separately*, and fails when one
+;; of them is more than the baseline plus its tolerance -- 10% by default, the
+;; number README.org Section 7.5 sets.  A regression names the scenario, the
+;; number it measured, the number the baseline allows and the factor.
 ;;
-;; Two suites live in the baseline and stay apart: =scenarios= is the
+;; Three suites live in the baseline and stay apart: =scenarios= is the
 ;; walking-skeleton artifact (=reports/bench/walking-skeleton.json=, measured with
-;; the scripted double) and =webkit-scenarios= is the WebKit budget artifact
-;; (=reports/bench/webkit.json=, measured against real WebKitGTK, M9-09).  The
-;; WebKit rows are selected with =--webkit= and are named =webkit.<path>.p95_ms=,
-;; so a WebKit regression cannot hide behind the scripted double's fast numbers or
-;; the other way around.
+;; the scripted double), =webkit-scenarios= is the off-screen WebKit budget
+;; artifact (=reports/bench/webkit.json=, measured against real WebKitGTK, M9-09),
+;; and =webkit-native-scenarios= is the windowed WebKit session's artifact
+;; (=reports/bench/webkit-native.json=, #48).  The WebKit rows are selected with
+;; =--webkit= or =--webkit-native= and are named =webkit.<path>.p95_ms= or
+;; =webkit-native.<path>.p95_ms=, so a WebKit regression cannot hide behind the
+;; scripted double's fast numbers or the other way around.
 ;;
 ;; Within a suite the paths stay separate: startup, the IPC round trip and prompt
 ;; ranking are the input/command side, and each present backend is its own
@@ -35,10 +37,13 @@
 ;;   --webkit           compare the WebKit suite (config/budgets.scm's
 ;;                      =webkit-scenarios=) against the WebKit artifact (default
 ;;                      reports/bench/webkit.json)
+;;   --webkit-native   compare the windowed WebKit suite (config/budgets.scm's
+;;                      =webkit-native-scenarios=) against its artifact (default
+;;                      reports/bench/webkit-native.json)
 ;;   --seed FACTOR      pretend every scenario measured FACTOR x its baseline; this
 ;;                      is how the gate proves it catches a regression.  1.11 is the
 ;;                      first value over a 10% tolerance (1.10 is the boundary and
-;;                      passes), and `maak budget-seed' runs it over both suites.
+;;                      passes), and `maak budget-seed' runs it over all three suites.
 ;;   --expect-failure   exit 0 only when at least one scenario is over budget
 ;;   --quiet            print only the summary
 ;;
@@ -53,6 +58,7 @@
 
 (define %default-artifact "reports/bench/walking-skeleton.json")
 (define %default-webkit-artifact "reports/bench/webkit.json")
+(define %default-webkit-native-artifact "reports/bench/webkit-native.json")
 (define %default-baseline "config/budgets.scm")
 
 ;; The value an option carries after it, or FALLBACK when the option is absent.
@@ -120,6 +126,16 @@
          (let* ((path (substring scenario (string-length "webkit.") stem))
                 (key (string-join (string-split path #\-) "_")))
            (field (field artifact key) "p95_ms"))))]
+    ;; The windowed WebKit artifact's rows follow the same rule with their own
+    ;; prefix: `webkit-native.input-to-paint.p95_ms' reads `input_to_paint.p95_ms'.
+    [(string-prefix? "webkit-native." scenario)
+     (let* ((suffix ".p95_ms")
+            (stem (- (string-length scenario) (string-length suffix))))
+       (and (> stem (string-length "webkit-native."))
+         (equal? (substring scenario stem) suffix)
+         (let* ((path (substring scenario (string-length "webkit-native.") stem))
+                (key (string-join (string-split path #\-) "_")))
+           (field (field artifact key) "p95_ms"))))]
     [else #f]))
 
 ;; Every scenario the baseline names for one suite, with its budget.  A baseline
@@ -165,10 +181,17 @@
 
 (define (main arguments)
   (define webkit? (option? arguments "--webkit"))
-  (define suite (if webkit? 'webkit-scenarios 'scenarios))
+  (define webkit-native? (option? arguments "--webkit-native"))
+  (define suite (cond
+                  [webkit-native? 'webkit-native-scenarios]
+                  [webkit? 'webkit-scenarios]
+                  [else 'scenarios]))
   (define artifact-path
     (option-value arguments "--artifact"
-                  (if webkit? %default-webkit-artifact %default-artifact)))
+                  (cond
+                    [webkit-native? %default-webkit-native-artifact]
+                    [webkit? %default-webkit-artifact]
+                    [else %default-artifact])))
   (define baseline-path (option-value arguments "--baseline" %default-baseline))
   (define tolerance 0.10)
   (define seed (number-option arguments "--seed" #f))
@@ -196,7 +219,10 @@
   (format #t "budget-gate: ~a scenario~a, ~a over budget~a~a~%"
           total (if (= total 1) "" "s") over
           (if seed (format #f " (seeded at ~,2fx the baseline)" seed) "")
-          (if webkit? " [webkit]" ""))
+          (cond
+            [webkit-native? " [webkit-native]"]
+            [webkit? " [webkit]"]
+            [else ""]))
   (cond
     [expect-failure?
       ;; The gate must have refused the seeded artifact.  A clean run here is the

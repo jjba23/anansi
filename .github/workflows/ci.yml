@@ -127,8 +127,13 @@ jobs:
       # `xvfb-run`, prints a named skip and passes; the harness itself prints a
       # named skip and writes no artifact when GTK cannot open a display, and the
       # task then compares no budget.  A green run *without* a skip line means
-      # WebKit ran; a skip is never a measured number.
-      tasks: maak-bench-webkit
+      # WebKit ran; a skip is never a measured number.  `maak-bench-webkit-native`
+      # (#48) measures the windowed native session (`anansi-window --engine
+      # webkit`) over its own private Xvfb into `reports/bench/webkit-native.json`
+      # and compares `webkit-native-scenarios` with `--webkit-native`; it skips by
+      # name without WebKitGTK, a display, `Xvfb` or libX11, and a skip is never
+      # a measured number.
+      tasks: maak-bench-webkit maak-bench-webkit-native
       poll-limit: "900"
       timeout-minutes: 120
     secrets: inherit

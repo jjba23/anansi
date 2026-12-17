@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-17, v1.1.9)
+* The active plan (2026-12-17, v1.1.10)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -77,8 +77,7 @@ them is a 1.0 blocker:
   the drift v1.1.1 fixed by hand cannot come back;
 - [[https://github.com/jjba23/anansi/issues/47][#47]]: the pane-hosted shape's test coverage beyond attach and pixels --
   splits, a hidden view, save-page, find, zoom and downloads;
-- [[https://github.com/jjba23/anansi/issues/48][#48]]: measure the windowed native session's latency (input to paint, first
-  frame, a call's round trip) and decide whether it gets a budget row;
+- [[https://github.com/jjba23/anansi/issues/48][#48]]: settled in =v1.1.10= -- =maak bench-webkit-native= measures the windowed native session's first frame, input to paint and one call's round trip into =reports/bench/webkit-native.json=, and =webkit-native-scenarios= in =config/budgets.scm= gates them with =--webkit-native= (ADR-080);
 - [[https://github.com/jjba23/anansi/issues/49][#49]]: a golden-image check for the chrome, so a layout or theme change cannot
   pass the gate unseen.
 
@@ -94,6 +93,25 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+** Settled in v1.1.10: the windowed native session measured (#48)
+
+[[https://github.com/jjba23/anansi/issues/48][#48]] asked whether the windowed
+WebKit shape ADR-080 ships could be measured on its real path and whether it
+earns a budget row.  =maak bench-webkit-native= builds
+=host/crates/chrome/examples/webkit_native_bench.rs= and =anansi-window= in
+release, opens the real =anansi-window --engine webkit= over a private Xvfb,
+reads the pane's pixels through Xlib, and writes =reports/bench/webkit-native.json=
+for first frame, input to paint and one =evaluate= round trip across the
+engine-control wire.  On 2026-12-17 (WebKitGTK 2.50.3) the release run measured
+p95 251.3 ms, 32.4 ms and 6.4 ms; the three rows sit in =config/budgets.scm='s
+=webkit-native-scenarios= under ceilings 1000/160/40 ms,
+=scripts/budget-gate.scm= gains =--webkit-native= (seeded by =maak budget-seed=,
+proved in =host/crates/anansi-host/tests/budget.rs=), the CI WebKit budgets job
+runs it beside =maak bench-webkit=, and named skips cover a runner without
+WebKitGTK, a display, =Xvfb= or libX11.  What stays outside the number is named
+in the artifact's gap list: GTK's own frame clock, the core's keymap and command
+routing, fractional scale and multiple monitors, and network pages.
 
 ** Settled in v1.1.9: the editor client's first slice and M7-04
 
@@ -134,6 +152,7 @@ control rather than a renderer; its first slice is =v1.1.9='s).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.10= | Issue #48 (#48, ADR-080): =maak bench-webkit-native= measures the windowed native WebKit session at 1280×720 through the engine-control wire -- first frame, typed input to the page's repaint and one =evaluate= round trip -- into =reports/bench/webkit-native.json=; the release run measured p95 251.3 / 32.4 / 6.4 ms, the rows are gated against =config/budgets.scm='s =webkit-native-scenarios= with ceilings 1000 / 160 / 40 ms through =scripts/budget-gate.scm --webkit-native= (seeded by =maak budget-seed= and proved by =host/crates/anansi-host/tests/budget.rs=), the harness reads pixels via Xlib off a private Xvfb, names its gaps and skips by name without WebKitGTK, display, Xvfb or Xlib, and the CI WebKit budgets job runs the task beside =maak bench-webkit= | yes |
 | =1.1.9= | M7-04 (#11, ADR-084) settles M7's last open task -- the window's input method is two-pass (the host sends the core's claimed chords with every window state, the window's =GtkIMMulticontext= sees only unclaimed keys, and WebKit draws the pre-edit and inserts the commit through a page-owned =WebKitInputMethodContext=), the window reports its surface's scale and monitors (=display <json>=) so pages render at device pixels, and =resources/fixtures/bidi.html= is the bidi fixture the probe lays out -- and the first slice of the Emacs Lisp client (M13, #22, ADR-049, ADR-083): the core serves an opt-in editor client endpoint on its own socket (=client.sock=, mode 0600, its own protocol version, a launcher-minted token published mode 0600 as =client.token=) with =client.hello=, =client.state=, =client.registry=, =client.command= and =client.search= plus the two coalescible projections (=client.state= and =client.registry=, one pending slot each, replaced never queued); =client.command= runs a name through =call-interactively= and refuses =needs-arguments=, =unknown-command=, =command-error= and =unknown-method= by name; =editors/emacs/anansi-client.el= and =anansi.el= connect, mirror the session state, offer =completing-read= over the live registry, open URLs, switch tabs, write an Org outline of the tab tree and an Org link to the focused page, and search history and bookmarks; =maak emacs= byte-compiles the client and runs its ERT suite against an in-Emacs protocol double, and the =client= config row (or =ANANSI_CLIENT=) opts in | yes |
 | =1.1.8= | M7-03 (#10, ADR-081) and the first experimental Servo slice (M12, #21, ADR-082) with engine build presets: Chromium's page accessibility tree comes from CEF's windowless accessibility handler -- the render handler returns it, =--force-renderer-accessibility= makes the renderer build the tree, the adapter applies Chromium's =AXTreeUpdate= stream per view and exports =role=/=name=/=description=/=children= JSON (=source: "cef-ax"=, capped at 1,200 nodes/depth 40); =m7_03= proves heading/link/button and a second page replacing the first, =cef_capture= requires =view.command accessibility-tree=, Section 3.6's row and =--capabilities= are =yes=, and the chrome's smoke test walks the accessibility bus like a screen reader.  =anansi-engine-servo= drives =libservo= 0.9 on a software rendering surface behind =servo-runtime=, marked =experimental= in =--engines=/=--doctor=, its Section 3.6 column honest about every gap, =maak servo-probe= passing against real libservo and a non-blocking CI job; =anansi-host= gains =chromium=/=webkit=/=servo=/=all-engines= feature presets and =maak build-chromium=/=build-webkit=/=build-servo=/=build-all-engines=; =anansi-store= moves to =rusqlite= 0.38 for one workspace SQLite | yes |
 | =1.1.7= | M6-01c (#30): Chromium's permission handler sends =view.permission-request= to the core and applies =view.permission-decision= through =Engine::apply_permission=; the core answers a stored decision or the duration prompt without leaving a page waiting, CEF's own content setting is reset on the next visit, Section 3.6's permissions row and =--capabilities= are =yes=, and real-browser checks prove deny/grant on geolocation and a stored denial across two sessions | yes |

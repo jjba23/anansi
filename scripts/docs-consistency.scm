@@ -539,7 +539,8 @@
     ("--stop-only" . "the CEF probe script")
     ;; The test and budget tools.
     ("--only-failed" . "veritas")
-    ("--webkit" . "scripts/budget-gate.scm")))
+    ("--webkit" . "scripts/budget-gate.scm")
+    ("--webkit-native" . "scripts/budget-gate.scm")))
 
 ;; The Rust sources whose quoted `--flag' strings are the CLI flags anansi
 ;; accepts: the host's option table and usage text, and the window process's

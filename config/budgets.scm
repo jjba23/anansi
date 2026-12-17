@@ -8,7 +8,9 @@
 ;; *separately*, and fails when one is more than 10% over its number here.
 ;; `maak bench-webkit' (M9-09) writes the second artifact,
 ;; `reports/bench/webkit.json', and the gate compares its rows against
-;; `webkit-scenarios' when it is run with `--webkit'.
+;; `webkit-scenarios' when it is run with `--webkit'.  `maak bench-webkit-native'
+;; (#48) writes the third artifact, `reports/bench/webkit-native.json', compared
+;; against `webkit-native-scenarios' when the gate is run with `--webkit-native'.
 ;;
 ;; *What a number is.*  A ceiling in milliseconds for one scenario's p95, not
 ;; the machine's current measurement: a budget is what a change may not exceed,
@@ -34,6 +36,15 @@
 ;; teardown).  The memory soak and the attach/destroy churn soak (M9-10) in the
 ;; same artifact are judged by the M7-02 15% threshold rather than a millisecond
 ;; ceiling, so neither has a row here.
+;;
+;; *The windowed native rows are a second suite (#48, ADR-080).*  They are written
+;; by `maak bench-webkit-native' against the real `anansi-window --engine webkit'
+;; at 1280x720 and scale 1.0: `webkit-native.first-frame' (attach + navigate + the
+;; first painted pixel), `webkit-native.input-to-paint' (typed text through the
+;; engine-control wire to the page's repaint) and `webkit-native.call-round-trip'
+;; (one `evaluate' across the wire and back).  They stay in their own list, read
+;; with `--webkit-native', because they measure a different shape with a different
+;; artifact (`reports/bench/webkit-native.json') and a different budget.
 ;;
 ;; *A floor where the measurement is noise.*  The present seam measures tens of
 ;; nanoseconds on the scripted engine; a budget of 1 ms there is a ceiling for
@@ -73,4 +84,14 @@
   ("webkit.input-to-frame.p95_ms" . 220.0)
   ;; One view's setup and teardown: a GTK window, a WebView and a network session.
   ("webkit.attach.p95_ms" . 80.0)
-  ("webkit.destroy.p95_ms" . 40.0)))
+  ("webkit.destroy.p95_ms" . 40.0))
+ ;; The windowed native WebKit suite (#48, ADR-080): the real window at 1280x720,
+ ;; scale 1.0, measured through the engine-control wire.  See docs/quality.org
+ ;; Section 7.5.
+ (webkit-native-scenarios
+  ;; A fresh view: attach + navigate + the first painted pixel in the pane.
+  ("webkit-native.first-frame.p95_ms" . 1000.0)
+  ;; Typed text through the wire to the page's repaint.
+  ("webkit-native.input-to-paint.p95_ms" . 160.0)
+  ;; One `evaluate` across the wire and back, including the window's 4 ms poll.
+  ("webkit-native.call-round-trip.p95_ms" . 40.0)))

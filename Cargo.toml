@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.10 measures the windowed WebKit session (issue #48; ADR-080): `maak
+# bench-webkit-native` opens the real `anansi-window --engine webkit` over a
+# private Xvfb in release, reads pixels off the display, and writes first frame,
+# input to paint and one `evaluate` round trip across the engine-control wire to
+# `reports/bench/webkit-native.json`; `config/budgets.scm` gains
+# `webkit-native-scenarios` with ceilings enforced by `scripts/budget-gate.scm
+# --webkit-native`.
+#
 # 1.1.9 pulls forward the editor client's first slice (M13, #22; ADR-049,
 # ADR-083): the core serves an opt-in client endpoint on `client.sock` (mode
 # 0600, its own protocol version 1, a launcher-minted token published mode 0600
@@ -280,7 +288,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.9"
+version = "1.1.10"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

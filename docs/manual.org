@@ -234,6 +234,7 @@ which is a packaging fact and not a report.
 | =maak bench= | the walking-skeleton benchmark artifact | no | no |
 | =maak bench-memory= | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |
 | =maak bench-webkit= | the WebKit budget artifact and its gate (M9-09) | WebKitGTK (skips) | yes (or =xvfb-run=) |
+| =maak bench-webkit-native= | the windowed WebKit session's latency artifact and its gate (#48) | WebKitGTK (skips) | yes (or =xvfb-run=, plus =Xvfb= for the private display) |
 | =maak bakeoff= | both display backends measured; writes ADR-034's artifact | no | no |
 
 ** =maak demo= — the pipeline, no browser
@@ -312,9 +313,10 @@ What the adapter is, and what it is not: with no window in play -- =maak webkit=
 =maak webkit-probe=, =maak conformance-webkit=, =maak bench-webkit= -- each view
 is a =WebKitWebView= in a fixed-size, undecorated, *minimized* GTK window, because
 a snapshot needs a mapped surface and the surface must not be in your face
-(ADR-064); a frame comes from =webkit_web_view_get_snapshot=, is resampled to the
-contract's size, and reaches the browser window on the page surface Chromium's
-frames take.  In a *windowed* session (=ANANSI_ENGINE=webkit maak window=) the
+(ADR-064); a frame comes from =webkit_web_view_get_snapshot=, is resampled to
+the contract's size, and reaches the browser window on the page surface
+Chromium's frames take.  =maak bench-webkit-native= (#48) is the measurement that
+does open the window and host the view in its pane.  In a *windowed* session (=ANANSI_ENGINE=webkit maak window=) the
 window itself hosts the adapter instead (ADR-080): the view's =WebKitWebView= is
 a child of the page area at its pane's rectangle, so the page is drawn by the
 engine's own widget at the window's scale, with no snapshot and no page surface
@@ -373,6 +375,37 @@ no =xvfb-run=, gets a named skip and no artifact; a harness that prints
 =skipped:= because GTK could not open its display writes no artifact and the task
 compares no budget.  A skip is named, never a measured number.  The CI workflow
 runs the task as its own job.
+
+** =maak bench-webkit-native= — the windowed WebKit session's latency
+
+#+begin_src shell
+maak bench-webkit-native
+#+end_src
+
+Issue #48's follow-up to M9-09, and the windowed shape's side of ADR-080:
+=maak bench-webkit= measures the off-screen adapter in the host's process, while
+this task builds =host/crates/chrome/examples/webkit_native_bench.rs= and
+=anansi-window= in release with =anansi-chrome/webkit-runtime= and opens the real
+=anansi-window --engine webkit= over a private =Xvfb=.  It measures three rows at
+1280×720 and scale 1.0 — a fresh view's first frame (attach, navigate and the
+first painted pixel), typed text through the engine-control wire to the page's
+repaint (input to paint), and one =evaluate= call's round trip across the wire —
+writes =reports/bench/webkit-native.json=, and runs =scripts/budget-gate.scm
+--webkit-native= against =config/budgets.scm='s =webkit-native-scenarios= (10%
+tolerance, a missing row fails as =UNMEASURED=).  The harness reads pixels with
+Xlib's =XGetImage= loaded at run time from the private display; no network is used.
+
+The measured release run (2026-12-17, WebKitGTK 2.50.3) put p95 at 251.3 ms for
+the first frame, 32.4 ms for input to paint and 6.4 ms for one call's round trip;
+over seven release runs the first-frame p95 ranged 251–578 ms while input to paint
+stayed 32.4–37.3 ms.  The input-to-paint sample starts at the wire's =text= call;
+the off-screen =webkit.input-to-frame= row also includes the host's 16 ms frame
+clock, so the like-for-like comparison is about 48 ms against 66.1 ms.
+=docs/quality.org= Section 7.5 has the full table and named gaps.
+
+A machine without =webkitgtk-6.0.pc=, with no display and no =xvfb-run=, or
+without =Xvfb= or Xlib gets a named skip and writes no artifact, and the task
+compares no budget.  The CI WebKit budgets job runs it beside =maak bench-webkit=.
 
 ** =maak conformance= — the engine contract, with and without a browser
 
@@ -2392,9 +2425,9 @@ so that the gate never needs a browser.
 
 Two different facts, and the report names which one.  If this binary was built
 without the =webkit-runtime= feature, WebKit is absent with a sentence naming that
-feature: run =maak webkit=, =maak webkit-probe=, =maak conformance-webkit= or
-=maak bench-webkit=, which build with it (a plain =cargo build= does not, on
-purpose, so that the gate never needs WebKitGTK).  If the feature is on and the library could not be used, the
+feature: run =maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,
+=maak bench-webkit= or =maak bench-webkit-native=, which build with it (a plain
+=cargo build= does not, on purpose, so that the gate never needs WebKitGTK).  If the feature is on and the library could not be used, the
 sentence is the library's own — check the development files:
 
 #+begin_src shell

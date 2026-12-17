@@ -96,6 +96,12 @@ each decides how its number has to be taken:
   itself prints `skipped:` and writes no artifact when GTK cannot open a display,
   and the task compares no budget in that case.  The CI workflow runs it as its
   own job, with the same skip rule as the WebKit conformance job.
+- **The windowed native shape has its own suite (#48, ADR-080).**
+  `maak bench-webkit-native` measures `anansi-window --engine webkit` through
+  the engine-control wire into `reports/bench/webkit-native.json`, and
+  `scripts/budget-gate.scm --webkit-native` compares `webkit-native-scenarios`
+  with the same tolerance, `UNMEASURED` rule and seeded proof; the off-screen
+  suite above is unchanged.
 
 ## Consequences
 

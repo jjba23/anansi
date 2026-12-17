@@ -303,6 +303,10 @@ async fn window_drill() -> Outcome {
             ));
         }
     };
+    // Unlink any staged `anansi-window` first: another test may have hard-linked the
+    // built window binary to this path, and writing through that link would overwrite
+    // the build artifact itself.
+    let _ = std::fs::remove_file(&program);
     if let Err(error) = std::fs::write(&program, STAND_IN_WINDOW) {
         return Outcome::Failed(format!(
             "the stand-in window program could not be written to {}: {error}",

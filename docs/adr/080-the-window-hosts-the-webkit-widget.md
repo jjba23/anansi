@@ -150,7 +150,18 @@ of it.  Two facts about this tree bound the answer:
   host's own process).  A call waits for the window's 4 ms poll, so a keystroke's
   journey is the window's poll, the host's 16 ms tick and the window's poll
   again — tens of milliseconds rather than the two-snapshot round trip the
-  off-screen shape made.
+  off-screen shape made.  Issue #48's harness
+  (`host/crates/chrome/examples/webkit_native_bench.rs`, `maak bench-webkit-native`)
+  measured that shape on 2026-12-17 (1280x720, scale 1.0, WebKitGTK 2.50.3,
+  release build): one `evaluate` across the wire p95 6.4 ms, typed text from the
+  wire's `text` call to the page's repaint p95 32.4 ms, and first frame p95
+  251.3 ms, over seven release runs whose p95s ranged 251.3-578.0 ms (first frame;
+  one run at 578.0 ms while the host was busy, the others under 282 ms),
+  32.4-37.3 ms (input to paint) and 6.4-7.2 ms (call round trip).
+  Adding the host's 16 ms tick before the wire call gives roughly 50 ms p95 for
+  the host-to-paint part; the core's keymap and command routing stay outside the
+  sample, as the artifact's gap list says.  The rows are gated as
+  `webkit-native-scenarios`; the full table is in `docs/quality.org` Section 7.5.
 - **A pane-hosted view's accessibility export is found by its pane's label.**  Off
   screen a view's window carries the name `anansi webkit view <n>`, and
   `accessibility_tree` walks the AT-SPI bus to it (ADR-067).  In the chrome

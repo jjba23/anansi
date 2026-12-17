@@ -27,6 +27,11 @@
 //! seeded regression, name the row that moved and refuse a missing row, on every
 //! `maak ci` and without WebKitGTK on the machine.
 //!
+//! Issue #48's windowed WebKit suite gets the same door with `--webkit-native`:
+//! its baseline (`webkit-native-scenarios`) and its artifact
+//! (`reports/bench/webkit-native.json`), so the windowed session's ceilings are
+//! proved the same way and on the same browserless gate.
+//!
 //! A machine whose interpreter cannot load `(json)` prints a named skip and
 //! passes, the same rule as every other test that needs Guile (README.org,
 //! Section 9).  The skip says what is missing, so a green run that says
@@ -159,6 +164,35 @@ fn webkit_artifact(scale: f64) -> String {
           \"attach\":{{\"p95_ms\":{value}}},\
           \"destroy\":{{\"p95_ms\":{value}}},\
           \"gaps\":{{\"unmeasured\":[]}}}}"
+    )
+}
+
+/// The windowed WebKit suite's scenarios (#48), one per row of
+/// `config/budgets.scm`'s `webkit-native-scenarios`.
+const WEBKIT_NATIVE_SCENARIOS: [(&str, f64); 3] = [
+    ("webkit-native.first-frame.p95_ms", 100.0),
+    ("webkit-native.input-to-paint.p95_ms", 100.0),
+    ("webkit-native.call-round-trip.p95_ms", 100.0),
+];
+
+/// The windowed WebKit baseline the gate reads with `--webkit-native`.
+fn webkit_native_baseline() -> String {
+    let mut text = String::from(
+        ";; the test's windowed WebKit baseline\n((tolerance . 0.10)\n (webkit-native-scenarios\n",
+    );
+    for (name, budget) in WEBKIT_NATIVE_SCENARIOS {
+        text.push_str(&format!("   (\"{name}\" . {budget})\n"));
+    }
+    text.push_str("  ))\n");
+    text
+}
+
+/// A synthetic windowed WebKit artifact at `scale` times the baseline's 100 ms,
+/// shaped like `reports/bench/webkit-native.json`'s histograms.
+fn webkit_native_artifact(scale: f64) -> String {
+    let value = 100.0 * scale;
+    format!(
+        "{{\"first_frame\":{{\"p95_ms\":{value}}},\n          \"input_to_paint\":{{\"p95_ms\":{value}}},\n          \"call_round_trip\":{{\"p95_ms\":{value}}},\n          \"gaps\":{{\"unmeasured\":[]}}}}"
     )
 }
 
@@ -380,6 +414,126 @@ fn a_webkit_scenario_the_artifact_skipped_is_a_failure_named_unmeasured() {
     assert!(
         stderr.contains("UNMEASURED webkit.snapshot.p95_ms"),
         "the WebKit skip is named, not mistaken for a pass: {stderr:?}"
+    );
+}
+
+#[test]
+fn a_webkit_native_artifact_at_its_baseline_passes_and_a_regression_names_the_scenario() {
+    if let Err(reason) = can_gate() {
+        eprintln!("m9-48 webkit native budget gate: skip -- {reason}");
+        return;
+    }
+    let directory = TemporaryDirectory::new("webkit-native-gate");
+
+    let at_baseline = gate_with(
+        directory.path(),
+        &webkit_native_artifact(1.0),
+        &webkit_native_baseline(),
+        &["--webkit-native", "--quiet"],
+    );
+    assert!(
+        at_baseline.status.success(),
+        "a windowed WebKit artifact at its baseline passes: {}",
+        describe(&at_baseline)
+    );
+
+    let five_percent = gate_with(
+        directory.path(),
+        &webkit_native_artifact(1.05),
+        &webkit_native_baseline(),
+        &["--webkit-native", "--quiet"],
+    );
+    assert!(
+        five_percent.status.success(),
+        "a 5% slower windowed WebKit artifact is inside the 10% tolerance: {}",
+        describe(&five_percent)
+    );
+
+    let eleven_percent = gate_with(
+        directory.path(),
+        &webkit_native_artifact(1.11),
+        &webkit_native_baseline(),
+        &["--webkit-native"],
+    );
+    assert!(
+        !eleven_percent.status.success(),
+        "an 11% slower windowed WebKit artifact fails: {}",
+        describe(&eleven_percent)
+    );
+    let stderr = String::from_utf8_lossy(&eleven_percent.stderr);
+    assert!(
+        stderr.contains("OVER webkit-native.first-frame.p95_ms"),
+        "the gate names the windowed WebKit row that moved: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("OVER webkit-native.input-to-paint.p95_ms"),
+        "the hyphenated row is read from its underscored field: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("OVER webkit-native.call-round-trip.p95_ms"),
+        "the third windowed WebKit row is named too: {stderr:?}"
+    );
+}
+
+#[test]
+fn a_webkit_native_scenario_the_artifact_skipped_is_a_failure_named_unmeasured() {
+    if let Err(reason) = can_gate() {
+        eprintln!("m9-48 webkit native budget gate: skip -- {reason}");
+        return;
+    }
+    let directory = TemporaryDirectory::new("webkit-native-unmeasured");
+    let skipped = webkit_native_artifact(1.0).replace(
+        "\"input_to_paint\":{\"p95_ms\":100},",
+        "\"input_to_paint\":null,",
+    );
+    let output = gate_with(
+        directory.path(),
+        &skipped,
+        &webkit_native_baseline(),
+        &["--webkit-native"],
+    );
+    assert!(
+        !output.status.success(),
+        "a windowed WebKit row the artifact skipped fails the gate: {}",
+        describe(&output)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("UNMEASURED webkit-native.input-to-paint.p95_ms"),
+        "the windowed WebKit skip is named, not mistaken for a pass: {stderr:?}"
+    );
+}
+
+#[test]
+fn the_seeded_mode_covers_the_webkit_native_suite() {
+    if let Err(reason) = can_gate() {
+        eprintln!("m9-48 webkit native budget gate: skip -- {reason}");
+        return;
+    }
+    let directory = TemporaryDirectory::new("webkit-native-seed");
+
+    let caught = gate_with(
+        directory.path(),
+        "",
+        &webkit_native_baseline(),
+        &["--webkit-native", "--seed", "1.11", "--expect-failure"],
+    );
+    assert!(
+        caught.status.success(),
+        "the gate catches a seeded 11% windowed WebKit regression: {}",
+        describe(&caught)
+    );
+
+    let invented = gate_with(
+        directory.path(),
+        "",
+        &webkit_native_baseline(),
+        &["--webkit-native", "--seed", "1.05", "--expect-failure"],
+    );
+    assert!(
+        !invented.status.success(),
+        "the gate does not pretend a 5% windowed WebKit artifact is a regression: {}",
+        describe(&invented)
     );
 }
 
