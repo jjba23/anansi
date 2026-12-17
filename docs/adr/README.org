@@ -23,7 +23,7 @@ cites =ADR-064= means the file whose name begins =064-=.
 | [[file:046-the-state-pipe-never-waits.md][ADR-046]] | the state pipe never waits, and a page names its frame | accepted | 2026-12-05 | M1 (M1-01's window, hardened) |
 | [[file:047-the-window-keeps-one-pending-state.md][ADR-047]] | the window keeps one pending state, and one ending | accepted | 2026-12-05 | M1 (M1-01's window, the other half of ADR-046) |
 | [[file:048-the-live-window-routes-the-compiled-keymap.md][ADR-048]] | the live window routes the compiled keymap | accepted | 2026-12-06 | M1 (M1-03's compiled keymap reaches M1-04's reload) |
-| [[file:049-the-editor-client-is-a-remote-control.md][ADR-049]] | an editor client is a remote control, not a second browser | proposed | 2026-12-07 | M13 (post-1.0; needs M8-03's frozen core contract and M4-03's index) |
+| [[file:049-the-editor-client-is-a-remote-control.md][ADR-049]] | an editor client is a remote control, not a second browser | accepted | 2026-12-07 | M13 (post-1.0; its first slice is v1.1.9's, and needs M8-03's frozen core contract and M4-03's index) |
 | [[file:050-the-window-is-resizable.md][ADR-050]] | the window is resizable, and the frame is placed inside it | accepted | 2026-12-19 | M1 (the chrome window, after ADR-043 and ADR-044) |
 | [[file:051-the-mode-line-is-the-core-s.md][ADR-051]] | the mode line is the core's | accepted | 2026-12-19 | M1 (the chrome window, after ADR-043 and ADR-048) and M3-01 (modes) |
 | [[file:052-the-completion-stack-is-the-core-s.md][ADR-052]] | the completion stack is the core's | accepted | 2026-12-12 | M5 (before permissions, because every later prompt uses it) |
@@ -54,6 +54,8 @@ cites =ADR-064= means the file whose name begins =064-=.
 | [[file:080-the-window-hosts-the-webkit-widget.md][ADR-080]] | the window hosts the WebKit widget, and the host drives it over an engine-control wire | accepted | 2026-12-16 | M9 (M9-07, issue #36 — the last task of the WebKit milestone, 1.1.0) |
 | [[file:081-the-chromium-page-tree-is-cefs-accessibility-handler.md][ADR-081]] | Chromium's page tree is CEF's windowless accessibility tree | accepted | 2026-12-17 | M7 (#10, M7-03 — settles Section 3.6's accessibility row for Chromium and adds the screen-reader run) |
 | [[file:082-the-experimental-servo-adapter-is-opt-in-and-never-a-gate.md][ADR-082]] | the experimental Servo adapter is opt-in and never a release gate | accepted | 2026-12-17 | M12 (#21, pulled forward as an opt-in experiment) and M7 (the engine feature presets) |
+| [[file:083-the-editor-client-wire-projects-the-session.md][ADR-083]] | the editor client wire projects the session, and the Emacs client is its first caller | accepted | 2026-12-17 | M13 (#22, the first slice in v1.1.9; builds on ADR-049) |
+| [[file:084-the-window-consults-the-keymap-before-its-input-method.md][ADR-084]] | the window consults the core's claims before its input method, and pages render at the display's scale | accepted | 2026-12-17 | M7 (#11, M7-04 — settles the last open task in M7) |
 
 * The numbers that have no file
 
@@ -86,5 +88,6 @@ date, milestone and related records at the top, state the options that were
 rejected and why, and add the row to the table above.  A record that amends an
 earlier one says so in its header and appends an update to the earlier file rather
 than rewriting it: the log is a history, not a snapshot.  A decision that has
-shipped is =accepted=; =proposed= is for one taken but not built yet (ADR-049, the
-post-1.0 editor client, is the only one).
+shipped is =accepted=; =proposed= is for one taken but not built yet (no record in
+this tree is proposed today: ADR-049, the editor client, was accepted when its
+first slice landed in =v1.1.9=, and ADR-083 records the endpoint's shape).

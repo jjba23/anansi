@@ -109,7 +109,7 @@ thread, and the process id keeps two processes apart."
                                           strip-position strip-width theme
                                           interface ui-preset frosted-glass blur
                                           chrome-opacity accent-color
-                                          modes blocklist user-css repl
+                                          modes blocklist user-css repl client
                                           keepassxc-database keepassxc-key-file
                                           keepassxc-password-command)
         #:got (map key-spec-name key-specs)

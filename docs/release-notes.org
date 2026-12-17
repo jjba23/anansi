@@ -1,3 +1,121 @@
+* v1.1.9 -- the editor client's first slice and M7-04: a two-pass input method, scaled pages, monitors and bidi
+
+This is =v1.1.9=.  It pulls forward the first slice of M13 (#22, ADR-049): the
+core now serves an editor client on a socket of its own, and an Emacs client in
+=editors/emacs/= reads the running session's state and runs its commands by name
+(ADR-083).  The page stays in anansi's window and keeps its keys; the client is a
+remote control, not a second browser.  It also settles M7-04 (#11, ADR-084), the
+last open task in M7: the window consults the core's compiled keymap before its
+input method, WebKit draws the pre-edit and inserts the commit through a
+page-owned input method context, the window reports its display's scale and
+monitors so pages render at device pixels, and a bidi fixture is laid out by the
+WebKit probe.
+
+** The core's editor client endpoint
+
+The core serves an opt-in client endpoint on =client.sock= beside the host's
+socket in the runtime directory, mode =0600=, behind the new =client= config row
+(or =ANANSI_CLIENT=).  The launcher mints a token for it and passes the socket
+path and token as =ANANSI_CLIENT_SOCKET= and =ANANSI_CLIENT_TOKEN=; the core
+publishes the token mode =0600= as =client.token= beside the socket so a same-user
+editor process can read it.  The wire has its own protocol version (1, separate
+from the host/core socket's), so an old client and a new core disagree by name
+instead of misreading a field.
+
+The handshake is =client.hello= carrying the token and protocol version, answered
+by =client.hello-ack= with the core's name and version; a wrong token or a
+different version is refused by closing the connection without an answer.  The
+four methods are a projection, never an API: =client.state= answers the workspace
+and its tabs (with depth and lifecycle), the buffers, the focused frame's windows
+and rectangles, the mode line spans, the echo rows and the open prompt;
+=client.registry= answers every interactive command with its docstring, argument
+names and interactive kinds plus the current keymap's bindings and prefixes;
+=client.search= ranks the visit tree, bookmarks and buffers with the prompt's
+orderless matcher and answers rows carrying their id, source, title, detail,
+annotation and URL; and =client.command= runs a command name through the same
+=call-interactively= a keypress reaches, refusing =needs-arguments= (unless the
+client passes them), =unknown-command=, =command-error= and =unknown-method= by
+name.
+
+Two projections are pushed back to a connected client after a change,
+=client.state= and =client.registry=.  Each is coalescible: a client has one
+pending slot per projection and a newer snapshot replaces an unwritten older one,
+never queueing, so a client that stops reading loses intermediate states and never
+delays the browser.  Answers to requests are reliable and are not coalesced.  The
+socket's threads only read and write; every request is answered by the event loop
+that owns the session, and the loop's maintenance interval drops to one millisecond
+while a client is attached.
+
+** The Emacs client and `maak emacs`
+
+=editors/emacs/anansi-client.el= is the transport (discovery of the socket and
+token, the handshake, request ids, reconnect and the two projections) and
+=editors/emacs/anansi.el= adds the commands: =anansi-session= mirrors the state in
+a buffer, =anansi-open= opens a URL, =anansi-run-command= offers =completing-read=
+over the live registry and prompts for the command's arguments, =anansi-next-tab=
+and =anansi-previous-tab= switch tabs, =anansi-tabs-outline= writes the tab tree
+as an Org outline, =anansi-insert-org-link= inserts (and =anansi-org-store-link=
+stores) an Org link to the focused page, and =anansi-search= with
+=anansi-search-history= and =anansi-search-bookmarks= searches through
+=client.search=.  The transport uses no core API and no page text.
+
+The new =maak emacs= byte-compiles the client into a temporary directory with
+warnings treated as errors and runs its ERT suite against an in-Emacs protocol
+double that speaks the handshake, the four methods, the refusals and the coalesced
+state event; the suite needs no Guile core, no browser and no display.  =maak
+emacs= runs in =maak ci= and prints a named skip when there is no =emacs= on PATH.
+
+** Tests and docs
+
+=core/tests/veritas/unit/client.scm= drives a real socket and session: the socket
+and token file are mode 0600, a wrong token and a wrong protocol are refused, the
+handshake agrees to version 1, =client.state=, =client.registry=,
+=client.command= and =client.search= answer as described, the refusals carry their
+kinds, a command's change arrives as a coalesced =client.state= event, and a
+client that never reads does not make the drain wait.  The launcher's tests assert
+that the child command carries the client socket and token.  ADR-083 records the
+endpoint's shape and ADR-049 becomes accepted; the manual (a new *The editor
+client* section and the settings and env rows), security, quality, roadmap, README,
+glossary and repository layout record the change.
+
+** M7-04: two-pass composition, scaled pages, monitors and bidi
+
+The window attaches a =GtkIMContext= again, and the core's compiled map is
+consulted before it (ADR-084).  The host sends the chords =Router::claimed_next=
+claims at the current prefix with every window state (=KeyClaims=); the window
+keeps only that set, filters its =GtkIMMulticontext= by hand inside the key
+controller, cancels a composition on a claimed key and passes the key to the
+host, and treats GTK's ordinary commit of a key's own character as the key and
+text it always was.  WebKit's page owns the pre-edit drawing and the commit
+insertion through a =WebKitInputMethodContext= installed on every
+=WebKitWebView=; the probe proves a pre-edit changes a focused field's pixels
+and its commit fills it, and a pane-hosted view commits an IME event across the
+engine-control wire.
+
+The window writes =display <json>= after =ready= and on changes: the scale of
+its =GdkSurface= (fractional on Wayland) and each =GdkMonitor='s geometry, scale
+and primary mark.  The host attaches, re-rects and presents every view at that
+scale, and a scale change re-tells each engine with =set_view_rect=.  Off-screen
+WebKit renders at device pixels (widget sized =device_size(rect, scale)=, page
+zoomed by the scale), so the snapshot is not resampled and a fractional scale is
+sharp; a pane-hosted widget is scaled by GTK.  An =anansi_chrome::display= monitor
+model picks the monitor a rectangle is mostly on.
+=resources/fixtures/bidi.html= is the bidi fixture the WebKit probe lays out
+(computed directions, visual order, and a composition committed into an RTL
+field).
+
+Verified: the client Veritas spec (9 tests, 41 assertions) and =maak emacs= (10
+ERT tests) pass; =cargo test= for the launcher's updated plan; =maak
+docs-consistency= is clean.  For M7-04: =host/crates/chrome/tests/windowed.rs=
+(X11/XTest dead key, claimed-key cancellation, commit and ordinary typing),
+=host/crates/chrome/tests/wayland_ime.rs= (headless =labwc= and =wtype=),
+=host/crates/chrome/tests/monitors.rs= (=GDK_SCALE=2=), =native_engine= (a
+pane-hosted IME commit), the WebKit probe's pre-edit, crisp-line and bidi
+checks, the router =claimed_next= and monitor-model unit tests, =cargo clippy -D
+warnings= with and without =webkit-runtime=, =maak docs= and
+=maak docs-consistency=; =manifest.scm= names =libxtst= so the X11 input proof
+runs in the pinned shell.
+
 * v1.1.8 -- M7-03's accessibility export, the experimental Servo engine and engine build presets
 
 This is =v1.1.8=.  It closes M7-03 (#10): Chromium's page accessibility tree is

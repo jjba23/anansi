@@ -346,15 +346,25 @@ refused naming the vocabulary; =mode-capability-vocabulary= is the five) and
 for, granted and described" and "M7-06 R-3 denying a capability leaves the mode
 off and says so").
 
-** R-4 (P2) — no coverage-guided fuzzer, and no client wire to fuzz
+** R-4 (P2) — no coverage-guided fuzzer, and the client wire has no peer-credential gate
 
 =host/crates/ipc/tests/fuzz.rs= is a deterministic smoke (a fixed seed printed
 with the test, 5,000 mutations of every valid fixture line, a panic caught and
 reported with the seed and input) that runs in the gate.  It is not a
 coverage-guided fuzzer and does not claim to be: no new dependency, no fuzz
-target crate.  The editor client wire (ADR-049) is designed and not built
-(M13), so "the client wire where it exists" is vacuous today; when it lands it
-is a second endpoint with its own version and its own corpus.
+target crate.
+
+The editor client wire (ADR-049, ADR-083) is in the tree since =v1.1.9=: the
+core serves a separate opt-in socket (client.sock, mode 0600, its own protocol
+version) and the launcher's token is published mode 0600 as client.token in the
+0700 runtime directory, so a same-user process proves the handshake and another
+user cannot read the token or open the socket.  Unlike the host/core socket
+(R-2), the client endpoint does not check =SO_PEERCRED=: Guile's socket layer
+here has no portable peer-credential call, so the mode and the token are the two
+gates.  A fuzz corpus for the client wire is still open -- its own unit spec
+covers a wrong token, a wrong protocol, an unknown method and a malformed line,
+and the Emacs suite drives the protocol against a double, but "the client wire
+where it exists" is a named gap in the fuzzer's coverage.
 
 ** R-5 (P2) — crash recovery is detection, not restart, for the core and the window
 

@@ -100,7 +100,7 @@ doing anything, so disabling the mode on one buffer is enough to quiet it there.
                                              (buffer-modes buffer)))))
                              (upgrade-visit session event)))))
     (define-mode (session-modes session) 'force-https
-      "Send every http:// request as https://, and upgrade a page that lands on http://."
+      "Send each http:// request as https://, and upgrade a page landing on http://."
       #:keymap keys
       #:priority 30
       #:events '(view.url-changed)

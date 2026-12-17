@@ -82,12 +82,12 @@ use std::time::{Duration, Instant};
 
 use anansi_chrome::window::WINDOW_TITLE;
 use anansi_chrome::{
-    ChromeState, ChromeWindow, Faces, PageEvent, PageFrame, PageInput, Pane, Prompt, PromptRow,
-    WhichKey, WhichKeyRow, WindowInput, WindowState,
+    ChromeState, ChromeWindow, Faces, KeyClaims, PageEvent, PageFrame, PageInput, Pane, Prompt,
+    PromptRow, WhichKey, WhichKeyRow, WindowInput, WindowState,
 };
 use anansi_view::{
-    FrameSerial, KeyState, LoadState, Modifiers, Point, PointerAction, PointerButton, Rect, Size,
-    ViewId,
+    FrameSerial, ImeEvent, KeyState, LoadState, Modifiers, Point, PointerAction, PointerButton,
+    Rect, Size, ViewId,
 };
 use libloading::Library;
 use serde_json::json;
@@ -336,6 +336,25 @@ fn run() -> Result<(), String> {
     let pages = window.pages();
     let screen = Screen::new(root.path());
 
+    // The window reports the display it is on, right after `ready`: one monitor on
+    // this private Xvfb, drawn at scale one.  The host attaches every page at this
+    // scale (M7-04, ADR-083).
+    let display = initial_display(&inputs)?;
+    if display.effective_scale() != 1.0 {
+        return Err(format!(
+            "the window reported scale {} on an unscaled Xvfb display",
+            display.effective_scale()
+        ));
+    }
+    let monitor = display.primary().ok_or_else(|| {
+        "the window reported no monitors; the display model needs the monitor it is on".to_owned()
+    })?;
+    if monitor.width <= 0 || monitor.height <= 0 || !monitor.contains(0, 0) {
+        return Err(format!(
+            "the reported primary monitor is not a display: {monitor:?}"
+        ));
+    }
+
     // 1. A pane with a picture: frame 1, solid red, in its own 200 by 100 rectangle.
     pages
         .store(VIEW.get(), FIRST, &solid(255, 0, 0, 200, 100))
@@ -400,6 +419,7 @@ fn run() -> Result<(), String> {
         exercise_input(&window, &inputs, &screen)?;
         exercise_prompt(&window, &inputs)?;
         exercise_which_key(&window, &inputs, &screen)?;
+        exercise_ime(&window, &inputs, &screen)?;
     }
 
     Ok(())
@@ -630,6 +650,165 @@ fn exercise_prompt(window: &ChromeWindow, inputs: &Receiver<WindowInput>) -> Res
             "a click in the page background did not report an outside choice; it wrote {page_outside:#?}"
         ));
     }
+    Ok(())
+}
+
+/// Read the display the window reports right after `ready`.
+fn initial_display(inputs: &Receiver<WindowInput>) -> Result<anansi_chrome::DisplayInfo, String> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match inputs.recv_timeout(Duration::from_millis(100)) {
+            Ok(WindowInput::Display(info)) => return Ok(info),
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+            Err(_) => {
+                return Err("the window never reported its display; a window states the scale it draws at before any state".to_owned());
+            }
+        }
+    }
+}
+
+/// The two-pane state whose claim set names `g`, `C-x` and `ESC` as the core's chords.
+fn claimed_state() -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line("https://example.org/", "the IME path", LoadState::Finished),
+        vec![
+            Pane::new(VIEW, LEFT_RECT, true).showing(Some(THIRD)),
+            Pane::new(SECOND_VIEW, RIGHT_RECT, false).showing(Some(RIGHT_FRAME)),
+        ],
+    )
+    .with_claims(KeyClaims::from_chords(["g", "C-x", "ESC"]))
+}
+
+/// Drive the window's input method with real XTest key events: a dead key's pre-edit
+/// reaches the page, a chord the core claims cancels it and still reaches the host as a
+/// key, the composition commits its character, and an ordinary unclaimed letter stays a
+/// key press and its text (M7-04, ADR-083).
+fn exercise_ime(
+    window: &ChromeWindow,
+    inputs: &Receiver<WindowInput>,
+    screen: &Screen,
+) -> Result<(), String> {
+    let input = XTest::open(None)?;
+    window.show(claimed_state());
+    wait_for(screen, 100, 400, "the left pane's green", Pixel::is_green)?;
+    wait_for(screen, 800, 400, "the right pane's blue", Pixel::is_blue)?;
+    input.motion(100, 400)?;
+    input.focus()?;
+    input.button(1, true)?;
+    input.button(1, false)?;
+    let _ = collect(inputs, INPUT_QUIET)?;
+
+    // A dead key is not a chord: the method composes it, the pre-edit reaches the page
+    // as an Ime(Preedit), and no Key line is written for it.
+    input.key_name("dead_acute", true)?;
+    input.key_name("dead_acute", false)?;
+    let preedit = collect(inputs, INPUT_QUIET)?;
+    let has_preedit = preedit.iter().any(|input| {
+        input.view() == VIEW
+            && matches!(
+                input.event(),
+                PageEvent::Ime(ImeEvent::Preedit { text, .. }) if !text.is_empty()
+            )
+    });
+    if !has_preedit {
+        return Err(format!(
+            "a dead key's pre-edit did not reach the page as an Ime(Preedit); the window \
+             wrote: {preedit:#?}"
+        ));
+    }
+    if preedit
+        .iter()
+        .any(|input| matches!(input.event(), PageEvent::Key(_)))
+    {
+        return Err(format!(
+            "a key the method composed also reached the page as a key: {preedit:#?}"
+        ));
+    }
+
+    // `g` is in the host's claim set: the composition is cancelled and `g` reaches the
+    // host as a key press, never as an IME commit.
+    input.key_name("g", true)?;
+    input.key_name("g", false)?;
+    let claimed = collect(inputs, INPUT_QUIET)?;
+    let cancelled = claimed
+        .iter()
+        .position(|input| matches!(input.event(), PageEvent::Ime(ImeEvent::Cancelled)));
+    let pressed = claimed.iter().position(|input| {
+        matches!(
+            input.event(),
+            PageEvent::Key(key) if key.key == "g" && key.state == KeyState::Pressed
+        )
+    });
+    match (cancelled, pressed) {
+        (Some(cancel), Some(key)) if cancel < key => {}
+        _ => {
+            return Err(format!(
+                "a claimed g during a pre-edit did not cancel the composition before reaching \
+                 the host as a key; the window wrote: {claimed:#?}"
+            ));
+        }
+    }
+    if claimed
+        .iter()
+        .any(|input| matches!(input.event(), PageEvent::Ime(ImeEvent::Commit { .. })))
+    {
+        return Err(format!(
+            "the claimed g was committed as IME text instead of reaching the core: {claimed:#?}"
+        ));
+    }
+
+    // A complete composition (dead acute then `e`) commits its character.
+    input.key_name("dead_acute", true)?;
+    input.key_name("dead_acute", false)?;
+    input.key_name("e", true)?;
+    input.key_name("e", false)?;
+    let committed = collect(inputs, INPUT_QUIET)?;
+    let has_commit = committed.iter().any(|input| {
+        input.view() == VIEW
+            && matches!(
+                input.event(),
+                PageEvent::Ime(ImeEvent::Commit { text }) if text == "é"
+            )
+    });
+    if !has_commit {
+        return Err(format!(
+            "a dead-key composition did not commit é; the window wrote: {committed:#?}"
+        ));
+    }
+
+    // An unclaimed print key is still a key press and its text: the method's own commit
+    // of that key's character is ordinary typing, not an IME event.
+    input.key_name("t", true)?;
+    input.key_name("t", false)?;
+    let typing = collect(inputs, INPUT_QUIET)?;
+    let has_key = typing.iter().any(|input| {
+        matches!(
+            input.event(),
+            PageEvent::Key(key) if key.key == "t" && key.state == KeyState::Pressed
+        )
+    });
+    let has_text = typing
+        .iter()
+        .any(|input| matches!(input.event(), PageEvent::Text(text) if text == "t"));
+    if !has_key || !has_text {
+        return Err(format!(
+            "an unclaimed t did not reach the page as a key press and its text; the window \
+             wrote: {typing:#?}"
+        ));
+    }
+    if typing
+        .iter()
+        .any(|input| matches!(input.event(), PageEvent::Ime(_)))
+    {
+        return Err(format!(
+            "an ordinary t was reported as an IME event: {typing:#?}"
+        ));
+    }
+    println!(
+        "ime: a pre-edit, a claimed key's cancellation, a commit and ordinary typing crossed \
+         the window's wire"
+    );
     Ok(())
 }
 
@@ -1106,7 +1285,8 @@ fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<Pag
             Ok(
                 WindowInput::PromptRow(_)
                 | WindowInput::PromptOutside
-                | WindowInput::TabClick { .. },
+                | WindowInput::TabClick { .. }
+                | WindowInput::Display(_),
             ) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(events),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1528,6 +1708,13 @@ fn wait_for(
 struct XTest {
     display: *mut c_void,
     keysym_to_keycode: unsafe extern "C" fn(*mut c_void, c_ulong) -> c_uchar,
+    string_to_keysym: unsafe extern "C" fn(*const c_char) -> c_ulong,
+    display_keycodes: unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int),
+    get_keyboard_mapping:
+        unsafe extern "C" fn(*mut c_void, c_int, c_int, *mut c_int) -> *mut c_ulong,
+    change_keyboard_mapping:
+        unsafe extern "C" fn(*mut c_void, c_int, c_int, *mut c_ulong, c_int) -> c_int,
+    sync: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     fake_motion: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_ulong) -> c_int,
     fake_button: unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int,
     fake_key: unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int,
@@ -1574,6 +1761,11 @@ impl XTest {
         let open: unsafe extern "C" fn(*const c_char) -> *mut c_void =
             symbol(&x11, b"XOpenDisplay")?;
         let keysym_to_keycode = symbol(&x11, b"XKeysymToKeycode")?;
+        let string_to_keysym = symbol(&x11, b"XStringToKeysym")?;
+        let display_keycodes = symbol(&x11, b"XDisplayKeycodes")?;
+        let get_keyboard_mapping = symbol(&x11, b"XGetKeyboardMapping")?;
+        let change_keyboard_mapping = symbol(&x11, b"XChangeKeyboardMapping")?;
+        let sync = symbol(&x11, b"XSync")?;
         let close_display: unsafe extern "C" fn(*mut c_void) -> c_int =
             symbol(&x11, b"XCloseDisplay")?;
         let flush = symbol(&x11, b"XFlush")?;
@@ -1619,6 +1811,11 @@ impl XTest {
         Ok(Self {
             display,
             keysym_to_keycode,
+            string_to_keysym,
+            display_keycodes,
+            get_keyboard_mapping,
+            change_keyboard_mapping,
+            sync,
             fake_motion,
             fake_button,
             fake_key,
@@ -1670,6 +1867,89 @@ impl XTest {
             ));
         }
         self.settle()
+    }
+
+    /// Press or release the key named by a keysym name (`dead_acute`, `g`, `e`).
+    ///
+    /// An Xvfb keymap has no key code for a dead key, so when the keymap has none this
+    /// maps an unused key code to the keysym for the duration of the test (the same
+    /// thing xdotool does).  The keymap's width is preserved so no other key moves.
+    fn key_name(&self, name: &str, pressed: bool) -> Result<(), String> {
+        let name = CString::new(name)
+            .map_err(|error| format!("the key name {name:?} has a NUL in it: {error}"))?;
+        let keysym = unsafe { (self.string_to_keysym)(name.as_ptr()) };
+        if keysym == 0 {
+            return Err(format!("the display knows no keysym named {name:?}"));
+        }
+        let mut code = self.keycode(keysym);
+        if code == 0 {
+            code = self.map_spare_keycode(keysym)?;
+        }
+        if unsafe { (self.fake_key)(self.display, c_uint::from(code), i32::from(pressed), 0) } == 0
+        {
+            return Err(format!(
+                "XTest could not {} keysym {keysym:#x}",
+                if pressed { "press" } else { "release" }
+            ));
+        }
+        self.settle()
+    }
+
+    /// The display's key code for `keysym`, or zero when it has none.
+    fn keycode(&self, keysym: c_ulong) -> u8 {
+        unsafe { (self.keysym_to_keycode)(self.display, keysym) }
+    }
+
+    /// Map an unused key code to `keysym`, answering the code the display picked.
+    fn map_spare_keycode(&self, keysym: c_ulong) -> Result<u8, String> {
+        let (mut min, mut max) = (0, 0);
+        unsafe { (self.display_keycodes)(self.display, &mut min, &mut max) };
+        if min == 0 || max < min {
+            return Err("the display reported no key codes".to_owned());
+        }
+        let mut per_keycode = 0;
+        let map = unsafe {
+            (self.get_keyboard_mapping)(self.display, min, max - min + 1, &mut per_keycode)
+        };
+        if map.is_null() || per_keycode <= 0 {
+            if !map.is_null() {
+                unsafe { (self.free)(map.cast()) };
+            }
+            return Err("the display's keyboard mapping could not be read".to_owned());
+        }
+        let per = per_keycode as usize;
+        let mut spare = None;
+        for code in min..=max {
+            let base = (code - min) as usize * per;
+            let empty = (0..per).all(|index| unsafe { *map.add(base + index) } == 0);
+            if empty {
+                spare = Some(code);
+                break;
+            }
+        }
+        unsafe { (self.free)(map.cast()) };
+        let Some(spare) = spare else {
+            return Err("every key code on the display is in use".to_owned());
+        };
+        let mut symbols = vec![0 as c_ulong; per];
+        symbols[0] = keysym;
+        unsafe {
+            (self.change_keyboard_mapping)(
+                self.display,
+                spare,
+                per_keycode,
+                symbols.as_mut_ptr(),
+                1,
+            );
+            (self.sync)(self.display, 0);
+        }
+        let code = self.keycode(keysym);
+        if code == 0 {
+            return Err(format!(
+                "mapping key code {spare} to keysym {keysym:#x} did not take"
+            ));
+        }
+        Ok(code)
     }
 
     /// Give the window the keyboard, so the key events below go to its controllers.

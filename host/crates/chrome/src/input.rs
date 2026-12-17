@@ -37,11 +37,13 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
+use anansi_input::{Chord, Key as ChordKey};
 use anansi_view::{
-    KeyEvent, KeyState, Modifiers, Point, PointerButton, PointerEvent, ScrollEvent, ViewId,
-    WheelEvent,
+    ImeEvent, KeyEvent, KeyState, Modifiers, Point, PointerButton, PointerEvent, ScrollEvent,
+    ViewId, WheelEvent,
 };
 
+use crate::claims::KeyClaims;
 use crate::page_input::{PageEvent, PageInput};
 use crate::window::{Pane, Placement};
 
@@ -66,6 +68,14 @@ pub(crate) const PROMPT_PREFIX: &str = "prompt ";
 /// not a page input: there is no view under a tab, and the host routes it to the
 /// core's tab switch and close paths.
 pub(crate) const TAB_PREFIX: &str = "tab ";
+
+/// The prefix that makes a line the display the window is on.
+///
+/// The window is the only process that knows its surface's scale and the display's
+/// monitors; it reports both as one JSON line after `ready` and again whenever they
+/// change, so the host can attach and present pages at the resolution the window has
+/// (M7-04, ADR-083).
+pub(crate) const DISPLAY_PREFIX: &str = "display ";
 
 /// The window's one writer to the host.
 ///
@@ -128,6 +138,278 @@ impl Outbox {
         };
         let _ = self.line(&format!("{INPUT_PREFIX}{json}"));
     }
+
+    /// Write the display the window is on: its monitors and its surface's scale.
+    ///
+    /// One line of JSON after `ready`, and one more each time the display changes.  A
+    /// host too old to know the line ignores it, and the window's picture is unchanged
+    /// by the write failing (M7-04, ADR-083).
+    pub(crate) fn display(&self, info: &crate::display::DisplayInfo) {
+        let Ok(json) = serde_json::to_string(info) else {
+            return;
+        };
+        let _ = self.line(&format!("{DISPLAY_PREFIX}{json}"));
+    }
+}
+
+/// One signal the toolkit's input method emitted while filtering one key press.
+///
+/// GTK's `GtkIMContext` speaks signals and the engine contract speaks [`ImeEvent`]:
+/// this is the small vocabulary between them, kept apart from both so the translation
+/// can be tested without a display or an input method (see [`ImeState::feed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ImeSignal {
+    /// The method's current pre-edit text, with its cursor in characters when GTK
+    /// reported one.
+    Preedit {
+        /// The pre-edit text as the method has it now.
+        text: String,
+        /// The cursor's position inside `text`, in characters.
+        cursor: Option<u32>,
+    },
+    /// The method committed `text`.
+    Commit(String),
+    /// The method ended its pre-edit.
+    End,
+}
+
+/// What the window should do with one key press after its input method saw it.
+///
+/// Two answers, because an input method can both take a key and leave one alone, and a
+/// core-claimed key can still need a cancelled composition reported first:
+///
+/// - [`ImeAnswer::Composed`] -- the method consumed the key as composition; the events
+///   name the pre-edit or commit to show, and no [`PageEvent::Key`] goes to the page.
+/// - [`ImeAnswer::Pass`] -- the key is an ordinary page key; any events in it (a
+///   cancelled pre-edit when a core-claimed key interrupted a composition) are emitted
+///   first and then the key and its text are sent as they always were.
+#[derive(Clone, Debug, PartialEq)]
+enum ImeAnswer {
+    /// The method consumed the key as composition.
+    Composed(Vec<ImeEvent>),
+    /// The key is an ordinary page key, with any events to emit first.
+    Pass(Vec<ImeEvent>),
+}
+
+/// The composition state between key presses, translated from toolkit signals.
+///
+/// The window's input method is a producer for [`PageEvent::Ime`]: a pre-edit becomes
+/// `ImeEvent::Preedit`, a commit becomes `ImeEvent::Commit`, and a composition that
+/// ends without a commit becomes `ImeEvent::Cancelled`.  GTK's own simple context also
+/// consumes every printable key and emits it as a commit with no pre-edit (the
+/// measurement in ADR-078); that is ordinary typing and is passed through as the key
+/// and text it always was, so a key the core's map does not claim still reaches the page
+/// as a key press.
+#[derive(Clone, Debug, Default)]
+struct ImeState {
+    /// Whether a pre-edit is on screen: between the first non-empty pre-edit and its
+    /// commit or cancellation.
+    active: bool,
+}
+
+impl ImeState {
+    /// Feed the signals one key press produced and answer what the page should see.
+    ///
+    /// `typed` is what the key would have typed on its own (`page_text`), used to tell
+    /// GTK's ordinary commit of a printable key from a composition's commit.  A batch
+    /// of signals that is only `Commit(typed)` with no pre-edit before or during it is
+    /// ordinary typing, ignored here so [`PageEvent::Key`] and [`PageEvent::Text`] are
+    /// sent as they always were.
+    fn feed(&mut self, signals: &[ImeSignal], typed: Option<&str>) -> ImeAnswer {
+        if signals.is_empty() {
+            return ImeAnswer::Pass(Vec::new());
+        }
+        let has_preedit = signals
+            .iter()
+            .any(|signal| matches!(signal, ImeSignal::Preedit { text, .. } if !text.is_empty()));
+        let has_commit = signals
+            .iter()
+            .any(|signal| matches!(signal, ImeSignal::Commit(_)));
+        let has_end = signals
+            .iter()
+            .any(|signal| matches!(signal, ImeSignal::End));
+        // Ordinary typing: GTK's simple context commits the very character the key
+        // would have typed, with no pre-edit around it and no end (ADR-078's `t`).
+        let ordinary = !self.active
+            && !has_preedit
+            && !has_end
+            && signals.iter().all(|signal| match signal {
+                ImeSignal::Commit(text) => typed == Some(text.as_str()),
+                ImeSignal::Preedit { text, .. } => text.is_empty(),
+                ImeSignal::End => false,
+            });
+        if ordinary {
+            return ImeAnswer::Pass(Vec::new());
+        }
+        let mut events = Vec::new();
+        let mut preedit_now = false;
+        let mut ended = false;
+        for signal in signals {
+            match signal {
+                ImeSignal::Preedit { text, cursor } => {
+                    if text.is_empty() {
+                        preedit_now = false;
+                    } else {
+                        preedit_now = true;
+                        events.push(ImeEvent::Preedit {
+                            text: text.clone(),
+                            cursor: *cursor,
+                        });
+                    }
+                }
+                ImeSignal::Commit(text) => {
+                    events.push(ImeEvent::Commit { text: text.clone() });
+                }
+                ImeSignal::End => ended = true,
+            }
+        }
+        if has_commit {
+            self.active = false;
+        } else if ended || !preedit_now {
+            if self.active || has_preedit {
+                events.push(ImeEvent::Cancelled);
+            }
+            self.active = false;
+        } else {
+            self.active = true;
+        }
+        ImeAnswer::Composed(events)
+    }
+
+    /// Forget the composition because a key the core claims (or a click) interrupted
+    /// it, answering the cancellation the page needs to drop its pre-edit.
+    fn cancel(&mut self) -> Vec<ImeEvent> {
+        if self.active {
+            self.active = false;
+            vec![ImeEvent::Cancelled]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// The window's input-method producer: a GTK input context and the state between keys.
+///
+/// The context is the display's own (`GtkIMMulticontext`: ibus or fcitx where the
+/// session names one, XIM on X11, the simple context where neither exists).  It is
+/// filtered by hand inside the key controller rather than attached with
+/// `set_im_context`, so the controller always sees the key and can consult the core's
+/// claims *before* the method does (ADR-083).  A claimed key cancels a pre-edit and
+/// goes to the host as a key; an unclaimed key is offered to the method, which may
+/// compose it or leave it as ordinary typing.
+struct ImeProducer {
+    /// The display's input method context.
+    context: gtk::IMMulticontext,
+    /// The composition state the next key continues.
+    state: ImeState,
+    /// What the context's signals queued during the current `filter_keypress` call.
+    signals: Rc<RefCell<Vec<ImeSignal>>>,
+}
+
+impl ImeProducer {
+    /// Build the display's input method context for `area`, and wire its signals.
+    fn new(area: &gtk::DrawingArea) -> Self {
+        let context = gtk::IMMulticontext::new();
+        context.set_client_widget(Some(area));
+        let signals: Rc<RefCell<Vec<ImeSignal>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let signals = Rc::clone(&signals);
+            context.connect_commit(move |_context, text| {
+                signals
+                    .borrow_mut()
+                    .push(ImeSignal::Commit(text.to_owned()));
+            });
+        }
+        {
+            let signals = Rc::clone(&signals);
+            context.connect_preedit_changed(move |context| {
+                let (text, _attributes, cursor) = context.preedit_string();
+                signals.borrow_mut().push(ImeSignal::Preedit {
+                    text: text.to_string(),
+                    cursor: u32::try_from(cursor).ok(),
+                });
+            });
+        }
+        {
+            let signals = Rc::clone(&signals);
+            context.connect_preedit_end(move |_context| {
+                signals.borrow_mut().push(ImeSignal::End);
+            });
+        }
+        Self {
+            context,
+            state: ImeState::default(),
+            signals,
+        }
+    }
+
+    /// Answer one key press: the core's claim first, then the input method.
+    ///
+    /// A claimed key (`claimed`) never reaches the method: an active pre-edit is
+    /// cancelled and its `ImeEvent::Cancelled` is answered in the pass-through, so the
+    /// key itself reaches the host's router as a [`PageEvent::Key`].  An unclaimed key
+    /// is offered to the method through `filter_keypress`; its signals are translated
+    /// by [`ImeState::feed`].
+    fn answer(
+        &mut self,
+        event: Option<&gtk::gdk::Event>,
+        typed: Option<&str>,
+        claimed: bool,
+    ) -> ImeAnswer {
+        if claimed {
+            let events = self.state.cancel();
+            if !events.is_empty() {
+                self.context.reset();
+                self.signals.borrow_mut().clear();
+            }
+            return ImeAnswer::Pass(events);
+        }
+        let Some(event) = event else {
+            return ImeAnswer::Pass(Vec::new());
+        };
+        self.signals.borrow_mut().clear();
+        let consumed = self.context.filter_keypress(event);
+        let signals: Vec<ImeSignal> = self.signals.borrow_mut().drain(..).collect();
+        if !consumed && signals.is_empty() {
+            return ImeAnswer::Pass(Vec::new());
+        }
+        self.state.feed(&signals, typed)
+    }
+
+    /// Cancel an active composition (a click or a wheel took the keyboard), answering
+    /// the cancellation event to send the focused view.
+    fn cancel(&mut self) -> Vec<ImeEvent> {
+        let events = self.state.cancel();
+        if !events.is_empty() {
+            self.context.reset();
+            self.signals.borrow_mut().clear();
+        }
+        events
+    }
+}
+
+/// The canonical chord a toolkit key press spells, as the compiled keymap keys it.
+///
+/// The spelling is [`Chord::canonical`]'s, which is the core's and the host's; an
+/// unknown key has no chord and is therefore never claimed by the core's grammar.
+fn chord_of_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> Option<Chord> {
+    use gtk::gdk::ModifierType as Gdk;
+    let name = page_key(key)?;
+    let key: ChordKey = ChordKey::parse(&name).ok()?;
+    let mut chord = Chord::new(key);
+    if modifiers.contains(Gdk::CONTROL_MASK) {
+        chord = chord.with_control();
+    }
+    if modifiers.contains(Gdk::ALT_MASK)
+        || modifiers.contains(Gdk::SUPER_MASK)
+        || modifiers.contains(Gdk::META_MASK)
+    {
+        chord = chord.with_meta();
+    }
+    if modifiers.contains(Gdk::SHIFT_MASK) {
+        chord = chord.with_shift();
+    }
+    Some(chord)
 }
 
 /// Connect the page area's controllers: keys, pointer, clicks and the wheel.
@@ -143,9 +425,11 @@ pub(crate) fn connect_controllers(
     area: &gtk::DrawingArea,
     panes: &Rc<RefCell<Vec<Pane>>>,
     outbox: &Rc<Outbox>,
+    claims: &Rc<RefCell<KeyClaims>>,
     closed: &Rc<Cell<bool>>,
     main_loop: &gtk::glib::MainLoop,
 ) {
+    let ime = Rc::new(RefCell::new(ImeProducer::new(area)));
     let keys = gtk::EventControllerKey::new();
     {
         let window = window.clone();
@@ -158,6 +442,8 @@ pub(crate) fn connect_controllers(
         let quit_prefix = Rc::new(Cell::new(false));
         let pressed_panes = Rc::clone(panes);
         let pressed_outbox = Rc::clone(outbox);
+        let pressed_claims = Rc::clone(claims);
+        let pressed_ime = Rc::clone(&ime);
         // The keys the page has been told are down, each as its hardware code, its keyval
         // and the view it went to.  A set and not one key: a chord such as shift and a
         // letter presses two, and each has a release the page that saw the press must see
@@ -168,18 +454,33 @@ pub(crate) fn connect_controllers(
         let held: Rc<RefCell<Vec<(u32, gtk::gdk::Key, ViewId)>>> =
             Rc::new(RefCell::new(Vec::new()));
         let down = Rc::clone(&held);
-        keys.connect_key_pressed(move |_controller, key, code, modifiers| {
+        keys.connect_key_pressed(move |controller, key, code, modifiers| {
             let mut emit = |input: PageInput| pressed_outbox.input(&input);
             let mut down = down.borrow_mut();
+            // The toolkit's key event as the input method filters it.  The controller
+            // gives the keyval and the modifiers above; the event is how GTK's input
+            // method sees the same press (ADR-083).
+            let current = controller.current_event();
+            let claims = pressed_claims.borrow();
+            let mut answer = |typed: Option<&str>, claimed: bool| {
+                pressed_ime
+                    .borrow_mut()
+                    .answer(current.as_ref(), typed, claimed)
+            };
             let close = key_pressed(
                 &pressed_panes.borrow(),
                 &mut down,
                 &quit_prefix,
-                key,
-                code,
-                modifiers,
+                KeyPress {
+                    key,
+                    code,
+                    modifiers,
+                },
+                &claims,
+                &mut answer,
                 &mut emit,
             );
+            drop(claims);
             drop(down);
             if close {
                 closed.set(true);
@@ -313,6 +614,7 @@ pub(crate) fn connect_controllers(
         clicks.set_button(0);
         let click_panes = Rc::clone(&panes);
         let click_outbox = Rc::clone(&outbox);
+        let click_ime = Rc::clone(&ime);
         let held = Rc::clone(&pressed);
         let press_area = area.clone();
         clicks.connect_pressed(move |gesture, _presses, x, y| {
@@ -320,13 +622,22 @@ pub(crate) fn connect_controllers(
             let Some(button) = pointer_button(gesture.current_button()) else {
                 return;
             };
-            let Some((view, point)) = pane_at(&click_panes.borrow(), x, y) else {
+            let live = click_panes.borrow();
+            let Some((view, point)) = pane_at(&live, x, y) else {
                 // The page area can have background around the frame or between
                 // panes.  It is still outside a page, and a click there must close
                 // an open prompt; the host ignores this when no prompt is open.
                 click_outbox.prompt_outside();
                 return;
             };
+            // A click takes the keyboard from a composition: the page must drop its
+            // pre-edit rather than keep composing into a field nobody is pointing at.
+            for event in click_ime.borrow_mut().cancel() {
+                if let Some(focused) = focused_view(&live) {
+                    click_outbox.input(&PageInput::new(focused, PageEvent::Ime(event)));
+                }
+            }
+            drop(live);
             *held.borrow_mut() = Some(view);
             let modifiers = page_modifiers(gesture.current_event_state());
             click_outbox.input(&PageInput::new(
@@ -359,12 +670,25 @@ pub(crate) fn connect_controllers(
         let panes = Rc::clone(panes);
         let outbox = Rc::clone(outbox);
         let over = Rc::clone(&hovered);
+        let scroll_ime = Rc::clone(&ime);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         scroll.connect_scroll(move |controller, dx, dy| {
             let hovered = over.borrow().to_owned();
-            let Some(view) = scroll_target(hovered, &panes.borrow()) else {
+            let live = panes.borrow();
+            let Some(view) = scroll_target(hovered, &live) else {
                 return gtk::glib::Propagation::Proceed;
             };
+            // A wheel moves on from a composition the way a click does: a pre-edit is
+            // dropped, not scrolled away from under the person's eyes.
+            let events = scroll_ime.borrow_mut().cancel();
+            if !events.is_empty()
+                && let Some(focused) = focused_view(&live)
+            {
+                for event in events {
+                    outbox.input(&PageInput::new(focused, PageEvent::Ime(event)));
+                }
+            }
+            drop(live);
             // A wheel turns in notches and a trackpad in points: the contract has one
             // event of each shape, and the toolkit says which one it reported (ADR-045).
             if let Some(event) = scroll_event(
@@ -596,6 +920,22 @@ fn page_text(key: gtk::gdk::Key, modifiers: Modifiers) -> Option<String> {
     Some(character.to_string())
 }
 
+/// One toolkit key press as the controller reports it.
+///
+/// A value rather than three parameters because [`key_pressed`] already takes the
+/// panes, the held-key set, the claims and the two ways to emit; grouping the key's own
+/// facts keeps the helper's signature readable and its unit tests above the lint's
+/// argument limit.
+#[derive(Clone, Copy)]
+struct KeyPress {
+    /// The keyval the toolkit reported.
+    key: gtk::gdk::Key,
+    /// The toolkit's hardware key code, or zero when it gave none.
+    code: u32,
+    /// The modifier mask the toolkit reported.
+    modifiers: gtk::gdk::ModifierType,
+}
+
 /// Handle one key press from the toolkit, emitting the events a focused page gets
 /// and answering whether the empty window should close.
 ///
@@ -608,11 +948,16 @@ fn key_pressed(
     panes: &[Pane],
     held: &mut Vec<(u32, gtk::gdk::Key, ViewId)>,
     quit_prefix: &Cell<bool>,
-    key: gtk::gdk::Key,
-    code: u32,
-    modifiers: gtk::gdk::ModifierType,
+    press: KeyPress,
+    claims: &KeyClaims,
+    ime: &mut impl FnMut(Option<&str>, bool) -> ImeAnswer,
     emit: &mut impl FnMut(PageInput),
 ) -> bool {
+    let KeyPress {
+        key,
+        code,
+        modifiers,
+    } = press;
     // Every key is the page area's until the host's compiled keymap says otherwise:
     // the view is the one the key went down in, or the focused one for a new key.  A
     // repeat keeps the view its press went to even if the core moved focus while it
@@ -622,6 +967,28 @@ fn key_pressed(
         return quit_sequence(quit_prefix, key.to_unicode(), control);
     };
     quit_prefix.set(false);
+    // The two-pass input method (ADR-083): the host's claim set is consulted before
+    // the toolkit's method sees the key.  A chord the core's grammar claims cancels
+    // any composition and reaches the host as a key; every other key is the method's
+    // to compose or leave as ordinary typing.
+    let claimed =
+        chord_of_key(key, modifiers).is_some_and(|chord| claims.claims(&chord.canonical()));
+    let typed = page_text(key, page_modifiers(modifiers));
+    match ime(typed.as_deref(), claimed) {
+        ImeAnswer::Composed(events) => {
+            for event in events {
+                emit(PageInput::new(focused, PageEvent::Ime(event)));
+            }
+            // The method consumed the key: the page never saw a press, so there is no
+            // entry in `held` and no release to send later.
+            return false;
+        }
+        ImeAnswer::Pass(events) => {
+            for event in events {
+                emit(PageInput::new(focused, PageEvent::Ime(event)));
+            }
+        }
+    }
     if let Some((view, repeat)) = key_target(held, Some(focused), code, key) {
         if !repeat {
             held.push((code, key, view));
@@ -737,11 +1104,14 @@ mod tests {
     use gtk4::gdk;
 
     use super::{
-        Hover, held_index, key_pressed, key_target, page_key, page_modifiers, page_text, pane_at,
-        pane_point, pointer_button, quit_sequence, scroll_event, scroll_target,
+        Hover, ImeAnswer, ImeSignal, ImeState, KeyPress, chord_of_key, held_index, key_pressed,
+        key_target, page_key, page_modifiers, page_text, pane_at, pane_point, pointer_button,
+        quit_sequence, scroll_event, scroll_target,
     };
-    use crate::page_input::PageEvent;
+    use crate::claims::KeyClaims;
+    use crate::page_input::{PageEvent, PageInput};
     use crate::window::Pane;
+    use anansi_view::{ImeEvent, KeyEvent, KeyState};
 
     /// One view's pane, at `(x, y)` sized `width` by `height`.
     fn one_pane(x: i32, y: i32, width: u32, height: u32) -> Pane {
@@ -1052,9 +1422,13 @@ mod tests {
             &panes,
             &mut held,
             &prefix,
-            Key::g,
-            0,
-            ModifierType::empty(),
+            KeyPress {
+                key: Key::g,
+                code: 0,
+                modifiers: ModifierType::empty(),
+            },
+            &KeyClaims::none(),
+            &mut |_, _| ImeAnswer::Pass(Vec::new()),
             &mut |input| emitted.push(input),
         );
         assert!(!close, "g is a page key, not a window command");
@@ -1073,9 +1447,13 @@ mod tests {
             &panes,
             &mut held,
             &prefix,
-            Key::F5,
-            0,
-            ModifierType::empty(),
+            KeyPress {
+                key: Key::F5,
+                code: 0,
+                modifiers: ModifierType::empty(),
+            },
+            &KeyClaims::none(),
+            &mut |_, _| ImeAnswer::Pass(Vec::new()),
             &mut |input| emitted.push(input),
         );
         assert!(!close);
@@ -1096,9 +1474,13 @@ mod tests {
             &empty,
             &mut held,
             &prefix,
-            Key::x,
-            0,
-            ModifierType::CONTROL_MASK,
+            KeyPress {
+                key: Key::x,
+                code: 0,
+                modifiers: ModifierType::CONTROL_MASK,
+            },
+            &KeyClaims::none(),
+            &mut |_, _| ImeAnswer::Pass(Vec::new()),
             &mut |input| emitted.push(input),
         );
         assert!(!close, "C-x is half a chord");
@@ -1107,12 +1489,206 @@ mod tests {
             &empty,
             &mut held,
             &prefix,
-            Key::c,
-            0,
-            ModifierType::CONTROL_MASK,
+            KeyPress {
+                key: Key::c,
+                code: 0,
+                modifiers: ModifierType::CONTROL_MASK,
+            },
+            &KeyClaims::none(),
+            &mut |_, _| ImeAnswer::Pass(Vec::new()),
             &mut |input| emitted.push(input),
         );
         assert!(close, "C-x C-c closes a window with no page");
         assert!(emitted.is_empty(), "there is no view to receive a key");
+    }
+
+    #[test]
+    fn an_ime_contexts_ordinary_commit_is_typing_and_a_preedit_is_a_composition() {
+        // GTK 4.16's simple context commits every printable key (`Commit("t")`) with no
+        // pre-edit: that is ordinary typing, not an IME event.  A dead key emits a
+        // pre-edit first, which is a composition, and its completion is a commit.
+        let mut state = ImeState::default();
+        assert_eq!(
+            state.feed(&[ImeSignal::Commit("t".to_owned())], Some("t")),
+            ImeAnswer::Pass(Vec::new()),
+            "a printable key's own commit is passed through as the key and text it was"
+        );
+        assert_eq!(
+            state.feed(&[ImeSignal::Commit("t".to_owned())], None),
+            ImeAnswer::Composed(vec![ImeEvent::Commit {
+                text: "t".to_owned()
+            }]),
+            "a commit the key did not type is a composition's"
+        );
+
+        let mut state = ImeState::default();
+        assert_eq!(
+            state.feed(
+                &[ImeSignal::Preedit {
+                    text: "´".to_owned(),
+                    cursor: Some(1),
+                }],
+                None
+            ),
+            ImeAnswer::Composed(vec![ImeEvent::Preedit {
+                text: "´".to_owned(),
+                cursor: Some(1),
+            }]),
+            "a dead key's pre-edit is shown"
+        );
+        assert_eq!(
+            state.feed(
+                &[
+                    ImeSignal::Preedit {
+                        text: String::new(),
+                        cursor: Some(0),
+                    },
+                    ImeSignal::End,
+                    ImeSignal::Commit("é".to_owned()),
+                ],
+                Some("e"),
+            ),
+            ImeAnswer::Composed(vec![ImeEvent::Commit {
+                text: "é".to_owned()
+            }]),
+            "the completion commits the composed character and does not resend the key"
+        );
+
+        // A composition that ends without a commit is a cancellation, and so is one
+        // that is interrupted: both drop the pre-edit the page is showing.
+        let mut state = ImeState::default();
+        assert_eq!(
+            state.feed(
+                &[ImeSignal::Preedit {
+                    text: "にほん".to_owned(),
+                    cursor: Some(3),
+                }],
+                Some("n")
+            ),
+            ImeAnswer::Composed(vec![ImeEvent::Preedit {
+                text: "にほん".to_owned(),
+                cursor: Some(3),
+            }])
+        );
+        assert_eq!(
+            state.feed(&[ImeSignal::End], None),
+            ImeAnswer::Composed(vec![ImeEvent::Cancelled])
+        );
+        assert_eq!(
+            state.cancel(),
+            Vec::<ImeEvent>::new(),
+            "after an ending there is no composition left to cancel"
+        );
+    }
+
+    #[test]
+    fn the_hosts_claim_set_is_consulted_before_the_method() {
+        use gtk4::gdk::{Key, ModifierType};
+
+        // `g` is a bound chord (reload in the emacs scheme), `C-x` opens a prefix; a
+        // dead key is not bound at all.  The claim set is the host's answer, so the
+        // window never needs the keymap itself.
+        let claims = KeyClaims::from_chords(["g", "C-x", "ESC"]);
+        assert_eq!(
+            chord_of_key(Key::g, ModifierType::empty()).map(|chord| chord.canonical()),
+            Some("g".to_owned())
+        );
+        assert_eq!(
+            chord_of_key(Key::x, ModifierType::CONTROL_MASK).map(|chord| chord.canonical()),
+            Some("C-x".to_owned())
+        );
+        assert_eq!(
+            chord_of_key(Key::dead_acute, ModifierType::empty()),
+            None,
+            "a dead key has no chord, so the core cannot claim it"
+        );
+
+        let panes = [one_pane(0, 0, 200, 100)];
+        let prefix = Cell::new(false);
+        let mut held = Vec::new();
+        let mut emitted = Vec::new();
+        let mut state = ImeState::default();
+        let mut answer = |key: Key, modifiers: ModifierType| {
+            let typed = page_text(key, page_modifiers(modifiers));
+            let claimed =
+                chord_of_key(key, modifiers).is_some_and(|chord| claims.claims(&chord.canonical()));
+            if claimed {
+                return ImeAnswer::Pass(state.cancel());
+            }
+            if key == Key::dead_acute {
+                return state.feed(
+                    &[ImeSignal::Preedit {
+                        text: "´".to_owned(),
+                        cursor: Some(1),
+                    }],
+                    typed.as_deref(),
+                );
+            }
+            ImeAnswer::Pass(Vec::new())
+        };
+
+        // The dead key is unclaimed: the method composes it, no Key line is written,
+        // and nothing is held for a release.
+        key_pressed(
+            &panes,
+            &mut held,
+            &prefix,
+            KeyPress {
+                key: Key::dead_acute,
+                code: 0,
+                modifiers: ModifierType::empty(),
+            },
+            &claims,
+            &mut |_, _| answer(Key::dead_acute, ModifierType::empty()),
+            &mut |input| emitted.push(input),
+        );
+        assert_eq!(
+            emitted,
+            vec![PageInput::new(
+                ViewId::new(1),
+                PageEvent::Ime(ImeEvent::Preedit {
+                    text: "´".to_owned(),
+                    cursor: Some(1)
+                })
+            )],
+            "the pre-edit reaches the page and the key does not"
+        );
+        assert!(held.is_empty(), "a composed key has no press to release");
+
+        // `g` is claimed even while the method has a pre-edit: the composition is
+        // cancelled, the pre-edit drops, and `g` reaches the host's router as a key.
+        emitted.clear();
+        key_pressed(
+            &panes,
+            &mut held,
+            &prefix,
+            KeyPress {
+                key: Key::g,
+                code: 0,
+                modifiers: ModifierType::empty(),
+            },
+            &claims,
+            &mut |_, _| answer(Key::g, ModifierType::empty()),
+            &mut |input| emitted.push(input),
+        );
+        assert_eq!(
+            emitted,
+            vec![
+                PageInput::new(ViewId::new(1), PageEvent::Ime(ImeEvent::Cancelled)),
+                PageInput::new(
+                    ViewId::new(1),
+                    PageEvent::Key(KeyEvent {
+                        key: "g".to_owned(),
+                        state: KeyState::Pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                        native_code: None,
+                    })
+                ),
+                PageInput::new(ViewId::new(1), PageEvent::Text("g".to_owned())),
+            ],
+            "the claimed key cancels the pre-edit and still reaches the core's path"
+        );
+        assert_eq!(held.len(), 1, "the claimed key is held for its release");
     }
 }

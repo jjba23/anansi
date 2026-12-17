@@ -68,8 +68,9 @@ fn can_crawl() -> Result<(), String> {
         .arg(root)
         .arg("-c")
         .arg(
-            "(use-modules (anansi core) (araneola http) (araneola html) \
-             (araneola robots) (araneola sitemap))",
+            "(use-modules (anansi core) (anansi internal araneola)) \
+             (unless (araneola-crawl-available?) \
+               (error \"the pinned araneola's crawl modules are not loaded\"))",
         )
         .env("GUILE_LOAD_PATH", guile_load_path())
         .output()

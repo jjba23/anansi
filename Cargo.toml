@@ -21,6 +21,17 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.9 pulls forward the editor client's first slice (M13, #22; ADR-049,
+# ADR-083): the core serves an opt-in client endpoint on `client.sock` (mode
+# 0600, its own protocol version 1, a launcher-minted token published mode 0600
+# as `client.token`) with `client.hello`, `client.state`, `client.registry`,
+# `client.command` and `client.search` plus the two coalescible projections
+# (`client.state`, `client.registry`, one pending slot each); the Emacs client
+# in `editors/emacs/` mirrors the session state, runs the live registry through
+# `completing-read`, opens URLs, switches tabs, writes an Org tab outline and an
+# Org link, and searches history and bookmarks; `maak emacs` byte-compiles it
+# and runs its ERT suite against an in-Emacs protocol double.
+#
 # 1.1.8 closes M7-03 (#10): Chromium's page accessibility tree is CEF's
 # windowless accessibility handler -- the adapter applies Chromium's AXTreeUpdate
 # stream to a per-view tree and exports it as JSON -- and the chrome's smoke test
@@ -269,7 +280,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.8"
+version = "1.1.9"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

@@ -1420,6 +1420,7 @@ contract, not an OS sandbox).
 | =blocklist= | a list of host patterns | =()= | what the blocklist mode refuses |
 | =user-css= | a string (a file path) | =""= | the sheet the user CSS mode injects |
 | =repl= | =off=, =on= | =off= | whether the core listens for =anansi repl= |
+| =client= | =off=, =on= | =off= | whether the core listens for an editor client on its own socket |
 | =keepassxc-database= | a string (a file path) | =""= | the KeePassXC =.kdbx= the password adapter reads; empty keeps =pass= |
 | =keepassxc-key-file= | a string (a file path) | =""= | the optional key file that unlocks the database |
 | =keepassxc-password-command= | a string (a program and its arguments) | =""= | an executable whose first output line is the database's password |
@@ -1434,7 +1435,9 @@ installs (see *Faces and the theme* below), and a reload republishes the keymap
 with the new which-key setting.
 The three mode rows are read by the modes that own them (see *Modes*), and
 =modes= is what a session enables before its first keymap.  =repl= is read at
-start-up only: the socket is bound once, and a reload cannot move it.
+start-up only: the socket is bound once, and a reload cannot move it.  =client=
+is the same: the editor client socket is bound at start-up only, and a reload
+cannot move or open it.
 
 =strip-position= and =strip-width= are drawn by the window: a horizontal strip
 sits above the page, a =left= or =right= strip is a vertical column beside it at
@@ -1642,14 +1645,34 @@ tree was not asserted.  The harness is a cargo test target, so it runs in
 
 The view contract carries a composition as three phases (pre-edit, commit,
 cancel) and every display backend forwards all three to its engine; the window's
-wire to the host has a =kind: "ime"= line for them.  What is *not* in this build
-is the GTK input-method context in the window process: keys still arrive from
-the toolkit's key controller, so a CJK composition has no producer on the
-window side yet (ADR-045 records it, and docs/quality.org Section 7.5 has the
-M7-04 matrix row by row).  The page is drawn one-to-one at a scale of one: a
-fractional or HiDPI scale stretches the engine's bitmap rather than asking the
-engine for a larger one, which blurs the page; input placement is in logical
-points and stays correct (ADR-045, ADR-050).  A second monitor is not modelled.
+wire to the host has a =kind: "ime"= line for them and =display <json>= for the
+display's scale and monitors.  Two facts make composition work in a page
+(ADR-084).  The window owns a =GtkIMContext= (=GtkIMMulticontext=) that it
+offers each key to by hand inside the key controller, after consulting the
+chords the host says the core's compiled keymap claims at the current prefix
+(=KeyClaims= in every window state): a claimed key such as =g= or =C-x= cancels
+any composition and reaches the core's router, while every other key is the
+method's to compose, and GTK's ordinary commit of a key's own character is
+still a key press and its text.  The engine side owns the drawing: WebKit gets
+a page-owned =WebKitInputMethodContext= whose =get_preedit= returns the pre-edit
+WebKit draws in the focused field and whose =committed= signal inserts the
+text; Chromium's CEF adapter applies the composition through its own IME calls.
+A click, wheel or prefix change cancels a pre-edit.
+
+The window reports the display it is on: its surface's scale (fractional on a
+Wayland output that asks for one) and every monitor's geometry, scale and
+primary mark.  The host attaches, re-rects and presents pages at that scale, so
+a fractional or HiDPI display renders the page at device pixels rather than
+stretching a logical bitmap: off-screen WebKit is sized to the device rectangle
+and its page zoomed by the scale, and a pane-hosted widget is scaled by GTK.
+Input placement stays in logical points (ADR-045, ADR-050).  A monitor model
+names the monitor a rectangle is mostly on and re-scales views when the window
+moves to one with another scale; this machine has one monitor, so a hardware
+dual-monitor run is a named skip.  A Wayland or X11 session with no
+input-method service still composes dead keys through GTK's simple context; a
+real ibus or fcitx session drives the same multicontext through its own module.
+The M7-04 matrix in =docs/quality.org= Section 7.5 names every row and what
+proves it.
 
 ** The policy bundle
 
@@ -1902,6 +1925,65 @@ Two limits are known and not hidden: the socket is bound at start-up, so a reloa
 cannot move or close it, and a form that does not return holds the loop it runs on
 -- which is the price of "the REPL never touches the UI thread" and the reason it
 is opt-in.
+
+** The editor client
+
+The core can serve an editor client on a socket of its own, off by default:
+
+#+begin_src scheme
+(anansi! 'client 'on)      ; or ANANSI_CLIENT=on for a run with no file
+#+end_src
+
+It binds =client.sock= beside the IPC socket in the runtime directory, mode
+=0600=, and the launcher's token is published mode =0600= as =client.token=.
+The client proves itself with a =client.hello= carrying that token and the
+client protocol version (1, separate from the host/core socket's), and the core
+answers =client.hello-ack=.  A wrong token or a wrong protocol version closes the
+connection without an answer.
+
+The protocol is a *projection* of what the chrome already renders, never an API
+into the core (ADR-049, ADR-083):
+
+- =client.state= answers the workspace and its tabs (with depth and lifecycle),
+  the buffers, the focused frame's windows and rectangles, the mode line, the
+  echo rows and the open prompt;
+- =client.registry= answers every interactive command with its docstring, its
+  argument names and interactive kinds, plus the current keymap's bindings and
+  prefixes;
+- =client.command= runs a command name through the same =call-interactively= a
+  keypress reaches.  A command that needs arguments is refused with kind
+  =needs-arguments= unless the client passes them; an unknown name is
+  =unknown-command=, a non-interactive command is =command-error=, and a method
+  the core does not know is =unknown-method=;
+- =client.search= ranks the visit tree, the bookmarks and the buffers with the
+  prompt's orderless matcher and answers rows carrying their id, source, title,
+  detail, annotation and URL.
+
+Two projections are pushed back to a connected client after a change:
+=client.state= and =client.registry=.  Each is *coalescible*: a client has one
+pending slot per projection and a newer snapshot replaces an unwritten older one,
+never queueing, so a client that stops reading loses intermediate states and
+never delays the browser.  Answers to requests are reliable and are not
+coalesced.  The socket's threads only read and write; every request is answered
+by the event loop that owns the session.
+
+The Emacs client lives in =editors/emacs/=: =anansi-client.el= is the transport
+(discovery of the socket and token, the handshake, requests, the two projections
+and the session state's text) and =anansi.el= adds the commands --
+=anansi-session= mirrors the state in a buffer, =anansi-open= opens a URL,
+=anansi-run-command= offers =completing-read= over the live registry and prompts
+for its arguments, =anansi-next-tab= and =anansi-previous-tab= switch tabs,
+=anansi-tabs-outline= makes the tab tree an Org outline, =anansi-insert-org-link=
+inserts a link to the focused page, and =anansi-search= (with
+=anansi-search-history= and =anansi-search-bookmarks=) searches through
+=client.search=.  Load the two files and use =M-x anansi-session=; =maak emacs=
+byte-compiles them and runs their ERT suite against an in-Emacs protocol double,
+so it needs no core.
+
+Two non-goals, carried from ADR-049: the editor never renders the page (no
+pixels, no page text and no second owner of the keyboard), and it reads the
+core's files (bookmarks, history) only through =client.state= and
+=client.search= -- the core stays the only writer.
 
 ** Jobs
 
@@ -2237,6 +2319,8 @@ explicit row wins.
 | =ANANSI_TAB_UNLOAD_IDLE= | seconds a hidden tab stays live before the idle policy unloads it; =off= disables | =1800= |
 | =ANANSI_KEYS= | the key scheme when the file is silent | =emacs= |
 | =ANANSI_REPL= | =on= opens the REPL socket, =off= does not | =off= |
+| =ANANSI_CLIENT= | =on= opens the editor client socket, =off= does not | =off= |
+| =ANANSI_CLIENT_SOCKET=, =ANANSI_CLIENT_TOKEN= | the client socket and the token its handshake compares | set by the launcher |
 | =ANANSI_DOWNLOAD_DIR= | where a download is written | =$XDG_DOWNLOAD_DIR=, else =~/Downloads= |
 | =ANANSI_OPENER= | the program =download-open= and =download-reveal= run | =xdg-open= |
 

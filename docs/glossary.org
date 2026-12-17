@@ -49,6 +49,13 @@
   exchange on the window's own pipe -- `engine` requests and answers by id,
   `engine-event` and `engine-download` lines pushed back (ADR-080,
   docs/port-contract.org).
+- *client wire*: the opt-in socket the core serves for an editor client
+  (ADR-049, ADR-083): `client.hello` with a launcher-minted token, the
+  `client.state`, `client.registry`, `client.command` and `client.search`
+  methods, and the two coalescible snapshot events (`client.state` and
+  `client.registry`).
+- *protocol double*: a program that speaks the client wire without a core; the
+  Emacs ERT suite runs against an in-Emacs one, so the client needs no core.
 - *policy bundle*: the versioned data compiled from Scheme commands, modes
   and hooks for the host to execute per event.
 - *key-spec*: one row of the configuration inventory (name, type, default,

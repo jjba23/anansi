@@ -96,6 +96,14 @@ byte to the writer's output.
 | =version= | number | the window state version; =1= today.  Required. |
 | =chrome= | object | the chrome state ([[*The chrome state][the chrome state]]).  Required. |
 | =panes= | array | the frame's panes in the host's view order ([[*The panes][the panes]]).  Required; may be empty. |
+| =claims= | object | optional, additive within version 1 (ADR-084): ={all, chords}=, the chords the core's compiled keymap claims at the current prefix state; absent claims nothing |
+
+=claims= is the first pass of the window's two-pass input method.  =all= is true
+when an open prompt owns the keyboard; =chords= is a sorted array of canonical
+chord spellings (=g=, =C-x=, =C-c= while =C-x= is pending, =ESC=) that the host
+derived from its router.  The window keeps only this set: a key whose chord is
+in it cancels any composition and travels as a =key= input; every other key may
+be composed by the window's input method.
 
 ** The chrome state
 
@@ -194,11 +202,18 @@ The window program writes lines on standard output, in this order:
 
 1. =ready= once it is on screen, or =error <sentence>= when it could not open.
    A host waits for the first line and ends the session on =error=.
-2. =closed= when the user closed the window.
-3. =input <json>= for one page input event ([[*Page input][Page input]]).
-4. =prompt <json-string>= with a prompt row's id when a click chose a row, or
+2. =display <json>= the display the window is on, right after =ready= and again
+   whenever it changes (ADR-084): ={"scale": <number>, "monitors": [{"connector",
+   "model", "x", "y", "width", "height", "scale", "primary"}]}=.  =scale= is the
+   scale of the window's surface (fractional on a Wayland output that asks for
+   one); the host attaches, re-rects and presents every page at it.  Each
+   monitor's geometry is in logical points and =primary= marks the one containing
+   the layout's origin.
+3. =closed= when the user closed the window.
+4. =input <json>= for one page input event ([[*Page input][Page input]]).
+5. =prompt <json-string>= with a prompt row's id when a click chose a row, or
    =prompt outside= when it hit the chrome outside every row.
-5. =tab <json>= with a clicked tab: ={"tab": <id>, "action": "activate"}= for a
+6. =tab <json>= with a clicked tab: ={"tab": <id>, "action": "activate"}= for a
    primary click or ={"tab": <id>, "action": "close"}= for a middle click,
    naming the core's tab id the =tab.strip= row carried.  The core owns tab order
    and which tab is active, so the window reports the click and the host sends it
@@ -225,6 +240,12 @@ kind's fields beside it (the same vocabulary the engine takes, =anansi-view=):
 
 The modifier flags are =shift=, =control=, =alt=, =logo= on the event object for
 =pointer=, =wheel= and =key=.
+
+The window's input method is two-pass (ADR-084): a key whose chord the state's
+=claims= holds reaches the host as =key= (with any cancelled pre-edit as an =ime=
+=cancelled= line before it); an unclaimed key is offered to the input method,
+whose pre-edit, commit and cancellation arrive as =ime= lines, and whose ordinary
+commit of a key's own character is sent as the =key= and =text= it always was.
 
 * The engine-control wire
 

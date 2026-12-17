@@ -275,6 +275,17 @@ config module is what interprets these values; a row only states them."
     #:choices '(off on)
     #:documentation
     "Whether the core listens for `anansi repl` on its own socket: on or off.")
+   ;; M13-01's row.  `on` opens the editor client endpoint on `client.sock` in the
+   ;; runtime directory, mode 0600; `off` -- the default -- opens nothing.  It is a
+   ;; closed set and not a path because where the socket lives is the launcher's
+   ;; answer, not the file's.
+   (make-key-spec
+    #:name 'client
+    #:type 'closed-set
+    #:default 'off
+    #:choices '(off on)
+    #:documentation
+    "Whether the core listens for an editor client on its own socket: on or off.")
    ;; M5-03's KeePassXC adapter.  An empty database keeps the shipped `pass`
    ;; backend; a path selects KeePassXC.  The password command is an executable
    ;; that prints the database password on its first stdout line, run with no

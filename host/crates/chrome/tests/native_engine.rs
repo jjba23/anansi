@@ -44,7 +44,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anansi_chrome::{ChromeState, ChromeWindow, HostedEngine, Pane, WindowState};
-use anansi_view::{Engine, EngineError, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
+use anansi_view::{Engine, EngineError, ImeEvent, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
 use serde_json::Value;
 
 /// The variable that tells a re-run of this binary that it is the window's host.
@@ -232,6 +232,28 @@ fn child() -> Result<(), String> {
     if value != "hello" {
         return Err(format!(
             "typed text did not reach the page's field: it holds {value:?}"
+        ));
+    }
+    // An IME commit crosses the engine-control wire and reaches the pane's field
+    // through the page's own input method context (M7-04, ADR-083).
+    engine
+        .ime(VIEW, &ImeEvent::commit("にほん"))
+        .map_err(|error| format!("the engine refused the IME commit: {error}"))?;
+    let deadline = Instant::now() + PATIENCE;
+    let mut composed = String::new();
+    while Instant::now() < deadline {
+        composed = engine
+            .evaluate(VIEW, "document.getElementById('f').value")
+            .unwrap_or_default();
+        if composed == "helloにほん" {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    if composed != "helloにほん" {
+        return Err(format!(
+            "an IME commit did not reach the pane's field: it holds {composed:?}, expected \
+             \"helloにほん\""
         ));
     }
 

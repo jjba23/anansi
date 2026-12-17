@@ -110,6 +110,8 @@
 
 pub mod backend;
 pub mod capabilities;
+pub mod claims;
+pub mod display;
 mod engine_host;
 pub mod engine_wire;
 pub mod headless;
@@ -127,6 +129,8 @@ pub mod window_engine;
 
 pub use backend::{ChromeBackend, ChromeError};
 pub use capabilities::{ChromeCapabilities, ChromeCapability};
+pub use claims::KeyClaims;
+pub use display::{DisplayInfo, Monitor};
 pub use headless::HeadlessChrome;
 pub use native::NativeChrome;
 pub use page::{PageFrame, PageSurface};

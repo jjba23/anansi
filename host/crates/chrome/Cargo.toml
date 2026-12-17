@@ -54,6 +54,12 @@ webkit-runtime = ["anansi-engine-webkit/webkit-runtime"]
 
 [dependencies]
 anansi-view = { path = "../view" }
+# `anansi-input` is the chord spelling the compiled keymap is keyed by.  The window's
+# input method needs one thing from it -- the canonical spelling of the chord a toolkit
+# key makes -- so that it can ask the host's claim set whether the core owns the key
+# before the method composes it.  It is types and a parser, no OS and no policy: the
+# window still keeps no keymap and decides no binding (ADR-048; ADR-083).
+anansi-input = { path = "../input" }
 # The window's engine host (ADR-080) is a WebKitGTK adapter held in the window
 # process.  The crate is a dependency with or without the feature so that the
 # hosting code -- the overlay, the poll, the pane visibility -- is compiled and
@@ -127,6 +133,23 @@ harness = false
 # skips with a named reason where `Xvfb` or ImageMagick is missing, and skips by name
 # when the pinned chrome font's identity differs from the one the goldens recorded.
 # See `tests/golden.rs` and `tests/golden/README.org`.
+# The window reports the display it is on: a private Xvfb with GDK_SCALE=2, the
+# real window, and the `display` line it writes must name scale two and its
+# monitor layout (M7-04, ADR-083).  A machine with no Xvfb prints a named skip.
+[[test]]
+name = "monitors"
+path = "tests/monitors.rs"
+harness = false
+
+# The window's input method on Wayland: a private headless labwc, the real
+# window, and `wtype` pressing a dead key so a pre-edit and its commit cross the
+# window's wire.  A machine with no `labwc` or `wtype` prints a named skip and
+# passes; `maak ci` needs neither (M7-04, ADR-083).
+[[test]]
+name = "wayland_ime"
+path = "tests/wayland_ime.rs"
+harness = false
+
 [[test]]
 name = "golden"
 path = "tests/golden.rs"

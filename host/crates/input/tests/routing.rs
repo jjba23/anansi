@@ -368,3 +368,73 @@ fn a_cancelled_prefix_is_forgotten() {
 fn control_f() -> Chord {
     Chord::new(Key::Char('f')).with_control()
 }
+
+#[test]
+fn the_claimed_set_is_exactly_what_the_router_would_claim() {
+    // The window's input method asks the same grammar "is this key the core's?" before
+    // it hands a key to its composition.  That question is a preview and must not
+    // mutate the pending prefix, and it must agree with `route` on every chord and in
+    // every state, or the window and the host would disagree about who owns a key.
+    let probes = [
+        control_x(),
+        control_c(),
+        control_f(),
+        plain_f(),
+        plain_z(),
+        plain_h(),
+        slash(),
+        escape(),
+    ];
+    let check = |router: &Router, step: &str| {
+        let claimed = router.claimed_next();
+        for chord in &probes {
+            let mut probe = router.clone();
+            let route = probe.route(Focus::Engine, chord);
+            let expected = !matches!(route, Route::Engine);
+            assert_eq!(
+                claimed.contains(&chord.canonical()),
+                expected,
+                "in mode {} with {step}, {} routed {route} but the claimed set said {expected}",
+                router.mode(),
+                chord.canonical()
+            );
+        }
+    };
+
+    for snapshot in [normal(), vi_normal(), insert(), passthrough()] {
+        let has_prefix = !snapshot.prefixes.is_empty();
+        let mut router = router(snapshot);
+        let pending = router.pending().map(str::to_owned);
+        let claimed = router.claimed_next();
+        assert_eq!(
+            router.pending().map(str::to_owned),
+            pending,
+            "asking what is claimed did not move the pending prefix"
+        );
+        assert!(
+            claimed.contains(&"ESC".to_owned()),
+            "the leader reaches the core in every mode and is therefore always claimed"
+        );
+        check(&router, "no prefix pending");
+
+        // The emacs scheme's C-x opens a prefix: the next chord is the one the set
+        // must describe, and a chord that does not continue it is the page's again.
+        if has_prefix {
+            assert_eq!(
+                router.route(Focus::Engine, &control_x()),
+                Route::Prefix {
+                    sequence: "C-x".to_owned()
+                }
+            );
+            let claimed = router.claimed_next();
+            assert_eq!(
+                router.pending(),
+                Some("C-x"),
+                "the preview did not forget the prefix the router is in"
+            );
+            assert!(claimed.contains(&"C-c".to_owned()));
+            assert!(claimed.contains(&"C-f".to_owned()));
+            check(&router, "the C-x prefix pending");
+        }
+    }
+}

@@ -381,6 +381,15 @@ struct OpenView {
     find_controller: webkit6::FindController,
     rect: Rect,
     scale: Scale,
+    /// The user's page zoom, before the off-screen device scale is applied.
+    zoom: f64,
+    /// The scale the page is zoomed by to render into an off-screen device-pixel
+    /// widget: the view's scale off-screen, and one in a pane host where GTK scales the
+    /// widget itself (M7-04, ADR-083).
+    device_scale: f64,
+    /// The page-owned input method context installed on the web view: pre-edits drawn
+    /// in the page and commits inserted through WebKit's own input method interface.
+    ime: Rc<crate::ime::PreeditContext>,
     focused: bool,
     url: String,
     reported_url: String,
@@ -871,8 +880,6 @@ impl Engine for WebKitEngine {
             return Err(EngineError::AlreadyAttached { view });
         }
         bootstrap().map_err(|reason| EngineError::Refused { reason })?;
-        let width = rect.width().max(1);
-        let height = rect.height().max(1);
 
         let session = match std::env::var("ANANSI_CACHE_DIR") {
             Ok(directory) if !directory.is_empty() => {
@@ -909,13 +916,35 @@ impl Engine for WebKitEngine {
             .user_content_manager(&user_content)
             .settings(&settings);
         let web_view = builder.build();
-        web_view.set_size_request(width as i32, height as i32);
 
         // Off-screen, each view is its own fixed-size undecorated window whose surface
         // exists only so the snapshot has something mapped to render into (ADR-064).  In
         // a pane host the widget goes straight into the chrome window's page area instead,
         // and the page area is the surface that gets mapped (ADR-080).
+        //
+        // The widget's size and the page's zoom carry the display scale (M7-04, ADR-083):
+        // off-screen, the page is laid out at the logical rectangle and rendered into the
+        // device-pixel widget by zooming the page by the scale, so WebKit itself draws
+        // every glyph and border at device resolution instead of the snapshot resampling
+        // a logical-size bitmap up.  In a pane host GTK owns the widget's scale, so the
+        // widget stays in logical points and the page zooms only by the user's zoom.
         let panes = self.state.borrow().panes.clone();
+        let device = device_size(rect, scale);
+        let (width, height) = match panes {
+            Some(_) => (rect.width().max(1), rect.height().max(1)),
+            None => (device.width.max(1), device.height.max(1)),
+        };
+        let device_scale = if panes.is_some() {
+            1.0
+        } else {
+            f64::from(scale.get())
+        };
+        web_view.set_size_request(width as i32, height as i32);
+        if (device_scale - 1.0).abs() > f64::EPSILON {
+            web_view.set_zoom_level(device_scale);
+        }
+        let ime = Rc::new(crate::ime::PreeditContext::new());
+        ime.attach(&web_view);
         let label = crate::a11y::window_title(view.get());
         let fixed = gtk::Fixed::new();
         fixed.set_size_request(width as i32, height as i32);
@@ -1477,6 +1506,9 @@ impl Engine for WebKitEngine {
                 find_controller,
                 rect,
                 scale,
+                zoom: 1.0,
+                device_scale,
+                ime,
                 focused: false,
                 url: String::new(),
                 reported_url: String::new(),
@@ -1556,8 +1588,24 @@ impl Engine for WebKitEngine {
             known.rect = rect;
             known.scale = scale;
             known.frame_dirty = true;
-            let width = rect.width().max(1) as i32;
-            let height = rect.height().max(1) as i32;
+            // Off-screen the widget is the device-pixel rectangle and the page zooms by
+            // the scale; in a pane host GTK scales the widget, so it stays in logical
+            // points and only the user's zoom applies (M7-04, ADR-083).
+            let (width, height) = match panes {
+                Some(_) => (rect.width().max(1) as i32, rect.height().max(1) as i32),
+                None => {
+                    let device = device_size(rect, scale);
+                    (device.width.max(1) as i32, device.height.max(1) as i32)
+                }
+            };
+            known.device_scale = if panes.is_some() {
+                1.0
+            } else {
+                f64::from(scale.get())
+            };
+            known
+                .web_view
+                .set_zoom_level(known.zoom * known.device_scale);
             known.web_view.set_size_request(width, height);
             known.fixed.set_size_request(width, height);
             match (&known.window, &panes) {
@@ -1661,14 +1709,17 @@ impl Engine for WebKitEngine {
                 reason: format!("a page zoom must be a finite positive factor, not {factor}"),
             });
         }
-        let web_view = self
-            .state
-            .borrow()
+        let mut state = self.state.borrow_mut();
+        let known = state
             .views
-            .get(&view)
-            .map(|known| known.web_view.clone())
+            .get_mut(&view)
             .ok_or(EngineError::NoView { view })?;
-        web_view.set_zoom_level(factor);
+        // The user's zoom is multiplied by the off-screen device scale: both are ratios
+        // of CSS pixels to device pixels, and WebKit has one zoom level.
+        known.zoom = factor;
+        known
+            .web_view
+            .set_zoom_level(known.zoom * known.device_scale);
         Ok(())
     }
 
@@ -2009,10 +2060,13 @@ impl Engine for WebKitEngine {
                 known.bitmap = Some((serial, bitmap.clone()));
                 return Ok(Some(Frame::new(view, serial, bitmap.size())));
             }
+            // The widget is the device-pixel rectangle off-screen (M7-04, ADR-083):
+            // the snapshot's target size is what the widget has to have been laid out
+            // at, not the logical rectangle.
             let laid_out = known.web_view.width() > 0
                 && known.web_view.height() > 0
-                && known.web_view.width() as u32 == known.rect.width().max(1)
-                && known.web_view.height() as u32 == known.rect.height().max(1);
+                && known.web_view.width() as u32 == target.width
+                && known.web_view.height() as u32 == target.height;
             let should_start = !known.snapshot_pending
                 && laid_out
                 && (known.frame_dirty || known.bitmap.is_none())
@@ -2376,20 +2430,27 @@ impl Engine for WebKitEngine {
     }
 
     fn ime(&mut self, view: ViewId, event: &ImeEvent) -> Result<(), EngineError> {
-        let web_view = {
+        let context = {
             let mut state = self.state.borrow_mut();
             let known = state
                 .views
                 .get_mut(&view)
                 .ok_or(EngineError::NoView { view })?;
             known.frame_dirty = true;
-            known.web_view.clone()
+            Rc::clone(&known.ime)
         };
         match event {
+            // A pre-edit is drawn by WebKit through the page's own input method context
+            // (ADR-083): the context's `get_preedit` returns this text and WebKit draws
+            // it in the focused editable element.
+            ImeEvent::Preedit { text, cursor } => context.preedit(text, *cursor),
+            // A commit goes through the context's `committed` signal, which WebKit
+            // inserts like an input method's commit; WebKit ignores it when no
+            // editable element has the focus (ADR-083).
             ImeEvent::Commit { text } => {
-                web_view.execute_editing_command_with_argument("InsertText", text);
+                let _ = context.commit(text);
             }
-            ImeEvent::Preedit { .. } | ImeEvent::Cancelled => {}
+            ImeEvent::Cancelled => context.cancel(),
         }
         Ok(())
     }

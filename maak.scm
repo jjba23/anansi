@@ -63,7 +63,7 @@
   #:export (api-docs bakeoff bench bench-memory bench-webkit browse budget budget-seed build
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
-           docs-consistency
+           docs-consistency emacs
            fmt fmt-check gif guix-package lint nix-package release release-check
            release-dry-run release-publish servo servo-probe soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
@@ -375,6 +375,52 @@ wrongly without a UTF-8 locale."
   (run (list (core-interpreter) %docs-consistency)
        #:env (append %sift-env (list "GUILE_LOAD_PATH=./core:."))
        #:verbose? #t))
+
+(define (emacs)
+  "Byte-compile the Emacs client and run its ERT suite against a protocol double.
+
+The client is `editors/emacs/anansi-client.el' (the transport and the two
+projections) and `editors/emacs/anansi.el' (the session buffer and the
+commands).  The suite is `editors/emacs/test/anansi-client-test.el' and it runs
+against an in-Emacs protocol double that speaks `client.hello', the four methods
+and the coalesced state event, so it needs no Guile core, no browser and no
+display (M13-03..M13-05, ADR-049).
+
+The byte-compilation writes its `.elc' files into a temporary directory so the
+tree is not polluted, and treats a warning as an error, so the package stays
+clean.  A machine with no `emacs' prints a named skip and succeeds."
+  (if (program-on-path? "emacs")
+      (let* ((dest (string-append (or (getenv "TMPDIR") "/tmp")
+                                  "/anansi-emacs-elc-"
+                                  (number->string (getpid))))
+             (setup
+              (string-append
+               "(progn (setq byte-compile-error-on-warn t)"
+               " (make-directory \"" dest "\" t)"
+               " (setq byte-compile-dest-file-function"
+               " (lambda (file) (expand-file-name"
+               " (concat (file-name-nondirectory file) \"c\") \""
+               dest "\"))))")))
+        (run (list "emacs" "--batch" "-Q"
+                   "-L" "editors/emacs"
+                   "-L" "editors/emacs/test"
+                   "--eval" setup
+                   "-f" "batch-byte-compile"
+                   "editors/emacs/anansi-client.el"
+                   "editors/emacs/anansi.el"
+                   "editors/emacs/test/anansi-client-test.el")
+             #:verbose? #t)
+        (run (list "emacs" "--batch" "-Q"
+                   "-L" "editors/emacs"
+                   "-L" "editors/emacs/test"
+                   "-l" "anansi-client-test"
+                   "-f" "ert-run-tests-batch-and-exit")
+             #:verbose? #t)
+        (when (file-exists? dest)
+          (run (list "rm" "-rf" dest))))
+      (log-info (string-append
+                 "skipped: emacs is not on PATH, so the editor client's "
+                 "package and its ERT suite cannot be run~%"))))
 
 (define (build)
   "Build every crate of the workspace.
@@ -2162,4 +2208,5 @@ expectation."
   (build)
   (tiers)
   (unit)
+  (emacs)
   (siblings-test))

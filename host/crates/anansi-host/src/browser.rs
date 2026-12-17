@@ -82,8 +82,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use anansi_chrome::{
-    ChromeLayout, ChromeState, ChromeWindow, Echo, Faces, ModeLine, PageEvent, PageFrame,
-    PageInput, PageSurface, Pane, Prompt, TabAction, TabStrip, WhichKey, WhichKeyRow, WindowState,
+    ChromeLayout, ChromeState, ChromeWindow, DisplayInfo, Echo, Faces, KeyClaims, ModeLine,
+    PageEvent, PageFrame, PageInput, PageSurface, Pane, Prompt, TabAction, TabStrip, WhichKey,
+    WhichKeyRow, WindowState,
 };
 use anansi_engine_mock::{MockEngine, Script};
 use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
@@ -147,8 +148,13 @@ fn window_rect() -> Rect {
     Rect::from_size(Size::new(1280, 800))
 }
 
-/// The scale the window is presented at: one device pixel per logical point.
-fn window_scale() -> Scale {
+/// The scale a host presents at before a window has reported its display.
+///
+/// It is one device pixel per logical point: a session with no window, or one whose
+/// window has not said what display it is on yet, draws at the unscaled size the frames
+/// have always been.  Once the window reports its display, [`Browser::scale`] carries the
+/// surface's real scale (M7-04, ADR-083).
+fn default_scale() -> Scale {
     Scale::new(1.0).expect("1.0 is a scale")
 }
 
@@ -948,6 +954,18 @@ pub struct Browser {
     /// two queues.  It is a table of rows and not a view's state because a download
     /// outlives the page that started it.
     downloads: Downloads,
+    /// The scale pages are attached and presented at, from the window's own surface.
+    ///
+    /// One until the window reports its display on the `display` line, then the
+    /// surface's scale ([`DisplayInfo::effective_scale`]).  Every attach, rectangle
+    /// change and presentation uses this value, so a 1.5x or 2x display gets an engine
+    /// rendered at that resolution rather than a stretched bitmap (M7-04, ADR-083).
+    scale: Scale,
+    /// The monitors the window's display reported, and the scale it is on.
+    ///
+    /// The layout is the window's answer and the host keeps it whole: a split that
+    /// spans two monitors asks [`DisplayInfo::scale_for`] for each pane's rectangle.
+    display: DisplayInfo,
 }
 
 /// One key press this host consumed instead of forwarding.
@@ -1045,6 +1063,8 @@ impl Browser {
             echo_rows: Vec::new(),
             mode_line: None,
             downloads: Downloads::new(),
+            scale: default_scale(),
+            display: DisplayInfo::default(),
         };
         browser.refresh_window();
         browser
@@ -1138,6 +1158,68 @@ impl Browser {
                 .with_which_key(self.which_key.clone()),
             panes,
         )
+        .with_claims(self.key_claims())
+    }
+
+    /// The chords the core's compiled grammar claims right now.
+    ///
+    /// This is the first pass of the window's two-pass input method (ADR-083): the
+    /// router answers which single chords it would claim at the prefix state it is in,
+    /// and the window only asks the set before its toolkit input method sees a key.  An
+    /// open prompt owns every key (`KeyClaims::all`) because the prompt is the chrome's
+    /// and a composition must not type into a page behind it.  A session whose core has
+    /// pushed no keymap claims nothing: every key is the page's.
+    fn key_claims(&self) -> KeyClaims {
+        if self.prompt.is_some() {
+            return KeyClaims::all();
+        }
+        match self.router.as_ref() {
+            Some(router) => KeyClaims::from_chords(router.claimed_next()),
+            None => KeyClaims::none(),
+        }
+    }
+
+    /// Apply the display a window reported: its monitors and its surface's scale.
+    ///
+    /// The window is the only process that knows the scale it draws at (M7-04,
+    /// ADR-083).  The monitors replace the model whole.  A changed scale is given to
+    /// every view's engine as a new rectangle scale, which is what makes the engine
+    /// render at device pixels for that display instead of the host stretching a
+    /// bitmap rendered for another; the window is shown the state again so the
+    /// snapshot path re-checks the frames that arrive at the new size.  The scale is one
+    /// when the value is not a usable factor, because a display that draws nothing is
+    /// not a display.
+    pub fn display_changed(&mut self, display: DisplayInfo) {
+        let scale = Scale::new(display.effective_scale()).unwrap_or_else(|_| default_scale());
+        let rescaled = scale != self.scale;
+        self.display = display;
+        if !rescaled {
+            return;
+        }
+        self.scale = scale;
+        let views: Vec<(String, ViewId, Rect)> = self
+            .views
+            .iter()
+            .map(|open| (open.handle.clone(), open.id, open.rect))
+            .collect();
+        for (handle, id, rect) in views {
+            if let Some(open) = self.views.iter_mut().find(|open| open.id == id)
+                && let Err(error) = open.engine.set_view_rect(id, rect, self.scale)
+                && !matches!(error, anansi_view::EngineError::NoView { .. })
+            {
+                announce(&format!("{handle} could not be rescaled: {error}"));
+            }
+        }
+        self.refresh_window();
+    }
+
+    /// The display the window last reported, or the default before it has.
+    ///
+    /// A session with no window, or a host whose window has not sent its `display`
+    /// line yet, answers the default: no monitors and a scale of one.
+    #[must_use]
+    pub fn display(&self) -> &DisplayInfo {
+        &self.display
     }
 
     /// The engine this host drives.
@@ -1595,7 +1677,7 @@ impl Browser {
             })?;
         }
         self.backend
-            .attach(id, presented, window_rect(), window_scale())
+            .attach(id, presented, window_rect(), self.scale)
             .map_err(|error| {
                 ErrorBody::new(
                     ErrorKind::CapabilityMissing,
@@ -1681,10 +1763,21 @@ impl Browser {
         let Some(chord) = chord_of(event) else {
             return false;
         };
-        let Some(router) = self.router.as_mut() else {
-            return false;
+        let (route, pending_changed) = {
+            let Some(router) = self.router.as_mut() else {
+                return false;
+            };
+            let before = router.pending().map(str::to_owned);
+            let route = router.route(Focus::Engine, &chord);
+            let changed = before.as_deref() != router.pending();
+            (route, changed)
         };
-        let route = router.route(Focus::Engine, &chord);
+        if pending_changed {
+            // The window's claim set is the prefix state's answer: a prefix half-typed
+            // or abandoned changes which keys the input method must leave alone
+            // (ADR-083).
+            self.refresh_window();
+        }
         if !matches!(route, Route::Prefix { .. }) {
             self.clear_which_key();
         }
@@ -1774,10 +1867,17 @@ impl Browser {
     /// took the keyboard.  The router's pending prefix and the panel are one
     /// state, so they are cleared together.
     fn cancel_key_prefix(&mut self) {
-        if let Some(router) = self.router.as_mut() {
+        let had_pending = self.router.as_mut().is_some_and(|router| {
+            let had = router.pending().is_some();
             router.cancel();
-        }
+            had
+        });
         self.clear_which_key();
+        if had_pending {
+            // A cancelled prefix changes the claim set the window's input method
+            // consults, even when there was no which-key panel to clear (ADR-083).
+            self.refresh_window();
+        }
     }
 
     /// Hide the which-key panel and cancel the pause that would show one.
@@ -2498,6 +2598,9 @@ impl Browser {
         })?;
         self.router = Some(router);
         self.clear_which_key();
+        // The window's claim set changed with the grammar, so it is sent even when the
+        // chrome's picture did not move (ADR-083).
+        self.refresh_window();
         Ok(())
     }
 
@@ -2583,7 +2686,7 @@ impl Browser {
         };
         let (mut control, presented) = self.handles();
         self.backend
-            .attach(id, presented, rect, window_scale())
+            .attach(id, presented, rect, self.scale)
             .map_err(|error| {
                 refusal(
                     event,
@@ -2594,7 +2697,7 @@ impl Browser {
         let scripts = self.preload_scripts();
         let attached = (|| -> Result<(), ErrorBody> {
             control
-                .set_view_rect(id, rect, window_scale())
+                .set_view_rect(id, rect, self.scale)
                 .map_err(|error| {
                     refusal(
                         event,
@@ -3123,7 +3226,7 @@ impl Browser {
         })?;
         self.views[index]
             .engine
-            .set_view_rect(id, rect, window_scale())
+            .set_view_rect(id, rect, self.scale)
             .map_err(|error| {
                 refusal(
                     event,
@@ -3392,10 +3495,7 @@ impl Browser {
             // frames a second for nobody to read.
             if self.pages.is_none() {
                 let handle = &self.views[index].handle;
-                match self
-                    .backend
-                    .present(frame, rect, window_scale(), Damage::Full)
-                {
+                match self.backend.present(frame, rect, self.scale, Damage::Full) {
                     Ok(presented) => announce(&format!(
                         "presented {} of {handle} at {}x{}",
                         presented.serial, presented.size.width, presented.size.height
@@ -7211,6 +7311,186 @@ mod tests {
                 .message
                 .contains("scripted double has no page to save"),
             "the refusal names the engine, got {double}"
+        );
+    }
+
+    #[test]
+    fn the_window_is_told_which_chords_the_core_claims_and_the_prefix_changes_them() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use anansi_chrome::WindowState;
+
+        let states: Rc<RefCell<Vec<WindowState>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        browser.create().expect("the double attaches a view");
+        let latest = |states: &Rc<RefCell<Vec<WindowState>>>| {
+            states
+                .borrow()
+                .last()
+                .cloned()
+                .expect("the window has a state")
+        };
+        assert!(
+            latest(&states).claims().is_empty(),
+            "with no compiled keymap the core claims nothing and every key is the page's"
+        );
+
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": {
+                        "g": "reload",
+                        "C-x C-c": "quit",
+                        "C-x C-f": "open",
+                        "C-x t o": "tab-next"
+                    },
+                    "prefixes": ["C-x", "C-x t"],
+                    "passthrough": [],
+                    "leader": "ESC",
+                    "which-key": { "enabled": true, "delay-ms": 0 }
+                }),
+            )
+            .expect("the keymap is applied");
+        let claimed = latest(&states).claims().clone();
+        assert!(claimed.claims("g"), "a bound letter is claimed");
+        assert!(claimed.claims("C-x"), "a prefix's first chord is claimed");
+        assert!(claimed.claims("ESC"), "the leader is claimed");
+        assert!(!claimed.claims("t"), "an unbound letter is the page's");
+        assert!(!claimed.is_all());
+
+        let control_x = KeyEvent::pressed("x").with_modifiers(Modifiers::NONE.with_control());
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_x)));
+        let pending = latest(&states).claims().clone();
+        assert!(pending.claims("C-c") && pending.claims("C-f"));
+        assert!(
+            pending.claims("t"),
+            "the next chord of a longer prefix is claimed"
+        );
+        assert!(pending.claims("ESC"));
+        assert!(
+            !pending.claims("g"),
+            "with C-x pending g does not complete a sequence, so it is the page's"
+        );
+
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("ESC")),
+        ));
+        let cleared = latest(&states).claims().clone();
+        assert!(cleared.claims("g") && !cleared.claims("t"));
+
+        browser
+            .apply_event(
+                EventName::Prompt,
+                &json!({
+                    "event": "prompt",
+                    "title": "Open URL",
+                    "input": "",
+                    "selected": 0,
+                    "rows": []
+                }),
+            )
+            .expect("a prompt opens");
+        assert!(
+            latest(&states).claims().is_all(),
+            "a prompt owns every key, so the input method must compose none"
+        );
+        browser
+            .apply_event(EventName::PromptClose, &json!({}))
+            .expect("the prompt closes");
+        assert!(!latest(&states).claims().is_all());
+    }
+
+    #[test]
+    fn a_display_change_rescales_every_view_and_keeps_the_monitors() {
+        use anansi_chrome::{DisplayInfo, Monitor};
+
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        browser.create().expect("the double attaches a view");
+        assert_eq!(
+            browser.display().effective_scale(),
+            1.0,
+            "a host with no window yet presents at one"
+        );
+        let left = Monitor {
+            connector: "DP-1".to_owned(),
+            model: String::new(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+            primary: true,
+        };
+        let right = Monitor {
+            connector: "DP-2".to_owned(),
+            model: String::new(),
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            scale: 1.5,
+            primary: false,
+        };
+        let info = DisplayInfo::new(1.5, vec![left, right]);
+        browser.display_changed(info.clone());
+        assert_eq!(browser.display(), &info);
+        let scales = |control: &MockEngine| -> Vec<f32> {
+            control
+                .record()
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    Received::RectChanged { view, scale, .. } if *view == ViewId::new(1) => {
+                        Some(scale.get())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            scales(&control).last().copied(),
+            Some(1.5),
+            "every view is told the surface's new scale"
+        );
+        assert_eq!(
+            browser
+                .display()
+                .scale_for(Rect::new(2000, 100, Size::new(800, 600))),
+            1.5,
+            "a rectangle on the second monitor reads that monitor's scale"
+        );
+        assert_eq!(
+            browser
+                .display()
+                .scale_for(Rect::new(100, 100, Size::new(800, 600))),
+            1.0,
+            "a rectangle on the first monitor reads its own"
+        );
+
+        let before = scales(&control).len();
+        browser.display_changed(info);
+        assert_eq!(
+            scales(&control).len(),
+            before,
+            "the same display is not a rescale"
+        );
+        browser.display_changed(DisplayInfo::new(0.0, Vec::new()));
+        assert_eq!(
+            scales(&control).last().copied(),
+            Some(1.0),
+            "a scale that is not a display falls back to one"
         );
     }
 }

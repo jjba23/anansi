@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v1.1.7=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.9=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -50,6 +50,17 @@ promises a stable API yet.
 - *Hack it live*: modes are Guile files -- reader, small-web, user-css, blocklist,
   dark, force-https, zoom -- the core reloads from source without the window
   disappearing, and =M-x reload-config= applies an edit to =config.scm= at once.
+- *From Emacs*: an opt-in editor client endpoint on =client.sock= (mode 0600,
+  token-checked, its own protocol version) projects the session and runs commands
+  by name; =editors/emacs/= is the client -- a session buffer, =completing-read=
+  over the live registry and =client.search=, URL opening, tab switching, an Org
+  tab outline and Org links -- and =maak emacs= byte-compiles it and runs its ERT
+  suite against a protocol double, with no core needed.
+- *Compose and scale*: the window's input method is two-pass -- the core's
+  compiled keymap is consulted first, then GTK's context -- and WebKit draws the
+  pre-edit and inserts the commit through its own input method context; the
+  window reports its display's scale and monitors so pages render at device
+  pixels, and a bidi fixture is laid out by the probe (ADR-084).
 - *Pages*: find in page with match counts, zoom, downloads, save as PDF or BMP, a
   context menu, reader mode, per-site permissions and certificate exceptions,
   KeePassXC-backed password fill, per-view proxy contexts (Tor), clearing one
@@ -70,7 +81,9 @@ promises a stable API yet.
 ** What is not here yet
 
 - *1.0*: Linux is the tier-1 platform.  macOS and Windows have a platform crate
-  each and no port yet and the Emacs Lisp client is post-1.0.  Servo has an
+  each and no port yet; the Emacs Lisp client has its first slice since =v1.1.9=
+  (ADR-049, ADR-083) and the rest of M13 (a non-Emacs client double, precise tab
+  and buffer activation by id, argument collection) is open.  Servo has an
   experimental, opt-in adapter since =v1.1.8= (ADR-082): several of its
   capabilities are named refusals, it builds only when the =servo-runtime=
   feature is on, and it is never a release gate.
@@ -310,6 +323,7 @@ Section 5.3" means the IPC subsection, wherever it now lives.
 README.org            this entry point
 docs/                 the design chapters, the manual, the hacking guide, ADRs
 core/                 Guile 3 core: anansi/ (modules) and tests/ (veritas)
+editors/emacs/        the Emacs Lisp client and its ERT suite (M13, ADR-049)
 host/crates/          the Rust workspace: one crate per seam
 protocol/             schema.json plus the fixture corpus it is tested with
 scripts/              portability lint, docs gate, policy snapshot

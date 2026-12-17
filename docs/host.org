@@ -269,7 +269,10 @@ launcher starts when it was given no argument), =ANANSI_ENGINE= (the engine
 the host is asked for: =chromium= by default, and =mock= for the scripted
 double that makes the whole pipeline runnable with no browser installed) and
 =ANANSI_CEF= (where a source checkout's pinned CEF distribution lives,
-ADR-041).  In v0 it spawns both, waits for the socket to appear without
+ADR-041).  For the editor client endpoint (ADR-049, ADR-083) the launcher mints a
+second token and sets =ANANSI_CLIENT_SOCKET= and =ANANSI_CLIENT_TOKEN= for the
+core; the core binds =client.sock= only when the run asks and publishes the token
+mode =0600= as =client.token=.  In v0 it spawns both, waits for the socket to appear without
 consuming it, and on =SIGINT=/=SIGTERM= it stops both children, removes the socket
 and exits 0; if a child leaves on its own first, the other gets a second to go
 and the launcher exits with that child's code.  The restart policy of

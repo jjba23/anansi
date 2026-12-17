@@ -484,11 +484,12 @@
       (string-tokenize (match:substring match 1))
       '())))
 
-;; `maak <task>' is this tree's own tooling, except a task a document explicitly
-;; names as not built yet (the post-1.0 editor client's `maak emacs').
+;; `maak <task>' is this tree's own tooling; every task a document names must be
+;; a task `maak.scm' exports.  The list is kept so a genuinely planned task could
+;; be named as allowed, but it is empty today (`maak emacs' became a task in
+;; v1.1.9, M13-05).
 (define %task-allow-list
-  '(("emacs"
-     . "M13-05, the Elisp client task docs/repository.org names as not built yet")))
+  '())
 
 (define (maak-task-findings documents)
   (let ((rx (make-regexp "(^|[^A-Za-z0-9_-])maak[ \t\n]+([a-z][a-z0-9-]*)"))

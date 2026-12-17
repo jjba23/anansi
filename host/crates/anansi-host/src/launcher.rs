@@ -161,6 +161,21 @@ const RUNTIME_DIR_NAME: &str = "anansi";
 /// The socket's file name inside the runtime directory.
 const SOCKET_FILE: &str = "anansi.sock";
 
+/// The client endpoint's socket file name inside the runtime directory (M13-01).
+///
+/// The core binds it and removes it; the launcher only names the path and mints
+/// the token, so the two processes agree about one path without either of them
+/// searching the directory.
+const CLIENT_SOCKET_FILE: &str = "client.sock";
+
+/// The variable that tells the core where the editor client socket goes (M13-01).
+pub const CLIENT_SOCKET_VARIABLE: &str = "ANANSI_CLIENT_SOCKET";
+
+/// The variable that carries the launcher's client handshake token (M13-01).  The
+/// core publishes it mode 0600 beside the socket as `client.token` for a same-user
+/// editor process to read.
+pub const CLIENT_TOKEN_VARIABLE: &str = "ANANSI_CLIENT_TOKEN";
+
 /// How long the host has to bind its socket before the launcher gives up.
 ///
 /// The host binds before it does anything else, so this is a budget for process
@@ -686,6 +701,11 @@ fn config_load_path(core_dir: &std::path::Path) -> PathBuf {
 struct Plan {
     /// The socket path and the token, minted once for this run.
     endpoint: Endpoint,
+    /// The editor client endpoint's socket path and token (M13-01), minted once
+    /// for this run beside the IPC endpoint.  The core binds the socket only when
+    /// the configuration (or `ANANSI_CLIENT`) asks for one, and publishes the token
+    /// beside it for a same-user editor process.
+    client_endpoint: Endpoint,
     /// The directory the socket lives in, and whether this run created it.
     runtime_dir: RuntimeDir,
     /// The host program to start.
@@ -706,6 +726,12 @@ impl Plan {
         // compares it and that fixed its shape at 64 lowercase hex characters.
         let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
             .map_err(LauncherError::Endpoint)?;
+        // The editor client endpoint gets its own token, minted from the same
+        // OS random source; the core publishes it beside its socket only when the
+        // run opt in, so an unused token is never written anywhere.
+        let client_endpoint =
+            Endpoint::with_generated_token(runtime_dir.path.join(CLIENT_SOCKET_FILE))
+                .map_err(LauncherError::Endpoint)?;
         let host = match environment(HOST_VARIABLE) {
             Some(path) => PathBuf::from(path),
             None => host_beside_launcher()?,
@@ -715,6 +741,7 @@ impl Plan {
             .map_or_else(|| PathBuf::from(DEFAULT_CORE_DIR), PathBuf::from);
         Ok(Self {
             endpoint,
+            client_endpoint,
             runtime_dir,
             host,
             guile,
@@ -769,6 +796,10 @@ impl Plan {
         let mut command = Command::new(program);
         command.env(SOCKET_VARIABLE, self.endpoint.path());
         command.env(TOKEN_VARIABLE, self.endpoint.token());
+        // The editor client endpoint's path and token travel the same way; the
+        // core binds the socket only when the run asks for one (M13-01).
+        command.env(CLIENT_SOCKET_VARIABLE, self.client_endpoint.path());
+        command.env(CLIENT_TOKEN_VARIABLE, self.client_endpoint.token());
         command
     }
 
@@ -1215,9 +1246,13 @@ mod tests {
         };
         let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
             .expect("the endpoint should be built");
+        let client_endpoint =
+            Endpoint::with_generated_token(runtime_dir.path.join(CLIENT_SOCKET_FILE))
+                .expect("the client endpoint should be built");
         let config = PathBuf::from("/tmp/anansi-command-config.scm");
         let plan = Plan {
             endpoint,
+            client_endpoint,
             runtime_dir,
             host: PathBuf::from("anansi-host"),
             guile: OsString::from("guile"),
@@ -1235,6 +1270,42 @@ mod tests {
             carried,
             Some(config),
             "the core must receive the file the plan resolved"
+        );
+    }
+
+    #[test]
+    fn the_child_command_carries_the_client_socket_and_its_token() {
+        let runtime_dir = RuntimeDir {
+            path: std::env::temp_dir().join(format!(
+                "anansi-launcher-client-command-{}",
+                std::process::id()
+            )),
+            owned: false,
+        };
+        let endpoint = Endpoint::with_generated_token(runtime_dir.path.join(SOCKET_FILE))
+            .expect("the endpoint should be built");
+        let client_endpoint =
+            Endpoint::with_generated_token(runtime_dir.path.join(CLIENT_SOCKET_FILE))
+                .expect("the client endpoint should be built");
+        let plan = Plan {
+            endpoint,
+            client_endpoint,
+            runtime_dir,
+            host: PathBuf::from("anansi-host"),
+            guile: OsString::from("guile"),
+            core_dir: PathBuf::from("core"),
+            config: None,
+        };
+        let command = plan.child(std::ffi::OsStr::new("anansi-host"));
+        assert_eq!(
+            carried(command.as_std(), CLIENT_SOCKET_VARIABLE),
+            Some(plan.client_endpoint.path().display().to_string()),
+            "the core must learn the client socket path the launcher minted"
+        );
+        assert_eq!(
+            carried(command.as_std(), CLIENT_TOKEN_VARIABLE),
+            Some(plan.client_endpoint.token().to_string()),
+            "and the 64-hex token its client handshake compares"
         );
     }
 

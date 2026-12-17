@@ -109,10 +109,14 @@ use serde::{Deserialize, Serialize};
 use anansi_view::{FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
+use crate::claims::KeyClaims;
+use crate::display::{self, DisplayInfo};
 use crate::engine_host::{EngineHost, EngineQueue};
 use crate::engine_wire::ENGINE_PREFIX;
 use crate::inbox::{Inbox, Message};
-use crate::input::{INPUT_PREFIX, Outbox, PROMPT_PREFIX, TAB_PREFIX, connect_controllers};
+use crate::input::{
+    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_PREFIX, TAB_PREFIX, connect_controllers,
+};
 use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
 use crate::page_input::PageInput;
@@ -148,6 +152,10 @@ pub enum WindowInput {
     PromptRow(String),
     /// The person clicked the chrome outside every prompt row, so the prompt closes.
     PromptOutside,
+    /// The window reported its display: the monitors, and the scale its surface draws
+    /// at.  The host uses the scale to attach and present pages at the resolution the
+    /// window really has (M7-04).
+    Display(DisplayInfo),
     /// The person clicked a tab in the strip: activate it or close it, by the core's id.
     TabClick {
         /// The core's tab id, the same id the tab strip row carried.
@@ -406,13 +414,31 @@ impl Pane {
 pub struct WindowState {
     chrome: ChromeState,
     panes: Vec<Pane>,
+    claims: KeyClaims,
 }
 
 impl WindowState {
-    /// A window showing `chrome` over `panes`.
+    /// A window showing `chrome` over `panes`, with no chord claimed by the core.
+    ///
+    /// The host adds the core's claim set with [`WindowState::with_claims`]; a state
+    /// built without one is a window whose keys all belong to the page.
     #[must_use]
     pub fn new(chrome: ChromeState, panes: Vec<Pane>) -> Self {
-        Self { chrome, panes }
+        Self {
+            chrome,
+            panes,
+            claims: KeyClaims::none(),
+        }
+    }
+
+    /// The state with `claims` as the chords the core's compiled grammar owns.
+    ///
+    /// This is the two-pass input method's first pass: the host derives the set from
+    /// the router and the window consults it before its input method sees a key.
+    #[must_use]
+    pub fn with_claims(mut self, claims: KeyClaims) -> Self {
+        self.claims = claims;
+        self
     }
 
     /// The chrome the bar draws.
@@ -425,6 +451,12 @@ impl WindowState {
     #[must_use]
     pub fn panes(&self) -> &[Pane] {
         &self.panes
+    }
+
+    /// The chords the core's compiled grammar claims at this state.
+    #[must_use]
+    pub const fn claims(&self) -> &KeyClaims {
+        &self.claims
     }
 }
 
@@ -443,6 +475,11 @@ struct WireState {
     version: u32,
     chrome: ChromeState,
     panes: Vec<WirePane>,
+    /// The chords the core's grammar claims right now.  Additive within version 1: a
+    /// state from a host that does not send it claims nothing, so the window's input
+    /// method composes every unclaimed letter exactly as before (M7-04, ADR-083).
+    #[serde(default, skip_serializing_if = "KeyClaims::is_empty")]
+    claims: KeyClaims,
 }
 
 /// One pane as it crosses the pipe.
@@ -480,6 +517,7 @@ impl WireState {
         Self {
             version: WINDOW_STATE_VERSION,
             chrome: state.chrome.clone(),
+            claims: state.claims.clone(),
             panes: state
                 .panes
                 .iter()
@@ -523,6 +561,7 @@ impl WireState {
                 })
                 .collect(),
         )
+        .with_claims(self.claims)
     }
 }
 
@@ -808,6 +847,15 @@ fn parse_line(line: &str) -> Option<WindowLine> {
                         }),
                 );
             }
+            if let Some(json) = line.strip_prefix(DISPLAY_PREFIX) {
+                return Some(
+                    serde_json::from_str::<DisplayInfo>(json)
+                        .map(|info| WindowLine::Input(WindowInput::Display(info)))
+                        .unwrap_or_else(|error| {
+                            WindowLine::Malformed(format!("{error}: display {json}"))
+                        }),
+                );
+            }
             line.strip_prefix(PROMPT_PREFIX).map(|choice| {
                 let choice = choice.trim();
                 if choice == "outside" {
@@ -911,7 +959,7 @@ pub fn run_window_process() -> ExitCode {
     let failure: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let engine = hosted_engine(std::env::args().skip(1));
     let engineering = engine.is_some();
-    let (window, mut chrome, panes, area, textures, hosted) = match build(
+    let (window, mut chrome, panes, area, textures, claims, hosted) = match build(
         &closed,
         &main_loop,
         pages.as_deref(),
@@ -956,6 +1004,56 @@ pub fn run_window_process() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    // The display the window is on: its monitors and the scale of its surface.  The
+    // host attaches and presents every page at this scale (M7-04, ADR-083).  One line
+    // after `ready`, and one more whenever the display changes -- a monitor hotplug, an
+    // output's scale, or the window entering another monitor.
+    let last_display: Rc<RefCell<Option<DisplayInfo>>> = Rc::new(RefCell::new(None));
+    let send_display: Rc<dyn Fn()> = {
+        let outbox = Rc::clone(&outbox);
+        let area = area.clone();
+        let last_display = Rc::clone(&last_display);
+        Rc::new(move || {
+            let info = display::collect(&area);
+            if last_display.borrow().as_ref() != Some(&info) {
+                outbox.display(&info);
+                *last_display.borrow_mut() = Some(info);
+            }
+        })
+    };
+    send_display();
+    {
+        let send_display = Rc::clone(&send_display);
+        area.connect_scale_factor_notify(move |_| send_display());
+    }
+    if let Some(surface) = gtk::prelude::NativeExt::surface(&window) {
+        let on_scale = Rc::clone(&send_display);
+        surface.connect_scale_notify(move |_| on_scale());
+        let on_enter = Rc::clone(&send_display);
+        surface.connect_enter_monitor(move |_, _| on_enter());
+        let on_leave = Rc::clone(&send_display);
+        surface.connect_leave_monitor(move |_, _| on_leave());
+    }
+    {
+        use gtk::gio::prelude::ListModelExt as _;
+        let send_display = Rc::clone(&send_display);
+        area.display()
+            .monitors()
+            .connect_items_changed(move |_, _, _, _| {
+                send_display();
+            });
+    }
+    {
+        // Monitors can change their own scale or geometry without the display's list
+        // changing: a low-frequency check catches that without recomputing a display's
+        // layout on every frame tick.
+        let send_display = Rc::clone(&send_display);
+        gtk::glib::timeout_add_seconds_local(2, move || {
+            send_display();
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+
     let mut last: Option<Box<WindowState>> = None;
     // A window that hosts an engine polls faster than one that only draws: every call the
     // host makes waits for this loop to pick it up, and a call is what a keypress turns
@@ -981,6 +1079,16 @@ pub fn run_window_process() -> ExitCode {
             if let Some(message) = inbox.take() {
                 match message {
                     Message::State(state) => {
+                        // The host's claim set travels with every state and is read on
+                        // the next key press (ADR-083).  It is updated even when the
+                        // rest of the state is unchanged: a prefix alone can change it.
+                        {
+                            let next = state.claims();
+                            let changed = &*claims.borrow() != next;
+                            if changed {
+                                *claims.borrow_mut() = next.clone();
+                            }
+                        }
                         if last.as_ref() != Some(&state) {
                             // The chrome has its own diff; this one keeps the panes from
                             // causing a redraw of a page nothing moved on.
@@ -1106,6 +1214,7 @@ type Built = (
     Rc<RefCell<Vec<Pane>>>,
     gtk::DrawingArea,
     Rc<RefCell<Textures>>,
+    Rc<RefCell<KeyClaims>>,
     Option<Hosted>,
 );
 
@@ -1206,7 +1315,8 @@ fn build(
         None => None,
     };
 
-    connect_controllers(&window, &area, &panes, &outbox, closed, main_loop);
+    let claims: Rc<RefCell<KeyClaims>> = Rc::new(RefCell::new(KeyClaims::none()));
+    connect_controllers(&window, &area, &panes, &outbox, &claims, closed, main_loop);
 
     {
         let closed = Rc::clone(closed);
@@ -1218,7 +1328,15 @@ fn build(
         });
     }
 
-    Ok((window, Chrome::new(bar), panes, area, textures, hosted))
+    Ok((
+        window,
+        Chrome::new(bar),
+        panes,
+        area,
+        textures,
+        claims,
+        hosted,
+    ))
 }
 
 /// Lay the engine's pane area over the page, with the pane borders above it.

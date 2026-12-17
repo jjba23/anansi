@@ -95,9 +95,10 @@ dependencies = [
 
 [[package]]
 name = "anansi-chrome"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-engine-webkit",
+ "anansi-input",
  "anansi-view",
  "gtk4",
  "libloading 0.9.1",
@@ -107,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-conformance"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",
@@ -115,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-engine-chromium-cef"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-conformance",
  "anansi-view",
@@ -125,14 +126,14 @@ dependencies = [
 
 [[package]]
 name = "anansi-engine-mock"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-view",
 ]
 
 [[package]]
 name = "anansi-engine-servo"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-view",
  "dpi",
@@ -145,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-engine-webkit"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-conformance",
  "anansi-view",
@@ -156,14 +157,14 @@ dependencies = [
 
 [[package]]
 name = "anansi-guile-safe"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "pkg-config",
 ]
 
 [[package]]
 name = "anansi-host"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-chrome",
  "anansi-engine-chromium-cef",
@@ -191,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-input"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -199,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-ipc"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-platform",
  "anansi-platform-linux",
@@ -211,14 +212,14 @@ dependencies = [
 
 [[package]]
 name = "anansi-jobs"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "anansi-platform"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -227,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-platform-linux"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-platform",
  "serde",
@@ -237,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-platform-macos"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-platform",
  "tokio",
@@ -245,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-platform-windows"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-platform",
  "tokio",
@@ -253,25 +254,25 @@ dependencies = [
 
 [[package]]
 name = "anansi-prompt-rank"
-version = "1.1.8"
+version = "1.1.9"
 
 [[package]]
 name = "anansi-store"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "anansi-view"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-ipc",
 ]
 
 [[package]]
 name = "anansi-view-frame"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",
@@ -279,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-view-native"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",
@@ -289,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "anansi-view-texture"
-version = "1.1.8"
+version = "1.1.9"
 dependencies = [
  "anansi-engine-mock",
  "anansi-view",

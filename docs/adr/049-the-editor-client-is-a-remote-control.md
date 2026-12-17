@@ -1,8 +1,9 @@
 # ADR-049 — an editor client is a remote control, not a second browser
 
-- Status: proposed
+- Status: accepted (the first slice landed in v1.1.9; ADR-083 records the client wire's shape)
 - Date: 2026-12-07
-- Milestone: M13 (post-1.0; needs M8-03's frozen core contract and M4-03's index)
+- Milestone: M13 (post-1.0; its first slice is v1.1.9's, and needs M8-03's frozen
+  core contract and M4-03's index)
 - Related: ADR-006 (the core owns the trees), ADR-010 (chrome state is a diff),
   ADR-018 (the REPL socket), ADR-025 (the core is replaceable behind the IPC),
   ADR-028 (separate budgets, no feature may cross them), ADR-047 (the window keeps

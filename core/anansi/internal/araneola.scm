@@ -49,12 +49,24 @@
             crawl-sitemap-count
             crawl-sleep))
 
+;; A module interface that actually holds `binding', or #f.
+;;
+;; Guile registers a module before it loads its dependencies, so an import that
+;; failed on a missing dependency (araneola's scriba, htmlprag) leaves an empty
+;; module behind that a second `resolve-interface' still finds.  A presence check
+;; that only asked for the module would call that a working araneola and let a
+;; crawl fail later; asking for one of the procedures we call is the honest
+;; question.
+(define (interface-with module-name binding)
+  (let ((interface (false-if-exception (resolve-interface module-name))))
+    (and interface (module-variable interface binding) interface)))
+
 ;; The sibling's URL module, when this image can load it.  `resolve-interface'
 ;; answers #f for a module no load path holds; the checkout is put on the load
 ;; path by the launcher and by `maak siblings', so a pinned run and a packaged run
 ;; reach the same code.
 (define %araneola-url
-  (false-if-exception (resolve-interface '(araneola url))))
+  (interface-with '(araneola url) 'canonical-url))
 
 (define (araneola-available?)
   "Return @code{#t} when this image loaded araneola's URL module.
@@ -227,16 +239,16 @@ that is not a URL is @code{#f} rather than a guess."
 ;; sibling still canonicalises URLs and reads history with the fallback above.
 
 (define %araneola-http
-  (false-if-exception (resolve-interface '(araneola http))))
+  (interface-with '(araneola http) 'fetch-url))
 
 (define %araneola-html
-  (false-if-exception (resolve-interface '(araneola html))))
+  (interface-with '(araneola html) 'html->sxml-safe))
 
 (define %araneola-robots
-  (false-if-exception (resolve-interface '(araneola robots))))
+  (interface-with '(araneola robots) 'fetch-robots))
 
 (define %araneola-sitemap
-  (false-if-exception (resolve-interface '(araneola sitemap))))
+  (interface-with '(araneola sitemap) 'open-sitemap-writer))
 
 (define (araneola-crawl-available?)
   "Return @code{#t} when the modules a crawl needs loaded from the pinned araneola.

@@ -123,6 +123,13 @@
        ;; pinned gate.
        xorg-server
 
+       ;; `libXtst' is what the windowed test loads at run time to inject key,
+       ;; pointer and wheel events into the real window (M7-04's X11 IME check
+       ;; uses a dead key through it too).  The library is not in the shell's
+       ;; profile through Xvfb alone, and a test that cannot load it names its
+       ;; skip; with it the X11 input and composition checks run in the gate.
+       libxtst
+
        ;; What the tasks shell out to.
        coreutils
        git

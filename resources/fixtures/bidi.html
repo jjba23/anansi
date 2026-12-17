@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  anansi -- the M7-04 bidi fixture.
+
+  SPDX-License-Identifier: MIT
+  Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+  A page whose layout is only right when the engine's bidirectional algorithm
+  runs: a right-to-left row whose first logical span must sit to the right of
+  its second, an explicit dir=rtl mixed-script paragraph with Latin, digits
+  and Arabic, a dir=auto paragraph whose direction comes from its first strong
+  character, and an RTL input field for a composition to land in.  The WebKit
+  probe loads this file by path (`ANANSI_BIDI`) and asserts the geometry and
+  the computed directions, so a fixture that stopped shaping would fail.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>anansi bidi fixture</title>
+    <style>
+      body { margin: 16px; background: #ffffff; color: #000000; }
+      #row span { display: inline-block; padding: 2px 6px; }
+      #mixed, #auto, #ltr { font-size: 20px; }
+      #bidi-field { font-size: 24px; width: 320px; }
+    </style>
+  </head>
+  <body>
+    <div id="row" dir="rtl">
+      <span id="one">אחד</span><span id="two">שתיים</span>
+    </div>
+    <p id="mixed" dir="rtl">שלום 123 world مرحبا</p>
+    <p id="auto" dir="auto">مرحبا بالعالم</p>
+    <p id="ltr" dir="ltr">
+      <span id="ltr-one">one</span><span id="ltr-two">two</span>
+    </p>
+    <input id="bidi-field" dir="rtl" value="">
+  </body>
+</html>

@@ -290,33 +290,34 @@ skip rule, so a green run without a skip line means WebKit ran.
 
 M7-04 asks for verification, and its own rule is that a failing case is a
 named skip or a bug, never an untested claim.  This is the matrix as the code
-stands at `v1.1.0` -- each row that changed says which release changed it --
-and each row says what proves it and where.
+stands after ADR-084 (M7-04, #11) -- each row that changed names the record
+that changed it -- and each row says what proves it and where.
 
 | Case | Result | Evidence |
 |------+--------+----------|
 | Preedit, commit and cancel reach the engine through the backend contract | **verified**, all three backends | `host/crates/view-native/tests/harness.rs` sends pointer, wheel, key, text, `ImeEvent::preedit_at`, `ImeEvent::commit` and `ImeEvent::Cancelled` through `native`, `texture` and `frame` and asserts each arrived, in order, compared value-for-value |
 | The composition crosses the window→host wire | **verified** at the wire and host | `host/crates/chrome/src/page_input.rs` has `PageEvent::Ime(ImeEvent)` with the three phases as a `kind: "ime"` line (round-trip test); `Browser::input` forwards it to `Engine::ime` (`host/crates/anansi-host/src/browser.rs`, `an_input_event_reaches_the_engine_of_the_view_it_names`) |
-| Preedit and commit on Wayland | **named limitation, measured** (v0.53.0): the window attaches no input method | a `GtkIMContext` on the window's key controller — `GtkIMMulticontext` or the simple one — consumes printable keys in GTK 4.22 and commits them, so `t` arrived as `Ime(Commit)` and never as a page key press; the shipped schemes bind bare `g`, `R`, `H`, `L`, so those bindings would go dead. Composition needs the page to own the method; the native widget of v1.1.0 (ADR-080) keeps the keyboard on ADR-045's wire, so it did not change this row, and #11 tracks it; ADR-078 records the measurement |
-| Preedit and commit on X11 | the same limitation, the same measurement | the same run under Xvfb/XTest in `host/crates/chrome/tests/windowed.rs`, which is also the guard: it still requires a typed key to reach the page as a key press and its text |
-| Fractional scaling does not blur the page | **bug (named)**: the page is stretched at any scale ≠ 1.0 | `window_scale()` is 1.0 (`browser.rs`) and `textures.rs` draws the 1280×800 bitmap across the pane's logical points; ADR-045 and ADR-050 name the seam (`pane_at`) and the high-DPI conversation |
+| Preedit and commit on Wayland | **verified** (ADR-084) | the host derives `KeyClaims` from `Router::claimed_next` and carries them in the window state; the window filters a `GtkIMMulticontext` by hand in its key controller, so a chord the core claims cancels the composition and reaches the host as a key. `host/crates/chrome/tests/wayland_ime.rs` runs a private headless `labwc` with `wtype` (XKB `intl` dead acute) and requires `Ime(Preedit)` then `Ime(Commit "é")`; it skips by name without `labwc` or `wtype`, and loads `GTK_IM_MODULE=simple` because the headless compositor runs no input-method service (a real ibus or fcitx session drives the same multicontext with its own module) |
+| Preedit and commit on X11 | **verified** (ADR-084) | `host/crates/chrome/tests/windowed.rs` on a private Xvfb with XTest maps a spare key code to `dead_acute` and requires the pre-edit, a claimed `g` cancelling it and arriving as a key, the commit `é`, and an unclaimed `t` reaching the page as a key press and its text (the ADR-078 regression guard).  The library `libXtst` is in `manifest.scm` so the gate runs this half |
+| Fractional scaling does not blur the page | **verified** (ADR-084) for the window page path | the window writes `display <json>` with its `GdkSurface` scale and monitors; the host attaches, re-rects and presents every view at that scale.  Off-screen WebKit sizes the widget to `device_size(rect, scale)` and zooms the page by the scale, so the snapshot is already device pixels and is not resampled; `host/crates/engine-webkit/src/bin/webkit-probe.rs` requires a one-CSS-pixel line at scale 1.25 to reach full black in one or two device columns.  A pane-hosted widget is scaled by GTK, and `textures.rs` draws a device frame into the logical pane under the scaled cairo context.  Chromium’s adapter receives the same scale through the engine contract; a Chromium pixel check is not in this matrix |
 | Fractional scaling does not misplace input | **verified** for the hit test: points throughout | `window::Placement` and `input.rs`'s `pane_at` work in logical points; the placement tests cover a centred frame |
-| A second monitor | **named skip**: no monitor is modelled | nothing in the host enumerates `GdkMonitor`s or reacts to a monitor change; there is no code path to verify |
-| Bidi | **named skip**: no fixture and no direction-aware rendering | `ChromeCapability::TextShaping` claims what Pango gives; `capabilities.rs` names bidi as the platform's text stack and nothing asserts a direction |
-| WebKit IME commit | **verified** at the adapter | `host/crates/engine-webkit/src/bin/webkit-probe.rs` focuses a field, calls `ime(Commit("にほん"))` and requires the field to hold the committed text; the adapter inserts through WebKit's `InsertText` editing command (ADR-075) |
-| WebKit IME pre-edit | **named limitation**: a pre-edit is accepted and not drawn | the probe's `Preedit` and `Cancelled` calls must leave the committed text unchanged; the adapter is not the GTK widget whose input method context owns an uncommitted composition, so `InsertText` on commit is the whole IME path (ADR-075), and the window's own limitation below leaves it that way (ADR-078) |
-| The chrome window's `GtkIMContext` | **named limitation, measured** (v0.53.0): the window attaches no input method | a producer was written and reverted: with a `GtkIMContext` on the key controller GTK 4.22 consumed a typed `t` as `Ime(Commit)` and emitted no key press, so the core's compiled keymap (bare `g`, `R`, `H`, `L`) would never see it; the window keeps no keymap and the map is the core's (ADR-045, ADR-048), so composition waits for the page to own the method (#11; the native widget of v1.1.0 keeps it that way, ADR-080, ADR-078) |
+| A second monitor | **model verified; a physical second monitor not in CI** (ADR-084) | `anansi_chrome::display::{Monitor, DisplayInfo}` is a value with a two-monitor unit test (1920×1080 at 1x beside 2560×1440 at 1.5x: largest overlap picks the monitor and its scale, the primary is the fallback); the window enumerates `GdkMonitor`s and re-reports on scale, enter/leave-monitor, monitor-list and geometry changes; `host/crates/chrome/tests/monitors.rs` requires scale 2.0 from the window and its monitor under `GDK_SCALE=2`; `Browser::display_changed` re-tells every view the new scale (browser unit test).  This machine has one monitor, so a hardware dual-monitor run is a named skip |
+| Bidi | **verified** (ADR-084) | `resources/fixtures/bidi.html` (RTL row, mixed Hebrew/Latin/Arabic with digits, `dir=auto` Arabic, LTR pair, RTL input) is loaded by `host/crates/engine-webkit/src/bin/webkit-probe.rs` via `ANANSI_BIDI`; the probe asserts the computed directions and the visual order from `getBoundingClientRect` (the first logical RTL span is to the right of the second), and commits Arabic into the RTL field through `Engine::ime`.  `ChromeCapability::TextShaping` still names what Pango gives the chrome |
+| WebKit IME commit | **verified** at the adapter and the pane-hosted wire | `host/crates/engine-webkit/src/bin/webkit-probe.rs` focuses a field, calls `ime(Commit("にほん"))` and requires the field to hold it; the commit goes through the page-owned `WebKitInputMethodContext`’s `committed` signal (ADR-084).  `host/crates/chrome/tests/native_engine.rs` commits through the engine-control wire into a pane-hosted view’s field |
+| WebKit IME pre-edit | **verified** (ADR-084) | a page-owned `WebKitInputMethodContext` (`host/crates/engine-webkit/src/ime.rs`) returns the pre-edit from `get_preedit`, and WebKit draws it in the focused editable element.  The probe compares pixels of a focused field across a pre-edit, its cancellation and a commit: the pre-edit changes them, the cancellation removes the change, and the commit fills the field (with the field-value check waiting for the web process) |
+| The chrome window’s `GtkIMContext` | **verified** (ADR-084): the window consults the core’s claims before its input method | the host sends the chords `Router::claimed_next` claims in the current prefix state with every window state; the window offers a key to its `GtkIMMulticontext` only when the claim set does not hold it, cancels a composition on a claimed key and passes the key to the host, and treats GTK’s commit of a key’s own character with no pre-edit as the key and text it always was.  `tests/windowed.rs` (X11) and `tests/wayland_ime.rs` (Wayland) prove it, and the `t` key from ADR-078 is still a key press and its text |
 | WebKit fractional scaling: frame size and hit test | **verified** | the probe attaches a view at 800×600 at scale 1.25 and requires a 1000×750 frame and bitmap from `device_size`, clicks a logical point and requires the button to receive it, then resizes to 640×480 at scale 1.5 and requires a 960×720 frame (ADR-075) |
-| WebKit fractional scaling is blur-free | **bug (named)**: the snapshot is rendered at the widget's logical size and resampled up to the device size | `texture_to_bitmap` resamples the `GdkTexture` to `device_size(rect, scale)`; at scale ≠ 1 that upscales the page (the same class of named bug as Chromium's row above), so a fractional scale is soft (ADR-075) |
+| WebKit fractional scaling is blur-free | **verified** (ADR-084) | an off-screen view at scale `s` is sized `device_size(rect, s)` with the page zoomed by `s` (times the user’s zoom), so CSS stays the logical rectangle and the texture is already device pixels; `texture_to_bitmap` no longer resamples it.  The probe requires a one-CSS-pixel line at 1.25 to reach full black in one or two device columns, where a bilinear upscale of a logical bitmap never reaches black (ADR-084) |
 | WebKit video | **named skip** on this machine's WebKitGTK: `canPlayType('video/webm; codecs="vp8"')` answers empty | the pinned Guix shell has GStreamer 1.28.9's base and bad plugins but not the good plugins' `libgstmatroska.so`/`libgstvpx.so`; a page with a WebM source crashes the Web Process there, so the probe asks `canPlayType` first and names the missing codec instead, keeping `EngineCapability::Video` =negotiated= (ADR-075) |
-| The native WebKit widget in the window (M9-07) | **verified** at the window and the pixels | `host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`: `anansi-window --engine webkit` hosts the adapter, a 640×480 pane is attached and loaded, the load's events arrive pushed, typed text reaches the page's field, the page's red is read off a private Xvfb inside the pane and the page area's dark outside it, `take_frame` answers `None`, the pane's shrink moves the widget, and two views in a split export their own accessibility trees (ADR-080) |
+| The native WebKit widget in the window (M9-07) | **verified** at the window, the pixels and input | `host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`: `anansi-window --engine webkit` hosts the adapter, a 640×480 pane is attached and loaded, the load’s events arrive pushed, typed text and an IME commit (ADR-084) reach the page’s field, the page’s red is read off a private Xvfb inside the pane and the page area’s dark outside it, `take_frame` answers `None`, the pane’s shrink moves the widget, and two views in a split export their own accessibility trees (ADR-080) |
 | A pane-hosted view's accessibility export | **verified** in the native split | each pane's wrapper is a labelled group `anansi webkit view <n>` around its `WebKitWebView`, and `accessibility_tree` searches the application's AT-SPI tree for that name before taking the WebKit subtree; `host/crates/chrome/tests/native_engine.rs` loads two pages with different headings in one window and requires each export to carry its own and not the other's (a session with no accessibility bus prints a named skip; `dbus-run-session` is enough), and the pane wording is in ADR-080 |
 | The chrome read over the accessibility bus (M7-03) | **verified** in the smoke test | `host/crates/chrome/tests/native.rs` walks the accessibility bus the way an assistive technology does -- `org.a11y.Bus.GetAddress`, the registry's applications, this process's own root -- and requires the `tab list` named `Tabs` with its two `tab` nodes (`Selected` and `Expanded` states included), the `status` mode line, the echoed `alert` and the `Prompt rows` list with its one selected list item; a session with no session bus, no accessibility bus service or an unreachable advertised address prints a named skip and passes (ADR-081) |
 | Chromium's page accessibility tree (M7-03) | **verified** against real Chromium | `host/crates/engine-chromium-cef/tests/m7_03.rs`, run by `maak conformance-chromium`: a page with a heading, a link and a button has each by role and name in `Engine::accessibility_tree`, the export names `cef-ax`/`chromium` and is not truncated, and a second navigation replaces the first page's tree; the `cef-probe` check requires the local page's heading, and `host/crates/anansi-host/tests/cef_capture.rs` requires `view.command accessibility-tree` through the host (ADR-081) |
 
-Where a row says verified, the test names the layer it proves.  Where it says
-skip or bug, this is the record the issue asks for; the full screen
-reader/IME run and the high-DPI work are open.
+Where a row says verified, the test names the layer it proves.  Every M7-04
+row is now a check or a named, tested limit; what stays outside CI is named in
+its row — a physical second monitor, a real ibus or fcitx service, and a
+Chromium pixel check — and the screen-reader run remains ADR-081’s.
 
 | Gate | What must hold |
 |------+----------------|
@@ -660,6 +661,42 @@ Servo job is =continue-on-error: true=, and =maak ci= links no libservo.
 =build-all-engines=; the default build still carries no engine.  One SQLite for
 the workspace: =anansi-store= moves to =rusqlite= 0.38 so =servo-net= and the
 index share one =libsqlite3-sys=.
+
+=v1.1.9= pulls forward the first slice of the Emacs client (M13, #22, ADR-049,
+ADR-083).  The core serves an opt-in editor client endpoint on =client.sock= beside
+the host socket (mode 0600, its own protocol version 1, a launcher-minted token
+published mode 0600 as =client.token=), with =client.hello=, =client.state=,
+=client.registry=, =client.command= and =client.search= plus the two coalescible
+projections (=client.state= and =client.registry=, one pending slot per client,
+replaced never queued); the socket's threads only read and write, every request is
+answered on the event loop that owns the session, and a command runs through the
+same =call-interactively= a keypress reaches.  =core/tests/veritas/unit/client.scm=
+drives a real socket and session (9 tests, 41 assertions: the 0600 socket and token
+file, a wrong token and a wrong protocol refused, the handshake, the projections
+and the named refusals, a pushed coalesced state event, and a silent client that
+does not make the drain wait).  =editors/emacs/anansi-client.el= and =anansi.el=
+are the Emacs client, and =maak emacs= byte-compiles them with warnings as errors
+and runs their ERT suite (10 tests) against an in-Emacs protocol double with no
+core, browser or display; =maak ci= runs it and it skips by name without =emacs=.
+
+M7-04 (#11) settles with ADR-084.  The window's input method is two-pass: the
+host sends the chords the core's compiled grammar claims at the current prefix
+(=KeyClaims= from =Router::claimed_next=) with every window state, and the
+window offers a key to its =GtkIMMulticontext= only when the claim set does not
+hold it, cancelling a pre-edit on a claimed key and treating GTK's ordinary
+commit of a key's own character as the key press and text it always was.
+WebKit draws the pre-edit and inserts the commit through a page-owned
+=WebKitInputMethodContext=.  The window reports its surface scale and
+=GdkMonitor= layout (=display <json>=), the host presents at that scale,
+off-screen WebKit renders at device pixels instead of resampling, and
+=resources/fixtures/bidi.html= is the bidi fixture the probe lays out.  The
+checks: `host/crates/chrome/tests/windowed.rs` (X11/XTest dead key),
+`host/crates/chrome/tests/wayland_ime.rs` (headless `labwc` and `wtype`),
+`host/crates/chrome/tests/monitors.rs` (`GDK_SCALE=2`),
+`host/crates/chrome/tests/native_engine.rs` (a pane-hosted IME commit),
+`host/crates/engine-webkit/src/bin/webkit-probe.rs` (pre-edit pixels, a crisp
+one-pixel line at scale 1.25, the bidi fixture and its RTL commit), and the
+matrix in Section 7.5 above.
 
 =v1.1.7= closes M6-01c (#30): Chromium's =PermissionHandler= holds CEF's prompt
 and media callbacks, reports =view.permission-request= to the core and resolves

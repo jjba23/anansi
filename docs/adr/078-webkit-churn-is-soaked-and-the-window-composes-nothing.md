@@ -134,3 +134,18 @@ threshold, and the process count did not move.
 The native widget (#36) and with it a page-owned input method; drawing a pre-edit
 in a WebKit page; bidi, monitors or fractional rendering (M7-04's remaining
 rows); any Chromium row.
+
+## Update — ADR-084
+
+M7-04 (#11) settled the rows this record left open.  The chrome window attaches
+an input method again, through ADR-078's second way: the host derives the set
+of chords the core's compiled grammar claims at the current prefix
+(`Router::claimed_next`) and sends it with the window state, and the window
+consults that set before its `GtkIMMulticontext` sees a key — a claimed key
+cancels the composition and reaches the router, an unclaimed key is composed or
+typed, and GTK's ordinary commit of a key's own character is passed through as
+the key and text it always was.  WebKit draws the pre-edit and inserts the
+commit through a page-owned `WebKitInputMethodContext`; the display's scale and
+monitors travel from the window to the host (`display <json>`), off-screen
+WebKit renders at device pixels instead of resampling, and `resources/fixtures/bidi.html` is the bidi fixture the WebKit probe lays out.
+See ADR-084 for the decisions and the evidence.

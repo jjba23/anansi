@@ -21,6 +21,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,9 +30,9 @@ use anansi_engine_webkit::{
     EXAMPLE_ANSWER, EXAMPLE_FIND_QUERY, EXAMPLE_SCRIPT, EXAMPLE_URL, WebKitEngine,
 };
 use anansi_view::{
-    DownloadStatus, Engine, EngineCapabilities, EngineCapability, FindRequest, ImeEvent, LoadState,
-    Point, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale,
-    ScrollEvent, Size, ViewEvent, ViewId, device_size,
+    Bitmap, DownloadStatus, Engine, EngineCapabilities, EngineCapability, FindRequest, FrameSerial,
+    ImeEvent, LoadState, Point, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction,
+    RequestRule, Scale, ScrollEvent, Size, ViewEvent, ViewId, device_size,
 };
 
 /// How long a check waits for the engine.
@@ -46,6 +47,16 @@ const TYPING_URL: &str = "data:text/html,<title>typing</title><input id=field><a
 /// A page whose button at (40..160, 40..88) retitles the document when clicked:
 /// the hit test of the fractional-scale check (M9-10).
 const SCALE_URL: &str = "data:text/html,<title>scale</title><button id=b style='position:absolute;left:40px;top:40px;width:120px;height:48px'>hit</button><script>document.getElementById('b').addEventListener('click', function(){ document.title = 'clicked'; });</script>";
+
+/// A page with a one-CSS-pixel black vertical line at CSS x=100 on white: the
+/// fractional-scale sharpness check (M7-04, ADR-083) scans the device row for a
+/// sharp edge.  A bilinear upscale of a logical-size bitmap smears the line over
+/// three or four columns and never reaches full black.
+const SCALE_LINE_URL: &str = "data:text/html,<title>scale-line</title><body style='margin:0;background:%23ffffff'><div style='position:absolute;left:100px;top:0;width:1px;height:100px;background:%23000000'></div></body>";
+
+/// A page with a large white field on a white background, for the pre-edit check:
+/// WebKit drawing the pre-edit changes the field's pixels, and a commit fills it.
+const PREEDIT_URL: &str = "data:text/html,<title>preedit</title><body style='margin:0;background:%23ffffff'><input id=f style='position:absolute;left:20px;top:20px;width:400px;height:80px;font-size:40px;background:%23ffffff;color:%23000000'></body>";
 
 /// A page whose accessibility tree has a heading, a link and a button to find in it.
 const A11Y_URL: &str = "data:text/html,<title>a11y</title><h1>Hello heading</h1><a href='https://example.com/'>A link</a><button>Press me</button>";
@@ -426,6 +437,85 @@ fn tree_has(tree: &serde_json::Value, role: &str, name: &str) -> bool {
                 .and_then(|value| value.as_str())
                 .is_some_and(|node_role| node_role.contains(role))
     })
+}
+
+/// Navigate `view` to `url` and wait for its load to finish.
+fn load_probe_page(engine: &mut WebKitEngine, view: ViewId, url: &str) -> Result<(), String> {
+    engine
+        .navigate(view, url)
+        .map_err(|error| format!("navigate to {url} failed: {error}"))?;
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let mut events = Vec::new();
+        engine.drain_events(&mut events);
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    view: changed,
+                    state: LoadState::Finished,
+                    url: loaded,
+                    ..
+                } if *changed == view && loaded == url
+            )
+        }) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("{view} never finished loading {url}"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Force a fresh frame for `view` at `rect`/`scale` and answer its bitmap.
+///
+/// `set_view_rect` marks the view dirty, so the next `take_frame` snapshots the page
+/// as it is now; the probe uses it to compare a page's pixels before and after a
+/// composition phase.
+fn fresh_bitmap(
+    engine: &mut WebKitEngine,
+    view: ViewId,
+    rect: Rect,
+    scale: Scale,
+) -> Result<(FrameSerial, Bitmap), String> {
+    engine
+        .set_view_rect(view, rect, scale)
+        .map_err(|error| format!("set_view_rect of {view} failed: {error}"))?;
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let mut discard = Vec::new();
+        engine.drain_events(&mut discard);
+        if let Some(frame) = engine
+            .take_frame(view)
+            .map_err(|error| format!("take_frame of {view} failed: {error}"))?
+        {
+            let serial = frame.serial();
+            let bitmap = engine
+                .take_bitmap(view, serial)
+                .ok_or_else(|| format!("the frame {} of {view} has no pixels", serial.get()))?;
+            return Ok((serial, bitmap));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("{view} produced no frame within {DEADLINE:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How many pixels two same-size bitmaps disagree on.
+fn differing_pixels(first: &Bitmap, second: &Bitmap) -> usize {
+    if first.size() != second.size() {
+        return usize::MAX;
+    }
+    first
+        .bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(second.bytes().as_chunks::<4>().0.iter())
+        .filter(|(a, b)| a[..3] != b[..3])
+        .count()
 }
 
 fn main() {
@@ -911,10 +1001,12 @@ fn main() {
         })(),
     );
 
-    // --- IME (M9-10) ---
+    // --- IME (M9-10, M7-04) ---
     check(
         "an IME commit inserts text into the focused field, and a pre-edit is accepted without changing it",
         (|| {
+            // The pre-edit's *drawing* is the next check; here the field's value must
+            // stay the committed text across a pre-edit and its cancellation.
             engine
                 .navigate(id, TYPING_URL)
                 .map_err(|error| format!("navigate failed: {error}"))?;
@@ -954,27 +1046,162 @@ fn main() {
                     "the field holds {value:?} after an IME commit, expected \"にほん\""
                 ));
             }
-            // The adapter accepts a composition's pre-edit and cancellation, and
-            // draws neither: an uncommitted pre-edit cannot be shown in a page the
-            // adapter is not the widget of (a named limitation, ADR-075).  Both
-            // must leave the committed text alone rather than corrupt the field.
+            // A composition's pre-edit is drawn by the page's own input method
+            // context (the next check); here the field's value must stay the
+            // committed text across a pre-edit and its cancellation.
             engine
                 .ime(id, &ImeEvent::preedit_at("ご", 1))
                 .map_err(|error| format!("ime preedit failed: {error}"))?;
             engine
                 .ime(id, &ImeEvent::Cancelled)
                 .map_err(|error| format!("ime cancel failed: {error}"))?;
-            let mut discard = Vec::new();
-            engine.drain_events(&mut discard);
-            let after = engine
-                .evaluate(id, "document.getElementById('field').value")
-                .map_err(|error| format!("reading the field failed: {error}"))?;
+            // The composition is drawn as marked text in the field and removed on
+            // cancellation, both asynchronously in the web process: wait for the
+            // committed value to come back rather than reading it once.
+            let deadline = Instant::now() + DEADLINE;
+            let mut after = String::new();
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                after = engine
+                    .evaluate(id, "document.getElementById('field').value")
+                    .unwrap_or_default();
+                if after == "にほん" {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
             if after != "にほん" {
                 return Err(format!(
-                    "a pre-edit and its cancellation changed the field to {after:?}"
+                    "a pre-edit and its cancellation left the field as {after:?}, expected \"にほん\""
                 ));
             }
             Ok(())
+        })(),
+    );
+
+    // --- pre-edit drawn in the page (M7-04, ADR-083) ---
+    check(
+        "an IME pre-edit is drawn in the focused field and a commit replaces it",
+        (|| {
+            load_probe_page(&mut engine, id, PREEDIT_URL)?;
+            engine
+                .evaluate(id, "document.getElementById('f').focus()")
+                .map_err(|error| format!("focus failed: {error}"))?;
+            let rect = Rect::from_size(Size::new(800, 600));
+            let (_baseline_serial, baseline) = fresh_bitmap(&mut engine, id, rect, Scale::ONE)?;
+            engine
+                .ime(id, &ImeEvent::preedit_at("nihon", 5))
+                .map_err(|error| format!("ime preedit failed: {error}"))?;
+            let (_preedit_serial, preedit) = fresh_bitmap(&mut engine, id, rect, Scale::ONE)?;
+            let drawn = differing_pixels(&baseline, &preedit);
+            if drawn < 200 {
+                return Err(format!(
+                    "a pre-edit changed only {drawn} pixels in the focused field; it was not drawn"
+                ));
+            }
+            engine
+                .ime(id, &ImeEvent::Cancelled)
+                .map_err(|error| format!("ime cancel failed: {error}"))?;
+            let (_cancel_serial, cancelled) = fresh_bitmap(&mut engine, id, rect, Scale::ONE)?;
+            let undone = differing_pixels(&preedit, &cancelled);
+            if undone < 200 {
+                return Err(format!(
+                    "cancelling a pre-edit changed only {undone} pixels; the pre-edit stayed drawn"
+                ));
+            }
+            let value = engine
+                .evaluate(id, "document.getElementById('f').value")
+                .map_err(|error| format!("reading the field failed: {error}"))?;
+            if !value.is_empty() {
+                return Err(format!(
+                    "a pre-edit and its cancellation put {value:?} into the field"
+                ));
+            }
+            engine
+                .ime(id, &ImeEvent::preedit_at("nihon", 5))
+                .map_err(|error| format!("second ime preedit failed: {error}"))?;
+            engine
+                .ime(id, &ImeEvent::commit("にほん"))
+                .map_err(|error| format!("ime commit failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut value = String::new();
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                value = engine
+                    .evaluate(id, "document.getElementById('f').value")
+                    .unwrap_or_default();
+                if value == "にほん" {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if value != "にほん" {
+                return Err(format!(
+                    "the field holds {value:?} after a pre-edit and commit, expected \"にほん\""
+                ));
+            }
+            let (_commit_serial, committed) = fresh_bitmap(&mut engine, id, rect, Scale::ONE)?;
+            let committed_pixels = differing_pixels(&baseline, &committed);
+            if committed_pixels < 200 {
+                return Err(format!(
+                    "the committed text changed only {committed_pixels} pixels in the field"
+                ));
+            }
+            load_probe_page(&mut engine, id, TYPING_URL)
+        })(),
+    );
+
+    // --- bidi fixture (M7-04, ADR-083) ---
+    check(
+        "the bidi fixture lays right-to-left content out right-to-left, and a composition lands in its field",
+        (|| {
+            let path = std::env::var_os("ANANSI_BIDI")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("resources/fixtures/bidi.html"));
+            if !path.is_file() {
+                return Err(format!(
+                    "the bidi fixture {} does not exist (set ANANSI_BIDI or run from the tree root)",
+                    path.display()
+                ));
+            }
+            let url = format!("file://{}", path.display());
+            load_probe_page(&mut engine, id, &url)?;
+            let answer = engine
+                .evaluate(
+                    id,
+                    "(function(){var row=document.getElementById('row');var one=document.getElementById('one').getBoundingClientRect();var two=document.getElementById('two').getBoundingClientRect();var ltrOne=document.getElementById('ltr-one').getBoundingClientRect();var ltrTwo=document.getElementById('ltr-two').getBoundingClientRect();var mixed=getComputedStyle(document.getElementById('mixed')).direction;var auto=getComputedStyle(document.getElementById('auto')).direction;var ok=one.left>two.left&&ltrOne.left<ltrTwo.left&&mixed==='rtl'&&auto==='rtl'&&document.getElementById('bidi-field').dir==='rtl';return ok?'ok':JSON.stringify({one:one.left,two:two.left,ltr_one:ltrOne.left,ltr_two:ltrTwo.left,mixed:mixed,auto:auto});})()",
+                )
+                .map_err(|error| format!("bidi evaluation failed: {error}"))?;
+            if answer.trim() != "ok" {
+                return Err(format!("the bidi page's layout is wrong: {answer}"));
+            }
+            engine
+                .evaluate(id, "document.getElementById('bidi-field').focus()")
+                .map_err(|error| format!("focusing the RTL field failed: {error}"))?;
+            engine
+                .ime(id, &ImeEvent::commit("مرحبا"))
+                .map_err(|error| format!("committing into the RTL field failed: {error}"))?;
+            let deadline = Instant::now() + DEADLINE;
+            let mut value = String::new();
+            while Instant::now() < deadline {
+                let mut discard = Vec::new();
+                engine.drain_events(&mut discard);
+                value = engine
+                    .evaluate(id, "document.getElementById('bidi-field').value")
+                    .unwrap_or_default();
+                if value == "مرحبا" {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if value != "مرحبا" {
+                return Err(format!(
+                    "the RTL field holds {value:?} after a commit, expected \"مرحبا\""
+                ));
+            }
+            load_probe_page(&mut engine, id, TYPING_URL)
         })(),
     );
 
@@ -1629,6 +1856,63 @@ fn main() {
                 .set_view_rect(scaled, rect, scale)
                 .map_err(|error| format!("set_view_rect failed: {error}"))?;
             expect_scaled_frame(&mut engine, scaled, device_size(rect, scale))?;
+            engine
+                .destroy(scaled)
+                .map_err(|error| format!("destroying {scaled} failed: {error}"))?;
+            Ok(())
+        })(),
+    );
+
+    // --- fractional scale sharpness (M7-04, ADR-083) ---
+    check(
+        "a fractional scale renders the page at device pixels rather than resampling it",
+        (|| {
+            let scaled = ViewId::new(61);
+            let rect = Rect::from_size(Size::new(800, 600));
+            let scale = Scale::new(1.25).map_err(|error| format!("1.25 is a scale: {error}"))?;
+            engine
+                .attach(scaled, rect, scale)
+                .map_err(|error| format!("attaching {scaled} failed: {error}"))?;
+            load_probe_page(&mut engine, scaled, SCALE_LINE_URL)?;
+            let (_serial, bitmap) = fresh_bitmap(&mut engine, scaled, rect, scale)?;
+            if bitmap.size() != device_size(rect, scale) {
+                return Err(format!(
+                    "the scaled bitmap is {}, expected {}",
+                    bitmap.size(),
+                    device_size(rect, scale)
+                ));
+            }
+            let width = bitmap.size().width as usize;
+            let row = 60usize;
+            let mut darkest = 255_u8;
+            let mut dark_columns = 0_usize;
+            let mut at = 0_usize;
+            for x in 0..width {
+                let pixel = &bitmap.bytes()[(row * width + x) * 4..][..4];
+                let dark = pixel[0].min(pixel[1]).min(pixel[2]);
+                if dark < darkest {
+                    darkest = dark;
+                    at = x;
+                }
+                if dark < 128 {
+                    dark_columns += 1;
+                }
+            }
+            if darkest > 3 {
+                return Err(format!(
+                    "the page's one-pixel line reached only {darkest} of 255 of black at x={at}: the fractional scale resampled a logical-size bitmap"
+                ));
+            }
+            if dark_columns == 0 || dark_columns > 2 {
+                return Err(format!(
+                    "the one-pixel line covered {dark_columns} device columns at x={at}; a device-pixel render is one or two columns and a resample smears it wider"
+                ));
+            }
+            if at.abs_diff(125) > 2 {
+                return Err(format!(
+                    "the line drew at device x={at}, expected about 125 (CSS x=100 at scale 1.25)"
+                ));
+            }
             engine
                 .destroy(scaled)
                 .map_err(|error| format!("destroying {scaled} failed: {error}"))?;

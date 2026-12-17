@@ -206,6 +206,14 @@
                                         repl-serve! repl-drain!
                                         repl-tick-milliseconds repl-serving?
                                         repl-socket-name))
+  ;; M13-01: the editor client endpoint.  The socket is opened only when the
+  ;; configuration's `client' row (or ANANSI_CLIENT) asks for it, and the projection
+  ;; is the same chrome state the window is fed.
+  #:use-module ((anansi client)
+                #:select (make-client client-open client-close client-serve!
+                                      client-drain! client-tick-milliseconds
+                                      client-serving? client-touch!
+                                      client-socket-name))
   ;; M3-06: the bundle's wire form.  `--dump-policy' prints exactly the alist
   ;; the host's decoder reads, which is why the core does not format it itself.
   #:use-module ((anansi policy) #:select (policy->alist))
@@ -264,6 +272,26 @@
 ;; run, and the launcher already passes the run's properties as variables.
 (define %repl-variable
   "ANANSI_REPL")
+
+;; The variable that turns the editor client endpoint on for a run whose file is
+;; silent (M13-01).  `on` opens it, `off` -- the default -- does not; the
+;; configuration's `client' row wins when it has one.  It is an environment variable
+;; and not a command-line flag for the same reason `ANANSI_REPL' is: it is a
+;; property of the run, and the launcher already passes the run's properties as
+;; variables.
+(define %client-variable
+  "ANANSI_CLIENT")
+
+;; The variable the launcher uses to name the client socket it minted a path for,
+;; and the variable that carries the client handshake token.  They are the client
+;; endpoint's half of `ANANSI_IPC_SOCKET' and `ANANSI_IPC_TOKEN': the launcher sets
+;; both for the core, the core binds the socket and publishes the token file, and a
+;; same-user client reads that file to complete the handshake.
+(define %client-socket-variable
+  "ANANSI_CLIENT_SOCKET")
+
+(define %client-token-variable
+  "ANANSI_CLIENT_TOKEN")
 
 ;; The variable that names the key scheme when the settings file is silent.
 ;;
@@ -351,6 +379,42 @@
   (let ((socket (getenv %socket-variable)))
     (and socket
       (string-append (dirname socket) "/" (repl-socket-name)))))
+
+;; The effective editor client setting: #t when this run should listen, #f when not.
+;;
+;; The file's row wins, then @code{ANANSI_CLIENT}, then the table's default.  A value
+;; the table does not know is refused by name rather than guessed at, exactly as
+;; `effective-repl' refuses one.
+(define (effective-client config)
+  (let ((entry (configured-value config 'client)))
+    (cond
+      [entry (eq? (cdr entry) 'on)]
+      [else
+        (let ((given (getenv %client-variable)))
+          (cond
+            [(not given) #f]
+            [(member given '("on" "1" "yes")) #t]
+            [(member given '("off" "0" "no" "")) #f]
+            [else 'invalid]))])))
+
+;; The editor client's socket path: the launcher's @code{ANANSI_CLIENT_SOCKET} when
+;; it set one, else @code{client.sock} beside the IPC socket, so a core launched by
+;; an older launcher still finds a directory for it.  The token travels separately.
+(define (client-socket-path)
+  (let ((named (getenv %client-socket-variable)))
+    (cond
+      [(and named (> (string-length named) 0)) named]
+      [else
+        (let ((socket (getenv %socket-variable)))
+          (and socket
+            (string-append (dirname socket) "/" (client-socket-name))))])))
+
+;; The client handshake token the launcher minted, or #f when it set none.  A run
+;; with the row on and no token is refused by name at start-up rather than opened
+;; with an empty secret.
+(define (client-token)
+  (let ((given (getenv %client-token-variable)))
+    (and given (> (string-length given) 0) given)))
 
 ;; The effective idle policy: #f for off, a whole number of seconds otherwise.
 (define (effective-idle-seconds config)
@@ -1151,6 +1215,35 @@
                         (if (pair? arguments) (car arguments) key))
                  #f))])))
 
+;; The editor client endpoint's thread: it accepts clients, serves their requests
+;; and pushes the coalesced state projections, while the event loop drains their
+;; requests on the session it owns.  A missing path or token is reported and the
+;; session runs without a client -- a socket somebody else holds, or a launcher that
+;; minted no token, must not stop the browser -- and answers #f so `serve' skips
+;; the drain.
+(define (open-client! session)
+  (let ((path (client-socket-path))
+        (token (client-token)))
+    (cond
+      [(not path)
+       (trace "no client socket path is set, so the editor client endpoint is off")
+       #f]
+      [(not token)
+       (trace "no client token is set, so the editor client endpoint is off")
+       #f]
+      [else
+        (catch #t
+               (lambda ()
+                 (let ((client (client-open (make-client #:path path #:token token))))
+                   (call-with-new-thread (lambda () (client-serve! client)))
+                   (trace "editor client listening on ~a" path)
+                   client))
+               (lambda (key . arguments)
+                 (trace "the editor client endpoint could not listen on ~a: ~a"
+                        path
+                        (if (pair? arguments) (car arguments) key))
+                 #f))])))
+
 (define (send-keymap! connection session)
   (catch 'ipc-error
          (lambda () (send-keymap connection session))
@@ -1264,9 +1357,11 @@ before printing.  A timeout is normal: a page without a title has none to report
 ;; other wakeup; the idle policy and the configuration monitor ask for theirs only
 ;; while they are on, and the shortest wins, because one tick runs every policy
 ;; that is due.
-(define (maintenance-milliseconds session repl)
+(define (maintenance-milliseconds session repl client)
   (let loop ((wanted (list
                       (and repl (repl-serving? repl) (repl-tick-milliseconds))
+                      (and client (client-serving? client)
+                        (client-tick-milliseconds))
                       (and (session-prompt-buffer session)
                         %prompt-tick-milliseconds)
                       (and (session-idle-seconds session)
@@ -1283,11 +1378,11 @@ before printing.  A timeout is normal: a page without a title has none to report
 ;; The next event, or `#f` when a maintenance tick elapsed first.  The transport
 ;; reports a timeout as an `ipc-error`; that is a normal wakeup here, and every
 ;; other kind is re-raised so the caller's `closed` handling is unchanged.
-(define (next-event-or-idle connection session repl)
+(define (next-event-or-idle connection session repl client)
   (catch 'ipc-error
          (lambda ()
            (ipc-next-event connection
-                           #:timeout (maintenance-milliseconds session repl)))
+                           #:timeout (maintenance-milliseconds session repl client)))
          (lambda (key error)
            (if (eq? (ipc-error-kind error) 'timeout)
              #f
@@ -1352,21 +1447,39 @@ before printing.  A timeout is normal: a page without a title has none to report
                     (if (pair? arguments) (car arguments) key)))))
   session)
 
-(define (serve connection session open? window? repl)
+;; Answer whatever the editor client threads queued, and push changed state
+;; projections to the clients.  It runs on every idle wake like `run-repl!', so a
+;; client's command runs on the loop that owns the session and never on the thread
+;; that read it (M13-01).  A broken queue is reported and cannot take the loop down.
+(define (run-client! client session)
+  (when (and client (client-serving? client))
+    (catch #t
+           (lambda () (client-drain! client session))
+           (lambda (key . arguments)
+             (trace "the editor client endpoint could not answer a request: ~a"
+                    (if (pair? arguments) (car arguments) key)))))
+  session)
+
+(define (serve connection session open? window? repl client)
   (catch 'ipc-error
          (lambda ()
            (let loop ()
              (run-prompt-tick! session)
              (run-repl! repl session)
-             (let ((event (next-event-or-idle connection session repl)))
+             (run-client! client session)
+             (let ((event (next-event-or-idle connection session repl client)))
                (cond
                  [(not event)
                   (run-idle-policy! session)
                   (run-config-monitor! session)
+                  (client-touch! client)
                   (loop)]
                  [(equal? %quit-event (assoc-ref event "event")) 0]
                  [else
                    (let ((settled (apply-event! session event)))
+                     ;; A client projection can change with any event, so the next
+                     ;; wake compares it against what each client was last sent.
+                     (client-touch! client)
                      ;; A row an *event* wrote is drawn once and cleared, exactly
                      ;; as a command's rows are: a find's final count is written by
                      ;; `view.find-changed', and the command path is not the only
@@ -1881,6 +1994,7 @@ it returned; the launcher is what turns the number into a process status."
          (idle-seconds (effective-idle-seconds config))
          (keys (effective-key-scheme config))
          (repl? (effective-repl config))
+         (client? (effective-client config))
          (split-buffer (effective-split-buffer config))
          (open-new-tab-policy (effective-open-new-tab-policy config)))
     (cond
@@ -2080,6 +2194,11 @@ it returned; the launcher is what turns the number into a process status."
             (format #f "~a is ~s, and the REPL is on or off"
                     %repl-variable
                     (getenv %repl-variable)))]
+          [(eq? client? 'invalid)
+           (stop-with
+            (format #f "~a is ~s, and the editor client endpoint is on or off"
+                    %client-variable
+                    (getenv %client-variable)))]
           [(not socket-path)
            (stop-with
             (format #f "the launcher did not set ~a, so there is no socket to connect to"
@@ -2156,11 +2275,15 @@ it returned; the launcher is what turns the number into a process status."
                                          ;; finds a session that is already
                                          ;; serving, and it is closed on the way
                                          ;; out below.
-                                         (let ((repl (and repl? (open-repl! session))))
+                                         (let ((repl (and repl? (open-repl! session)))
+                                               (client (and client?
+                                                         (open-client! session))))
                                            (let ((code (serve connection session
                                                               (and open-url #t)
                                                               window?
-                                                              repl)))
+                                                              repl
+                                                              client)))
+                                             (when client (client-close client))
                                              (when repl (repl-close repl))
                                              (save-history! history-path
                                                             (session-history session))

@@ -267,6 +267,54 @@ impl Router {
         }
     }
 
+    /// Every chord the core's grammar claims at this instant, canonically spelled.
+    ///
+    /// The caller that needs a *predicate* rather than an answer -- the window's input
+    /// method, which has to know whether a key is the core's before it hands the key to
+    /// its own composition -- asks this instead of routing and then undoing the answer:
+    /// routing mutates the pending prefix, and a preview must not.  It is the same
+    /// grammar as [`Router::route`] by construction and asserted against it in
+    /// `tests/routing.rs`, so the two can never disagree about a chord's owner.
+    ///
+    /// The leader is always in the set: it reaches the core in every engine mode
+    /// (`Route::Leader`).  In a normal mode the set also holds the next chord of every
+    /// binding and prefix that would continue the state the router is in, which is the
+    /// single chord when nothing is pending and the continuation when a prefix is.
+    /// `insert` and `passthrough` claim nothing but the leader, as their rows say.
+    #[must_use]
+    pub fn claimed_next(&self) -> Vec<String> {
+        let mut claimed = std::collections::BTreeSet::new();
+        claimed.insert(self.snapshot.leader.clone());
+        if self.mode() == EngineMode::Normal {
+            let sequences = self
+                .snapshot
+                .bindings
+                .keys()
+                .chain(self.snapshot.prefixes.iter());
+            match self.pending.as_deref() {
+                None => {
+                    for sequence in sequences {
+                        if !sequence.contains(' ') {
+                            claimed.insert(sequence.clone());
+                        }
+                    }
+                }
+                Some(pending) => {
+                    let under = format!("{pending} ");
+                    for sequence in sequences {
+                        let Some(rest) = sequence.strip_prefix(&under) else {
+                            continue;
+                        };
+                        if !rest.contains(' ') {
+                            claimed.insert(rest.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        claimed.into_iter().collect()
+    }
+
     /// Route a pointer or a wheel event: Section 5.4's last row, which is always the
     /// engine.
     ///

@@ -384,6 +384,26 @@ and leaves it and its answer in the =*REPL*= buffer (an internal row page at
 =anansi:repl=).  Two limits are known: the socket is bound at start-up, so a
 reload cannot move it, and a form that never returns holds the loop.
 
+** The editor client endpoint
+
+The editor client wire (ADR-049, ADR-083) is a second opt-in socket the core
+serves, built in M13's first slice: =(anansi client)= binds =client.sock= beside
+the IPC socket, mode =0600=, when the =client= row or =ANANSI_CLIENT= asks, and
+publishes the launcher-minted token mode =0600= as =client.token=.  It has its own
+protocol version (1): a =client.hello= carrying the token and version is answered
+by =hello-ack=, and a wrong token or version closes the connection.  The four
+methods are a projection of the chrome state (=client.state=), the live command
+registry and keymap (=client.registry=), a search over the visit tree, bookmarks
+and buffers (=client.search=) and a command run through the same
+=call-interactively= a keypress reaches (=client.command=).  Two projections are
+pushed back after a change, =client.state= and =client.registry=, each coalescible:
+a client has one pending slot per projection and a newer snapshot replaces an
+unwritten older one, so the loop never waits on a socket.  The socket's threads
+only read and write; the event loop owns the session and answers every request,
+and its maintenance interval drops to one millisecond while a client is attached.
+The Emacs caller lives in =editors/emacs/= and =maak emacs= proves the wire against
+an in-Emacs protocol double.
+
 ** 4.9 The hackability contract
 
 Hackability is a promise with tests, not "the source is available".

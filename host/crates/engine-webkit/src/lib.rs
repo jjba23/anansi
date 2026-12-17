@@ -68,6 +68,9 @@ pub mod a11y;
 pub mod capabilities;
 
 #[cfg(feature = "webkit-runtime")]
+mod ime;
+
+#[cfg(feature = "webkit-runtime")]
 mod webkit_engine;
 
 #[cfg(feature = "webkit-runtime")]
