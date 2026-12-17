@@ -380,10 +380,14 @@
            (docs-file fixture "architecture.org")
            (string-append
             "| find with match count | yes | "
-            "yes: native (=WebKitFindController=) | partial |")
+            "yes: native (=WebKitFindController=) | "
+            "negotiated: libservo 0.9 has no native find; the host's content-script find "
+            "counts through =evaluate= |")
            (string-append
             "| find with match count | yes | "
-            "no: native (=WebKitFindController=) | partial |")))
+            "no: native (=WebKitFindController=) | "
+            "negotiated: libservo 0.9 has no native find; the host's content-script find "
+            "counts through =evaluate= |")))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a wrong matrix answer fails the gate")
@@ -397,9 +401,13 @@
     (test "a Section 3.6 row missing from the matrix is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (replace-in-file! (docs-file fixture "architecture.org")
-                            "| inject CSS | yes | yes | yes |\n"
-                            ""))
+          (replace-in-file!
+           (docs-file fixture "architecture.org")
+           (string-append
+            "| inject CSS | yes | yes | "
+            "no: libservo 0.9 has no =document.adoptedStyleSheets=, which the host's "
+            "content script needs |\n")
+           ""))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a missing row fails the gate")

@@ -263,6 +263,19 @@ pub struct Availability {
     /// than of what the machine has (M6-03).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// Whether this engine is an *experimental* one (M12, ADR-082).
+    ///
+    /// Only Servo is: the embedding API is young, several capabilities are named
+    /// refusals and it is never a release gate.  The flag is left out of the JSON
+    /// for the engines that are not experimental, so an existing report of
+    /// Chromium or WebKit reads exactly as it did.
+    #[serde(skip_serializing_if = "is_false")]
+    pub experimental: bool,
+}
+
+/// Serde's `skip_serializing_if` helper: false is not written out.
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Availability {
@@ -274,6 +287,7 @@ impl Availability {
             available: true,
             reason: None,
             version: None,
+            experimental: false,
         }
     }
 
@@ -285,6 +299,7 @@ impl Availability {
             available: false,
             reason: Some(reason.to_owned()),
             version: None,
+            experimental: false,
         }
     }
 
@@ -292,6 +307,13 @@ impl Availability {
     #[must_use]
     pub fn with_version(mut self, version: Option<String>) -> Self {
         self.version = version;
+        self
+    }
+
+    /// This entry marked as an experimental engine (M12, ADR-082).
+    #[must_use]
+    pub fn with_experimental(mut self) -> Self {
+        self.experimental = true;
         self
     }
 }
@@ -319,10 +341,10 @@ pub struct CapabilityEntry {
 
 /// The whole `--capabilities` report.
 ///
-/// The rows are the table in `docs/architecture.org` Section 3.6, and the one
-/// engine that answers them in this tree is Chromium.  WebKit and Servo are listed
-/// without rows: a table of what an absent adapter might do would be a projection,
-/// not a capability (invariant 6).
+/// The rows are the table in `docs/architecture.org` Section 3.6, and each adapter
+/// in this tree answers its column: Chromium, WebKit and the experimental Servo.
+/// An engine with no adapter would be listed without rows: a table of what an absent
+/// adapter might do would be a projection, not a capability (invariant 6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CapabilitiesReport {
     /// Where the row names come from.
@@ -381,6 +403,8 @@ pub struct Report {
     pub cef: CefReport,
     /// The WebKitGTK adapter this build carries and the library version it links (M9).
     pub webkit: WebKitReport,
+    /// The experimental Servo adapter this build carries and the libservo pin (M12).
+    pub servo: ServoReport,
     /// The engines this build can drive, and why it cannot drive the others.
     pub engines: Vec<Availability>,
 }
@@ -402,13 +426,31 @@ pub struct WebKitReport {
     pub reason: Option<String>,
 }
 
+/// What this build knows about the experimental Servo adapter (M12, ADR-082).
+///
+/// `libservo` has no version call of its own, so `version` is the pin the adapter is
+/// compiled against rather than a probe of the machine.  `experimental` is always
+/// true: the report says what the engine is, not only what it can do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ServoReport {
+    /// Whether the adapter is compiled into this build (`servo-runtime`).
+    pub adapter: bool,
+    /// Whether this engine is experimental: always true, and never a release gate.
+    pub experimental: bool,
+    /// The `libservo` version this build is pinned to, when the adapter is compiled in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Why this build cannot drive Servo, when the adapter is not compiled in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// The engines anansi knows how to talk to, and why this build cannot drive each.
 ///
 /// Data, not a branch: adding an engine is adding a row and a crate, which is what
-/// README Section 3.2 means by "an engine is not a branch in the core".  Chromium and
-/// WebKit each answer from their own adapter and build feature; Servo has no adapter
-/// in this tree, so it is absent whatever the environment names: a directory is not an
-/// engine (invariant 6).
+/// README Section 3.2 means by "an engine is not a branch in the core".  Chromium,
+/// WebKit and the experimental Servo each answer from their own adapter and build
+/// feature; a directory is not an engine (invariant 6).
 pub const ENGINES: &[(&str, &str)] = &[
     (
         "chromium",
@@ -424,8 +466,8 @@ pub const ENGINES: &[(&str, &str)] = &[
     ),
     (
         "servo",
-        "Servo is not linked into this build: the experimental libservo adapter arrives \
-         with M12 and is never a release gate",
+        "the experimental Servo adapter is not compiled into this build: it needs the \
+         servo-runtime feature, which links libservo 0.9 (ADR-082)",
     ),
 ];
 
@@ -455,6 +497,7 @@ pub fn engines_with(cef: &CefReport) -> Vec<Availability> {
         .map(|(name, reason)| match *name {
             "chromium" => chromium(cef, reason),
             "webkit" => webkit(reason),
+            "servo" => servo(reason),
             // No adapter, no engine.  The old probe only asked whether the variable
             // named an existing directory, which made a folder a WebKit or a Servo.
             _ => Availability::absent(name, reason),
@@ -514,6 +557,28 @@ fn webkit(reason: &str) -> Availability {
     }
 }
 
+/// Servo's answer, marked experimental (M12, ADR-082).
+///
+/// `libservo` is a pinned library rather than a system service like WebKitGTK or a
+/// fetched distribution like CEF, so the question is the build's: a build compiled
+/// with `servo-runtime` carries the adapter and answers available with the pinned
+/// version, and one without says what the feature is.  Either way the answer is
+/// marked `experimental`: Servo is never a release gate and its report says so.
+fn servo(reason: &str) -> Availability {
+    if let Some(why) = anansi_engine_servo::unavailable_reason() {
+        return Availability::absent("servo", why)
+            .with_version(anansi_engine_servo::version())
+            .with_experimental();
+    }
+    if cfg!(feature = "servo-runtime") {
+        Availability::present("servo")
+            .with_version(anansi_engine_servo::version())
+            .with_experimental()
+    } else {
+        Availability::absent("servo", reason).with_experimental()
+    }
+}
+
 /// The process's environment, as the report reads it.
 fn environment(name: &str) -> Option<OsString> {
     std::env::var_os(name)
@@ -555,10 +620,10 @@ fn entry_for(backend: &dyn ViewBackend) -> BackendEntry {
 
 /// Section 3.6's matrix, as this build answers it.
 ///
-/// Chromium's and WebKit's rows come from each adapter's own audit, not from a copy
-/// here; the availability column comes from [`engines`], so this report and
-/// `--engines` cannot disagree about whether the engine can run.  Servo has no
-/// adapter in this tree, so it has no rows and one sentence.
+/// Chromium's, WebKit's and Servo's rows come from each adapter's own audit, not
+/// from a copy here; the availability column comes from [`engines`], so this report
+/// and `--engines` cannot disagree about whether the engine can run.  Servo's answer
+/// is the experimental one (ADR-082) and is marked so.
 #[must_use]
 pub fn capabilities() -> CapabilitiesReport {
     let chromium_rows: Vec<Section36Entry> = anansi_engine_chromium_cef::capabilities::section36()
@@ -581,6 +646,16 @@ pub fn capabilities() -> CapabilitiesReport {
             evidence: answer.evidence.to_owned(),
         })
         .collect();
+    let servo_rows: Vec<Section36Entry> = anansi_engine_servo::capabilities::section36()
+        .into_iter()
+        .map(|answer| Section36Entry {
+            capability: answer.row.name().to_owned(),
+            row: answer.row.table().to_owned(),
+            support: answer.support.state().to_owned(),
+            reason: answer.support.reason().map(str::to_owned),
+            evidence: answer.evidence.to_owned(),
+        })
+        .collect();
     CapabilitiesReport {
         source: "docs/architecture.org#3.6",
         note: "rows are the adapter's declarations; available says whether this build can drive the engine",
@@ -590,6 +665,7 @@ pub fn capabilities() -> CapabilitiesReport {
                 let rows = match engine.name.as_str() {
                     "chromium" => Some(chromium_rows.clone()),
                     "webkit" => Some(webkit_rows.clone()),
+                    "servo" => Some(servo_rows.clone()),
                     _ => None,
                 };
                 CapabilitiesEngine {
@@ -618,6 +694,12 @@ pub fn report() -> Report {
             adapter: anansi_engine_webkit::unavailable_reason().is_none(),
             version: anansi_engine_webkit::version(),
             reason: anansi_engine_webkit::unavailable_reason().map(str::to_owned),
+        },
+        servo: ServoReport {
+            adapter: anansi_engine_servo::unavailable_reason().is_none(),
+            experimental: true,
+            version: anansi_engine_servo::version(),
+            reason: anansi_engine_servo::unavailable_reason().map(str::to_owned),
         },
         engines,
     }

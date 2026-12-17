@@ -81,6 +81,10 @@ host/                       Rust workspace (anansi-host)
                             the host, or a widget in the chrome window's page area
                             (ADR-064, ADR-080), with its own probe binary and
                             conformance driver
+    engine-servo/           the experimental Servo adapter (M12, ADR-082), behind
+                            the off-by-default servo-runtime feature: libservo
+                            0.9 on a software rendering surface, never a release
+                            gate, with its own probe binary
     conformance/            the engine conformance suite, one contract for every engine
     ipc/                     the host/core socket: codec, transport, schema mirror
     input/                  the compiled keymap router and the chord snapshot

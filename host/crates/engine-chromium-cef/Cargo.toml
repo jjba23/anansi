@@ -24,6 +24,9 @@ cef-runtime = ["dep:cef"]
 [dependencies]
 anansi-view = { path = "../view" }
 cef = { version = "158", optional = true }
+# The page's accessibility tree is CEF's own AX-tree updates, turned into the JSON
+# export `Engine::accessibility_tree` answers with (M7-03, #10).
+serde_json = { workspace = true }
 
 # The engine conformance suite, so this adapter is driven by the same checks the
 # scripted double passes (README.org, Section 9; task M1-06).  A test-only dependency:
@@ -73,5 +76,15 @@ required-features = ["cef-runtime"]
 # name when nothing listens on 127.0.0.1:9050; `maak tor-exit` runs it.
 name = "tor_exit"
 path = "tests/tor_exit.rs"
+harness = false
+required-features = ["cef-runtime"]
+
+[[test]]
+# M7-03's real-browser accessibility check (#10): Chromium's own AX tree
+# reaches `Engine::accessibility_tree` with the page's heading, link and
+# button by role and name.  `maak conformance-chromium` runs it when a
+# distribution is named.
+name = "m7_03"
+path = "tests/m7_03.rs"
 harness = false
 required-features = ["cef-runtime"]

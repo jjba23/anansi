@@ -115,7 +115,12 @@ same rules as Chromium's:
   bus, where WebKit publishes it for assistive technology (ADR-067).  It sends
   nothing to the page, runs no script in it and parses no HTML: the adapter asks
   the bus for the objects the engine already published, and the export is data
-  (roles and names) rather than an action on the page.
+  (roles and names) rather than an action on the page.  Chromium's export,
+  since =v1.1.8= (ADR-081), comes from CEF's own accessibility handler: the
+  renderer publishes Chromium's AX tree to the embedder and the adapter applies
+  it to a per-view snapshot, with no DevTools or CDP endpoint opened (the
+  command-line change is =--force-renderer-accessibility= and the sandbox stays
+  on).  Nothing is sent to the page and the export is data.
 - *A preload is the host's compiled policy, not page script.*  Since =v0.44.0= the
   WebKit adapter runs document-start preloads (ADR-065): the scripts are the
   host's compiled =document-start= content rules, read from disk when the policy

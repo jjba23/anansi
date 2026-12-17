@@ -304,6 +304,411 @@ fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
     None
 }
 
+/// The result of the screen-reader run over the accessibility bus (M7-03).
+///
+/// A session with no D-Bus session bus or no accessibility bus service is a
+/// *named skip*: the smoke test did not run and says so.  A bus that exists and
+/// cannot reach the chrome is a failure.
+enum ScreenReader {
+    Passed(String),
+    Skipped(String),
+    Failed(String),
+}
+
+/// One node on the accessibility bus: the connection that serves it and its path.
+#[derive(Clone, Debug)]
+struct BusNode {
+    bus_name: String,
+    path: String,
+}
+
+/// What one node on the bus says about itself, as a screen reader reads it.
+#[derive(Clone, Debug)]
+struct BusNodeFacts {
+    role: String,
+    name: String,
+    states: (u32, u32),
+}
+
+/// The AT-SPI state and role names this check reads.
+mod atspi {
+    /// `ATSPI_STATE_EXPANDED` and `ATSPI_STATE_SELECTED` in the AT-SPI state list.
+    pub const EXPANDED: u32 = 10;
+    pub const SELECTED: u32 = 23;
+    /// The interface every node on the bus answers.
+    pub const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
+    /// The standard properties interface, which holds a node's name.
+    pub const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+    /// The accessibility bus's registry, which lists the applications.
+    pub const REGISTRY: &str = "org.a11y.atspi.Registry";
+    pub const REGISTRY_ROOT: &str = "/org/a11y/atspi/accessible/root";
+    /// The session bus's own name, which answers a connection's process id.
+    pub const DBUS: &str = "org.freedesktop.DBus";
+    pub const DBUS_PATH: &str = "/org/freedesktop/DBus";
+    /// How long one D-Bus call may take.
+    pub const TIMEOUT_MS: i32 = 3_000;
+    /// How many nodes the walk may describe and how deep it may go.
+    pub const MAX_NODES: usize = 400;
+    pub const MAX_DEPTH: usize = 16;
+}
+
+/// Call `interface.method` on `node` and return a reply that must answer `reply`.
+fn bus_call(
+    bus: &gtk::gio::DBusConnection,
+    interface: &str,
+    node: &BusNode,
+    method: &str,
+    parameters: Option<&gtk::glib::Variant>,
+    reply: &str,
+) -> Result<gtk::glib::Variant, String> {
+    use gtk::gio;
+    let reply_type = gtk::glib::VariantTy::new(reply)
+        .map_err(|error| format!("{reply} is not a D-Bus type: {error}"))?;
+    bus.call_sync(
+        Some(&node.bus_name),
+        &node.path,
+        interface,
+        method,
+        parameters,
+        Some(reply_type),
+        gio::DBusCallFlags::NONE,
+        atspi::TIMEOUT_MS,
+        gio::Cancellable::NONE,
+    )
+    .map_err(|error| format!("{method} on {} failed: {error}", node.path))
+}
+
+/// One node's children, each with the connection that serves it.
+fn bus_children(bus: &gtk::gio::DBusConnection, node: &BusNode) -> Vec<BusNode> {
+    bus_call(bus, atspi::ACCESSIBLE, node, "GetChildren", None, "(a(so))")
+        .ok()
+        .and_then(|answer| answer.get::<(Vec<(String, String)>,)>())
+        .map(|(references,)| {
+            references
+                .into_iter()
+                .map(|(bus_name, path)| BusNode { bus_name, path })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One node's role name, as the toolkit spells it.
+fn bus_role(bus: &gtk::gio::DBusConnection, node: &BusNode) -> String {
+    for method in ["GetRoleName", "GetLocalizedRoleName"] {
+        let Ok(answer) = bus_call(bus, atspi::ACCESSIBLE, node, method, None, "(s)") else {
+            continue;
+        };
+        if let Some((role,)) = answer.get::<(String,)>()
+            && !role.is_empty()
+        {
+            return role;
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// One node's accessible name: the text a screen reader announces.
+fn bus_name(bus: &gtk::gio::DBusConnection, node: &BusNode) -> String {
+    use gtk::glib::prelude::ToVariant;
+    let Ok(answer) = bus_call(
+        bus,
+        atspi::PROPERTIES,
+        node,
+        "Get",
+        Some(&(atspi::ACCESSIBLE, "Name").to_variant()),
+        "(v)",
+    ) else {
+        return String::new();
+    };
+    answer
+        .get::<(gtk::glib::Variant,)>()
+        .and_then(|(value,)| value.get::<String>())
+        .unwrap_or_default()
+}
+
+/// One node's AT-SPI state bits, as two 32-bit words.
+fn bus_states(bus: &gtk::gio::DBusConnection, node: &BusNode) -> (u32, u32) {
+    let Ok(answer) = bus_call(bus, atspi::ACCESSIBLE, node, "GetState", None, "(au)") else {
+        return (0, 0);
+    };
+    answer
+        .get::<(Vec<u32>,)>()
+        .map(|(bits,)| {
+            (
+                bits.first().copied().unwrap_or(0),
+                bits.get(1).copied().unwrap_or(0),
+            )
+        })
+        .unwrap_or((0, 0))
+}
+
+/// Whether `states` has the AT-SPI state bit `number` set.
+fn has_state(states: (u32, u32), number: u32) -> bool {
+    if number < 32 {
+        states.0 & (1 << number) != 0
+    } else {
+        states.1 & (1 << (number - 32)) != 0
+    }
+}
+
+/// Walk the accessibility bus from the registry to the chrome's nodes, the way an
+/// assistive technology does, and assert what a screen reader would read (M7-03).
+///
+/// Returns the named skip when this session has no session bus or no
+/// accessibility bus service at all, which is a runner without an accessibility
+/// stack and not a failure of the chrome.
+fn walk_screen_reader() -> ScreenReader {
+    use gtk::gio;
+    use gtk::glib::prelude::ToVariant;
+    let session = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        Ok(session) => session,
+        Err(error) => {
+            return ScreenReader::Skipped(format!(
+                "this session has no D-Bus session bus, so the screen-reader run cannot reach \
+                 the accessibility bus: {error}"
+            ));
+        }
+    };
+    // org.a11y.Bus answers the accessibility bus's address; only a missing
+    // service is a skip, so a broken bus is not mistaken for an absent one.
+    let reply_type = gtk::glib::VariantTy::new("(s)").expect("(s) is a D-Bus type");
+    let address = match session.call_sync(
+        Some("org.a11y.Bus"),
+        "/org/a11y/bus",
+        "org.a11y.Bus",
+        "GetAddress",
+        None,
+        Some(reply_type),
+        gio::DBusCallFlags::NONE,
+        atspi::TIMEOUT_MS,
+        gio::Cancellable::NONE,
+    ) {
+        Ok(reply) => match reply.get::<(String,)>() {
+            Some((address,)) => address.trim().to_owned(),
+            None => {
+                return ScreenReader::Failed(
+                    "org.a11y.Bus.GetAddress did not answer an address".to_owned(),
+                );
+            }
+        },
+        Err(error) => {
+            let remote = gio::DBusError::remote_error(&error);
+            let missing_service = remote.as_ref().is_some_and(|name| {
+                let name = name.as_str();
+                name == "org.freedesktop.DBus.Error.ServiceUnknown"
+                    || name == "org.freedesktop.DBus.Error.NameHasNoOwner"
+                    || name.starts_with("org.freedesktop.DBus.Error.Spawn.")
+            });
+            if missing_service {
+                return ScreenReader::Skipped(format!(
+                    "this session has no accessibility bus service (org.a11y.Bus), so no \
+                     screen reader could reach the chrome: {error}"
+                ));
+            }
+            return ScreenReader::Failed(format!(
+                "org.a11y.Bus.GetAddress on /org/a11y/bus failed: {error}"
+            ));
+        }
+    };
+    let bus = match gio::DBusConnection::for_address_sync(
+        &address,
+        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        gio::Cancellable::NONE,
+    ) {
+        Ok(bus) => bus,
+        Err(error) => {
+            return ScreenReader::Skipped(format!(
+                "the advertised accessibility bus at {address} could not be reached, so no \
+                 screen reader could read the chrome: {error}"
+            ));
+        }
+    };
+
+    // The registry's children are the applications; the one whose connection
+    // belongs to this process is the chrome the screen reader would read.
+    let registry = BusNode {
+        bus_name: atspi::REGISTRY.to_owned(),
+        path: atspi::REGISTRY_ROOT.to_owned(),
+    };
+    let pid = std::process::id();
+    // The registry lists applications as the bridge registers them; a fresh process
+    // can still be registering when the walk starts, so ask for a little while.
+    let lookup_deadline = Instant::now() + Duration::from_secs(5);
+    let mut application = None;
+    while application.is_none() && Instant::now() < lookup_deadline {
+        let registry_children = bus_children(&bus, &registry);
+        for node in registry_children {
+            let owner = bus_call(
+                &bus,
+                atspi::DBUS,
+                &BusNode {
+                    bus_name: atspi::DBUS.to_owned(),
+                    path: atspi::DBUS_PATH.to_owned(),
+                },
+                "GetConnectionUnixProcessID",
+                Some(&(node.bus_name.as_str(),).to_variant()),
+                "(u)",
+            )
+            .ok()
+            .and_then(|answer| answer.get::<(u32,)>().map(|(owner,)| owner));
+            if owner == Some(pid) {
+                application = Some(node);
+                break;
+            }
+        }
+        if application.is_none() {
+            sleep(Duration::from_millis(50));
+        }
+    }
+    let Some(application) = application else {
+        return ScreenReader::Failed(format!(
+            "this process (pid {pid}) has no application on the accessibility bus: the GTK \
+             accessibility bridge is not registered"
+        ));
+    };
+
+    // Walk the application's tree, breadth first, and keep each node's facts.
+    let mut facts: Vec<BusNodeFacts> = Vec::new();
+    let mut queue = vec![(application, 0usize)];
+    while let Some((node, depth)) = queue.pop() {
+        if facts.len() >= atspi::MAX_NODES || depth > atspi::MAX_DEPTH {
+            break;
+        }
+        facts.push(BusNodeFacts {
+            role: bus_role(&bus, &node),
+            name: bus_name(&bus, &node),
+            states: bus_states(&bus, &node),
+        });
+        if depth < atspi::MAX_DEPTH {
+            for child in bus_children(&bus, &node) {
+                queue.push((child, depth + 1));
+            }
+        }
+    }
+    let find = |role: &str, wanted: Option<&str>| -> Option<&BusNodeFacts> {
+        facts.iter().find(|fact| {
+            fact.role == role
+                && wanted.is_none_or(|wanted| fact.name == wanted || fact.name.contains(wanted))
+        })
+    };
+
+    // The tab strip is a tab list named Tabs, with the two tabs selected and
+    // expanded as the state says.
+    if find("tab list", Some("Tabs")).is_none() {
+        let roles: Vec<&str> = facts.iter().map(|fact| fact.role.as_str()).collect();
+        return ScreenReader::Failed(format!(
+            "no screen reader node is the tab strip (a tab list named Tabs); roles \
+             reached: {roles:?}"
+        ));
+    }
+    let tabs: Vec<&BusNodeFacts> = facts.iter().filter(|fact| fact.role == "tab").collect();
+    if tabs.len() != 2 {
+        return ScreenReader::Failed(format!(
+            "expected two tabs on the accessibility bus, found {}",
+            tabs.len()
+        ));
+    }
+    let selected: Vec<&BusNodeFacts> = tabs
+        .iter()
+        .copied()
+        .filter(|fact| has_state(fact.states, atspi::SELECTED))
+        .collect();
+    if selected.len() != 1 || !selected[0].name.contains("Docs") {
+        return ScreenReader::Failed(format!(
+            "exactly the Docs tab must be Selected on the bus, found {:?}",
+            selected.iter().map(|fact| &fact.name).collect::<Vec<_>>()
+        ));
+    }
+    let expanded: Vec<&BusNodeFacts> = tabs
+        .iter()
+        .copied()
+        .filter(|fact| has_state(fact.states, atspi::EXPANDED))
+        .collect();
+    if expanded.len() != 1 || !expanded[0].name.contains("Docs") {
+        return ScreenReader::Failed(format!(
+            "the tab with a child must be Expanded on the bus, found {:?}",
+            expanded.iter().map(|fact| &fact.name).collect::<Vec<_>>()
+        ));
+    }
+
+    // The mode line, the echoed error and the prompt rows.
+    if find("status", None).is_none() {
+        let roles: Vec<&str> = facts.iter().map(|fact| fact.role.as_str()).collect();
+        return ScreenReader::Failed(format!(
+            "no screen reader node is a status (the mode line); roles reached: {roles:?}"
+        ));
+    }
+    if find("alert", Some("an echoed error")).is_none() {
+        return ScreenReader::Failed(
+            "no screen reader node is the alert carrying the echoed error".to_owned(),
+        );
+    }
+    if find("list", Some("Prompt rows")).is_none() {
+        let roles: Vec<&str> = facts.iter().map(|fact| fact.role.as_str()).collect();
+        return ScreenReader::Failed(format!(
+            "no screen reader node is the named prompt list; roles reached: {roles:?}"
+        ));
+    }
+    let items: Vec<&BusNodeFacts> = facts
+        .iter()
+        .filter(|fact| fact.role == "list item")
+        .collect();
+    if items.len() != 2 {
+        return ScreenReader::Failed(format!(
+            "expected two prompt rows on the accessibility bus, found {}",
+            items.len()
+        ));
+    }
+    let selected_items = items
+        .iter()
+        .filter(|fact| has_state(fact.states, atspi::SELECTED))
+        .count();
+    if selected_items != 1 {
+        return ScreenReader::Failed(format!(
+            "exactly one prompt row must be Selected on the bus, found {selected_items}"
+        ));
+    }
+    ScreenReader::Passed(format!(
+        "a screen reader read {} nodes from the accessibility bus: the tab strip, the mode \
+         line, the echoed error and the prompt rows, with selected and expanded state",
+        facts.len()
+    ))
+}
+
+/// Run the screen-reader walk on a thread of its own while this thread pumps the
+/// GLib main context, which is what answers the process's own accessibility
+/// objects: a synchronous D-Bus call on the main thread would wait for a reply
+/// only this thread could send.
+fn check_screen_reader() -> ScreenReader {
+    let context = gtk::glib::MainContext::default();
+    // GTK registers its accessibility root from an idle callback on this thread,
+    // and the root's D-Bus connection is serviced by this thread's main context:
+    // pump it before the walk so the registration and its first objects are in
+    // place, and keep pumping while the walk runs.
+    let warmup = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < warmup {
+        while context.iteration(false) {}
+        sleep(Duration::from_millis(2));
+    }
+    let worker = std::thread::spawn(walk_screen_reader);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !worker.is_finished() && Instant::now() < deadline {
+        while context.iteration(false) {}
+        sleep(Duration::from_millis(1));
+    }
+    if !worker.is_finished() {
+        return ScreenReader::Failed(
+            "the accessibility walk did not answer before the deadline".to_owned(),
+        );
+    }
+    match worker.join() {
+        Ok(outcome) => outcome,
+        Err(_) => ScreenReader::Failed("the accessibility walk panicked".to_owned()),
+    }
+}
+
 /// The outcome of the run: every claim held, a toolkit this machine cannot start, or
 /// the sentence of the first claim that did not hold.
 fn check() -> Ending {
@@ -409,6 +814,14 @@ fn check() -> Ending {
             }
             if let Some(failure) = check_accessibility(&chrome) {
                 return Ending::Failed(failure);
+            }
+            // M7-03: a screen reader run over the accessibility bus, the path a real
+            // assistive technology takes.  A session with no session bus or no
+            // accessibility bus prints the named skip and the run continues.
+            match check_screen_reader() {
+                ScreenReader::Passed(sentence) => println!("{sentence}"),
+                ScreenReader::Skipped(sentence) => println!("skipped: {sentence}"),
+                ScreenReader::Failed(sentence) => return Ending::Failed(sentence),
             }
 
             // A page's URL and title are arbitrary text: the Google search URL is

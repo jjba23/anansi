@@ -62,6 +62,18 @@ impl Drop for TempRoot {
     }
 }
 
+/// Whether an accessibility export carries a node with this role and this name.
+fn tree_has(tree: &serde_json::Value, role: &str, name: &str) -> bool {
+    let node_role = tree.get("role").and_then(serde_json::Value::as_str);
+    let node_name = tree.get("name").and_then(serde_json::Value::as_str);
+    if node_role == Some(role) && node_name == Some(name) {
+        return true;
+    }
+    tree.get("children")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|children| children.iter().any(|child| tree_has(child, role, name)))
+}
+
 fn main() {
     if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
@@ -242,46 +254,61 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         ));
     }
 
-    // Section 3.6's rows this build does not implement: each command exists and
+    // Section 3.6's row this build does not implement: the command exists and
     // the real engine answers capability-missing with the capability's name, so
     // the refusal is the same sentence the core shows and the report prints.
     let mut refusals = Vec::new();
-    for (command, arguments, reason) in [
-        ("devtools", serde_json::json!({}), "devtools"),
-        (
-            "accessibility-tree",
-            serde_json::json!({}),
-            "accessibility-tree",
-        ),
-    ] {
-        let error = browser
-            .command(
-                &serde_json::json!({
-                    "view": view,
-                    "command": command,
-                    "arguments": arguments
-                }),
-                &mut refusals,
-            )
-            .expect_err("this build's Chromium does not implement the operation");
-        if error.kind != ErrorKind::CapabilityMissing {
-            return Err(format!(
-                "{command} answered {:?}, not capability-missing",
-                error.kind
-            ));
-        }
-        if error.reason.as_deref() != Some(reason) {
-            return Err(format!(
-                "{command} answered with reason {:?}, not {reason}",
-                error.reason
-            ));
-        }
-        if !error.message.contains(reason) {
-            return Err(format!(
-                "{command}'s sentence does not name {reason}: {}",
-                error.message
-            ));
-        }
+    let error = browser
+        .command(
+            &serde_json::json!({
+                "view": view,
+                "command": "devtools",
+                "arguments": {}
+            }),
+            &mut refusals,
+        )
+        .expect_err("this build's Chromium does not implement devtools");
+    if error.kind != ErrorKind::CapabilityMissing {
+        return Err(format!(
+            "devtools answered {:?}, not capability-missing",
+            error.kind
+        ));
+    }
+    if error.reason.as_deref() != Some("devtools") {
+        return Err(format!(
+            "devtools answered with reason {:?}, not devtools",
+            error.reason
+        ));
+    }
+    if !error.message.contains("devtools") {
+        return Err(format!(
+            "devtools's sentence does not name devtools: {}",
+            error.message
+        ));
+    }
+
+    // M7-03 (#10): the page's accessibility tree reaches the core's command.
+    let mut trees = Vec::new();
+    let answer = browser
+        .command(
+            &serde_json::json!({
+                "view": view,
+                "command": "accessibility-tree",
+                "arguments": {}
+            }),
+            &mut trees,
+        )
+        .map_err(|error| format!("accessibility-tree failed: {error:?}"))?;
+    let tree_text = answer
+        .get("tree")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("accessibility-tree answered without a tree: {answer}"))?;
+    let tree: serde_json::Value = serde_json::from_str(tree_text)
+        .map_err(|error| format!("accessibility-tree's answer is not JSON: {error}"))?;
+    if !tree_has(&tree, "heading", "capture") {
+        return Err(format!(
+            "the accessibility export does not carry the page's heading: {tree_text}"
+        ));
     }
 
     // M6-01c: the permission command is implemented now; a decision with no
@@ -306,7 +333,7 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         .destroy(&serde_json::json!({ "view": view }))
         .map_err(|error| format!("destroying {view}: {error:?}"))?;
     println!(
-        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, devtools and accessibility-tree refused by name, and permission was accepted",
+        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, devtools refused by name, accessibility-tree carried the page's heading, and permission was accepted",
         pdf_bytes.len(),
         width,
         height

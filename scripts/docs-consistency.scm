@@ -533,6 +533,8 @@
     ("--no-sandbox" . "Chromium")
     ("--no-zygote-sandbox" . "Chromium")
     ("--type" . "Chromium")
+    ("--force-renderer-accessibility" . "Chromium (CEF)")
+    ("--remote-debugging-port" . "Chromium (CEF)")
     ("--stop-only" . "the CEF probe script")
     ;; The test and budget tools.
     ("--only-failed" . "veritas")
@@ -898,8 +900,10 @@
   (let* ((audit-labels (section36-labels))
          (chromium-path "host/crates/engine-chromium-cef/src/capabilities.rs")
          (webkit-path "host/crates/engine-webkit/src/capabilities.rs")
+         (servo-path "host/crates/engine-servo/src/capabilities.rs")
          (chromium (parse-adapter-answers chromium-path))
          (webkit (parse-adapter-answers webkit-path))
+         (servo (parse-adapter-answers servo-path))
          (rows (architecture-matrix-rows))
          (findings '())
          (seen '()))
@@ -940,7 +944,8 @@
            [else
              (set! seen (cons label seen))
              (check-column label (cadr row) chromium-path chromium "Chromium")
-             (check-column label (caddr row) webkit-path webkit "WebKit")])))
+             (check-column label (caddr row) webkit-path webkit "WebKit")
+             (check-column label (cadddr row) servo-path servo "Servo")])))
      rows)
     (for-each
      (lambda (pair)

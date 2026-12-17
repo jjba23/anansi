@@ -60,11 +60,12 @@
 
 (define-module (maak)
   #:declarative? #t
-  #:export (api-docs bakeoff bench bench-memory bench-webkit browse budget budget-seed build cef
+  #:export (api-docs bakeoff bench bench-memory bench-webkit browse budget budget-seed build
+           build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
            docs-consistency
            fmt fmt-check gif guix-package lint nix-package release release-check
-           release-dry-run release-publish soak tiers
+           release-dry-run release-publish servo servo-probe soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
            webkit-probe window)
   #:use-module (ice-9 popen)
@@ -245,6 +246,11 @@ better than letting every suite fail with the same missing-module backtrace."
 (define (webkit-runtime-dir)
   (string-append (getcwd) "/reports/webkit/runtime"))
 
+;; Where `maak servo` keeps its session's socket (M12, ADR-082), beside the other
+;; engines' and never shared with them.
+(define (servo-runtime-dir)
+  (string-append (getcwd) "/reports/servo/runtime"))
+
 ;; Where the IPC suite leaves the `socat' transcript it produced.  M0-02 asks for
 ;; that transcript in the test's output, and a passing test's own output is
 ;; swallowed by the harness, so the gate prints the file the suite wrote.
@@ -406,6 +412,79 @@ tests are the Linux tier's and start Linux processes."
                 "--features" feature "--lib" "--bins" "-p" "anansi-host")
           #:verbose? #t))
    %tier-features))
+
+;; ====== Which engines a build carries (one, or all three) ======
+;;
+;; Every engine is a feature of `anansi-host`, off by default: `cef-runtime` for
+;; Chromium, `webkit-runtime` for WebKit, `servo-runtime` for the experimental
+;; Servo (ADR-041, ADR-064, ADR-082).  The host also names one preset per engine
+;; (`chromium`, `webkit`, `servo`) and `all-engines`, so a person can say what
+;; they want in one word: `maak build-chromium`, `maak build-webkit`,
+;; `maak build-servo` or `maak build-all-engines`.  Plain `maak build` and
+;; `maak ci` carry no engine at all and need neither browser, CEF, nor libservo.
+;;
+;; The Chromium preset needs the pinned CEF distribution (a cache root, ADR-041);
+;; the WebKit preset needs `webkitgtk-6.0.pc`; the Servo preset builds libservo
+;; from crates.io (a large dependency graph, fetched on first build) and is
+;; experimental and never a release gate (ADR-082).
+
+(define (build-chromium)
+  "Build the workspace with only the Chromium (CEF) engine compiled in.
+
+The `chromium` preset over `anansi-host`'s engine features: `cef-runtime` is on
+and WebKit and Servo are off, so the host binary links only the CEF adapter.
+Needs the pinned CEF distribution -- @env{ANANSI_CEF}, or the standard cache
+@code{maak cef-fetch} fills -- and this task names what is missing before
+cargo starts: a missing distribution is a sentence, not a build log."
+  (let ((root (cef-root)))
+    (unless root
+      (task-error "no CEF distribution is named, so there is no Chromium to build"
+                  #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch' to fill the standard cache."))
+    (run (list "cargo" "build" "--locked" "--workspace"
+               "--features" "anansi-host/chromium")
+         #:env (list (string-append "CEF_PATH=" root))
+         #:verbose? #t)))
+
+(define (build-webkit)
+  "Build the workspace with only the WebKit engine compiled in.
+
+The `webkit` preset over `anansi-host`'s engine features: `webkit-runtime` is on
+(carrying the window's engine host too) and Chromium and Servo are off.  Needs
+WebKitGTK 6.0's development files on pkg-config's path, which this task names
+before cargo starts (@code{webkitgtk-6.0.pc}); no display is needed to build."
+  (require-webkit! "maak build-webkit")
+  (run (list "cargo" "build" "--locked" "--workspace"
+             "--features" "anansi-host/webkit")
+       #:verbose? #t))
+
+(define (build-servo)
+  "Build the workspace with only the experimental Servo engine compiled in.
+
+The `servo` preset over `anansi-host`'s engine features: `servo-runtime` is on
+and Chromium and WebKit are off.  It compiles @code{libservo} 0.9 from the
+pinned crates, a large dependency tree fetched on the first build; Servo is
+experimental, several capabilities are named refusals and it is never a release
+gate (ADR-082).  No display and no CEF distribution are needed."
+  (run (list "cargo" "build" "--locked" "--workspace"
+             "--features" "anansi-host/servo")
+       #:verbose? #t))
+
+(define (build-all-engines)
+  "Build the workspace with all three engines compiled in.
+
+The `all-engines` preset: Chromium, WebKit and the experimental Servo in one
+binary.  It needs what each preset needs -- the pinned CEF distribution, the
+WebKitGTK development files, and libservo's crates fetched -- and this task
+names the first two before cargo starts."
+  (let ((root (cef-root)))
+    (unless root
+      (task-error "no CEF distribution is named, so an all-engines build has no Chromium"
+                  #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch' to fill the standard cache, then run `maak build-all-engines' again."))
+    (require-webkit! "maak build-all-engines")
+    (run (list "cargo" "build" "--locked" "--workspace"
+               "--features" "anansi-host/all-engines")
+         #:env (list (string-append "CEF_PATH=" root))
+         #:verbose? #t)))
 
 ;; ====== The Veritas bound (issue #33) ======
 
@@ -814,6 +893,12 @@ geolocation through the same tree: a seeded @code{privacy.scm} holds an
 @code{always} denial, two visits get that stored denial without a prompt, and
 the core's transcript names @code{view.permission-request} for each.
 
+@code{host/crates/engine-chromium-cef/tests/m7_03.rs} requires the page's
+accessibility tree (M7-03, #10, ADR-081): a page with a heading, a link and a
+button has each by role and name in @code{Engine::accessibility_tree}, the
+export names @code{cef-ax} and @code{chromium} and is not truncated, and a
+second navigation replaces the first page's tree.
+
 @env{ANANSI_CEF} names the distribution, as it does for every CEF task; on a
 machine that keeps the pin in the standard cache the variable may be left unset,
 because @code{cef-root} falls back to it (a cache @code{cef-fetch} can fill).
@@ -886,6 +971,18 @@ of the test binary prints the same skip (README.org, Section 9)."
                            (string-append "CEF_PATH=" root)
                            (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m6_01"))
+               #:verbose? #t)
+          ;; M7-03 (#10): the page's accessibility tree is Chromium's own, and
+          ;; `Engine::accessibility_tree` answers with its heading, link and
+          ;; button by role and name.
+          (run (append (conformance-display)
+                       (list "cargo" "test" "--locked" "--features" "cef-runtime"
+                             "--test" "m7_03" "-p" "anansi-engine-chromium-cef"
+                             "--" "--nocapture"))
+               #:env (list (string-append "ANANSI_CEF=" root)
+                           (string-append "CEF_PATH=" root)
+                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m7_03"))
                #:verbose? #t)
           ;; The same two writers through the host: `view.command save-page` must
           ;; reach the adapter, not only the adapter's own test.
@@ -1135,6 +1232,54 @@ under the ignored @code{reports/} tree."
                      (string-append "ANANSI_RUNTIME_DIR=" (webkit-runtime-dir)))
          #:verbose? #t)))
 
+(define (servo-probe)
+  "Run the experimental Servo adapter's probe against real libservo.
+
+@code{servo-probe} is the binary inside @code{anansi-engine-servo}, the same shape
+@code{webkit-probe} and @code{cef-probe} have for their adapters: it attaches a view
+on a software rendering surface, loads a page, reads the URL, title and load events,
+evaluates a script, zooms, reads a painted frame back as pixels, types into a field,
+clicks, writes a screenshot BMP, and proves the adapter's named refusals (stop and a
+document-start preload).
+
+Servo is experimental and never a release gate (M12, ADR-082): this task is the
+adapter's own evidence, it needs no display and no browser binary, and it compiles
+@code{libservo} 0.9 from the pinned crates on the first run.  Nothing about it is on
+@code{maak ci}'s path."
+  (run (list "cargo" "run" "--locked" "--features" "servo-runtime"
+             "--bin" "servo-probe" "-p" "anansi-engine-servo" "--")
+       #:verbose? #t))
+
+(define (servo)
+  "Drive the experimental Servo engine through the whole pipeline.
+
+The page is a real @code{libservo} page: the launcher starts the host and the core,
+the host attaches a view to the experimental adapter -- a libservo WebView on a
+software rendering surface, off-screen in the host -- and the core opens
+@env{ANANSI_URL}, defaulting to @code{%browse-url}.  The core prints its mode line
+from the @code{view.*} events that page reported, so a title in that line is a title
+Servo read.
+
+Servo is experimental and never a release gate (M12, ADR-082): the adapter builds
+@code{libservo} 0.9, several of its capabilities are named refusals, and the host
+says so on the session's first use.  No display is needed: the page renders on the
+software surface and its pixels reach the window through the page surface as the
+other off-screen adapters' do (ADR-044)."
+  (require-gtk-chrome! "maak servo")
+  (let ((url (or (getenv "ANANSI_URL") %browse-url)))
+    (run (list "cargo" "build" "--locked" "--features" "anansi-host/servo-runtime"
+               "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+         #:verbose? #t)
+    (log-info "visiting ~a in the experimental Servo engine" url)
+    (run (list "target/debug/anansi")
+         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                     "ANANSI_ENGINE=servo"
+                     (string-append "ANANSI_OPEN_URL=" url)
+                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/servo/cache")
+                     (string-append "ANANSI_RUNTIME_DIR=" (servo-runtime-dir)))
+         #:verbose? #t)))
+
 (define (demo)
   "Run the whole pipeline once, with the scripted double, and print the session.
 
@@ -1179,10 +1324,12 @@ is @code{ANANSI_ENGINE=webkit maak window}."
     (if name name "chromium")))
 
 (define (require-known-engine! task engine)
-  "Refuse TASK when ENGINE is neither =chromium= nor =webkit=."
-  (unless (or (string=? engine "chromium") (string=? engine "webkit"))
-    (task-error (string-append task " drives chromium or webkit, not " engine)
-                #:hint "Set ANANSI_ENGINE to `chromium' (the default) or `webkit'.")))
+  "Refuse TASK when ENGINE is not =chromium=, =webkit= or =servo=."
+  (unless (or (string=? engine "chromium")
+              (string=? engine "webkit")
+              (string=? engine "servo"))
+    (task-error (string-append task " drives chromium, webkit or servo, not " engine)
+                #:hint "Set ANANSI_ENGINE to `chromium' (the default), `webkit' or `servo' (experimental, ADR-082).")))
 
 (define (browse)
   "Visit a page in a real engine, through the whole pipeline.
@@ -1241,6 +1388,21 @@ pipeline seen from outside it."
                         (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
                         (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
                         (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
+            #:verbose? #t)]
+      ;; The experimental Servo engine (M12, ADR-082): libservo on a software
+      ;; surface, off-screen in the host; no display is needed to visit a page.
+      [(string=? engine "servo")
+       (run (list "cargo" "build" "--locked" "--features" "anansi-host/servo-runtime"
+                  "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+            #:verbose? #t)
+       (log-info "visiting ~a in the experimental Servo engine" url)
+       (run (list "target/debug/anansi")
+            #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                        (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                        "ANANSI_ENGINE=servo"
+                        (string-append "ANANSI_OPEN_URL=" url)
+                        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
+                        (string-append "ANANSI_RUNTIME_DIR=" (servo-runtime-dir)))
             #:verbose? #t)]) ))
 
 (define (window)
@@ -1311,6 +1473,24 @@ the host starts it as a sibling and refuses the session when it is missing."
             #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
                         (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
                         "ANANSI_ENGINE=webkit"
+                        "ANANSI_WINDOW=1"
+                        (string-append "ANANSI_OPEN_URL=" url)
+                        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
+                        (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
+            #:verbose? #t)]
+      ;; The experimental Servo engine in the window (M12, ADR-082): the page is
+      ;; rendered on the software surface in the host and its frames reach the
+      ;; window's page area through the page surface, as Chromium's do.
+      [(string=? engine "servo")
+       (run (list "cargo" "build" "--locked" "--features" "anansi-host/servo-runtime"
+                  "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
+            #:verbose? #t)
+       (log-info "opening the window on ~a in the experimental Servo engine" url)
+       (run (list "target/debug/anansi")
+            #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                        (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                        "ANANSI_ENGINE=servo"
                         "ANANSI_WINDOW=1"
                         (string-append "ANANSI_OPEN_URL=" url)
                         (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")

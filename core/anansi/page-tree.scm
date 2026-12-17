@@ -17,8 +17,9 @@
 ;; and so can a person reading the file.
 ;;
 ;; *Why a file and not a widget.*  The page's *content* tree is the engine's and
-;; travels as `view.command accessibility-tree' (Section 3.6: this build's
-;; Chromium adapter refuses by name, and M7-03's open part is that row).  The
+;; travels as `view.command accessibility-tree' (Section 3.6: both real engines
+;; export one since v1.1.8 -- WebKit from the AT-SPI bus, Chromium from CEF's
+;; accessibility handler).  The
 ;; page *tree* -- which pages exist, where they are and what they show -- is the
 ;; core's, and the core has no window to draw it in: the window is a process of
 ;; its own (ADR-043).  An export file is the same shape outline-file and

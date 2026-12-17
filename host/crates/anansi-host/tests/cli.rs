@@ -141,6 +141,20 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
             );
             continue;
         }
+        if *name == "servo" && cfg!(feature = "servo-runtime") {
+            // The experimental adapter is compiled in; the row is available, marked
+            // experimental and needs no absence sentence.
+            assert_eq!(
+                entry["available"], true,
+                "this build carries the experimental Servo adapter"
+            );
+            assert!(
+                entry.get("reason").is_none(),
+                "an available engine has no reason"
+            );
+            assert_eq!(entry["experimental"], true);
+            continue;
+        }
         // This environment has no CEF, no WebKit adapter and no Servo, so every
         // one of them is absent -- and an absent engine must say what is missing.
         assert_eq!(entry["available"], false, "{name} cannot be available here");
@@ -159,6 +173,12 @@ fn engines_reports_every_engine_the_build_knows_with_its_reason() {
             // built and answers from its own probe.
             assert!(
                 reported.contains("webkit-runtime") || reported == *reason,
+                "{name} must say what is missing: {reported}"
+            );
+        } else if *name == "servo" {
+            // Servo's own absence sentence names the feature and the pin.
+            assert!(
+                reported.contains("servo-runtime") || reported == *reason,
                 "{name} must say what is missing: {reported}"
             );
         } else {
@@ -272,6 +292,16 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
                 "the permissions row names the real check: {entry}"
             );
         }
+        if row == anansi_view::Section36::AccessibilityTree {
+            // M7-03: Chromium's own accessibility tree closes the row.
+            assert_eq!(entry["support"], "yes");
+            assert!(
+                entry["evidence"]
+                    .as_str()
+                    .is_some_and(|evidence| evidence.contains("accessibility")),
+                "the accessibility row names the real check: {entry}"
+            );
+        }
         let support = entry["support"].as_str().expect("one word");
         assert!(
             matches!(support, "yes" | "negotiated" | "no"),
@@ -365,21 +395,82 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
         }
     }
 
+    // The experimental Servo adapter answers its own column of the matrix too
+    // (M12, ADR-082): every row, with evidence and a reason for a no or a
+    // negotiated answer; and `--engines` marks it experimental.
     let servo = entries
         .iter()
         .find(|entry| entry["engine"] == "servo")
         .expect("servo is in the report");
-    assert_eq!(servo["available"], false, "servo is not in this build");
-    assert!(
-        servo["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty()),
-        "servo says what is missing"
+    let servo_rows = servo["rows"]
+        .as_array()
+        .expect("servo answers every row of the matrix");
+    assert_eq!(
+        servo_rows.len(),
+        anansi_view::Section36::ALL.len(),
+        "every Section 3.6 row is answered for Servo"
     );
-    assert!(
-        servo.get("rows").is_none(),
-        "an engine with no adapter has no row answers"
+    for entry in servo_rows {
+        let support = entry["support"].as_str().expect("one word");
+        assert!(
+            matches!(support, "yes" | "negotiated" | "no"),
+            "a Servo row answers with a capability word: {entry}"
+        );
+        assert!(
+            entry["evidence"]
+                .as_str()
+                .is_some_and(|evidence| !evidence.is_empty()),
+            "a Servo row must name the evidence behind its answer: {entry}"
+        );
+        if support != "yes" {
+            assert!(
+                entry["reason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty()),
+                "a Servo no or negotiated row must say what is missing: {entry}"
+            );
+        }
+    }
+    if cfg!(feature = "servo-runtime") {
+        assert_eq!(
+            servo["available"], true,
+            "the compiled experimental Servo adapter is available: {servo}"
+        );
+        assert!(
+            servo.get("reason").is_none(),
+            "a yes needs no excuse: {servo}"
+        );
+    } else {
+        assert_eq!(servo["available"], false, "servo is not in this build");
+        assert!(
+            servo["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("servo-runtime")),
+            "servo names the feature it needs: {servo}"
+        );
+    }
+
+    // `--engines` marks Servo experimental and neither Chromium nor WebKit.
+    let listed = printed_json(&["--engines"]);
+    let listed_entries = listed.as_array().expect("a list of engines");
+    let servo_listed = listed_entries
+        .iter()
+        .find(|entry| entry["name"] == "servo")
+        .expect("servo is listed");
+    assert_eq!(
+        servo_listed["experimental"], true,
+        "the engines report marks Servo experimental: {servo_listed}"
     );
+    for name in ["chromium", "webkit"] {
+        let entry = listed_entries
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .expect("the engine is listed");
+        assert!(
+            entry.get("experimental").is_none(),
+            "{name} is not experimental: {entry}"
+        );
+    }
 
     // The availability column is the same answer `--engines` gives, not a copy.
     let engines = printed_json(&["--engines"]);
@@ -434,6 +525,56 @@ fn doctor_reports_the_webkit_adapter_and_its_library_version_when_built() {
         assert_eq!(
             entry["version"], webkit["version"],
             "the engine row and the doctor report agree about the version"
+        );
+    }
+}
+
+#[test]
+fn doctor_reports_the_experimental_servo_adapter_and_its_pin() {
+    let report = printed_json(&["--doctor"]);
+    let servo = &report["servo"];
+    assert_eq!(
+        servo["experimental"], true,
+        "the doctor report marks Servo experimental: {servo}"
+    );
+    if cfg!(feature = "servo-runtime") {
+        assert_eq!(
+            servo["adapter"], true,
+            "this build carries the experimental adapter"
+        );
+        assert_eq!(
+            servo["version"], "0.9.0",
+            "the adapter reports the libservo pin it was built against"
+        );
+        assert!(
+            servo.get("reason").is_none(),
+            "a built adapter has no absence sentence: {servo}"
+        );
+    } else {
+        assert_eq!(servo["adapter"], false, "this build has no Servo adapter");
+        assert!(servo.get("version").is_none(), "no libservo is linked");
+        assert!(
+            servo["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("servo-runtime")),
+            "the absence names the feature: {servo}"
+        );
+    }
+    let engines = report["engines"].as_array().expect("a list of engines");
+    let entry = engines
+        .iter()
+        .find(|entry| entry["name"] == "servo")
+        .expect("servo is in the engine table");
+    assert_eq!(
+        entry["available"],
+        cfg!(feature = "servo-runtime"),
+        "the engines row agrees with the adapter: {entry}"
+    );
+    assert_eq!(entry["experimental"], true);
+    if cfg!(feature = "servo-runtime") {
+        assert_eq!(
+            entry["version"], servo["version"],
+            "the engine row and the doctor report agree about the pin"
         );
     }
 }
@@ -845,6 +986,16 @@ fn a_directory_is_not_a_webkit_or_a_servo() {
             assert!(entry.get("reason").is_none());
             continue;
         }
+        if name == "servo" && cfg!(feature = "servo-runtime") {
+            // The experimental adapter is compiled in, and a directory in the
+            // environment neither adds nor removes that either.
+            assert_eq!(
+                entry["available"], true,
+                "the compiled experimental adapter is available: {entry}"
+            );
+            assert!(entry.get("reason").is_none());
+            continue;
+        }
         assert_eq!(
             entry["available"], false,
             "a directory with no adapter is not {name}: {entry}"
@@ -853,7 +1004,7 @@ fn a_directory_is_not_a_webkit_or_a_servo() {
         let named = if name == "webkit" {
             reason.contains("webkit-runtime") || reason.contains("not linked into this build")
         } else {
-            reason.contains("not linked into this build")
+            reason.contains("servo-runtime") || reason.contains("not linked into this build")
         };
         assert!(named, "{name} carries the table's reason: {entry}");
     }

@@ -1,3 +1,117 @@
+* v1.1.8 -- M7-03's accessibility export, the experimental Servo engine and engine build presets
+
+This is =v1.1.8=.  It closes M7-03 (#10): Chromium's page accessibility tree is
+now exported by the CEF adapter, and the chrome's smoke test walks the
+accessibility bus the way a real screen reader does (ADR-081).  It also starts
+M12 (#21) as an opt-in experiment: the experimental Servo adapter, marked
+experimental everywhere and never a release gate (ADR-082), and one-word engine
+build presets.
+
+** Chromium's page tree is CEF's accessibility handler
+
+The adapter's render handler returns CEF's accessibility handler for each view,
+and =on_before_command_line_processing= appends =--force-renderer-accessibility=
+so a windowless renderer builds the tree with no screen reader present.
+=on_accessibility_tree_change= turns CEF's =CefValue= into JSON and applies
+Chromium's =AXTreeUpdate= stream to a per-view =Accessibility=: the main frame's
+tree is the one whose =tree_data= names no =parent_tree_id= (a navigation gives
+the new document a tree id of its own), iframe trees are kept by their
+=ax_tree_id=, and =node_id_to_clear=, =root_id= and the node list are applied
+in order.  Each node keeps its role, name, description and child ids.
+=Engine::accessibility_tree= pumps the message loop briefly and exports the tree
+as JSON with =role=, =name=, =description= and =children=, naming
+=source: "cef-ax"= and =engine: "chromium"=, capped at 1,200 nodes and depth 40
+with =truncated= when it stops; a page with no tree yet is a refusal sentence,
+never an empty export.
+
+Section 3.6's accessibility row and =EngineCapability::AccessibilityTree= are
+=yes= for Chromium, with the real-browser check as evidence, and
+=anansi --capabilities= prints it.
+
+** Real-browser and host checks
+
+The new =host/crates/engine-chromium-cef/tests/m7_03.rs= (run by
+=maak conformance-chromium=) loads a page with a heading, a link and a button
+and requires each in =Engine::accessibility_tree= by role and name, the export
+to name =cef-ax=/=chromium= and not be truncated, and a second navigation to
+replace the first page's tree.  =host/crates/engine-chromium-cef/src/bin/cef-probe.rs=
+requires the local page's heading by role and name, and
+=host/crates/anansi-host/tests/cef_capture.rs= now requires
+=view.command accessibility-tree= through the host to carry the page's heading
+(it used to assert the capability-missing refusal; devtools is the one operation
+left refusing by name).
+
+** The screen-reader run
+
+=host/crates/chrome/tests/native.rs= now also walks the accessibility bus the way
+an assistive technology does -- =org.a11y.Bus.GetAddress= on the session bus, the
+accessibility bus, the registry's applications, this process's own root — and
+requires the =tab list= named =Tabs= with its two =tab= nodes (=Selected= and
+=Expanded= states included), the =status= mode line, the echoed =alert= and the
+=Prompt rows= list with its selected list item.  The walk runs on a worker
+thread while the main thread pumps the GLib main context, which serves this
+process's accessible objects.  A session with no session bus, no accessibility
+bus service or an unreachable advertised address prints a named skip and passes;
+a run under =dbus-run-session= read 26 nodes and passed.
+
+** The experimental Servo adapter (M12, #21, ADR-082)
+
+=host/crates/engine-servo= (=anansi-engine-servo=) implements the view contract
+for =libservo= 0.9 behind an off-by-default =servo-runtime= feature, pinning
+=servo = "=0.9.0"= with =default-features = false= and only =aws-lc-rs=,
+=bundled=, =js_jit= and =harfrust=.  One =Servo= per process and one =WebView=
+per view render on a =SoftwareRenderingContext= at the view's device size; a
+frame is =paint= + =read_to_image= converted from straight RGBA to the contract's
+premultiplied BGRA, and =save_screenshot= writes a 24-bit BMP.  Navigate, reload,
+URL/title/load events (a =WebViewDelegate=), =evaluate=, zoom, resize/HiDPI scale,
+pointer/wheel/key/composition input and committed text (as an input-method
+commit) work; the WebView's own initial =about:blank= load settles in =attach= so
+the core's first navigation is not lost.  Section 3.6's Servo column and the
+adapter's audit are honest about every gap: =stop=, =find=, a document-start
+preload, request rules, downloads, permissions, per-view cookies/storage/proxy,
+devtools, the accessibility tree and inject CSS (libservo 0.9 has no
+=document.adoptedStyleSheets=) are named refusals, and there is no print-to-PDF.
+
+The adapter is marked =experimental: true= in =--engines= and in a new =servo=
+object of =--doctor= (with its pin and absence reason), the host prints one
+sentence on the first session that uses Servo, and the CI Servo job is
+=continue-on-error: true=: Servo is never a release gate.  =maak servo-probe=
+built real =libservo= 0.9 and passed every check (attach, load started/finished,
+title, URL, evaluate, zoom, a multi-colour frame, a typed key, committed text, a
+click, a screenshot BMP, and the stop/preload refusals) on a displayless machine.
+=anansi-store= moves to =rusqlite= 0.38 so =servo-net= and the index share one
+=libsqlite3-sys= (Cargo forbids two crates that both link =sqlite3=).
+
+** Engine build presets
+
+=anansi-host= names one feature preset per engine -- =chromium= (=cef-runtime=),
+=webkit= (=webkit-runtime=), =servo= (=servo-runtime=) and =all-engines= -- so a
+build that carries only CEF, only WebKit, only the experimental Servo or all
+three is one feature; the default and =maak ci= still link no engine.  The new
+=maak build-chromium=, =build-webkit=, =build-servo= and =build-all-engines=
+tasks build the workspace with each preset and name a missing prerequisite (a
+CEF cache root, =webkitgtk-6.0.pc=) before cargo starts; =maak servo= and
+=maak servo-probe= drive the experimental engine through the pipeline and its
+probe.
+
+** Docs and checks
+
+ADR-081 records the Chromium accessibility decision and its rejected
+alternatives (a CDP endpoint, AT-SPI for Chromium, exporting the update stream
+verbatim, a DOM synthesis); ADR-082 records the experimental Servo adapter, its
+opt-in feature, the engine presets and its exit ramp.  The architecture matrix
+(whose Servo column =maak docs-consistency= now checks against the adapter's
+audit) and prose, manual Accessibility, Inspector, engine and task sections,
+quality notes, host, security, design, roadmap, README and
+=docs/adr/README.org= record the changes.  Verified: =m7_03=, =cef-probe= and
+=cef_capture= pass against the pinned CEF 158.0.6; the screen-reader walk passes
+under =dbus-run-session= and skips by name without a bus; =maak servo-probe=
+passes every check against real =libservo= 0.9 without a display; the feature
+presets compile (=chromium= and =servo= checked here; =webkit= and
+=all-engines= need this machine's missing =webkitgtk-6.0.pc=); clippy
+=-D warnings= and rustfmt are clean with and without =servo-runtime=; =maak
+docs-consistency= is clean; =maak ci= and =maak conformance-chromium= are green.
+
 * v1.1.7 -- Chromium's permission requests reach the core (M6-01c, #30)
 
 This is =v1.1.7=.  It closes M6-01c (#30): Chromium's permission handler now

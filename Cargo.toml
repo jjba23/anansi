@@ -21,12 +21,17 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 1.1.7 closes M6-01c (#30): Chromium's CEF PermissionHandler holds a page's
-# permission callback, reports `view.permission-request` to the core, and applies
-# the core's `view.permission-decision` only to the requesting view and origin;
-# CEF's own content setting is reset before the next visit so the core's privacy
-# store answers every request.  Section 3.6's permissions row is yes and real
-# checks prove deny/grant on a page and a stored denial across two sessions.
+# 1.1.8 closes M7-03 (#10): Chromium's page accessibility tree is CEF's
+# windowless accessibility handler -- the adapter applies Chromium's AXTreeUpdate
+# stream to a per-view tree and exports it as JSON -- and the chrome's smoke test
+# walks the accessibility bus like a real screen reader.  Section 3.6's
+# accessibility row is yes for both engines and the real-browser check requires a
+# heading, a link and a button by role and name.  It also starts M12 (#21) as an
+# opt-in experiment: `anansi-engine-servo` drives libservo 0.9 on a software
+# rendering surface behind `servo-runtime`, marked experimental in `--engines`
+# and `--doctor` and never a release gate (ADR-082), and `anansi-host` gains
+# one-word engine presets -- `chromium`, `webkit`, `servo`, `all-engines` -- with
+# the matching `maak build-*` tasks while the default build carries no engine.
 #
 # 1.1.5 adds two gates: `scripts/docs-consistency.scm` checks the documents
 # against the live modules and the tree in `maak docs-consistency` (`maak ci`),
@@ -264,7 +269,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.7"
+version = "1.1.8"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -278,6 +283,24 @@ description = "A keyboard-driven browser whose policy is Guile Scheme and whose 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The experimental Servo engine (M12, ADR-082).  The version is pinned exactly:
+# libservo's API is unstable and the churn stays inside `anansi-engine-servo`
+# until the embedding API settles.  `default-features = false` leaves out
+# devtools, the clipboard, multiprocess and the optional web features, and keeps
+# the smallest libservo that renders a page and runs its script; `bundled` carries
+# the user-agent resources and freetype, `aws-lc-rs` the TLS provider rustls
+# needs, `js_jit` the JavaScript JIT.  Only the `servo-runtime` feature pulls any
+# of it in, so the gate compiles nothing from Servo.
+servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "js_jit", "harfrust"] }
+# The renderer's surface size type (`SoftwareRenderingContext`, `WebViewBuilder`)
+# and the URL type `WebView::load` takes.
+dpi = "0.1"
+euclid = "0.22"
+url = "2"
+# libservo's network stack (servo-net) reads the process's rustls provider; the
+# adapter installs the same `aws-lc-rs` one Servo's own embedder example does.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 
 # The IPC transport is async because the host's IPC server is (README.org,
 # Section 5.2): a request waits with a deadline instead of blocking a thread, and
@@ -308,4 +331,9 @@ getrandom = "0.3"
 # store test creates one, so a build that lost the flag fails a test instead of a
 # user's search.  `bundled-full` is deliberately *not* used: its extra modules
 # (session, serialize, vtab, load-extension) are surface this index does not have.
-rusqlite = { version = "0.44", features = ["bundled"] }
+# `0.38` rather than a newer rusqlite: `servo-net` (the experimental Servo
+# engine's network stack, ADR-082) depends on `rusqlite 0.38` and Cargo forbids
+# two `libsqlite3-sys` crates in one graph because both link the native
+# `sqlite3`.  One SQLite version for the whole workspace keeps the index and
+# libservo on the same amalgamation.
+rusqlite = { version = "0.38", features = ["bundled"] }

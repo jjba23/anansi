@@ -163,6 +163,22 @@ webkit-runtime = [
     "anansi-engine-webkit/webkit-runtime",
     "anansi-chrome/webkit-runtime",
 ]
+# The experimental Servo adapter (M12, ADR-082): `libservo` is a young, heavy
+# dependency and the adapter is never a release gate, so the feature is off by
+# default exactly as the other two are.
+servo-runtime = ["anansi-engine-servo/servo-runtime"]
+
+# The engine presets: one engine each, or all three.  They are names over the
+# three runtime features above, so a person who wants a CEF-only build writes
+# `cargo build -p anansi-host --features chromium` instead of remembering which
+# of `cef-runtime` is the Chromium one, a WebKit-only build writes `--features
+# webkit`, a Servo-only build `--features servo`, and all three
+# `--features all-engines`.  With none of them the host compiles with no engine
+# and `--engines` names what each one would need (the gate's default).
+chromium = ["cef-runtime"]
+webkit = ["webkit-runtime"]
+servo = ["servo-runtime"]
+all-engines = ["chromium", "webkit", "servo"]
 
 [dependencies]
 # The scripted double.  It is a *runtime* dependency since `maak demo`: the host is
@@ -180,6 +196,9 @@ anansi-engine-chromium-cef = { path = "../engine-chromium-cef" }
 # always-compiled half, so the host compiles the same way on a machine that has no
 # WebKitGTK development files.
 anansi-engine-webkit = { path = "../engine-webkit" }
+# The experimental engine (M12).  Without the `servo-runtime` feature this is the
+# adapter's always-compiled half: its capability audit and the named absence.
+anansi-engine-servo = { path = "../engine-servo" }
 # The window and its chrome (M0-08's crate, finally owned by a process): the
 # declarative state, the GTK backend, the repaint rule and the browser window.
 # The host is what decides which view is focused and what the mode line says, so

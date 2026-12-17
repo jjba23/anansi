@@ -310,25 +310,27 @@ which is the last thing M9's tier row asked for.
 
 | Capability | Chromium (CEF) | WebKit | Servo |
 |------------+----------------+--------+-------|
-| create/destroy view | yes | yes | yes |
-| navigate/reload/stop/back/forward | negotiated: back and forward are the visit tree | negotiated: the same | yes |
-| URL/title/load events | yes | yes | yes |
-| evaluate script, preload scripts | no: =evaluate= works, a document-start preload is refused by name | yes: =evaluate=, and a document-start preload through =WebKitUserScript= at =Start= | yes |
-| inject CSS | yes | yes | yes |
-| find with match count | yes | yes: native (=WebKitFindController=) | partial |
-| zoom / viewport / device scale | yes | yes | partial |
-| request blocking / header rewrite | yes: request interception, all four actions | negotiated: content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | network hooks |
-| downloads | yes: a download handler | yes: native | partial |
-| permissions | yes: a permission handler holds CEF's callback and resolves it through =apply_permission= | yes: a queued request resolved by =apply_permission= | partial |
-| cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | partial |
-| print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | partial |
-| devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no |
-| accessibility tree | no: a named refusal (#10) | yes: read from the session's AT-SPI bus, where WebKit publishes the page -- off-screen under the view's window, in a window under its labelled pane wrapper | partial |
+| create/destroy view | yes | yes | yes: a libservo WebView on a software rendering surface |
+| navigate/reload/stop/back/forward | negotiated: back and forward are the visit tree | negotiated: the same | negotiated: back and forward are the visit tree, and libservo 0.9 has no stop-loading call |
+| URL/title/load events | yes | yes | yes: libservo's WebViewDelegate notifications |
+| evaluate script, preload scripts | no: =evaluate= works, a document-start preload is refused by name | yes: =evaluate=, and a document-start preload through =WebKitUserScript= at =Start= | no: =evaluate= works, a document-start preload is refused by name |
+| inject CSS | yes | yes | no: libservo 0.9 has no =document.adoptedStyleSheets=, which the host's content script needs |
+| find with match count | yes | yes: native (=WebKitFindController=) | negotiated: libservo 0.9 has no native find; the host's content-script find counts through =evaluate= |
+| zoom / viewport / device scale | yes | yes | yes: =set_page_zoom=, resize and hidpi scale |
+| request blocking / header rewrite | yes: request interception, all four actions | negotiated: content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | no: no request interception rules |
+| downloads | yes: a download handler | yes: native | no: no download delegate |
+| permissions | yes: a permission handler holds CEF's callback and resolves it through =apply_permission= | yes: a queued request resolved by =apply_permission= | no: no permission delegate |
+| cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | no: no per-view store, proxy or clear |
+| print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | negotiated: a BMP screenshot works, there is no print-to-PDF path |
+| devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no: built without devtools |
+| accessibility tree | yes: CEF's accessibility handler applies Chromium's AX tree updates per view | yes: read from the session's AT-SPI bus, where WebKit publishes the page -- off-screen under the view's window, in a window under its labelled pane wrapper | no: no export path yet |
 
 Each adapter column starts with its answer -- =yes=, =negotiated= or =no= --
 and =maak docs-consistency= compares that first word with the adapter's own
 capability audit in =capabilities.rs=; a row whose cell or audit disagree, or a
-row missing here, fails the gate.  The Servo column waits for that adapter.
+row missing here, fails the gate.  All three columns are checked: Chromium's and
+WebKit's against their adapters, and the experimental Servo's against its own
+audit (ADR-082), which is honest about a young embedding API.
 
 Everything outside this table is optional and negotiated.  An unsupported
 command fails with a reason and a test, never a crash.  Capabilities are per
@@ -349,10 +351,14 @@ feature that is off by default.  Its rows come from the adapter's own capability
 audit, which is compiled whether or not the feature is on -- the shape Chromium's
 rows already have -- so a build with no WebKitGTK still prints what the adapter
 declares, and =available= answers the other question: whether this binary and
-this machine can drive it.  Servo still has no adapter in this tree, so it has no
-rows and one sentence: its column above is the target, not a claim about an
-engine this build cannot drive.  A row an adapter does not implement is a named
-gap, not a blank.
+this machine can drive it.  *Servo has an experimental adapter and therefore rows
+since =v1.1.8=* (M12, ADR-082): =anansi-engine-servo=, over `libservo` 0.9 on a
+software rendering surface, behind a =servo-runtime= feature that is off by
+default, and its row in =--engines= is marked =experimental= (as is the =servo=
+object in =--doctor=).  Its audit is compiled whether or not the feature is on,
+so a build with no libservo still prints what the adapter declares and says what
+the feature needs; an engine with no adapter at all would be one sentence and no
+rows.  A row an adapter does not implement is a named gap, not a blank.
 
 The engine contract's own vocabulary is narrower than this table and is a
 different list: =EngineCapability=, the view-seam capability an adapter declares
@@ -435,6 +441,19 @@ real-browser check denies and then grants geolocation on a real page and the sam
 origin asks again on the second visit; the host's =cef_permission= check seeds a
 privacy file with an =always= denial and proves two real visits get the stored
 decision with no prompt.
+
+Chromium's accessibility row is =yes= since =v1.1.8= (M7-03, #10, ADR-081): the
+adapter installs CEF's accessibility handler on each view's render handler, with
+=--force-renderer-accessibility= so a windowless renderer builds the tree with no
+screen reader present, and applies Chromium's own =AXTreeUpdate= stream to a
+per-view tree (main frame and iframes kept apart by their =ax_tree_id=).  The
+export is JSON with the same node shape the WebKit walk uses -- =role=, =name=,
+=description=, =children= -- and names its source =cef-ax= and the engine
+=chromium=; the =m7_03= real-browser check requires a page's heading, link and
+button by role and name, and a second navigation to replace the first page's
+tree.  The chrome's own accessible tree is read over the accessibility bus by the
+screen-reader smoke test in =host/crates/chrome/tests/native.rs= (named skip
+without a session or accessibility bus).
 
 =anansi --doctor=
 (the host's report, forwarded by the launcher) names the CEF release this build

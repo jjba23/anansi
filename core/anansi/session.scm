@@ -1753,8 +1753,10 @@ rule; a key that does nothing would leave them unsure the key arrived.
 
 This is the `accessibility-tree` command.  The answer is the engine's own export,
 reported as its size, because the tree is the page's and the core does not
-re-render it.  This build's Chromium declares no accessibility export, so the
-host answers capability-missing with `accessibility-tree` as the reason and the
+re-render it.  Both real engines export one: WebKit reads the page from the
+session's AT-SPI bus (ADR-067) and Chromium from CEF's windowless accessibility
+handler (ADR-081).  An engine that cannot -- the scripted double -- makes the
+host answer capability-missing with `accessibility-tree` as the reason and the
 command refuses with that sentence (Section 3.6).
 
 @example

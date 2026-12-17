@@ -55,9 +55,11 @@ promises a stable API yet.
   KeePassXC-backed password fill, per-view proxy contexts (Tor), clearing one
   origin's data, request and content rules, and a site crawl into an outline and
   a sitemap.
-- *Two engines*: Chromium through CEF, and WebKitGTK 6.0 as a supported second
-  engine, both behind one =Engine= contract; =anansi --capabilities= prints every
-  Section 3.6 row with the evidence behind it.
+- *Engines*: Chromium through CEF and WebKitGTK 6.0 as the supported two, plus the
+  experimental Servo (=libservo= 0.9, opt-in and never a release gate), all behind
+  one =Engine= contract; one feature picks a build (=chromium=, =webkit=, =servo=
+  or =all-engines=) and =anansi --capabilities= prints every Section 3.6 row with
+  the evidence behind it.
 - *A real window*: GTK 4 chrome -- tab strip, mode line, echo area, prompt and
   which-key panel -- with =native=, =texture= and =frame= view backends and a
   headless frame backend for tests.
@@ -68,10 +70,12 @@ promises a stable API yet.
 ** What is not here yet
 
 - *1.0*: Linux is the tier-1 platform.  macOS and Windows have a platform crate
-  each and no port yet, Servo has no adapter, and the Emacs Lisp client is
-  post-1.0.
-- *Chromium*: no accessibility export, no document-start preloads and no
-  DevTools yet.
+  each and no port yet and the Emacs Lisp client is post-1.0.  Servo has an
+  experimental, opt-in adapter since =v1.1.8= (ADR-082): several of its
+  capabilities are named refusals, it builds only when the =servo-runtime=
+  feature is on, and it is never a release gate.
+- *Chromium*: no document-start preloads and no DevTools yet; the page's
+  accessibility tree comes from CEF's accessibility handler since =v1.1.8=.
 - *WebKit*: request rules beyond =block= are refused by name, a pre-edit is not
   drawn in a page, video is a named skip on a WebKitGTK without GStreamer's good
   plugins, and the page's accessibility tree comes from the session's AT-SPI bus
@@ -123,8 +127,12 @@ settings page.
 | A CEF distribution                            | only for the real engine                                                         | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below                                                                                                        |
 | WebKitGTK 6.0 development files (=webkitgtk-6.0.pc=), optional | only for the WebKit engine                                             | =webkitgtk6.0-devel= on Void and Fedora, =libwebkitgtk-6.0-dev= on Debian, =webkitgtk-6.0= on Arch; =maak ci= and =maak build= never need it, and =maak conformance-webkit= prints a named skip when the file is absent.  It is also what =ANANSI_ENGINE=webkit maak browse= and =ANANSI_ENGINE=webkit maak window= need |
 | About 3.5 GB of disk                          | the pinned CEF runtime                                                           | not needed for =maak demo= or =maak ci=                                                                                                                                         |
+| libservo 0.9 (crates.io), optional            | only for the experimental Servo engine (`--features servo`)                       | compiled from the pinned crates on first build; no display and no system library; =maak ci= never builds it (ADR-082)                                                             |
 
-macOS and Windows are planned ports; Servo and the Emacs client are post-1.0.
+macOS and Windows are planned ports; the Emacs client is post-1.0.  Servo has an
+experimental, opt-in adapter since =v1.1.8= (ADR-082): =libservo= 0.9 on a
+software rendering surface, with several capabilities named refusals and a CI job
+that is never a gate.
 WebKit has an adapter on Linux (M9, =v0.43.0=) and no adapter elsewhere yet, and
 it is never a build requirement: no engine other than Chromium is required to
 build.  =v0.44.0= closed the first of that adapter's gaps -- devtools,
@@ -137,7 +145,9 @@ every view's session, made the saved filter content-addressed and loaded before
 it is compiled (ADR-069).  Chromium's permission requests now cross to the core
 as =view.permission-request= and come back as =view.permission-decision= since
 =v1.1.7= (M6-01c, #30), with real-browser checks for deny/grant and a stored
-decision.  The rest are named rather than implied.
+decision; and since =v1.1.8= Chromium's page accessibility tree is CEF's own
+windowless AX tree (ADR-081), and the chrome is read over the AT-SPI bus by a
+screen-reader smoke test.  The rest are named rather than implied.
 
 * Install
 :PROPERTIES:
@@ -190,6 +200,29 @@ the exact versions the project tests against.
 Any shell with Rust 1.92+, Guile 3 plus =guile-json=, and the three tools above
 works.  The gate asks the interpreter whether it can load =(json)= rather than
 assuming the first =guile= on =PATH= is the right one.
+
+** Choosing engines for a build
+
+Every engine is a feature of `anansi-host`, off by default: `cef-runtime` for
+Chromium, `webkit-runtime` for WebKit and `servo-runtime` for the experimental
+Servo.  The host names one preset per engine and one for all three, so a build is
+one word:
+
+| Want | Cargo | `maak` |
+|------+-------+--------|
+| no engine (the gate, a distribution package) | `cargo build -p anansi-host` | `maak build` |
+| only Chromium (CEF) | `cargo build -p anansi-host --features chromium` | `maak build-chromium` |
+| only WebKit | `cargo build -p anansi-host --features webkit` | `maak build-webkit` |
+| only the experimental Servo | `cargo build -p anansi-host --features servo` | `maak build-servo` |
+| all three | `cargo build -p anansi-host --features all-engines` | `maak build-all-engines` |
+
+`chromium`, `webkit` and `servo` are aliases of `cef-runtime`, `webkit-runtime`
+and `servo-runtime`.  `maak build-chromium` needs the pinned CEF distribution
+(below), `maak build-webkit` needs `webkitgtk-6.0.pc` on pkg-config's path,
+`maak build-servo` compiles `libservo` 0.9 from the pinned crates, and each task
+names its missing prerequisite before cargo starts.  `maak servo` and
+`maak servo-probe` drive the experimental engine through the whole pipeline and
+its own probe; `maak ci` builds none of them.
 
 ** Getting a CEF distribution (real Chromium only)
 

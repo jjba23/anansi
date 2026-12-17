@@ -52,6 +52,8 @@ cites =ADR-064= means the file whose name begins =064-=.
 | [[file:078-webkit-churn-is-soaked-and-the-window-composes-nothing.md][ADR-078]] | WebKit's attach/destroy churn is soaked, and the chrome window cannot own a composing input method | accepted | 2026-12-15 | M9 (#41, M9-10's remaining half; M7-04's window half stays open) |
 | [[file:079-the-socket-names-its-peer-a-capability-is-granted-and-the-config-is-bounded.md][ADR-079]] | The socket names its peer, a mode's capability is granted, and the config language is an allow-list with a clock | accepted | 2026-12-16 | M7 (#42, M7-06's in-tree findings: R-1, R-2, R-3) |
 | [[file:080-the-window-hosts-the-webkit-widget.md][ADR-080]] | the window hosts the WebKit widget, and the host drives it over an engine-control wire | accepted | 2026-12-16 | M9 (M9-07, issue #36 — the last task of the WebKit milestone, 1.1.0) |
+| [[file:081-the-chromium-page-tree-is-cefs-accessibility-handler.md][ADR-081]] | Chromium's page tree is CEF's windowless accessibility tree | accepted | 2026-12-17 | M7 (#10, M7-03 — settles Section 3.6's accessibility row for Chromium and adds the screen-reader run) |
+| [[file:082-the-experimental-servo-adapter-is-opt-in-and-never-a-gate.md][ADR-082]] | the experimental Servo adapter is opt-in and never a release gate | accepted | 2026-12-17 | M12 (#21, pulled forward as an opt-in experiment) and M7 (the engine feature presets) |
 
 * The numbers that have no file
 

@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use cef::args::Args;
 use cef::*;
+use serde_json::{Map as JsonMap, Value as Json, json};
 
 use anansi_view::{
     DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError, FindRequest, Frame,
@@ -73,7 +74,23 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 wrap_app! {
     struct NavigatorApp {}
 
-    impl App {}
+    impl App {
+        /// Add the one switch Chromium needs to build the page's accessibility
+        /// tree (M7-03): `--force-renderer-accessibility` turns the AX tree on in
+        /// the renderer even when no screen reader has announced itself, which is
+        /// the case for a windowless view under a test or a headless session.
+        /// Without it CEF's accessibility handler is never called and the export
+        /// would answer with nothing.
+        fn on_before_command_line_processing(
+            &self,
+            _process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            if let Some(command_line) = command_line {
+                command_line.append_switch(Some(&CefString::from("force-renderer-accessibility")));
+            }
+        }
+    }
 }
 
 /// One view's engine-side state.
@@ -111,6 +128,8 @@ struct View {
     /// The button that is down, when one is: a drag is a move with a button flag, and
     /// CEF needs the flag on the move to know it is a drag.
     pressed: Option<PointerButton>,
+    /// The page's accessibility tree, built from CEF's AX-tree updates (M7-03).
+    accessibility: Accessibility,
     /// The query this view's last find asked for, echoed in every report CEF makes
     /// for it.  CEF's find reports carry no text of their own, and a report whose
     /// query a core cannot recognise is a count for text nobody is looking at, so
@@ -156,6 +175,306 @@ struct State {
     download_cancel: HashSet<String>,
     /// Permission prompts CEF is holding open while the core decides (M6-01c).
     permissions: Vec<PendingPermission>,
+}
+
+/// How many nodes one accessibility export may describe (M7-03).
+///
+/// A real page can hold thousands; an export that walked all of them would block
+/// the frame's thread for seconds, so it stops, keeps what it has, and says
+/// `"truncated": true` rather than pretending the page ended.
+const MAX_A11Y_NODES: usize = 1_200;
+
+/// How deep one accessibility export may go, for the same reason.
+const MAX_A11Y_DEPTH: usize = 40;
+
+/// One node of the page's Chromium accessibility tree, as an export needs it.
+#[derive(Clone, Debug, Default)]
+struct AxNode {
+    /// Chromium's role name for the node (`heading`, `link`, `button`, ...).
+    role: String,
+    /// The node's accessible name, from the AX `name` string attribute.
+    name: String,
+    /// The node's accessible description, when it has one.
+    description: String,
+    /// The ids of the node's children, in the order the engine gave them.
+    children: Vec<i32>,
+}
+
+/// One AX tree of a view's page: the main frame's, or an iframe's.
+///
+/// CEF's windowless renderer sends Chromium's tree as a stream of
+/// `AXTreeUpdate`s: nodes by id, the tree's `root_id`, the ids to clear, and the
+/// tree's own data.  The adapter applies each update to what it already holds, so
+/// an export is the tree as it stands when asked -- the engine's own answer, not
+/// a DOM walk or a snapshot (invariant 1).
+#[derive(Default)]
+struct AxTree {
+    nodes: HashMap<i32, AxNode>,
+    root: Option<i32>,
+    data: Option<Json>,
+}
+
+/// The accessibility tree of one view's page (M7-03).
+#[derive(Default)]
+struct Accessibility {
+    /// Every AX tree the page sent, by CEF's `ax_tree_id`.
+    trees: HashMap<String, AxTree>,
+    /// The tree that is the page's own: the main frame's, which names no parent
+    /// tree.  A navigation gives the new document a tree id of its own, so the
+    /// latest root tree is the page's.
+    page: Option<String>,
+}
+
+impl Accessibility {
+    /// Apply one CEF accessibility notification to the view's trees.
+    fn apply(&mut self, value: &Json) {
+        let Some(object) = value.as_object() else {
+            return;
+        };
+        let tree_id = object
+            .get("ax_tree_id")
+            .and_then(Json::as_str)
+            .filter(|id| !id.is_empty())
+            .unwrap_or("main")
+            .to_owned();
+        let Some(updates) = object.get("updates").and_then(Json::as_array) else {
+            return;
+        };
+        let tree = self.trees.entry(tree_id.clone()).or_default();
+        for update in updates {
+            tree.apply_update(update);
+        }
+        // An iframe's tree names the tree it hangs off; the page's own tree names
+        // none.  A tree whose data has not arrived yet cannot displace the page's.
+        match tree.is_main_frame() {
+            Some(true) => self.page = Some(tree_id),
+            Some(false) => {}
+            None => {
+                if self.page.is_none() {
+                    self.page = Some(tree_id);
+                }
+            }
+        }
+    }
+
+    /// The page's own tree: the main frame's, or the largest tree when no tree
+    /// has said which frame it belongs to yet.
+    fn page_tree(&self) -> Option<&AxTree> {
+        let usable = |tree: &&AxTree| tree.root.is_some() && !tree.nodes.is_empty();
+        if let Some(page) = self.page.as_ref().and_then(|id| self.trees.get(id))
+            && usable(&page)
+        {
+            return Some(page);
+        }
+        self.trees
+            .values()
+            .filter(usable)
+            .max_by_key(|tree| tree.nodes.len())
+    }
+
+    /// Export the page's tree as JSON, or `None` when the page has none yet.
+    fn export(&self) -> Option<String> {
+        let tree = self.page_tree()?;
+        let root = tree.root?;
+        let mut walker = AxWalker {
+            tree,
+            nodes: 0,
+            truncated: false,
+        };
+        let mut exported = walker.describe(root, 0);
+        if let Json::Object(ref mut object) = exported {
+            object.insert("source".to_owned(), json!("cef-ax"));
+            object.insert("engine".to_owned(), json!(NAME));
+            object.insert("truncated".to_owned(), json!(walker.truncated));
+        }
+        serde_json::to_string(&exported).ok()
+    }
+}
+
+impl AxTree {
+    /// Whether this tree says it is the page's main frame: `Some(true)` when its
+    /// `tree_data` names no `parent_tree_id`, `Some(false)` when it names one,
+    /// and `None` before any tree data has arrived.
+    fn is_main_frame(&self) -> Option<bool> {
+        self.data.as_ref().map(|data| {
+            data.get("parent_tree_id")
+                .and_then(Json::as_str)
+                .is_none_or(str::is_empty)
+        })
+    }
+
+    /// Apply one `AXTreeUpdate` to this tree.
+    fn apply_update(&mut self, update: &Json) {
+        let Some(object) = update.as_object() else {
+            return;
+        };
+        if let Some(id) = object.get("node_id_to_clear").and_then(Json::as_i64) {
+            let id = i32::try_from(id).unwrap_or(i32::MAX);
+            if self.root == Some(id) {
+                // Clearing the root clears the tree: the next update builds it anew.
+                self.nodes.clear();
+                self.root = None;
+            } else {
+                self.remove_subtree(id);
+            }
+        }
+        if let Some(root) = object.get("root_id").and_then(Json::as_i64)
+            && let Ok(root) = i32::try_from(root)
+            && root != 0
+        {
+            self.root = Some(root);
+        }
+        if let Some(data) = object.get("tree_data") {
+            self.data = Some(data.clone());
+        }
+        if let Some(nodes) = object.get("nodes").and_then(Json::as_array) {
+            for node in nodes {
+                self.insert(node);
+            }
+        }
+    }
+
+    /// One node, as CEF serialised it, into the fields an export needs.
+    fn insert(&mut self, node: &Json) {
+        let Some(object) = node.as_object() else {
+            return;
+        };
+        let Some(id) = object.get("id").and_then(Json::as_i64) else {
+            return;
+        };
+        let Ok(id) = i32::try_from(id) else {
+            return;
+        };
+        let attribute = |key: &str| -> String {
+            object
+                .get("attributes")
+                .and_then(|attributes| attributes.get(key))
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let children = object
+            .get("child_ids")
+            .and_then(Json::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Json::as_i64)
+                    .filter_map(|child| i32::try_from(child).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.nodes.insert(
+            id,
+            AxNode {
+                role: object
+                    .get("role")
+                    .and_then(Json::as_str)
+                    .filter(|role| !role.is_empty())
+                    .unwrap_or("unknown")
+                    .to_owned(),
+                name: attribute("name"),
+                description: attribute("description"),
+                children,
+            },
+        );
+    }
+
+    /// Forget `id` and everything under it.
+    fn remove_subtree(&mut self, id: i32) {
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            if let Some(node) = self.nodes.remove(&id) {
+                stack.extend(node.children);
+            }
+        }
+    }
+}
+
+/// One export's walk of an AX tree, with the caps that keep it bounded.
+struct AxWalker<'a> {
+    tree: &'a AxTree,
+    nodes: usize,
+    truncated: bool,
+}
+
+impl AxWalker<'_> {
+    /// One node as JSON: its role, its name, its description when it has one,
+    /// and its children.
+    fn describe(&mut self, id: i32, depth: usize) -> Json {
+        self.nodes += 1;
+        if self.nodes > MAX_A11Y_NODES || depth > MAX_A11Y_DEPTH {
+            self.truncated = true;
+            return json!({"role": "truncated", "name": "", "children": []});
+        }
+        let Some(node) = self.tree.nodes.get(&id) else {
+            return json!({"role": "unknown", "name": "", "children": []});
+        };
+        let mut described = JsonMap::new();
+        described.insert("role".to_owned(), json!(node.role));
+        described.insert("name".to_owned(), json!(node.name));
+        if !node.description.is_empty() {
+            described.insert("description".to_owned(), json!(node.description));
+        }
+        let mut children = Vec::new();
+        for child in &node.children {
+            if self.nodes > MAX_A11Y_NODES {
+                self.truncated = true;
+                break;
+            }
+            children.push(self.describe(*child, depth + 1));
+        }
+        described.insert("children".to_owned(), Json::Array(children));
+        Json::Object(described)
+    }
+}
+
+/// One `CefValue` as JSON text.
+///
+/// CEF hands the accessibility handler a `CefValue` tree: dictionaries, lists,
+/// strings, ints, doubles and bools.  The export is JSON, so this is the one
+/// conversion; a value of a kind the adapter does not know becomes `null` rather
+/// than a silently dropped field.
+fn cef_value_to_json(value: &Value) -> Json {
+    let raw = value.get_type().get_raw();
+    if raw == ValueType::BOOL.get_raw() {
+        return Json::Bool(value.bool() != 0);
+    }
+    if raw == ValueType::INT.get_raw() {
+        return Json::from(value.int());
+    }
+    if raw == ValueType::DOUBLE.get_raw() {
+        return serde_json::Number::from_f64(value.double()).map_or(Json::Null, Json::Number);
+    }
+    if raw == ValueType::STRING.get_raw() {
+        return Json::String(CefString::from(&value.string()).to_string());
+    }
+    if raw == ValueType::LIST.get_raw() {
+        let Some(list) = value.list() else {
+            return Json::Array(Vec::new());
+        };
+        let mut items = Vec::new();
+        for index in 0..list.size() {
+            if let Some(item) = list.value(index) {
+                items.push(cef_value_to_json(&item));
+            }
+        }
+        return Json::Array(items);
+    }
+    if raw == ValueType::DICTIONARY.get_raw() {
+        let Some(dict) = value.dictionary() else {
+            return Json::Object(JsonMap::new());
+        };
+        let mut keys = CefStringList::new();
+        dict.keys(Some(&mut keys));
+        let mut object = JsonMap::new();
+        for key in keys {
+            if let Some(item) = dict.value(Some(&CefString::from(key.as_str()))) {
+                object.insert(key, cef_value_to_json(&item));
+            }
+        }
+        return Json::Object(object);
+    }
+    Json::Null
 }
 
 /// The callback a held permission request must answer when the core decides.
@@ -283,6 +602,36 @@ wrap_render_handler! {
             STATE.with(|state| {
                 if let Some(known) = state.borrow_mut().views.get_mut(&view) {
                     known.painted = Some(Paint { size, bytes });
+                }
+            });
+        }
+
+        /// Chromium's windowless renderer sends its page's accessibility tree
+        /// here, one `AXTreeUpdate` at a time (M7-03).  Returning a handler is
+        /// what asks the renderer to build the tree: with none, the page has no
+        /// accessibility for `Engine::accessibility_tree` to export.
+        fn accessibility_handler(&self) -> Option<AccessibilityHandler> {
+            Some(NavigatorAccessibility::new(self.view))
+        }
+    }
+}
+
+wrap_accessibility_handler! {
+    struct NavigatorAccessibility {
+        view: ViewId,
+    }
+
+    impl AccessibilityHandler {
+        /// One AX-tree change for this view, applied to the view's own tree.
+        fn on_accessibility_tree_change(&self, value: Option<&mut Value>) {
+            let Some(value) = value else {
+                return;
+            };
+            let change = cef_value_to_json(value);
+            let view = self.view;
+            STATE.with(|state| {
+                if let Some(known) = state.borrow_mut().views.get_mut(&view) {
+                    known.accessibility.apply(&change);
                 }
             });
         }
@@ -1984,6 +2333,7 @@ impl Engine for ChromiumEngine {
                     pointer: anansi_view::Point::ORIGIN,
                     pressed: None,
                     find: None,
+                    accessibility: Accessibility::default(),
                 },
             );
         }
@@ -2306,6 +2656,32 @@ impl Engine for ChromiumEngine {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = rules.to_vec();
         Ok(())
+    }
+
+    /// Export the page's accessibility tree as JSON (M7-03).
+    ///
+    /// The tree is Chromium's own: the windowless renderer sends its AX tree to
+    /// the accessibility handler installed on the view's render handler, and this
+    /// answers with the tree as the updates left it.  A page that has not
+    /// published one yet is a refusal, not an empty tree -- an empty export would
+    /// look like an empty page.
+    fn accessibility_tree(&mut self, view: ViewId) -> Result<String, EngineError> {
+        if !self.state.borrow().views.contains_key(&view) {
+            return Err(EngineError::NoView { view });
+        }
+        // CEF delivers AX updates on this thread's own loop, so a caller that
+        // asks right after a load gets what the pump has let CEF send.
+        for _ in 0..8 {
+            cef::do_message_loop_work();
+        }
+        let state = self.state.borrow();
+        let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+        known
+            .accessibility
+            .export()
+            .ok_or_else(|| EngineError::Refused {
+                reason: "Chromium has not published this page's accessibility tree yet".to_owned(),
+            })
     }
 
     fn apply_permission(

@@ -160,6 +160,7 @@ fn run(stop_only: bool) -> i32 {
         EngineCapability::Evaluate,
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,
+        EngineCapability::AccessibilityTree,
     ] {
         report.check(
             "a capability it needs is reported",
@@ -222,6 +223,13 @@ fn run(stop_only: bool) -> i32 {
             .any(|event| matches!(event, ViewEvent::UrlChanged { url, .. } if url.starts_with("data:text/html")))
             .then_some(())
             .ok_or_else(|| format!("no URL event in {events:?}")),
+    );
+
+    // M7-03: the page's accessibility tree is Chromium's own, and it carries the
+    // heading the page has by role and name.
+    report.check(
+        "the page's accessibility tree carries its heading by role and name",
+        wait_for_a11y(&mut engine, view, "heading", "anansi"),
     );
 
     report.check(
@@ -684,4 +692,54 @@ fn wait_for_frame(
         std::thread::sleep(Duration::from_millis(10));
     }
     None
+}
+
+/// Ask for the view's accessibility tree until it carries a node with this role
+/// and this name (M7-03).
+///
+/// The renderer publishes its AX tree a moment after a load, and a page's tree
+/// changes as the page does, so the probe asks until the node is there and says
+/// what it last saw when it never is.
+fn wait_for_a11y(
+    engine: &mut ChromiumEngine,
+    view: ViewId,
+    role: &str,
+    name: &str,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut last = String::from("no export was asked for");
+    while Instant::now() < deadline {
+        match engine.accessibility_tree(view) {
+            Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(tree) => {
+                    if a11y_has(&tree, role, name) {
+                        return Ok(());
+                    }
+                    last = format!("the export has no {role} named {name:?} yet: {text}");
+                }
+                Err(error) => last = format!("the export is not JSON: {error}"),
+            },
+            Err(error) => last = format!("accessibility_tree failed: {error}"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(last)
+}
+
+/// Whether an accessibility export has a node with this role and this name.
+fn a11y_has(tree: &serde_json::Value, role: &str, name: &str) -> bool {
+    let node_role = tree
+        .get("role")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let node_name = tree
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if node_role == role && node_name == name {
+        return true;
+    }
+    tree.get("children")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|children| children.iter().any(|child| a11y_has(child, role, name)))
 }

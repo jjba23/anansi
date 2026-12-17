@@ -311,6 +311,8 @@ and each row says what proves it and where.
 | WebKit video | **named skip** on this machine's WebKitGTK: `canPlayType('video/webm; codecs="vp8"')` answers empty | the pinned Guix shell has GStreamer 1.28.9's base and bad plugins but not the good plugins' `libgstmatroska.so`/`libgstvpx.so`; a page with a WebM source crashes the Web Process there, so the probe asks `canPlayType` first and names the missing codec instead, keeping `EngineCapability::Video` =negotiated= (ADR-075) |
 | The native WebKit widget in the window (M9-07) | **verified** at the window and the pixels | `host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`: `anansi-window --engine webkit` hosts the adapter, a 640×480 pane is attached and loaded, the load's events arrive pushed, typed text reaches the page's field, the page's red is read off a private Xvfb inside the pane and the page area's dark outside it, `take_frame` answers `None`, the pane's shrink moves the widget, and two views in a split export their own accessibility trees (ADR-080) |
 | A pane-hosted view's accessibility export | **verified** in the native split | each pane's wrapper is a labelled group `anansi webkit view <n>` around its `WebKitWebView`, and `accessibility_tree` searches the application's AT-SPI tree for that name before taking the WebKit subtree; `host/crates/chrome/tests/native_engine.rs` loads two pages with different headings in one window and requires each export to carry its own and not the other's (a session with no accessibility bus prints a named skip; `dbus-run-session` is enough), and the pane wording is in ADR-080 |
+| The chrome read over the accessibility bus (M7-03) | **verified** in the smoke test | `host/crates/chrome/tests/native.rs` walks the accessibility bus the way an assistive technology does -- `org.a11y.Bus.GetAddress`, the registry's applications, this process's own root -- and requires the `tab list` named `Tabs` with its two `tab` nodes (`Selected` and `Expanded` states included), the `status` mode line, the echoed `alert` and the `Prompt rows` list with its one selected list item; a session with no session bus, no accessibility bus service or an unreachable advertised address prints a named skip and passes (ADR-081) |
+| Chromium's page accessibility tree (M7-03) | **verified** against real Chromium | `host/crates/engine-chromium-cef/tests/m7_03.rs`, run by `maak conformance-chromium`: a page with a heading, a link and a button has each by role and name in `Engine::accessibility_tree`, the export names `cef-ax`/`chromium` and is not truncated, and a second navigation replaces the first page's tree; the `cef-probe` check requires the local page's heading, and `host/crates/anansi-host/tests/cef_capture.rs` requires `view.command accessibility-tree` through the host (ADR-081) |
 
 Where a row says verified, the test names the layer it proves.  Where it says
 skip or bug, this is the record the issue asks for; the full screen
@@ -469,7 +471,9 @@ when the session has no accessibility bus; =dbus-run-session= is enough) -- the
 window hosts the WebKit widget and the host drives it over the engine-control
 wire;
 e2e WebKit from M9;
-e2e Servo from M12 as a non-blocking job;
+the experimental Servo adapter's probe (=maak servo-probe=, M12/ADR-082) in a
+non-blocking CI job that builds libservo 0.9 from the pinned crates and runs a
+real page on the software rendering surface;
 platform conformance per tier; chrome backends against the same state (the
 headless state golden files plus the display-backed golden-image check
 =host/crates/chrome/tests/golden.rs=, whose states, regions and regeneration are
@@ -482,10 +486,14 @@ Neither real engine is a *build* requirement of the gate.  =cef-runtime= and
 =webkit-runtime= are off by default, so =maak ci= compiles both crates without
 linking either engine's library, and both adapters' capability audits are
 always-compiled: WebKit's rows and availability are printed from a build that has
-no WebKitGTK (v0.43.0, ADR-064).  The real-engine proofs are the two optional
-tasks above, and each names what it skipped: a green =maak ci= says the contract
-and the declarations hold, and a green =maak conformance-chromium= or =maak
-conformance-webkit= with no skip line in its output says the engine ran.
+no WebKitGTK (v0.43.0, ADR-064).  The experimental Servo adapter's
+=servo-runtime= is off by default for the same reason (ADR-082): =maak ci= links
+no libservo, the adapter's audit and absence are always compiled, and its probe
+(=maak servo-probe=) and non-blocking CI job are its only proofs.  The
+real-engine proofs are the two optional tasks above, and each names what it
+skipped: a green =maak ci= says the contract and the declarations hold, and a
+green =maak conformance-chromium= or =maak conformance-webkit= with no skip line
+in its output says the engine ran.
 
 =v0.44.0='s additions are held to the same split.  The new engine capability
 (=EngineCapability::Preload=, ADR-065) has host tests that the gate runs against
@@ -607,6 +615,51 @@ follow-up pins that font in the states' stylesheet, records the resolved family
 and file identity in `font.txt`, and `ANANSI_UPDATE_GOLDEN=1` regenerates the
 goldens and font record.  Section 9's table and the CI paragraph name both
 checks.
+
+=v1.1.8= closes M7-03 (#10): Chromium's page accessibility tree and the
+screen-reader run.  The adapter installs CEF's =AccessibilityHandler= on each
+view's render handler, appends =--force-renderer-accessibility= in
+=on_before_command_line_processing= so a windowless renderer builds the tree with
+no screen reader present, and applies Chromium's =AXTreeUpdate= stream to a
+per-view tree (the main frame's tree chosen by its missing =parent_tree_id=,
+iframe trees kept by their =ax_tree_id=, =node_id_to_clear= and =root_id=
+applied); =Engine::accessibility_tree= exports it as JSON with =role=, =name=,
+=description= and =children=, naming =source: "cef-ax"= and =engine: "chromium"=
+and capped at 1,200 nodes and depth 40 (ADR-081).  The =m7_03= real-browser
+check requires a heading, a link and a button by role and name and a second
+navigation to replace the first tree; the probe requires the local page's
+heading, and =cef_capture= now requires =view.command accessibility-tree= through
+the host to carry the page's heading instead of asserting the refusal.  Section
+3.6's accessibility row and =EngineCapability::AccessibilityTree= are =yes= for
+Chromium with that evidence.  The chrome's smoke test in
+=host/crates/chrome/tests/native.rs= now also runs the walk a real screen reader
+makes over the accessibility bus -- the =tab list= named =Tabs= with its two
+=tabs= (=Selected= and =Expanded=), the =status= mode line, the echoed =alert=
+and the =Prompt rows= list with its selected item -- on a worker thread while
+the main thread pumps the GLib main context, with a named skip when the session
+has no session bus, no accessibility bus service or an unreachable advertised
+address.
+
+The same release adds the experimental Servo engine and the engine build presets
+(M12, #21; ADR-082).  =host/crates/engine-servo= implements the view contract for
+=libservo= 0.9 on a =SoftwareRenderingContext= behind the off-by-default
+=servo-runtime= feature: navigate/reload, URL/title/load events from a
+=WebViewDelegate=, =evaluate=, zoom, resize and HiDPI scale, pointer/wheel/key/
+composition input, frames read back as premultiplied BGRA, and a 24-bit BMP
+screenshot; stop, find, preload, request rules, downloads, permissions, cookies/
+storage/proxy, devtools, accessibility and inject CSS are named refusals with
+their reasons in Section 3.6's Servo column (checked against the adapter's audit
+by =maak docs-consistency=).  =maak servo-probe= is the evidence: it passes
+attach, load events, title, URL, evaluate, zoom, a multi-colour frame, a typed
+key, committed text, a click, a screenshot BMP and the stop/preload refusals
+against real libservo, with no display.  Servo is marked =experimental= in
+=--engines= and =--doctor=, the host says so on the session's first use, the CI
+Servo job is =continue-on-error: true=, and =maak ci= links no libservo.
+=anansi-host= gains one-word engine presets -- =chromium=, =webkit=, =servo= and
+=all-engines= -- with =maak build-chromium=, =build-webkit=, =build-servo= and
+=build-all-engines=; the default build still carries no engine.  One SQLite for
+the workspace: =anansi-store= moves to =rusqlite= 0.38 so =servo-net= and the
+index share one =libsqlite3-sys=.
 
 =v1.1.7= closes M6-01c (#30): Chromium's =PermissionHandler= holds CEF's prompt
 and media callbacks, reports =view.permission-request= to the core and resolves

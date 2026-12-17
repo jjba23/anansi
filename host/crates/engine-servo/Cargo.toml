@@ -1,0 +1,48 @@
+# anansi-engine-servo -- the experimental Servo adapter (M12, ADR-082)
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+[package]
+name = "anansi-engine-servo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description.workspace = true
+publish = false
+
+[features]
+# Servo is an experimental engine and never a release gate (README.org, Section
+# 1.1; ADR-082).  libservo is a large dependency tree, so the feature is off by
+# default: `maak ci` and a distribution package compile this crate's always-built
+# half only (the capability audit and the named absence).
+default = []
+servo-runtime = ["dep:servo", "dep:dpi", "dep:euclid", "dep:url", "dep:rustls"]
+
+[dependencies]
+anansi-view = { path = "../view" }
+# The capability audit and the absence are plain data; the crate has one JSON
+# writer whichever features are on, for the probe and the export.
+serde_json = { workspace = true }
+# libservo, pinned exactly (ADR-082).  Optional: without `servo-runtime` this
+# crate is the capability table and the named absence, like the other adapters.
+servo = { workspace = true, optional = true }
+dpi = { workspace = true, optional = true }
+euclid = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+
+[[bin]]
+# The real-Servo probe: a page loads, its title and URL arrive, a script is
+# evaluated, the page's pixels are read off the software surface, typing reaches
+# a field and zoom changes the page's layout.  A binary rather than a `#[test]`
+# because libservo's embedder owns its thread and libtest runs tests on threads
+# it spawns -- the same reason `cef-probe` and `webkit-probe` exist.  `maak
+# servo-probe` runs it, and skips with a sentence on a build without the feature.
+name = "servo-probe"
+path = "src/bin/servo-probe.rs"
+required-features = ["servo-runtime"]
+doc = false

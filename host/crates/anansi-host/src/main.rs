@@ -116,6 +116,22 @@ fn serve_session(endpoint: &anansi_ipc::Endpoint) -> ExitCode {
         eprintln!("{}: {reason}", anansi_host::NAME);
         return ExitCode::FAILURE;
     }
+    // M12 (ADR-082): the experimental Servo adapter is `Rc`-based, so it runs on the
+    // thread that bootstrapped it, like CEF and WebKitGTK do for their own reasons.
+    // Its first use says what it is: experimental and never a release gate.
+    #[cfg(feature = "servo-runtime")]
+    if asks_for_servo() {
+        if let Err(reason) = anansi_engine_servo::bootstrap() {
+            eprintln!("{}: {reason}", anansi_host::NAME);
+            return ExitCode::FAILURE;
+        }
+        eprintln!(
+            "{}: servo is an experimental engine: libservo {} is young, several capabilities \
+             are named refusals, and it is never a release gate (ADR-082)",
+            anansi_host::NAME,
+            anansi_engine_servo::SERVO_VERSION
+        );
+    }
     // The window is opened before the socket is bound, and it is the whole reason a
     // machine with no display gets a sentence instead of a session nobody can see: a
     // requested window that cannot exist is a failure to serve, reported here, before
@@ -260,6 +276,12 @@ fn asks_for_webkit() -> bool {
     std::env::var(anansi_host::browser::ENGINE_VARIABLE).is_ok_and(|name| name == "webkit")
 }
 
+/// Whether the environment asks for the experimental Servo engine (M12, ADR-082).
+#[cfg(feature = "servo-runtime")]
+fn asks_for_servo() -> bool {
+    std::env::var(anansi_host::browser::ENGINE_VARIABLE).is_ok_and(|name| name == "servo")
+}
+
 /// The runtime this session serves on.
 ///
 /// Current-thread when the engine owns its thread -- Chromium (ADR-042) or WebKit
@@ -273,6 +295,12 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     }
     #[cfg(feature = "webkit-runtime")]
     if asks_for_webkit() {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+    }
+    #[cfg(feature = "servo-runtime")]
+    if asks_for_servo() {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();

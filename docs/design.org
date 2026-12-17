@@ -37,7 +37,7 @@ its keys, its history, its data — belongs to the person using it.
 |--------+-----------+--------+-----------|
 | Chromium | CEF (WebView2 optional on Windows) | *required*: a tier is not finished until Chromium works on it | M0, Linux shipped |
 | WebKit | WebKitGTK 6.0 on Linux; WKWebView on macOS | *supported* second engine; absent on Windows | M9 (Linux), M10 (macOS) |
-| Servo | =libservo= | *experimental*: runtime-detected, version-pinned, never a release gate | M12 (post-1.3) |
+| Servo | =libservo= | *experimental, opt-in*: 0.9 pinned, =servo-runtime= off by default, several capabilities named refusals, never a release gate | M12 (#21, first slice in =v1.1.8=) |
 | mock | in-process scripted double | test double only | M0 |
 
 Hard constraints:
@@ -129,12 +129,16 @@ Hard constraints:
   PDF.  Every one of those either works or answers with the missing
   capability's name and a sentence.
 
-*What runs today (v0.51.0).*  The whole pipeline runs with a scripted engine
+*What runs today (v1.1.8).*  The whole pipeline runs with a scripted engine
 and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
-=maak window=, =maak browse=, =maak conformance-chromium=), and with real
+=maak window=, =maak browse=, =maak conformance-chromium=), with real
 WebKitGTK 6.0 (=maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,
 =maak bench-webkit=, or =ANANSI_ENGINE=webkit= with =maak browse= / =maak
-window=).  The WebKit
+window=), and -- experimentally, never a release gate -- with Servo
+(=maak servo=, =maak servo-probe=, =ANANSI_ENGINE=servo=, ADR-082).  An engine
+is also a build preset: =chromium=, =webkit=, =servo= or =all-engines= on
+=anansi-host= (or =maak build-chromium= and its siblings), and the default
+build carries none.  The WebKit
 adapter lives in =host/crates/engine-webkit= behind =webkit-runtime=, is
 sandboxed, runs the same conformance suite the scripted double and Chromium
 pass (with the named skips a real engine cannot fill), and its probe checks
@@ -236,9 +240,10 @@ artifacts and an SBOM; and the tree installs from Guix and Nix.
 
 *The engine story is real, and honest.*  Chromium through CEF is the required
 engine on Linux and answers Section 3.6's matrix row by row with tests and
-evidence, including the two rows that remain honest gaps on that adapter
-(devtools and accessibility export are named refusals); its permission request
-path is =yes= since =v1.1.7= (M6-01c, #30).  WebKitGTK 6.0 is the supported second engine on
+evidence, including the one row that remains an honest gap on that adapter
+(devtools is a named refusal); its permission request path is =yes= since
+=v1.1.7= (M6-01c, #30) and its page accessibility tree is =yes= since =v1.1.8=
+(CEF's accessibility handler, ADR-081).  WebKitGTK 6.0 is the supported second engine on
 Linux: an in-process GTK 4 view whose frames reach the window on the page surface
 (ADR-064) when there is no window, and a `WebKitWebView` in the chrome window's
 own page area when there is one (ADR-080); per-view sessions; and a Section 3.6
@@ -267,7 +272,9 @@ implements it with =WebKitUserScript= at document start.
   and decision path (#30, M6-01c) settled in =v1.1.7=.  The headless
   =view-frame= real-page check (#4) closed in =v0.54.0=.
 - *M7 (performance, accessibility, hardening):* the engine page accessibility
-  export and a real screen-reader run (#10), composition in a page (the window
+  export and a real screen-reader run (#10) settled in =v1.1.8= -- Chromium's
+  tree comes from CEF's accessibility handler (ADR-081) and the chrome is read
+  over the accessibility bus by the smoke test -- composition in a page (the window
   cannot own an input method without taking the core's bare-letter keys, which
   ADR-078 measured -- and the native widget of v1.1.0 keeps the keyboard on
   ADR-045's wire, so composition still waits for a page-owned method),
@@ -277,8 +284,12 @@ implements it with =WebKitUserScript= at document start.
 - *M8 (packaging and 1.0):* a reproducible package for the pinned CEF
   runtime (#43), a distribution-repository package (#44), and a CI runner
   image that carries the toolchain the gate names (#28).
-- *Post-1.0:* macOS (#19), Windows (#20), the experimental Servo adapter
-  (#21) and the Emacs Lisp client (#22) have not started.
+- *Post-1.0:* macOS (#19), Windows (#20) and the Emacs Lisp client (#22) have
+  not started; the experimental Servo adapter (#21, M12) has its first slice
+  since =v1.1.8= -- an opt-in =libservo= 0.9 adapter on a software rendering
+  surface, honest about every gap, never a release gate (ADR-082).  The engine
+  presets land beside it: =chromium=, =webkit=, =servo= and =all-engines= pick
+  what a build carries, and the default carries none.
 
 ** 1.6 The next slices, in order
 
@@ -298,17 +309,19 @@ conformance suite.
    - #30 M6-01c: settled in =v1.1.7= -- Chromium's permission request crosses to
      the core as =view.permission-request= and the core's
      =view.permission-decision= comes back through =apply_permission=.
-   - #10 M7-03 and #11 M7-04: the page accessibility tree on Chromium too (WebKit
-     answers since v0.46.0 off-screen and in a window since #45, ADR-067,
-     ADR-080), real screen-reader runs, a
-     page-owned input method (ADR-078 measured why the window cannot own one, and
-     the native widget of v1.1.0 keeps the keyboard on ADR-045's wire),
-     fractional scaling, monitors and bidi.
+   - #10 M7-03: settled in =v1.1.8= -- Chromium's page tree comes from CEF's
+     windowless accessibility handler (ADR-081) and the chrome's screen-reader
+     run walks the accessibility bus (a named skip in a session without one).
+   - #11 M7-04: the remaining matrix rows -- a page-owned input method (ADR-078
+     measured why the window cannot own one, and the native widget of v1.1.0
+     keeps the keyboard on ADR-045's wire), fractional scaling, monitors and
+     bidi.
    - #43 M8-06 and #44 M8-07: package the pinned CEF runtime reproducibly and
      add at least one distribution-repository package that passes the same
      smoke questions.
-2. *Then the post-1.0 line*: M10 macOS (#19), M11 Windows (#20), M12 Servo
-   (#21, experimental and never a gate), M13 the Emacs Lisp client (#22).
+2. *Then the post-1.0 line*: M10 macOS (#19), M11 Windows (#20), the rest of
+   M12 Servo (#21, experimental and never a gate -- its first slice is the
+   opt-in adapter of =v1.1.8=, ADR-082), M13 the Emacs Lisp client (#22).
 
 *What does not change while we do it:* the engine renders and the browser
 never parses HTML; no Lisp on the frame or input path; one writer per state;

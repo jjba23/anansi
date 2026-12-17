@@ -44,6 +44,13 @@
 # and writes no artifact -- the skip is in the log, and the comparer then says
 # so -- and because WebKitGTK is the distribution's library here, not a cache to
 # fill (ADR-064, ADR-072).
+#
+# The Servo job is the experimental engine's (M12, ADR-082): `maak servo-probe'
+# builds libservo 0.9 from the pinned crates and runs the adapter's probe.  It is
+# explicitly non-blocking (`continue-on-error: true`): Servo is never a release
+# gate, so a runner that cannot build libservo, or a probe that fails on a
+# machine it does not support, never turns the branch red.  A runner without the
+# image's toolchain still gets the task's own named sentence in its log.
 
 name: ci
 
@@ -170,6 +177,24 @@ jobs:
       tasks: maak-conformance-webkit
       poll-limit: "900"
       timeout-minutes: 120
+    secrets: inherit
+
+  servo:
+    name: 🦀 Servo (experimental, non-blocking)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Never a release gate (M12, ADR-082): the job runs `maak servo-probe', which
+    # builds libservo 0.9 from the pinned crates and drives a real page on the
+    # software rendering surface.  A failure here is reported in the run and does
+    # not make the branch red.
+    continue-on-error: true
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      project: anansi
+      branch-name: trunk
+      clone-url: https://github.com/jjba23/anansi.git
+      tasks: maak-servo-probe
+      poll-limit: "1800"
+      timeout-minutes: 180
     secrets: inherit
 
   packaging:

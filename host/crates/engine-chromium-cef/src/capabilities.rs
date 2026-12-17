@@ -119,10 +119,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::AccessibilityTree => Answer {
             row,
-            support: Support::No {
-                reason: "this adapter does not export the page's accessibility tree yet",
-            },
-            evidence: "declared no in EngineCapabilities, and no export path exists; `M-x accessibility-tree` sends view.command accessibility-tree and the host answers capability-missing with accessibility-tree as the reason, tested by the_three_operations_this_engine_lacks_refuse_by_name and the core's capabilities suite",
+            support: Support::Yes,
+            evidence: "the M7-03 real Chromium check loads a page with a heading, a link and a button and requires Engine::accessibility_tree to carry each by role and name, with the export naming its source and engine and a second page replacing the first; the probe requires the local page's heading by role and name",
         },
     }
 }
@@ -150,9 +148,7 @@ pub fn engine_capabilities() -> EngineCapabilities {
             reason: "OSR playback exists, but the codecs are the pinned distribution's and \
                      the pacing is the host's compositor",
         },
-        EngineCapability::AccessibilityTree => Support::No {
-            reason: "this adapter does not export the page's accessibility tree yet",
-        },
+        EngineCapability::AccessibilityTree => Support::Yes,
         EngineCapability::Permissions => Support::Yes,
         EngineCapability::Devtools => Support::No {
             reason: "the adapter opens no DevTools window and exposes no inspector endpoint",
@@ -238,7 +234,7 @@ mod tests {
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
         print_pdf_screenshot_is_implemented => PrintPdfScreenshot, "yes";
         devtools_is_named => Devtools, "no";
-        accessibility_tree_is_named => AccessibilityTree, "no";
+        accessibility_tree_is_implemented => AccessibilityTree, "yes";
     }
 
     #[test]

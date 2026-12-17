@@ -209,6 +209,11 @@ pub enum Engines {
     /// widget paints itself.
     #[cfg(feature = "webkit-runtime")]
     Hosted(Box<anansi_chrome::WindowEngine>),
+    /// Servo through `libservo`, when this build carries the experimental adapter
+    /// (M12, ADR-082).  `libservo` is `Rc`-based and driven on the thread that
+    /// bootstrapped it, so a host that drives it runs a current-thread runtime.
+    #[cfg(feature = "servo-runtime")]
+    Servo(anansi_engine_servo::ServoEngine),
     /// An engine this build cannot attach, with the reason a user reads.
     Absent {
         /// The engine that was asked for, as the variable spelled it.
@@ -233,6 +238,8 @@ impl PartialEq for Engines {
             (Self::WebKit(_), Self::WebKit(_)) => true,
             #[cfg(feature = "webkit-runtime")]
             (Self::Hosted(_), Self::Hosted(_)) => true,
+            #[cfg(feature = "servo-runtime")]
+            (Self::Servo(_), Self::Servo(_)) => true,
             (Self::Absent { name: one, .. }, Self::Absent { name: other, .. }) => one == other,
             _ => false,
         }
@@ -270,6 +277,8 @@ impl Engines {
             Self::WebKit(engine) => anansi_view::Engine::capabilities(engine),
             #[cfg(feature = "webkit-runtime")]
             Self::Hosted(engine) => anansi_view::Engine::capabilities(engine.as_ref()),
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(engine) => anansi_view::Engine::capabilities(engine),
             Self::Absent { .. } => anansi_view::Engine::capabilities(&NoEngine),
         }
     }
@@ -296,6 +305,8 @@ impl Engines {
             Self::Hosted(engine) => {
                 anansi_view::Engine::set_intercept_rules(engine.as_mut(), rules)
             }
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(engine) => engine.set_intercept_rules(rules),
             Self::Absent { .. } => Ok(()),
         }
     }
@@ -346,10 +357,11 @@ impl Engines {
             "mock" => Self::Mock(MockEngine::new(Script::new().answering_any_url())),
             "chromium" => Self::chromium(name),
             "webkit" => Self::webkit(name),
+            "servo" => Self::servo(name),
             other => Self::Absent {
                 name: other.to_owned(),
                 reason: format!(
-                    "{other} is not an engine this host knows; the ones it does are chromium, webkit and mock"
+                    "{other} is not an engine this host knows; the ones it does are chromium, webkit, servo and mock"
                 ),
             },
         }
@@ -404,6 +416,30 @@ impl Engines {
         }
     }
 
+    /// Servo, or the reason this build cannot drive it.
+    ///
+    /// The experimental engine (M12, ADR-082): a build without `servo-runtime` says
+    /// so, and a build with it says what `libservo` said -- the bootstrap refuses
+    /// when it did not run on this thread.
+    #[cfg(feature = "servo-runtime")]
+    fn servo(name: &str) -> Self {
+        match anansi_engine_servo::ServoEngine::new() {
+            Ok(engine) => Self::Servo(engine),
+            Err(reason) => Self::Absent {
+                name: name.to_owned(),
+                reason: reason.to_owned(),
+            },
+        }
+    }
+
+    #[cfg(not(feature = "servo-runtime"))]
+    fn servo(name: &str) -> Self {
+        Self::Absent {
+            name: name.to_owned(),
+            reason: anansi_engine_servo::UNAVAILABLE_REASON.to_owned(),
+        }
+    }
+
     /// The engine's name, for a log line or an error sentence.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -413,6 +449,8 @@ impl Engines {
             Self::Chromium(_) => "chromium",
             #[cfg(feature = "webkit-runtime")]
             Self::WebKit(_) | Self::Hosted(_) => "webkit",
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(_) => "servo",
             Self::Absent { name, .. } => name,
         }
     }
@@ -426,6 +464,8 @@ impl Engines {
             Self::Chromium(_) => None,
             #[cfg(feature = "webkit-runtime")]
             Self::WebKit(_) | Self::Hosted(_) => None,
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(_) => None,
             Self::Absent { reason, .. } => Some(reason),
         }
     }
@@ -446,6 +486,8 @@ impl Engines {
             Self::WebKit(engine) => engine.take_downloads(),
             #[cfg(feature = "webkit-runtime")]
             Self::Hosted(engine) => engine.take_downloads(),
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(_) => Vec::new(),
             Self::Absent { .. } => Vec::new(),
         }
     }
@@ -467,6 +509,13 @@ impl Engines {
             Self::WebKit(engine) => engine.cancel_download(id),
             #[cfg(feature = "webkit-runtime")]
             Self::Hosted(engine) => engine.cancel_download(id),
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(_) => Err(anansi_view::EngineError::Refused {
+                reason: format!(
+                    "the experimental Servo adapter installs no download delegate, so download {id} \
+                     was never started"
+                ),
+            }),
             Self::Absent { name, reason } => Err(anansi_view::EngineError::Refused {
                 reason: format!("{name} has no engine process to cancel a download: {reason}"),
             }),
@@ -530,6 +579,23 @@ impl Engines {
                 other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
                     reason: format!(
                         "the WebKit adapter has no save format called {other}; use pdf or screenshot"
+                    ),
+                })),
+            },
+            #[cfg(feature = "servo-runtime")]
+            Self::Servo(engine) => match kind {
+                "screenshot" => engine
+                    .save_screenshot(view, path)
+                    .map_err(SavePageError::Engine),
+                "pdf" => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
+                    reason: "the experimental Servo adapter has no print-to-PDF path; \
+                             save-page kind screenshot writes a BMP"
+                        .to_owned(),
+                })),
+                other => Err(SavePageError::Engine(anansi_view::EngineError::Refused {
+                    reason: format!(
+                        "the experimental Servo adapter has no save format called {other}; \
+                         use screenshot"
                     ),
                 })),
             },
@@ -1595,6 +1661,8 @@ impl Browser {
                 let engine = engine.as_ref().clone();
                 (Box::new(engine.clone()), Box::new(engine))
             }
+            #[cfg(feature = "servo-runtime")]
+            Engines::Servo(engine) => (Box::new(engine.clone()), Box::new(engine.clone())),
             // `create` refuses before it gets here when there is no engine; this arm
             // exists so that the match stays exhaustively checked.
             Engines::Absent { .. } => (Box::new(NoEngine), Box::new(NoEngine)),
@@ -3436,6 +3504,8 @@ impl Browser {
             Engines::Chromium(engine) => engine.take_bitmap(view, serial),
             #[cfg(feature = "webkit-runtime")]
             Engines::WebKit(engine) => engine.take_bitmap(view, serial),
+            #[cfg(feature = "servo-runtime")]
+            Engines::Servo(engine) => engine.take_bitmap(view, serial),
             _ => {
                 let _ = (view, serial);
                 None

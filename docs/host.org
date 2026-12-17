@@ -24,7 +24,7 @@ documentation map in the README says which file holds which section.
 | =engines= | discover, launch, supervise, restart engines; capability probe | parse HTML |
 | =engine-chromium-cef= | CEF lifecycle, OSR/native view, requests, downloads, permissions, devtools | leak CEF types upward |
 | =engine-webkit= | WebKitGTK 6.0 adapter (M9, Linux): in-process view, snapshot frames, events, capability table, behind =webkit-runtime= | leak WebKit types upward, or hold a GTK main loop of its own |
-| =engine-servo= | =libservo= embedding and events (M12) | be a 1.0 dependency |
+| =engine-servo= | =libservo= 0.9 on a software rendering surface (M12, experimental, ADR-082): frames, events, evaluate, zoom, screenshot, behind =servo-runtime= | be a 1.0 dependency, or a release gate |
 | =input= | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
 | =ipc= | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
 | =prompt-rank= | fuzzy scoring, debounce and top-N selection for prompt rows (hittir port) | own a prompt's sources, actions or previews |
@@ -487,7 +487,13 @@ reload so a profile answer cannot bypass the core; WebKit queues a
   =PermissionHandler= holds CEF's callbacks, reports =view.permission-request=
   and applies =view.permission-decision= on the requesting view and origin; CEF's
   own content setting is reset before the next visit so the core's privacy store
-  answers every request.
+  answers every request.  The page's accessibility tree is =yes= since =v1.1.8=
+  (M7-03, #10, ADR-081): the render handler returns CEF's accessibility handler,
+  =on_before_command_line_processing= appends =--force-renderer-accessibility=,
+  and Chromium's =AXTreeUpdate= stream is applied to a per-view tree -- the main
+  frame's tree chosen by its missing =parent_tree_id=, iframes kept by their
+  =ax_tree_id=, =node_id_to_clear= and =root_id= applied -- then exported as JSON
+  (=source: "cef-ax"=, =engine: "chromium"=, capped at 1,200 nodes and depth 40).
 - *Process model*: CEF's browser, renderer, GPU and utility processes; one
   browser per profile with request contexts for isolation.
 - *Packaging*: pinned CEF distribution, helper binaries and resources,
@@ -500,8 +506,9 @@ reload so a profile answer cannot bypass the core; WebKit queues a
   and =anansi --capabilities= forward the host's flags and exit status; the
   host owns the reports, and the launcher knows where the host is.
   =--capabilities= prints Section 3.6's rows with evidence for each answer, not
-  a second availability probe.  An engine with no adapter in this tree -- Servo,
-  until M12 -- is absent whatever its variable names, and has no capability rows.
+  a second availability probe.  All three adapters answer rows in this tree
+  (Chromium, WebKit and the experimental Servo of §6.4); an engine with no
+  adapter would be absent whatever its variable names and have no capability rows.
 - *Open risk*: CEF OSR accelerated paint on Linux.  Mitigation: ship the
   native child view first, measure both in M0, and pick per platform from
   measurement (issue #27 tracks that question).
@@ -654,16 +661,46 @@ reload so a profile answer cannot bypass the core; WebKit queues a
 ** 6.4 Servo (M12, experimental)
 
 - Embeddable Rust engine (=libservo=: LibWeb, LibJS, WebRender) that proves
-  the renderer seam with something that is neither Chromium nor WebKit.
-- Embedding: the =servo= crate's webview API rendering into a GL texture, or
-  a helper process with a crash boundary.  Pin a version; the API is
-  unstable, and that churn stays inside the adapter.
-- Control: navigate, evaluate, load/URL/title events, find, zoom where
-  exposed, screenshot.  Capabilities are probed and often missing.
-- Limits: web compatibility, media/DRM, accessibility and security maturity.
-  Unprivileged, not for credentials, no sandbox claim until proven.
-- Exit ramp: promote it if the embedding API stabilizes, keep it a lab
-  engine if not, and say which in =--engines=.
+  the renderer seam with something that is neither Chromium nor WebKit.  Its
+  first slice lands in =v1.1.8= as an opt-in experiment (ADR-082).
+- *The crate and its feature*: =host/crates/engine-servo=, package
+  =anansi-engine-servo=, behind =servo-runtime= (off by default, so =maak ci=
+  compiles no libservo).  The always-compiled half is its Section 3.6 audit and
+  the named absence =UNAVAILABLE_REASON=; =version()= is the pin, because
+  libservo has no version call.  The dependency is pinned exactly:
+  =servo = "=0.9.0"=, with =default-features = false= and only =aws-lc-rs=,
+  =bundled=, =js_jit= and =harfrust= -- no devtools, clipboard, multiprocess or
+  optional web features.
+- *Embedding*: one =libservo= =Servo= per process, one =SoftwareRenderingContext=
+  and one =WebView= per view at the view's device size, all on the thread that
+  called =bootstrap= (the host runs a current-thread runtime for Servo, ADR-042's
+  shape).  A frame is =WebView::paint= + =read_to_image=, converted from straight
+  RGBA to the contract's premultiplied BGRA; =save_screenshot= writes a 24-bit BMP.
+  Events come from a =WebViewDelegate= (URL, title, load status, frame-ready,
+  crash); the WebView's own initial =about:blank= load settles in =attach= before
+  the core's first navigation, with its events suppressed.
+- *Control*: navigate and reload (=WebView::load=/=reload=), =evaluate_javascript=
+  waited on while =spin_event_loop= turns, =set_page_zoom=, resize and HiDPI scale,
+  =notify_input_event= for pointer, wheel, keyboard and composition, and committed
+  text as an input-method commit (libservo's =EditingAction= carries only clipboard
+  actions).  =stop= and =find= refuse with their capability named: libservo 0.9's
+  WebView has neither, and the host's content-script find counts through =evaluate=.
+- *Honest gaps*: no document-start preload, no =document.adoptedStyleSheets= (so
+  the host's content script cannot inject a sheet), no request rules, downloads,
+  permissions, per-view cookies/storage/proxy, devtools or accessibility export;
+  no print-to-PDF.  Each is a =no=/=negotiated= row in the audit with its reason,
+  and =capabilities::answer= is tested row by row.
+- *Experimental on every report*: =--engines= sets =experimental: true= on Servo
+  alone, =--doctor= carries a =servo= object (adapter, =experimental=, pin, reason),
+  and the host prints one sentence on the first session that asks for Servo.
+  =maak servo-probe= is the adapter's evidence and the CI Servo job is
+  =continue-on-error: true=: Servo is never a release gate.
+- *Limits*: web compatibility, media/DRM, accessibility and security maturity.
+  Unprivileged, not for credentials, no sandbox claim until proven; the adapter
+  builds no multiprocess shape yet.
+- *Exit ramp*: promote it if the embedding API stabilizes (multiprocess, devtools,
+  native find are the next slice), keep it a lab engine if not, and say which in
+  =--engines=.  Removing the crate and its feature leaves the browser intact.
 
 ** 6.5 Failure model
 
@@ -679,3 +716,16 @@ reload so a profile answer cannot bypass the core; WebKit queues a
 The launcher owns the restart policy (backoff, max attempts, safe mode
 without user config).  Every failure is visible in =*Messages*= and the
 status area.
+
+** 6.6 Engine build presets
+
+Every engine in the previous three sections is a feature of =anansi-host=, off by
+default: =cef-runtime=, =webkit-runtime= and =servo-runtime=.  The host names one
+preset per engine and one for all three -- =chromium=, =webkit=, =servo= and
+=all-engines= -- as aliases over those features, and the =maak= tasks
+=build-chromium=, =build-webkit=, =build-servo= and =build-all-engines= build the
+workspace with one preset and name a missing prerequisite (a CEF root,
+=webkitgtk-6.0.pc=) before cargo starts.  A plain =maak build= and the gate carry
+no engine: a build that links none is the distribution package's and the gate's
+shape, and it still answers =--engines=, =--doctor= and =--capabilities= with what
+each adapter would need.

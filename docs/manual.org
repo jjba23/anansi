@@ -37,7 +37,15 @@ adapter in the window itself (ADR-080): =ANANSI_ENGINE=webkit maak window= puts
 each page's own =WebKitWebView= in its pane, so the page is drawn by the engine's
 widget at the window's scale with no snapshot or page surface in between.  A
 session with no window -- =maak webkit=, the conformance suite, the probe and the
-budget bench -- keeps the off-screen adapter.
+budget bench -- keeps the off-screen adapter.  Since =v1.1.8= a third engine is
+there as an opt-in experiment: =anansi-engine-servo= drives =libservo= 0.9 on a
+software rendering surface behind =servo-runtime= (ADR-082), and
+=ANANSI_ENGINE=servo= (or =maak servo=) runs it through the pipeline.  Servo is
+experimental: =--engines= and =--doctor= mark it so, several capabilities are
+named refusals, and it is never a release gate.  Each engine is also a build
+preset -- =chromium=, =webkit=, =servo= or =all-engines=, or the matching =maak
+build-chromium=, =build-webkit=, =build-servo= and =build-all-engines= tasks --
+while the default build and the gate carry no engine at all.
 
 * Install
 
@@ -127,17 +135,26 @@ anansi --capabilities
 =--capabilities= answers a different question from =--engines=: it prints the
 rows of Section 3.6's engine capability matrix as this build answers them, with
 the evidence behind every =yes= and a sentence behind every =no= or
-=negotiated=.  Chromium and WebKit are the engines with an adapter here, so both
-have rows; =available= still says whether this binary can drive either, and the
-rows are what the adapter declares when it can.  WebKit's rows are the adapter's
-own capability audit, compiled whether or not the =webkit-runtime= feature is on
--- the shape Chromium's rows already have -- so the table prints from a build
-with no WebKitGTK on the machine, and =available= is the other question.  Servo
-has no adapter in this tree, so it has no rows and one sentence, because a row
-for an engine this tree cannot drive would be a projection and not a capability.
-The JSON is stable enough for a script to read: =source=, =note=, and an
-=engines= array whose Chromium and WebKit entries hold =rows= of =capability=,
-=row=, =support=, =reason= and =evidence=.
+=negotiated=.  Chromium, WebKit and the experimental Servo each have an adapter
+here, so all three have rows; =available= still says whether this binary can
+drive each one, and the rows are what the adapter declares when it can.  Each
+adapter's rows are its own capability audit, compiled whether or not its
+runtime feature (=cef-runtime=, =webkit-runtime=, =servo-runtime=) is on, so the
+table prints from a build that links no engine at all and =available= is the
+other question.  Servo's column is the experimental adapter's own audit
+(ADR-082): =--engines= marks its entry =experimental=, its gaps are named in the
+rows, and it is never a release gate; an engine with no adapter at all would be
+one sentence and no rows, because a row for an engine this tree cannot drive
+would be a projection and not a capability.  The JSON is stable enough for a
+script to read: =source=, =note=, and an =engines= array whose entries hold
+=rows= of =capability=, =row=, =support=, =reason= and =evidence=.
+
+=--engines= marks the experimental Servo entry =experimental: true= and the
+other engines have no such field; =--doctor= carries a =servo= object beside its
+=webkit= and =cef= reports (adapter, =experimental=, the =libservo= pin it was
+built against, and the reason when the adapter is not compiled in).  A session
+that first uses Servo prints one sentence saying it is experimental and never a
+release gate.
 
 A row can be =negotiated= for a reason that is the design: =back= and =forward=
 are the session's visit tree (see [[*Navigation][Navigation]]), and the core
@@ -197,8 +214,10 @@ which is a packaging fact and not a report.
 | =maak cef= | the adapter's probe, then the pipeline with real Chromium | CEF | yes (or =xvfb-run=) |
 | =maak webkit-probe= | the WebKit adapter's own probe against real WebKitGTK 6.0 | WebKitGTK (optional) | yes (or =xvfb-run=) |
 | =maak webkit= | the whole pipeline with real WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=) | WebKitGTK (optional) | yes (or =xvfb-run=) |
-| =maak browse= | visits =ANANSI_URL= (default Hacker News) in the engine =ANANSI_ENGINE= names (default =chromium=) | CEF, or WebKitGTK under =ANANSI_ENGINE=webkit= | yes (or =xvfb-run=) |
+| =maak browse= | visits =ANANSI_URL= (default Hacker News) in the engine =ANANSI_ENGINE= names (default =chromium=) | CEF, WebKitGTK under =ANANSI_ENGINE=webkit=, or the experimental Servo under =ANANSI_ENGINE=servo= | yes (or =xvfb-run=); not for Servo |
 | =maak window= | the same visit, with the browser window, until you close it; a WebKit session hosts the engine in the window (ADR-080) | the same engine choice | yes |
+| =maak servo-probe= | the experimental Servo adapter's own probe against real libservo 0.9 | libservo (built from the pinned crates) | no |
+| =maak servo= | the whole pipeline with the experimental Servo engine (=ANANSI_ENGINE=servo=) | libservo (built from the pinned crates) | no |
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
 | =maak conformance-chromium= | the same suite against real Chromium | CEF (skips) | yes (or =xvfb-run=) |
@@ -207,6 +226,10 @@ which is a packaging fact and not a report.
 | =maak lint= | clippy, sift, and the portability lint | no | no |
 | =maak docs= | the docs gate: every command, every public export | no | no |
 | =maak build= | =cargo build --workspace --locked= | no | no |
+| =maak build-chromium= | builds the workspace with only the Chromium (CEF) engine | CEF | no |
+| =maak build-webkit= | builds the workspace with only the WebKit engine | WebKitGTK (optional) | no |
+| =maak build-servo= | builds the workspace with only the experimental Servo engine | libservo (built) | no |
+| =maak build-all-engines= | builds the workspace with all three engines | CEF, WebKitGTK, libservo | no |
 | =maak unit= | both test suites | no | no |
 | =maak bench= | the walking-skeleton benchmark artifact | no | no |
 | =maak bench-memory= | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |
@@ -1573,15 +1596,21 @@ Switch tabs from the keyboard with =C-x t o= (=tab-next=) and =C-x t O=
 releases its engine surface and keeps its row; =C-x t p= pins it.  No mouse is
 needed for any of them.
 
-The *page's* own accessibility tree is the engine's, not the core's.  On WebKit the adapter exports it since =v0.46.0=, read from the session's accessibility
-(AT-SPI) bus, where WebKit publishes the page for assistive technology, so
-=M-x accessibility-tree= reports the engine's own tree (ADR-067).  It works in
-both shapes: off-screen a view's own window carries the view's name, and in a
-windowed session the pane wrapper carries the same per-view name so a split
-returns each view's own page (ADR-080).  This build's
-Chromium adapter exports none yet -- its column of Section 3.6 answers =no=--
-so =M-x accessibility-tree= refuses by name there, and a screen reader reaches
-the chrome's tree but not the page through it until that row is implemented.
+The *page's* own accessibility tree is the engine's, not the core's, and both
+engines export it since =v1.1.8=: =M-x accessibility-tree= reports the engine's
+own tree, as JSON whose nodes carry =role=, =name=, =description= and
+=children=, and names its =source= and =engine=.  On WebKit the adapter exports
+it since =v0.46.0=, read from the session's accessibility (AT-SPI) bus, where
+WebKit publishes the page for assistive technology; it works in both shapes:
+off-screen a view's own window carries the view's name, and in a windowed
+session the pane wrapper carries the same per-view name so a split returns each
+view's own page (ADR-067, ADR-080).  On Chromium the adapter installs CEF's
+accessibility handler on each view's render handler, with
+=--force-renderer-accessibility= so a windowless renderer builds the tree
+without a screen reader, and applies Chromium's own AX tree updates per view;
+the export's source is =cef-ax= (ADR-081).  Either export stops at 1,200 nodes
+and says ="truncated": true= when it did; a page that has published no tree yet
+is a sentence saying so, never an empty export that looks like an empty page.
 
 The browser's *page tree* -- which pages exist, where they are and what they
 show -- is the core's, and =M-x page-tree= writes it out: every tab in the strip
@@ -1596,10 +1625,18 @@ area says how many tabs were written and where.
 The smoke test is =host/crates/chrome/tests/native.rs=: where a display exists it
 renders a two-row tab strip, a mode line, an error echo and a two-row prompt and
 asserts the accessible roles, states and properties with GTK's own test helpers.
-With no display it re-runs itself once under =xvfb-run= (the tab strip check
-does the same), and when neither a display nor =xvfb-run= is on the machine it
-prints a named skip saying the accessible tree was not asserted.  The harness is
-a cargo test target, so it runs in =maak ci=.
+It then runs the walk a real screen reader makes over the accessibility bus --
+the session bus's =org.a11y.Bus= address, the registry's applications, this
+process's own root, the =tab list= named =Tabs= with its two =tab= nodes
+(=Selected= and =Expanded= states included), the =status= mode line, the echoed
+=alert= and the =Prompt rows= list with its selected list item -- on a thread of
+its own while the main thread pumps the GLib main context.  With no display it
+re-runs itself once under =xvfb-run= (the tab strip check does the same); a
+session with no session bus, no accessibility bus service or an unreachable
+advertised address prints a named skip and passes, and when neither a display
+nor =xvfb-run= is on the machine it prints the named skip saying the accessible
+tree was not asserted.  The harness is a cargo test target, so it runs in
+=maak ci=.
 
 ** Input methods and scaling
 
@@ -2151,17 +2188,26 @@ session's two-pane check in `host/crates/chrome/tests/native_engine.rs` are the
 evidence behind that row's =yes=.  A session with no accessibility bus gets a
 sentence saying so rather than an empty tree.
 
-Chromium's rows in Section 3.6 answer =no= for both commands.  An engine that does
-not answer the capability gets =capability-missing= with =devtools= or
-=accessibility-tree= as the reason, and the command refuses with that sentence in
-the echo area.
+On Chromium the page's accessibility tree works since =v1.1.8=: the adapter
+installs CEF's accessibility handler on each view's render handler and applies
+Chromium's windowless AX tree updates to a per-view tree, with the export naming
+=cef-ax= as its source (ADR-081).  The =m7_03= real-browser check loads a page
+with a heading, a link and a button and requires each by role and name, the
+export not truncated, and a second page's tree to replace the first's; the
+=cef_capture= host check requires =view.command accessibility-tree= to carry the
+page's heading.
+
+Chromium's devtools row still answers =no=: =M-x devtools= refuses with
+=capability-missing= and =devtools= as the reason in the echo area.  An engine
+that does not answer a capability gets that refusal, never a silent no-op.
 
 That refusal is the documented behavior and not a missing command.  Section 3.6
 asks a row to be implemented or to fail with a reason and a test, and both
 commands have one at the host and in the core's suite.  A key that did nothing
 would leave a person unsure the key arrived.  When an adapter arrives the command
 keeps its name and starts answering with the inspector or the tree — which is what
-happened to =M-x devtools= on WebKit in =v0.44.0=.
+happened to =M-x devtools= on WebKit in =v0.44.0= and to
+=M-x accessibility-tree= on Chromium in =v1.1.8=.
 
 =M-x page-tree= is the other tree and it is the core's: it writes the browser's
 own pages -- tabs, their children, each pane and its buffer -- to the page tree
@@ -2177,7 +2223,7 @@ explicit row wins.
 | Variable | Meaning | Default |
 |----------+---------+---------|
 | =ANANSI_CONFIG= | configuration file when =--config= is absent | the platform path above |
-| =ANANSI_ENGINE= | the engine the host drives: =chromium=, =webkit= or =mock=; also the engine =maak browse= and =maak window= run (an unknown name is refused by name) | =chromium= |
+| =ANANSI_ENGINE= | the engine the host drives: =chromium=, =webkit=, =servo= (experimental, ADR-082) or =mock=; also the engine =maak browse= and =maak window= run (an unknown name is refused by name) | =chromium= |
 | =ANANSI_OPEN_URL= | the page the core opens once it is connected | unset: no page |
 | =ANANSI_CEF= | cache root holding the pinned CEF distribution | unset: =~/.cache/anansi/cef=, else no Chromium |
 | =ANANSI_CACHE_DIR= | where the browser profile and cache live (Chromium's profile, or WebKit's data directory when its per-view session is not ephemeral) | a temp directory |
